@@ -11,7 +11,7 @@ from unittest import mock
 from fake.cluster import Cluster
 
 from ktest_api import Session, connect, recover
-from ktest_api.engine.site import NodeSpec, Site
+from ktest_api.engine.site import NodeSpec, Site, SiteError
 
 
 class SessionTest(unittest.TestCase):
@@ -48,6 +48,10 @@ class SessionTest(unittest.TestCase):
         self.cluster.node_file("a", "fixed").touch()
         self.assertEqual(recover(os.path.join(self.tmp, state), io.StringIO()), 0)
         self.assertEqual(os.listdir(self.tmp), [])
+
+    def test_the_inventory_is_required(self) -> None:
+        with self.assertRaisesRegex(SiteError, "inventory is required"):
+            connect(kubeconfig=str(self.cluster.root / "kubeconfig"), yes=True)
 
     def test_a_site_object(self) -> None:
         site = Site(kubeconfig=str(self.cluster.root / "kubeconfig"),

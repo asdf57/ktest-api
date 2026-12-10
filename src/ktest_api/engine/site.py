@@ -6,6 +6,7 @@ import dataclasses
 import json
 import os
 import subprocess
+import sys
 import types
 import typing
 from dataclasses import dataclass, field
@@ -145,7 +146,7 @@ def _normalize(s: Site, base: str) -> None:
     s.ansible.project_dir = resolve_path(base, s.ansible.project_dir)
     s.ansible.inventory = resolve_path(base, s.ansible.inventory)
     if s.ansible.playbook == "":
-        s.ansible.playbook = "ansible-playbook"
+        s.ansible.playbook = ansible_command("ansible-playbook")
 
 
 def resolve_path(base: str, p: str) -> str:
@@ -245,8 +246,17 @@ def group_hosts(inv: dict[str, Any], group: str, seen: set[str]) -> list[str]:
     return hosts
 
 
-def list_inventory(inventory: str, binary: str = "ansible-inventory", cwd: str | None = None) -> dict[str, Any]:
-    """The output of `ansible-inventory --list`: the groups (hosts, children) and _meta.hostvars."""
+def ansible_command(name: str) -> str:
+    """An Ansible command of the ansible-core that ktest-api installs: next to this Python. A tool
+    install (uv tool, pipx) does not put that directory on PATH. Without it, the command on PATH."""
+    local = os.path.join(os.path.dirname(sys.executable), name)
+    return local if os.access(local, os.X_OK) else name
+
+
+def list_inventory(inventory: str, binary: str = "", cwd: str | None = None) -> dict[str, Any]:
+    """The output of `ansible-inventory --list`: the groups (hosts, children) and _meta.hostvars.
+    ansible-inventory reads each inventory format of Ansible (INI, YAML, group_vars, host_vars)."""
+    binary = binary or ansible_command("ansible-inventory")
     try:
         proc = subprocess.run([binary, "-i", inventory, "--list"],
                               capture_output=True,

@@ -68,25 +68,8 @@ class Cluster:
         threading.Thread(target=self.api.serve_forever, daemon=True).start()
         (self.root / "bin").mkdir()
         shutil.copy(FAKE_SSH, self.root / "bin" / "ssh")
-        # ansible-inventory --list for an inventory with the two nodes.
-        inventory = {
-            "all": {
-                "hosts": ["a", "b"]
-            },
-            "_meta": {
-                "hostvars": {
-                    "a": {
-                        "ansible_host": "a"
-                    },
-                    "b": {
-                        "ansible_host": "b"
-                    }
-                }
-            }
-        }
-        (self.root / "bin" / "ansible-inventory").write_text(f"#!/bin/sh\necho '{json.dumps(inventory)}'\n")
-        (self.root / "bin" / "ansible-inventory").chmod(0o755)
-        (self.root / "inventory.yaml").write_text("all: {hosts: {a: {ansible_host: a}, b: {ansible_host: b}}}\n")
+        (self.root / "inventory.yaml").write_text(
+            "all: {hosts: {a: {ansible_host: a, ansible_user: root}, b: {ansible_host: b, ansible_user: root}}}\n")
         for node in ("a", "b"):
             (self.root / "nodes" / node).mkdir(parents=True)
             (self.root / "nodes" / node / "boot_id").write_text("boot-1\n")
@@ -119,11 +102,7 @@ class Cluster:
 
     def config(self) -> Config:
         """The connect() keywords for the two nodes."""
-        return {
-            "kubeconfig": str(self.root / "kubeconfig"),
-            "inventory": str(self.root / "inventory.yaml"),
-            "sudo": False
-        }
+        return {"kubeconfig": str(self.root / "kubeconfig"), "inventory": str(self.root / "inventory.yaml")}
 
     def close(self) -> None:
         self.api.shutdown()

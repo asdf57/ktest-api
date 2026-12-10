@@ -30,22 +30,26 @@ with ktest_api.connect(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as a
 # Here the session has undone the changes.
 ```
 
-ktest-api reads no configuration file. `connect()` takes keywords. `Config` in
-`ktest_api/session.py` lists them:
+ktest-api reads no configuration file. A site has three items, and `connect()`
+takes them as keywords:
 
-- `kubeconfig`: the default is `$KUBECONFIG`, then `~/.kube/config`.
-- `inventory`, `group`: an Ansible inventory. Its hosts (or the hosts of `group`)
-  are the nodes, with `ansible_host`, `ansible_port`, `ansible_user`,
+- `kubeconfig`: the cluster. The default is `$KUBECONFIG`, then `~/.kube/config`.
+- `inventory` (required): an Ansible inventory file, INI or YAML. Its hosts are
+  the nodes, with `ansible_host`, `ansible_port`, `ansible_user`,
   `ansible_ssh_common_args` and `ansible_ssh_private_key_file`. ktest-api reads
-  it with `ansible-inventory`, so ansible-core must be installed.
-- Without `inventory`, the nodes come from the cluster (their InternalIP).
-- `ssh_key` (one key, or a key for each node), `ssh_user`, `sudo`, `known_hosts`,
-  `strict_host_keys`: how to reach the nodes. ktest-api does not check host keys
-  unless `strict_host_keys` is true.
-- `site`: a complete `Site` object, for the SSH settings that have no keyword
-  (`proxy_jump`, `certificate`, `connect_timeout`, `options`).
+  it with `ansible-inventory` of ansible-core (a dependency), so `group_vars/`
+  and `host_vars/` apply too. The cluster does not add nodes. It only tells
+  which nodes are in it.
+- `ssh_key`: the private key for each node. Without it, SSH uses the agent and
+  `~/.ssh/config`.
+
+Two keywords are not about the site:
+
 - `yes`: do not ask on the terminal before a reboot.
 - `out`: where the log goes, for example `sys.stderr`. A session prints nothing by default.
+
+Node commands run under sudo, except on a node with the user root. ktest-api
+does not check the SSH host keys and does not record them.
 
 Relative paths are relative to the current directory. Only one session can be
 open in a process.
@@ -59,7 +63,8 @@ ktest-api recover <state directory>
 
 A program with its own configuration file (ktest has a site file) reads the
 file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
-`Site` to `connect(site=...)`. `parse()` rejects an unknown key.
+`Site` to `connect(site=...)`. A `Site` has more SSH settings (`proxy_jump`,
+`certificate`, host key checks). `parse()` rejects an unknown key.
 
 ## The objects
 
@@ -84,9 +89,8 @@ ktest-api serve --inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519      # http:/
 make serve ARGS="--inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519"    # the same, from this repository
 ```
 
-The flags are the keywords of `connect()`: `--kubeconfig`, `--inventory`,
-`--group`, `--ssh-user`, `--ssh-key`, `--known-hosts`. `ktest-api serve --help`
-lists them.
+The flags are the three items: `--kubeconfig`, `--inventory` (required) and
+`--ssh-key`.
 
 The server has one session at a time:
 

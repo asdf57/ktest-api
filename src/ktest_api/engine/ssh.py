@@ -47,9 +47,10 @@ class Client:
             threading.Thread(target=self._ensure_master, args=(background(), n), daemon=True).start()
 
     def run(self, ctx: Context, n: Node, cmd: str, sudo: bool, stdin: str | bytes = "") -> Result:
-        """cmd on the node with sh -c, under sudo when become is set and sudo is true."""
+        """cmd on the node with sh -c, under sudo when become is set and sudo is true. A node with
+        the user root needs no sudo."""
         remote = "sh -c " + quote(cmd)
-        if sudo and self.cfg.become == "sudo":
+        if sudo and self.cfg.become == "sudo" and n.user != "root":
             remote = "sudo -n " + remote
         self._ensure_master(ctx, n)
         args = ["ssh", *self._args(n), "--", remote]
@@ -87,6 +88,9 @@ class Client:
             args += ["-o", "CertificateFile=" + self.cfg.certificate]
         if self.cfg.known_hosts:
             args += ["-o", "UserKnownHostsFile=" + self.cfg.known_hosts]
+        elif not self.cfg.strict_host_keys:
+            # No check: do not record the keys either (and no "Permanently added" line in stderr).
+            args += ["-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR"]
         if self.cfg.proxy_jump:
             args += ["-J", self.cfg.proxy_jump]
         if self.control_dir:

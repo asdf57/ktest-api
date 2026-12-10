@@ -6,7 +6,7 @@ from typing import override
 import yaml
 
 from ktest_api.engine.ansible import parse_inventory
-from ktest_api.engine.site import Discovered, Site, SiteError, dump, parse, resolve, ssh_options
+from ktest_api.engine.site import Discovered, Site, SiteError, dump, inventory_nodes, parse, resolve, ssh_options
 
 
 class SiteFileTest(unittest.TestCase):
@@ -74,6 +74,23 @@ class ResolveTest(unittest.TestCase):
 
 
 class AnsibleTest(unittest.TestCase):
+
+    def test_ini_and_yaml_inventories_give_the_same_nodes(self) -> None:
+        ini = ("[workers]\nw1 ansible_host=10.0.0.11 ansible_port=2222 ansible_user=root\nw2 ansible_host=10.0.0.12\n"
+               "[control]\ncp1 ansible_host=10.0.0.10\n")
+        yml = ("all:\n  children:\n    workers:\n      hosts:\n"
+               "        w1: {ansible_host: 10.0.0.11, ansible_port: 2222, ansible_user: root}\n"
+               "        w2: {ansible_host: 10.0.0.12}\n"
+               "    control:\n      hosts:\n        cp1: {ansible_host: 10.0.0.10}\n")
+        with tempfile.TemporaryDirectory() as d:
+            found = []
+            for name, text in (("hosts.ini", ini), ("hosts.yaml", yml)):
+                path = os.path.join(d, name)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                found.append([(n.name, n.address, n.port, n.user) for n in inventory_nodes(path, "workers")])
+        self.assertEqual(found[0], [("w1", "10.0.0.11", 2222, "root"), ("w2", "10.0.0.12", 0, "")])
+        self.assertEqual(found[0], found[1])
 
     def test_ssh_options_from_ansible_args(self) -> None:
         self.assertEqual(ssh_options('-o HostKeyAlias=server-1 -oUser=x -C -o "ProxyCommand=none"'),

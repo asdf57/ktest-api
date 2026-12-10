@@ -23,11 +23,8 @@ def main() -> None:
                               help="an HTTP API with a Swagger page at /docs",
                               description="The flags are the keywords of connect().")
     srv.add_argument("--kubeconfig", help="default: $KUBECONFIG, then ~/.kube/config")
-    srv.add_argument("--inventory", help="an Ansible inventory: its hosts are the nodes")
-    srv.add_argument("--group", help="only the hosts of this inventory group")
-    srv.add_argument("--ssh-user")
+    srv.add_argument("--inventory", required=True, help="an Ansible inventory (INI or YAML): its hosts are the nodes")
     srv.add_argument("--ssh-key", help="the private key for each node")
-    srv.add_argument("--known-hosts")
     srv.add_argument("--host", default="127.0.0.1", help="another address needs $KTEST_API_TOKEN")
     srv.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
@@ -40,7 +37,7 @@ def main() -> None:
     except ImportError as e:
         sys.exit(f"ktest-api serve: {e.name} is not installed: install ktest-api[server]")
     cfg: Config = {}
-    for key in ("kubeconfig", "inventory", "group", "ssh_user", "ssh_key", "known_hosts"):
+    for key in ("kubeconfig", "inventory", "ssh_key"):
         value = getattr(args, key)
         if value:
             cfg[key] = value

@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
+    "ansible-core>=2.18",
     "pyyaml>=6",
 ]
 

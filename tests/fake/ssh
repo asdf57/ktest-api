@@ -4,7 +4,7 @@
 # 255) and brings it back 3 s later with a new boot ID.
 # ssh [options] <host> -- <command>
 for arg; do
-  [ "$arg" = -- ] && host=$prev
+  [ "$arg" = -- ] && host=${prev#*@}  # user@host: the host
   prev=$arg
 done
 remote=$prev

@@ -37,35 +37,27 @@ STATE = "session.json"  # in the state directory: the site and the directory of 
 
 
 class Config(TypedDict, total=False):
-    """What connect() takes (every key optional): the pieces of a site, or a complete `site`.
+    """What connect() takes. A site has three items: the kubeconfig, the inventory and the SSH key.
 
-    inventory: an Ansible inventory; its hosts (or those of `group`) are the nodes, with their
-        ansible_host/ansible_user/ansible_port (without ansible_host, the name is the address, as
-        Ansible does), ansible_ssh_common_args (-o options such as HostKeyAlias) and
-        ansible_ssh_private_key_file, groups and vars (node.groups, node.hostvars); also the
-        inventory for session.ansible.play. Without it the nodes come from the cluster.
-    ansible_dir: the Ansible project dir: session.ansible.play("plays/x.yml") paths are relative to it and
-        ansible-playbook runs there (default: the inventory's directory).
-    kubeconfig: default $KUBECONFIG, then ~/.kube/config.
-    ssh_key: the private key for every node, or {node name: key} for a key per node.
-    ssh_user: the SSH user (default: the inventory's, then ssh's own config).
-    known_hosts, strict_host_keys: host key checking (default: no check); True checks the keys.
-    sudo: node commands under sudo (default: unless ssh_user is root).
-    site: a complete Site, for the settings that have no keyword here (proxy_jump, certificate...).
-        A program with its own file format makes it with engine.site.parse().
-    yes: do not ask on the terminal before reboots.
-    out: where the log goes, e.g. sys.stderr (default: nowhere; a session prints nothing).
+    kubeconfig: the cluster. Default: $KUBECONFIG, then ~/.kube/config.
+    inventory: an Ansible inventory file, INI or YAML (required). Its hosts are the nodes, with
+        ansible_host (default: the host name), ansible_port, ansible_user, ansible_ssh_common_args
+        and ansible_ssh_private_key_file. ansible-inventory reads it, so group_vars and host_vars
+        apply. It is also the inventory of session.ansible.play; play paths are relative to its
+        directory. The cluster does not add nodes; it only tells which nodes are in it.
+    ssh_key: the private key for each node. Default: the SSH agent and ~/.ssh/config.
+    site: a complete Site, for a program with its own site file (see engine.site.parse). It
+        replaces the three items.
+    yes: do not ask on the terminal before a reboot.
+    out: where the log goes, for example sys.stderr. Default: nowhere; a session prints nothing.
+
+    Node commands run under sudo, except on a node with the user root. ktest-api does not check
+    the host keys and does not record them.
     """
 
-    inventory: str
-    group: str
-    ansible_dir: str
     kubeconfig: str
-    ssh_key: str | dict[str, str]
-    ssh_user: str
-    known_hosts: str
-    strict_host_keys: bool
-    sudo: bool
+    inventory: str
+    ssh_key: str
     site: Site
     yes: bool
     out: TextIO
@@ -198,40 +190,21 @@ def _site_data(cfg: Config) -> dict[str, JSONValue]:
     def path(p: str) -> str:
         return os.path.abspath(os.path.expanduser(p))
 
-    user = cfg.get("ssh_user", "")
-    sudo = cfg.get("sudo", user != "root")
-    ssh: dict[str, JSONValue] = {"become": "sudo" if sudo else ""}
-    if user:
-        ssh["user"] = user
-    key = cfg.get("ssh_key")
-    if isinstance(key, str):
-        ssh["identity"] = path(key)
-    if "known_hosts" in cfg:
-        ssh["known_hosts"] = path(cfg["known_hosts"])
-    if cfg.get("strict_host_keys"):
-        ssh["strict_host_keys"] = True
-    data: dict[str, JSONValue] = {"kubeconfig": path(kubeconfig), "ssh": ssh, "discover": True}
-    nodes: dict[str, dict[str, JSONValue]] = {}
+    ssh: dict[str, JSONValue] = {"become": "sudo"}
+    if cfg.get("ssh_key"):
+        ssh["identity"] = path(cfg["ssh_key"])
     inventory = cfg.get("inventory")
-    if inventory:
-        for n in inventory_nodes(path(inventory), cfg.get("group", "")):
-            # Without ansible_host, the address is the inventory name, as Ansible connects.
-            node: dict[str, JSONValue] = {"name": n.name, "address": n.address or n.name}
-            if n.user:
-                node["user"] = n.user
-            if n.port:
-                node["port"] = n.port
-            if n.options:
-                node["options"] = list(n.options)
-            nodes[n.name] = node
-        data["discover"] = False  # the inventory says which nodes; the cluster still says which are in it
-        project = path(cfg["ansible_dir"]) if "ansible_dir" in cfg else os.path.dirname(path(inventory))
-        data["ansible"] = {"project_dir": project, "inventory": path(inventory)}
-    if isinstance(key, dict):
-        for name, k in key.items():
-            node = nodes.setdefault(name, {"name": name})
-            options = node.get("options")
-            node["options"] = [*(options if isinstance(options, list) else []), "IdentityFile=" + path(k)]
-    if nodes:
-        data["nodes"] = list(nodes.values())
+    if not inventory:
+        raise SiteError("connect: inventory is required: the nodes come from the Ansible inventory")
+    nodes: list[JSONValue] = []
+    for n in inventory_nodes(path(inventory), ""):
+        # Without ansible_host, the address is the host name, as Ansible connects.
+        node: dict[str, JSONValue] = {"name": n.name, "address": n.address or n.name, "options": list(n.options)}
+        if n.user:
+            node["user"] = n.user
+        if n.port:
+            node["port"] = n.port
+        nodes.append(node)
+    data: dict[str, JSONValue] = {"kubeconfig": path(kubeconfig), "ssh": ssh, "discover": False, "nodes": nodes}
+    data["ansible"] = {"project_dir": os.path.dirname(path(inventory)), "inventory": path(inventory)}
     return data
