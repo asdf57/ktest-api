@@ -25,6 +25,7 @@ def main() -> None:
     srv.add_argument("--kubeconfig", help="default: $KUBECONFIG, then ~/.kube/config")
     srv.add_argument("--inventory", required=True, help="an Ansible inventory (INI or YAML): its hosts are the nodes")
     srv.add_argument("--ssh-key", help="the private key for each node")
+    srv.add_argument("--user", help="the SSH user for each node (replaces ansible_user)")
     srv.add_argument("--host", default="127.0.0.1", help="another address needs $KTEST_API_TOKEN")
     srv.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
@@ -37,7 +38,7 @@ def main() -> None:
     except ImportError as e:
         sys.exit(f"ktest-api serve: {e.name} is not installed: install ktest-api[server]")
     cfg: Config = {}
-    for key in ("kubeconfig", "inventory", "ssh_key"):
+    for key in ("kubeconfig", "inventory", "ssh_key", "user"):
         value = getattr(args, key)
         if value:
             cfg[key] = value

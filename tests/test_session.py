@@ -11,6 +11,7 @@ from unittest import mock
 from fake.cluster import Cluster
 
 from ktest_api import Session, connect, recover
+from ktest_api.session import make_site
 from ktest_api.engine.site import NodeSpec, Site, SiteError
 
 
@@ -52,6 +53,11 @@ class SessionTest(unittest.TestCase):
     def test_the_inventory_is_required(self) -> None:
         with self.assertRaisesRegex(SiteError, "inventory is required"):
             connect(kubeconfig=str(self.cluster.root / "kubeconfig"), yes=True)
+
+    def test_the_user_replaces_ansible_user(self) -> None:
+        self.assertEqual([n.user for n in make_site(self.cluster.config()).nodes], ["root", "root"])
+        site = make_site({**self.cluster.config(), "user": "admin"})
+        self.assertEqual([n.user for n in site.nodes], ["admin", "admin"])
 
     def test_a_site_object(self) -> None:
         site = Site(kubeconfig=str(self.cluster.root / "kubeconfig"),

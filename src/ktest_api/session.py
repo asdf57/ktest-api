@@ -37,7 +37,8 @@ STATE = "session.json"  # in the state directory: the site and the directory of 
 
 
 class Config(TypedDict, total=False):
-    """What connect() takes. A site has three items: the kubeconfig, the inventory and the SSH key.
+    """What connect() takes. A site has three items (the kubeconfig, the inventory and the SSH key)
+    and an optional SSH user.
 
     kubeconfig: the cluster. Default: $KUBECONFIG, then ~/.kube/config.
     inventory: an Ansible inventory file, INI or YAML (required). Its hosts are the nodes, with
@@ -46,8 +47,10 @@ class Config(TypedDict, total=False):
         apply. It is also the inventory of session.ansible.play; play paths are relative to its
         directory. The cluster does not add nodes; it only tells which nodes are in it.
     ssh_key: the private key for each node. Default: the SSH agent and ~/.ssh/config.
+    user: the SSH user for each node. It replaces ansible_user. Default: ansible_user, then the
+        user that ssh selects (~/.ssh/config, then the local login name).
     site: a complete Site, for a program with its own site file (see engine.site.parse). It
-        replaces the three items.
+        replaces the other site keywords.
     yes: do not ask on the terminal before a reboot.
     out: where the log goes, for example sys.stderr. Default: nowhere; a session prints nothing.
 
@@ -58,6 +61,7 @@ class Config(TypedDict, total=False):
     kubeconfig: str
     inventory: str
     ssh_key: str
+    user: str
     site: Site
     yes: bool
     out: TextIO
@@ -200,8 +204,9 @@ def _site_data(cfg: Config) -> dict[str, JSONValue]:
     for n in inventory_nodes(path(inventory), ""):
         # Without ansible_host, the address is the host name, as Ansible connects.
         node: dict[str, JSONValue] = {"name": n.name, "address": n.address or n.name, "options": list(n.options)}
-        if n.user:
-            node["user"] = n.user
+        user = cfg.get("user") or n.user
+        if user:
+            node["user"] = user
         if n.port:
             node["port"] = n.port
         nodes.append(node)

@@ -30,8 +30,8 @@ with ktest_api.connect(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as a
 # Here the session has undone the changes.
 ```
 
-ktest-api reads no configuration file. A site has three items, and `connect()`
-takes them as keywords:
+ktest-api reads no configuration file. A site has three items and an optional SSH user.
+`connect()` takes them as keywords:
 
 - `kubeconfig`: the cluster. The default is `$KUBECONFIG`, then `~/.kube/config`.
 - `inventory` (required): an Ansible inventory file, INI or YAML. Its hosts are
@@ -42,6 +42,9 @@ takes them as keywords:
   which nodes are in it.
 - `ssh_key`: the private key for each node. Without it, SSH uses the agent and
   `~/.ssh/config`.
+- `user`: the SSH user for each node. It replaces `ansible_user`. Without it,
+  ktest-api uses `ansible_user`. Without both, SSH selects the user: first
+  `~/.ssh/config`, then the local login name.
 
 Two keywords are not about the site:
 
@@ -89,8 +92,8 @@ ktest-api serve --inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519      # http:/
 make serve ARGS="--inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519"    # the same, from this repository
 ```
 
-The flags are the three items: `--kubeconfig`, `--inventory` (required) and
-`--ssh-key`.
+The flags are the keywords of `connect()`: `--kubeconfig`, `--inventory`
+(required), `--ssh-key` and `--user`.
 
 The server has one session at a time:
 
