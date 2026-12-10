@@ -79,9 +79,10 @@ def load_env(ctx: Context, site_path: str, warn: TextIO, keep: tuple[str, ...] |
     return Env(s, k, SSHClient(s.ssh), nodes, kept)
 
 
-def ask_on_terminal() -> Callable[[str], None]:
+def ask_on_terminal(hint: str = "") -> Callable[[str], None]:
     """A confirm function for Engine: it asks on the terminal before the first reboot of each node,
-    and raises GuardRefused if the answer is not yes or if there is no terminal."""
+    and raises GuardRefused if the answer is not yes or if there is no terminal. The error for no
+    terminal ends with `hint`, for example ": pass --yes"."""
     lock = threading.Lock()
     confirmed: set[str] = set()
 
@@ -92,7 +93,7 @@ def ask_on_terminal() -> Callable[[str], None]:
         try:
             tty = open("/dev/tty", "r+", encoding="utf-8")  # noqa: SIM115
         except OSError:
-            raise GuardRefused(f"a reboot of {node} needs confirmation and there is no terminal") from None
+            raise GuardRefused(f"a reboot of {node} needs confirmation and there is no terminal{hint}") from None
         with tty:
             tty.write(f"\n>>> reboot node {node}. Proceed? [y/N] ")
             tty.flush()
