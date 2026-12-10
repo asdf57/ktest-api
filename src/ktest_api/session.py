@@ -33,13 +33,16 @@ from ._current import attach
 from ._json import JSONValue
 from .engine.engine import Engine, ask_on_terminal, load_env
 from .engine.proc import background
-from .engine.site import SiteError, inventory_nodes
+from .engine.site import Site, SiteError, dump, inventory_nodes, load, parse
 
-STATE = "session.json"  # in the state directory: the site file of the session
+STATE = "session.json"  # in the state directory: where local commands run
+SITE = "session.yaml"  # in the state directory: the site of the session, for recover
 
 
 class Config(TypedDict, total=False):
-    """What connect() takes (every key optional). Either `site` (a site file), or the pieces of one:
+    """What connect() takes (every key optional). Either `site`, or the pieces of a site:
+
+    site: a site file, or a Site (a program with its own site file parses it, see engine.site.parse).
 
     inventory: an Ansible inventory; its hosts (or those of `group`) are the nodes, with their
         ansible_host/ansible_user/ansible_port (without ansible_host, the name is the address, as
@@ -66,7 +69,7 @@ class Config(TypedDict, total=False):
     known_hosts: str
     strict_host_keys: bool
     sudo: bool
-    site: str
+    site: str | Site
     yes: bool
     out: TextIO
 
@@ -141,11 +144,15 @@ def _writer(out: TextIO | None) -> Callable[[str], None] | None:
 
 def _start(cfg: Config, state: str) -> Engine:
     """Load the site, open the engine with its journal in the state directory, and connect to the nodes."""
-    site = os.path.abspath(cfg["site"]) if "site" in cfg else _write_site(cfg, state)
+    given = cfg.get("site")
+    site = given if isinstance(given, Site) else load(given) if given else parse(_site_data(cfg))
+    cwd = os.path.dirname(site.path) if site.path else os.getcwd()  # where shell() runs
+    with open(os.path.join(state, SITE), "w", encoding="utf-8") as f:
+        yaml.safe_dump(dump(site), f, sort_keys=False)
     with open(os.path.join(state, STATE), "w", encoding="utf-8") as f:
-        json.dump({"site": site}, f)
+        json.dump({"cwd": cwd}, f)
     warnings = io.StringIO()
-    env = load_env(background(), site, warnings, keep=None)  # the keys of other programs are not errors
+    env = load_env(background(), site, warnings)
     log = _writer(cfg.get("out"))
     label = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + secrets.token_hex(2)
     e = Engine(env.site,
@@ -156,8 +163,7 @@ def _start(cfg: Config, state: str) -> Engine:
                label,
                log=log,
                confirm=None if cfg.get("yes") else ask_on_terminal())
-    if "site" not in cfg:
-        e.cwd = os.getcwd()  # shell() runs where Python runs
+    e.cwd = cwd
     for w in warnings.getvalue().splitlines():
         e.log(w)
     control = os.path.join(state, "ssh")
@@ -170,17 +176,18 @@ def recover(state: str, out: TextIO = sys.stderr) -> int:
     """Run the undo entries that a session left in its state directory. Return the number that are
     still left. With none left, remove the directory."""
     with open(os.path.join(state, STATE), encoding="utf-8") as f:
-        site = str(json.load(f)["site"])
-    env = load_env(background(), site, out, keep=None)
+        cwd = str(json.load(f)["cwd"])
+    env = load_env(background(), load(os.path.join(state, SITE)), out)
     e = Engine(env.site, env.kube, env.ssh, env.nodes, os.path.join(state, "undo.jsonl"), "", log=_writer(out))
+    e.cwd = cwd
     left = e.undo_all(background().with_timeout(30 * 60))
     if not left:
         shutil.rmtree(state, ignore_errors=True)
     return left
 
 
-def _write_site(cfg: Config, state: str) -> str:
-    """The site file a session runs with, from the config: <state dir>/session.yaml."""
+def _site_data(cfg: Config) -> dict[str, JSONValue]:
+    """The mapping of the site from the pieces in the config."""
     kubeconfig = cfg.get("kubeconfig") or os.environ.get("KUBECONFIG") or ""
     if not kubeconfig and os.path.exists(os.path.expanduser("~/.kube/config")):
         kubeconfig = "~/.kube/config"
@@ -226,7 +233,4 @@ def _write_site(cfg: Config, state: str) -> str:
             node["options"] = [*(options if isinstance(options, list) else []), "IdentityFile=" + path(k)]
     if nodes:
         data["nodes"] = list(nodes.values())
-    site = os.path.join(state, "session.yaml")
-    with open(site, "w", encoding="utf-8") as f:
-        yaml.safe_dump(data, f, sort_keys=False)
-    return site
+    return data

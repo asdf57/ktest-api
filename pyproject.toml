@@ -22,6 +22,7 @@ exclude = ["__pycache__"]
 
 [dependency-groups]
 dev = [
+    "coverage>=7.18.0",
     "pylint>=4.1.5",
     "ty==0.0.104",
     "types-pyyaml",
@@ -88,3 +89,12 @@ error-on-warning = true
 all = "error"
 # `if x:` on `str | None` deliberately treats None and "" alike; spelling that out is noise.
 truthiness-test-of-none-union = "ignore"
+
+# make test measures the coverage of the package, also in the subprocesses of the tests.
+[tool.coverage.run]
+source = ["src/ktest_api"]
+patch = ["subprocess"]
+
+[tool.coverage.report]
+skip_empty = true
+fail_under = 54  # the coverage now; raise it when tests are added

@@ -11,6 +11,7 @@ from unittest import mock
 from fake.cluster import Cluster
 
 from ktest_api import Session, connect, recover
+from ktest_api.engine.site import load
 
 
 class SessionTest(unittest.TestCase):
@@ -47,6 +48,11 @@ class SessionTest(unittest.TestCase):
         self.cluster.node_file("a", "fixed").touch()
         self.assertEqual(recover(os.path.join(self.tmp, state), io.StringIO()), 0)
         self.assertEqual(os.listdir(self.tmp), [])
+
+    def test_a_site_object(self) -> None:
+        site = load(str(self.cluster.root / "site.yaml"))
+        with connect(site=site, yes=True) as p:
+            self.assertEqual([n.name for n in p.nodes], ["a", "b"])
 
     def test_one_session_at_a_time(self) -> None:
         with self.session():

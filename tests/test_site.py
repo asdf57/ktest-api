@@ -5,7 +5,7 @@ import unittest
 from typing import override
 
 from ktest_api.engine.ansible import parse_inventory
-from ktest_api.engine.site import Discovered, Site, SiteError, load, resolve, ssh_options
+from ktest_api.engine.site import Discovered, Site, SiteError, dump, load, parse, resolve, ssh_options
 
 
 class SiteFileTest(unittest.TestCase):
@@ -21,18 +21,20 @@ class SiteFileTest(unittest.TestCase):
         return str(path)
 
     def test_defaults_and_paths_relative_to_the_site_file(self) -> None:
-        s, _ = load(self.site("kubeconfig: kube.yaml\nssh: {identity: ~/.ssh/id_ed25519}\n"))
+        s = load(self.site("kubeconfig: kube.yaml\nssh: {identity: ~/.ssh/id_ed25519}\n"))
         self.assertEqual(s.kubeconfig, os.path.join(self.dir, "kube.yaml"))
         self.assertFalse(s.ssh.identity.startswith("~"))
         self.assertFalse(s.ssh.strict_host_keys)
 
-    def test_the_keys_of_the_caller_are_kept_apart(self) -> None:
-        s, kept = load(self.site("kubeconfig: k\nresults: {dir: runs}\n"), keep=("results", "health"))
-        self.assertEqual((s.kubeconfig, kept), (os.path.join(self.dir, "k"), {"results": {"dir": "runs"}}))
-        with self.assertRaisesRegex(SiteError, "results"):
-            load(self.site("kubeconfig: k\nresults: {dir: runs}\n"))
-        _, kept = load(self.site("kubeconfig: k\nresults: {dir: runs}\nssh: {}\n"), keep=None)
-        self.assertEqual(kept, {"results": {"dir": "runs"}})
+    def test_a_mapping_without_a_file_is_relative_to_the_current_directory(self) -> None:
+        s = parse({"kubeconfig": "k"})
+        self.assertEqual((s.kubeconfig, s.path), (os.path.join(os.getcwd(), "k"), ""))
+
+    def test_dump_gives_the_same_site(self) -> None:
+        s = load(self.site("kubeconfig: k\nssh: {user: u, identity: id}\nnodes: [{name: a, address: 1.2.3.4}]\n"))
+        again = parse(dump(s))
+        again.path = s.path
+        self.assertEqual(again, s)
 
     def test_mistakes_are_rejected(self) -> None:
         for text, message in (("ssh: {user: x}\n", "kubeconfig is required"), ("kubeconfig: k\nbogus: 1\n", "bogus"),
@@ -52,7 +54,7 @@ class ResolveTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = pathlib.Path(d, "site.yaml")
             path.write_text(text, encoding="utf-8")
-            return load(str(path))[0]
+            return load(str(path))
 
     def test_discovered_nodes_with_site_overrides(self) -> None:
         s = self.load("kubeconfig: k\nssh: {user: keiichi}\nnodes:\n"

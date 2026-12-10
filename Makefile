@@ -1,4 +1,5 @@
-# ktest-api: `make test` runs ty (types), pylint and yapf (lint and format), and the unit tests.
+# ktest-api: `make test` runs ty (types), pylint and yapf (lint and format), and the unit tests with
+# coverage.
 PYTHON := uv run --python 3.12 python
 TY := uv run --python 3.12 ty
 PY_SRC := src tests
@@ -7,7 +8,10 @@ PY_PATH := src:tests
 .PHONY: test typecheck lint fmt
 
 test: typecheck lint
-	PYTHONPATH=$(PY_PATH) $(PYTHON) -m unittest discover -s tests
+	$(PYTHON) -m coverage erase
+	PYTHONPATH=$(PY_PATH) $(PYTHON) -m coverage run -m unittest discover -s tests
+	$(PYTHON) -m coverage combine -q
+	$(PYTHON) -m coverage report
 
 typecheck:
 	$(TY) check

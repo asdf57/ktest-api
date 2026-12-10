@@ -22,7 +22,7 @@ from .kube import Client as KubeClient
 from .kube import KubeError, ListOptions, Ref, count_states, decode, format_counts
 from .proc import Context, background, run_command
 from .proc import timestamp
-from .site import Node, Site, load, resolve
+from .site import Node, Site, resolve
 from .ssh import Client as SSHClient
 from .ssh import quote
 
@@ -56,18 +56,15 @@ def truncate(s: str, n: int) -> str:
 
 @dataclass
 class Env:
-    """A loaded site: the cluster, the SSH client and the nodes. kept: the raw values of the keys
-    that the caller owns (load_env keep=)."""
+    """A loaded site: the cluster, the SSH client and the nodes."""
     site: Site
     kube: KubeClient
     ssh: SSHClient
     nodes: list[Node]
-    kept: dict[str, Any]
 
 
-def load_env(ctx: Context, site_path: str, warn: TextIO, keep: tuple[str, ...] | None = ()) -> Env:
-    """Load the site, connect to the cluster and resolve the nodes."""
-    s, kept = load(site_path, keep)
+def load_env(ctx: Context, s: Site, warn: TextIO) -> Env:
+    """Connect to the cluster of the site and resolve the nodes."""
     k = KubeClient(s.kubeconfig)
     discovered = k.discover_nodes(ctx)
     nodes, warnings = [], []
@@ -76,7 +73,7 @@ def load_env(ctx: Context, site_path: str, warn: TextIO, keep: tuple[str, ...] |
     finally:
         for w in warnings:
             warn.write(f"warning: {w}\n")
-    return Env(s, k, SSHClient(s.ssh), nodes, kept)
+    return Env(s, k, SSHClient(s.ssh), nodes)
 
 
 def ask_on_terminal(hint: str = "") -> Callable[[str], None]:

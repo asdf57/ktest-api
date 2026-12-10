@@ -1,5 +1,6 @@
-"""The site file: the nodes, how to reach them over SSH, the kubeconfig and Ansible. A program
-that uses ktest_api can add its own keys to the file (load(path, keep=...))."""
+"""The site: the nodes, how to reach them over SSH, the kubeconfig and Ansible. load() reads a
+site file. A program with its own site file reads it, removes its own keys, and gives the rest to
+parse()."""
 
 import dataclasses
 import json
@@ -8,7 +9,6 @@ import subprocess
 import types
 import typing
 from dataclasses import dataclass, field
-from collections.abc import Collection
 from typing import Any, TypeVar
 
 import yaml
@@ -122,26 +122,39 @@ def fill(cls: type[T], data: Any, where: str) -> T:
     return obj
 
 
-def load(path: str, keep: Collection[str] | None = ()) -> tuple[Site, dict[str, Any]]:
-    """Read and validate a site file and fill in defaults. The top-level keys in `keep` belong to
-    the caller: load returns their raw values. keep=None keeps every top-level key that is not a
-    site key (other programs, for example ktest, add their own keys)."""
-    abs_path = os.path.abspath(path)
+def read(path: str) -> dict[str, Any]:
+    """The mapping in a YAML file. A key that is given twice is an error."""
+    with open(path, encoding="utf-8") as f:
+        data = yaml.load(f, Loader=_Loader)  # noqa: S506 - a SafeLoader subclass
+    data = data if data is not None else {}
+    if not isinstance(data, dict):
+        raise SiteError("the file must be a mapping")
+    return data
+
+
+def parse(data: dict[str, Any], path: str = "") -> Site:
+    """The site in a mapping, with the defaults. An unknown key is an error. path: the file that
+    the mapping comes from. Relative paths are relative to its directory, or to the current
+    directory when path is empty."""
+    s = fill(Site, data, "")
+    s.path = os.path.abspath(path) if path else ""
+    _normalize(s, os.path.dirname(s.path) if path else os.getcwd())
+    return s
+
+
+def load(path: str) -> Site:
+    """Read and validate a site file."""
     try:
-        with open(abs_path, encoding="utf-8") as f:
-            data = yaml.load(f, Loader=_Loader)  # noqa: S506 - a SafeLoader subclass
-        data = data if data is not None else {}
-        if not isinstance(data, dict):
-            raise SiteError("the file must be a mapping")
-        own = {f.name for f in dataclasses.fields(Site) if f.init}
-        names = [k for k in data if k not in own] if keep is None else [k for k in keep if k in data]
-        kept = {k: data.pop(k) for k in names}
-        s = fill(Site, data, "")
-        s.path = abs_path
-        _normalize(s, os.path.dirname(abs_path))
+        return parse(read(path), path)
     except (OSError, yaml.YAMLError, SiteError) as e:
         raise SiteError(f"{path}: {e}") from None
-    return s, kept
+
+
+def dump(s: Site) -> dict[str, Any]:
+    """The mapping of a site: parse(dump(s)) gives the same site. All paths in it are absolute."""
+    data = dataclasses.asdict(s)
+    del data["path"]
+    return data
 
 
 def _normalize(s: Site, base: str) -> None:
