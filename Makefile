@@ -5,7 +5,7 @@ TY := uv run --python 3.12 ty
 PY_SRC := src tests
 PY_PATH := src:tests
 
-.PHONY: test typecheck lint fmt
+.PHONY: test typecheck lint fmt serve
 
 test: typecheck lint
 	$(PYTHON) -m coverage erase
@@ -23,3 +23,7 @@ lint:
 
 fmt:
 	$(PYTHON) -m yapf --in-place --recursive $(PY_SRC)
+
+# The server with its Swagger page: make serve SITE=site.yaml, then http://127.0.0.1:8765/docs.
+serve:
+	uv run --extra server ktest-api serve --site $(SITE)
