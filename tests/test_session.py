@@ -10,8 +10,7 @@ from unittest import mock
 
 from fake.cluster import Cluster
 
-from ktest_api import Session, connect, recover
-from ktest_api.engine.site import load
+from ktest_api import Session, Site, connect, recover
 
 
 class SessionTest(unittest.TestCase):
@@ -26,7 +25,7 @@ class SessionTest(unittest.TestCase):
         self.enterContext(mock.patch.object(tempfile, "tempdir", self.tmp))
 
     def session(self) -> Session:
-        return connect(site=str(self.cluster.root / "site.yaml"), yes=True)
+        return connect(self.cluster.config(), yes=True)
 
     def test_quiet_undone_and_no_files_left(self) -> None:
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -50,7 +49,9 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.tmp), [])
 
     def test_a_site_object(self) -> None:
-        site = load(str(self.cluster.root / "site.yaml"))
+        site = Site(kubeconfig=str(self.cluster.root / "kubeconfig"),
+                    discover=False,
+                    nodes=self.cluster.config()["nodes"])
         with connect(site=site, yes=True) as p:
             self.assertEqual([n.name for n in p.nodes], ["a", "b"])
 

@@ -356,7 +356,7 @@ class Pod(Endpoint):
 
 
 def shell(cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
-    """Run sh -c cmd on this machine, in the site file's directory. The output also goes to the
+    """Run sh -c cmd on this machine, in the directory of the session. The output also goes to the
     log. check=True raises CommandFailed if the exit code is not 0."""
     res = call(engine().local_exec, cmd=cmd, timeout=seconds(timeout), env=dict(env) if env else None, stream=True)
     if check and not res.ok:
@@ -413,8 +413,8 @@ class Node(Endpoint):
     def __repr__(self) -> str:
         return f"Node({self.name})"
 
-    # Groups and vars come from the site's Ansible inventory (site file `ansible.inventory`),
-    # matched by node name; it is read once per run, the first time a test asks.
+    # Groups and vars come from the Ansible inventory of the site (connect(inventory=...)),
+    # matched by node name; it is read once, the first time a caller asks.
 
     @property
     def groups(self) -> list[str]:

@@ -69,7 +69,8 @@ class Runner:
     def inventory(self) -> dict[str, Any]:
         """The hosts of the site inventory, with their groups and hostvars."""
         if not self.cfg.inventory:
-            raise AnsibleError("the site file has no ansible.inventory; node groups and vars come from it")
+            raise AnsibleError(
+                "the site has no Ansible inventory (connect(inventory=...)); node groups and vars come from it")
         binary = "ansible-inventory"
         if "/" in self.cfg.playbook:  # it is next to ansible-playbook
             binary = os.path.join(os.path.dirname(self.cfg.playbook), binary)

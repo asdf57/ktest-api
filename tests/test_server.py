@@ -9,8 +9,8 @@ from unittest import mock
 from fake.cluster import Cluster
 from fastapi.testclient import TestClient
 
-from ktest_api.engine.site import load
 from ktest_api.server import app
+from ktest_api.session import make_site
 
 
 class ServerTest(unittest.TestCase):
@@ -21,7 +21,7 @@ class ServerTest(unittest.TestCase):
         self.addCleanup(self.cluster.close)
         self.enterContext(mock.patch.dict(os.environ, self.cluster.env()))
         self.enterContext(mock.patch.object(tempfile, "tempdir", self.enterContext(tempfile.TemporaryDirectory())))
-        self.site = load(str(self.cluster.root / "site.yaml"))
+        self.site = make_site(self.cluster.config())
 
     def client(self, token: str = "") -> TestClient:
         return self.enterContext(TestClient(app(self.site, token)))

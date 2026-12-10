@@ -1,6 +1,6 @@
 #!/bin/sh
 # The HTTP server, step by step with curl. Start the server first:
-#     ktest-api serve --site site.yaml
+#     ktest-api serve --inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519
 # Then run: demos/server.sh NODE
 # The demo opens a session, runs a command with an undo, applies a namespace, waits for the node,
 # and closes the session. The close undoes the command and deletes the namespace.

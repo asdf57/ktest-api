@@ -20,8 +20,13 @@ uv add "ktest-api[server] @ git+https://github.com/asdf57/ktest-api"   # with th
 
 ```python
 import ktest_api
+from ktest_api import NodeSpec
 
-with ktest_api.connect(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as api:
+with ktest_api.connect(
+    nodes=[NodeSpec("worker-1", address="10.0.0.11"), NodeSpec("worker-2", address="10.0.0.12", port=2222)],
+    ssh_user="root",
+    ssh_key="~/.ssh/id_ed25519",
+) as api:
     node = api.node("worker-1")
     print(node.run("uname -r").stdout)
     node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", undo="sysctl -w net.ipv4.tcp_keepalive_time=7200")
@@ -30,16 +35,24 @@ with ktest_api.connect(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as a
 # Here the session has undone the changes.
 ```
 
-`connect()` takes the pieces of a site as keywords, or a site with `site=`.
-`Config` in `ktest_api/session.py` lists the keywords:
+ktest-api reads no configuration file. `connect()` takes keywords. `Config` in
+`ktest_api/session.py` lists them:
 
-- `inventory`: an Ansible inventory. Its hosts are the nodes.
 - `kubeconfig`: the default is `$KUBECONFIG`, then `~/.kube/config`.
-- `ssh_key`, `ssh_user`, `sudo`: how to reach the nodes.
+- `nodes`: the nodes and their addresses (`NodeSpec`: name, address, port, user, SSH options).
+- `inventory`, `group`: an Ansible inventory. Its hosts are the nodes. An entry
+  in `nodes` changes the inventory entry of the same name.
+- Without `nodes` and `inventory`, the nodes come from the cluster (their InternalIP).
+- `ssh_key` (one key, or a key for each node), `ssh_user`, `sudo`, `known_hosts`,
+  `strict_host_keys`: how to reach the nodes. ktest-api does not check host keys
+  unless `strict_host_keys` is true.
+- `site`: a complete `Site` object, for the SSH settings that have no keyword
+  (`proxy_jump`, `certificate`, `connect_timeout`, `options`).
 - `yes`: do not ask on the terminal before a reboot.
 - `out`: where the log goes, for example `sys.stderr`. A session prints nothing by default.
 
-Only one session can be open in a process.
+Relative paths are relative to the current directory. Only one session can be
+open in a process.
 
 The undo journal is in a temporary state directory. If an undo fails, or if
 the process stops before the end, the directory stays. Then run:
@@ -48,28 +61,9 @@ the process stops before the end, the directory stays. Then run:
 ktest-api recover <state directory>
 ```
 
-## The site file
-
-A site file tells ktest-api how to reach the cluster and its nodes:
-
-```yaml
-kubeconfig: kubeconfig            # paths are relative to the site file
-ssh:
-  user: root
-  identity: id_ed25519
-  become: sudo                    # or "" for no sudo
-  # strict_host_keys: true        # check the host keys (default: no check)
-discover: true                    # the nodes come from the cluster
-nodes:                            # entries override the discovered nodes by name
-  - { name: worker-1, address: 10.0.0.11, port: 22 }
-ansible:
-  inventory: inventory.yaml
-```
-
-`connect(site="site.yaml")` reads the file. An unknown key is an error. A
-program with its own keys in the file reads the file itself and removes its
-keys. It gives the rest to `ktest_api.engine.site.parse()`, and the `Site` to
-`connect(site=...)`. ktest does this.
+A program with its own configuration file (ktest has a site file) reads the
+file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
+`Site` to `connect(site=...)`. `parse()` rejects an unknown key.
 
 ## The objects
 
@@ -90,9 +84,13 @@ the evidence. It records nothing. The program decides what to do with it.
 the extra `ktest-api[server]` (FastAPI and uvicorn).
 
 ```sh
-ktest-api serve --site site.yaml        # http://127.0.0.1:8765/docs
-make serve SITE=site.yaml               # the same, from this repository
+ktest-api serve --inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519      # http://127.0.0.1:8765/docs
+make serve ARGS="--inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519"    # the same, from this repository
 ```
+
+The flags are the keywords of `connect()`: `--kubeconfig`, `--inventory`,
+`--group`, `--ssh-user`, `--ssh-key`, `--known-hosts`. `ktest-api serve --help`
+lists them.
 
 The server has one session at a time:
 

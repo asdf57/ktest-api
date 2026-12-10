@@ -20,7 +20,7 @@ from ._api import Duration, Node, RebootMethod, Ssh, shell
 
 
 class Command(RebootMethod):
-    """A command on this machine starts the reboot: sh -c cmd in the site file's directory, with
+    """A command on this machine starts the reboot: sh -c cmd in the directory of the session, with
     KTEST_NODE, KTEST_NODE_ADDRESS and KTEST_BOOT_ID set. Exit code 0: the reboot is started."""
 
     def __init__(self, cmd: str, timeout: Duration = "30m") -> None:

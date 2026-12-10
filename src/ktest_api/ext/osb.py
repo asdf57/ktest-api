@@ -57,7 +57,7 @@ class Osb(NodeExtension):
 
 class OsbColdBoot(RebootMethod):
     """Reboot method: a cold boot through the node's LOM (./ilo_reboot.sh <LOM address>, in the
-    site file's directory)."""
+    directory of the session)."""
 
     @override
     def start(self, node: Node) -> None:

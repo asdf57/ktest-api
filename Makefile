@@ -24,6 +24,7 @@ lint:
 fmt:
 	$(PYTHON) -m yapf --in-place --recursive $(PY_SRC)
 
-# The server with its Swagger page: make serve SITE=site.yaml, then http://127.0.0.1:8765/docs.
+# The server with its Swagger page: make serve ARGS="--inventory hosts.yaml --ssh-key ~/.ssh/id",
+# then http://127.0.0.1:8765/docs. ARGS are the flags of ktest-api serve.
 serve:
-	uv run --extra server ktest-api serve --site $(SITE)
+	uv run --extra server ktest-api serve $(ARGS)

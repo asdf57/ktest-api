@@ -3,7 +3,7 @@
 The server has one session at a time. POST /session opens it. DELETE /session undoes its changes
 and closes it. When the server stops, it closes the open session.
 
-    ktest-api serve --site site.yaml          # http://127.0.0.1:8765/docs
+    ktest-api serve --inventory hosts.yaml --ssh-key ~/.ssh/id    # http://127.0.0.1:8765/docs
 """
 
 import secrets

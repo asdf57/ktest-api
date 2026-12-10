@@ -13,6 +13,7 @@ incomplete, or the process stops before close(), `ktest-api recover <that direct
 undo entries that are left."""
 
 import atexit
+import dataclasses
 import io
 import json
 import os
@@ -26,29 +27,28 @@ from collections.abc import Callable
 from types import TracebackType
 from typing import TextIO, TypedDict, Unpack
 
-import yaml
-
 from ._api import Platform
 from ._current import attach
 from ._json import JSONValue
 from .engine.engine import Engine, ask_on_terminal, load_env
 from .engine.proc import background
-from .engine.site import Site, SiteError, dump, inventory_nodes, load, parse
+from .engine.site import NodeSpec, Site, SiteError, dump, inventory_nodes, parse
 
-STATE = "session.json"  # in the state directory: where local commands run
-SITE = "session.yaml"  # in the state directory: the site of the session, for recover
+STATE = "session.json"  # in the state directory: the site and the directory of the session, for recover
 
 
 class Config(TypedDict, total=False):
-    """What connect() takes (every key optional). Either `site`, or the pieces of a site:
+    """What connect() takes (every key optional): the pieces of a site, or a complete `site`.
 
-    site: a site file, or a Site (a program with its own site file parses it, see engine.site.parse).
+    nodes: the nodes, with their addresses: [NodeSpec("w1", address="10.0.0.11", port=22)]. With
+        an inventory too, an entry here changes the inventory entry of the same name.
 
     inventory: an Ansible inventory; its hosts (or those of `group`) are the nodes, with their
         ansible_host/ansible_user/ansible_port (without ansible_host, the name is the address, as
         Ansible does), ansible_ssh_common_args (-o options such as HostKeyAlias) and
         ansible_ssh_private_key_file, groups and vars (node.groups, node.hostvars); also the
-        inventory for session.ansible.play. Without it the nodes come from the cluster.
+        inventory for session.ansible.play. Without an inventory and nodes, the nodes come from
+        the cluster.
     ansible_dir: the Ansible project dir: session.ansible.play("plays/x.yml") paths are relative to it and
         ansible-playbook runs there (default: the inventory's directory).
     kubeconfig: default $KUBECONFIG, then ~/.kube/config.
@@ -56,6 +56,8 @@ class Config(TypedDict, total=False):
     ssh_user: the SSH user (default: the inventory's, then ssh's own config).
     known_hosts, strict_host_keys: host key checking (default: no check); True checks the keys.
     sudo: node commands under sudo (default: unless ssh_user is root).
+    site: a complete Site, for the settings that have no keyword here (proxy_jump, certificate...).
+        A program with its own file format makes it with engine.site.parse().
     yes: do not ask on the terminal before reboots.
     out: where the log goes, e.g. sys.stderr (default: nowhere; a session prints nothing).
     """
@@ -69,7 +71,8 @@ class Config(TypedDict, total=False):
     known_hosts: str
     strict_host_keys: bool
     sudo: bool
-    site: str | Site
+    nodes: list[NodeSpec]
+    site: Site
     yes: bool
     out: TextIO
 
@@ -144,13 +147,10 @@ def _writer(out: TextIO | None) -> Callable[[str], None] | None:
 
 def _start(cfg: Config, state: str) -> Engine:
     """Load the site, open the engine with its journal in the state directory, and connect to the nodes."""
-    given = cfg.get("site")
-    site = given if isinstance(given, Site) else load(given) if given else parse(_site_data(cfg))
+    site = make_site(cfg)
     cwd = os.path.dirname(site.path) if site.path else os.getcwd()  # where shell() runs
-    with open(os.path.join(state, SITE), "w", encoding="utf-8") as f:
-        yaml.safe_dump(dump(site), f, sort_keys=False)
     with open(os.path.join(state, STATE), "w", encoding="utf-8") as f:
-        json.dump({"cwd": cwd}, f)
+        json.dump({"site": dump(site), "cwd": cwd}, f)
     warnings = io.StringIO()
     env = load_env(background(), site, warnings)
     log = _writer(cfg.get("out"))
@@ -176,14 +176,21 @@ def recover(state: str, out: TextIO = sys.stderr) -> int:
     """Run the undo entries that a session left in its state directory. Return the number that are
     still left. With none left, remove the directory."""
     with open(os.path.join(state, STATE), encoding="utf-8") as f:
-        cwd = str(json.load(f)["cwd"])
-    env = load_env(background(), load(os.path.join(state, SITE)), out)
+        saved = json.load(f)
+    cwd = str(saved["cwd"])
+    env = load_env(background(), parse(saved["site"]), out)
     e = Engine(env.site, env.kube, env.ssh, env.nodes, os.path.join(state, "undo.jsonl"), "", log=_writer(out))
     e.cwd = cwd
     left = e.undo_all(background().with_timeout(30 * 60))
     if not left:
         shutil.rmtree(state, ignore_errors=True)
     return left
+
+
+def make_site(cfg: Config) -> Site:
+    """The site of a config, with the defaults and the checks of parse()."""
+    given = cfg.get("site")
+    return parse(dump(given), given.path) if given else parse(_site_data(cfg))
 
 
 def _site_data(cfg: Config) -> dict[str, JSONValue]:
@@ -226,6 +233,10 @@ def _site_data(cfg: Config) -> dict[str, JSONValue]:
         data["discover"] = False  # the inventory says which nodes; the cluster still says which are in it
         project = path(cfg["ansible_dir"]) if "ansible_dir" in cfg else os.path.dirname(path(inventory))
         data["ansible"] = {"project_dir": project, "inventory": path(inventory)}
+    for spec in cfg.get("nodes", []):
+        node = nodes.setdefault(spec.name, {"name": spec.name})
+        node.update({k: v for k, v in dataclasses.asdict(spec).items() if v})
+        data["discover"] = False  # only the listed nodes
     if isinstance(key, dict):
         for name, k in key.items():
             node = nodes.setdefault(name, {"name": name})

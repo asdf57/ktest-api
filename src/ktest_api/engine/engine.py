@@ -432,7 +432,7 @@ class Engine:
                    timeout: float = 60,
                    env: dict[str, str] | None = None,
                    stream: bool = False) -> Result:
-        """sh -c cmd on this machine, in the site file's directory. With stream, each output line
+        """sh -c cmd on this machine, in the directory of the session. With stream, each output line
         also goes to the log."""
         ctx = self.ctx
         self.event("local.exec", "", {"cmd": truncate(cmd, 300)})

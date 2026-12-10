@@ -1,6 +1,6 @@
-"""The site: the nodes, how to reach them over SSH, the kubeconfig and Ansible. load() reads a
-site file. A program with its own site file reads it, removes its own keys, and gives the rest to
-parse()."""
+"""The site: the nodes, how to reach them over SSH, the kubeconfig and Ansible. ktest-api reads
+no site file. connect() makes the site from its keywords. A program with its own file format
+gives a mapping to parse(), or a Site to connect(site=...)."""
 
 import dataclasses
 import json
@@ -11,8 +11,6 @@ import typing
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
-import yaml
-
 T = TypeVar("T")
 
 
@@ -20,25 +18,7 @@ class SiteError(Exception):
     pass
 
 
-class _Loader(yaml.SafeLoader):
-    """safe_load, but a key given twice is an error and timestamps stay strings."""
-
-
-def _mapping(loader: _Loader, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
-    loader.flatten_mapping(node)
-    out: dict[Any, Any] = {}
-    for key_node, value_node in node.value:
-        key = loader.construct_object(key_node, deep=deep)
-        if key in out:
-            raise SiteError(f"line {key_node.start_mark.line + 1}: {key} is given twice")
-        out[key] = loader.construct_object(value_node, deep=deep)
-    return out
-
-
-_Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
-_Loader.add_constructor("tag:yaml.org,2002:timestamp", lambda loader, node: loader.construct_scalar(node))
-
-# --- the site file ------------------------------------------------------------------------
+# --- the site ------------------------------------------------------------------------
 
 
 @dataclass
@@ -122,16 +102,6 @@ def fill(cls: type[T], data: Any, where: str) -> T:
     return obj
 
 
-def read(path: str) -> dict[str, Any]:
-    """The mapping in a YAML file. A key that is given twice is an error."""
-    with open(path, encoding="utf-8") as f:
-        data = yaml.load(f, Loader=_Loader)  # noqa: S506 - a SafeLoader subclass
-    data = data if data is not None else {}
-    if not isinstance(data, dict):
-        raise SiteError("the file must be a mapping")
-    return data
-
-
 def parse(data: dict[str, Any], path: str = "") -> Site:
     """The site in a mapping, with the defaults. An unknown key is an error. path: the file that
     the mapping comes from. Relative paths are relative to its directory, or to the current
@@ -142,16 +112,9 @@ def parse(data: dict[str, Any], path: str = "") -> Site:
     return s
 
 
-def load(path: str) -> Site:
-    """Read and validate a site file."""
-    try:
-        return parse(read(path), path)
-    except (OSError, yaml.YAMLError, SiteError) as e:
-        raise SiteError(f"{path}: {e}") from None
-
-
 def dump(s: Site) -> dict[str, Any]:
-    """The mapping of a site: parse(dump(s)) gives the same site. All paths in it are absolute."""
+    """The mapping of a site: parse(dump(s)) gives the same site. The paths in a parsed site are
+    absolute."""
     data = dataclasses.asdict(s)
     del data["path"]
     return data
@@ -186,7 +149,7 @@ def _normalize(s: Site, base: str) -> None:
 
 
 def resolve_path(base: str, p: str) -> str:
-    """Expand ~ and make relative paths relative to the site file."""
+    """Expand ~ and make relative paths relative to the base directory."""
     if p == "":
         return ""
     if p == "~" or p.startswith("~/"):
@@ -244,7 +207,7 @@ def resolve(s: Site, discovered: list[Discovered]) -> tuple[list[Node], list[str
         n = by_name.get(spec.name)
         if n is None:
             n = Node(name=spec.name)
-            warnings.append(f"node {spec.name} is in the site file but not in the cluster")
+            warnings.append(f"node {spec.name} is in the nodes of the site but not in the cluster")
         if spec.address:
             n.address = spec.address
         n.user = spec.user
@@ -254,7 +217,7 @@ def resolve(s: Site, discovered: list[Discovered]) -> tuple[list[Node], list[str
     nodes: list[Node] = []
     for n in sorted(by_name.values(), key=lambda n: n.name):
         if n.address == "":
-            raise SiteError(f"node {n.name} has no address: set nodes[].address in the site file")
+            raise SiteError(f"node {n.name} has no address: give its address (NodeSpec address)")
         if n.user == "":
             n.user = s.ssh.user
         if n.port == 0:

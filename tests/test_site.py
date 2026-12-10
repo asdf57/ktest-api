@@ -1,11 +1,12 @@
 import os
-import pathlib
 import tempfile
 import unittest
 from typing import override
 
+import yaml
+
 from ktest_api.engine.ansible import parse_inventory
-from ktest_api.engine.site import Discovered, Site, SiteError, dump, load, parse, resolve, ssh_options
+from ktest_api.engine.site import Discovered, Site, SiteError, dump, parse, resolve, ssh_options
 
 
 class SiteFileTest(unittest.TestCase):
@@ -15,13 +16,12 @@ class SiteFileTest(unittest.TestCase):
         self.dir = self.enterContext(tempfile.TemporaryDirectory())
         os.environ.pop("KUBECONFIG", None)
 
-    def site(self, text: str) -> str:
-        path = pathlib.Path(self.dir, "site.yaml")
-        path.write_text(text, encoding="utf-8")
-        return str(path)
+    def load(self, text: str) -> Site:
+        """The site of a YAML mapping, as if it came from a file in self.dir."""
+        return parse(yaml.safe_load(text), os.path.join(self.dir, "site.yaml"))
 
     def test_defaults_and_paths_relative_to_the_site_file(self) -> None:
-        s = load(self.site("kubeconfig: kube.yaml\nssh: {identity: ~/.ssh/id_ed25519}\n"))
+        s = self.load(("kubeconfig: kube.yaml\nssh: {identity: ~/.ssh/id_ed25519}\n"))
         self.assertEqual(s.kubeconfig, os.path.join(self.dir, "kube.yaml"))
         self.assertFalse(s.ssh.identity.startswith("~"))
         self.assertFalse(s.ssh.strict_host_keys)
@@ -31,7 +31,7 @@ class SiteFileTest(unittest.TestCase):
         self.assertEqual((s.kubeconfig, s.path), (os.path.join(os.getcwd(), "k"), ""))
 
     def test_dump_gives_the_same_site(self) -> None:
-        s = load(self.site("kubeconfig: k\nssh: {user: u, identity: id}\nnodes: [{name: a, address: 1.2.3.4}]\n"))
+        s = self.load(("kubeconfig: k\nssh: {user: u, identity: id}\nnodes: [{name: a, address: 1.2.3.4}]\n"))
         again = parse(dump(s))
         again.path = s.path
         self.assertEqual(again, s)
@@ -42,19 +42,15 @@ class SiteFileTest(unittest.TestCase):
                                "true or false"), ("kubeconfig: k\nnodes: [{name: a, address: x}, {name: a}]\n",
                                                   "listed twice"), ("kubeconfig: k\nssh: {become: doas}\n", "become"),
                               ("kubeconfig: k\nguards: {max_disrupted: 2}\n",
-                               "guards"), ("kubeconfig: k\nkubeconfig: j\n",
-                                           "kubeconfig"), ("kubeconfig: k\nreboot: ./x.sh\n", "reboot")):
+                               "guards"), ("kubeconfig: k\nreboot: ./x.sh\n", "reboot")):
             with self.subTest(text), self.assertRaisesRegex(SiteError, message):
-                load(self.site(text))
+                self.load((text))
 
 
 class ResolveTest(unittest.TestCase):
 
     def load(self, text: str) -> Site:
-        with tempfile.TemporaryDirectory() as d:
-            path = pathlib.Path(d, "site.yaml")
-            path.write_text(text, encoding="utf-8")
-            return load(str(path))
+        return parse(yaml.safe_load(text))
 
     def test_discovered_nodes_with_site_overrides(self) -> None:
         s = self.load("kubeconfig: k\nssh: {user: keiichi}\nnodes:\n"

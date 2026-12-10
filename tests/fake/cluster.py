@@ -11,6 +11,8 @@ import shutil
 import threading
 from typing import override
 
+from ktest_api import Config, NodeSpec
+
 FAKE_SSH = pathlib.Path(__file__).with_name("ssh")
 
 RESOURCES = {
@@ -95,8 +97,14 @@ class Cluster:
                     }
                 }],
             }))
-        site = "kubeconfig: kubeconfig\ndiscover: false\nnodes: [{name: a, address: a}, {name: b, address: b}]\n"
-        (self.root / "site.yaml").write_text(site)
+
+    def config(self) -> Config:
+        """The connect() keywords for the two nodes."""
+        return {
+            "kubeconfig": str(self.root / "kubeconfig"),
+            "nodes": [NodeSpec("a", address="a"), NodeSpec("b", address="b")],
+            "sudo": False,
+        }
 
     def close(self) -> None:
         self.api.shutdown()
