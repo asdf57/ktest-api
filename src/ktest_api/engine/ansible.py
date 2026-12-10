@@ -1,4 +1,4 @@
-"""Ansible plays, with their output in the run log, and the groups and vars of the inventory."""
+"""Ansible plays, with their output in the log, and the groups and vars of the inventory."""
 
 import json
 import os
@@ -33,7 +33,7 @@ class Runner:
 
     def play(self, ctx: Context, play: str, limit: str, vars_: dict[str, Any] | None,
              env: dict[str, str] | None) -> None:
-        """One play limited to limit, extra vars as JSON; every output line goes to the run log."""
+        """One play limited to limit, extra vars as JSON; every output line goes to the log."""
         args = [self.resolve(play)]
         if self.cfg.inventory:
             args += ["-i", self.cfg.inventory]

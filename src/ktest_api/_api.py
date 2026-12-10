@@ -356,7 +356,7 @@ class Pod(Endpoint):
 
 
 def shell(cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
-    """Run sh -c cmd on this machine, in the site file's directory. The output also goes to the run
+    """Run sh -c cmd on this machine, in the site file's directory. The output also goes to the
     log. check=True raises CommandFailed if the exit code is not 0."""
     res = call(engine().local_exec, cmd=cmd, timeout=seconds(timeout), env=dict(env) if env else None, stream=True)
     if check and not res.ok:
@@ -375,7 +375,7 @@ class RebootMethod(abc.ABC):
 
     @property
     def name(self) -> str:
-        """The name in the run log and the timeline."""
+        """The name in the log and the timeline."""
         return type(self).__name__
 
 
@@ -833,7 +833,7 @@ class K8s:
               manifest: str | Mapping[str, JSONInput] | Sequence[Mapping[str, JSONInput]],
               undo: bool = True) -> Handle:
         """Server-side apply YAML/JSON text, a dict, or a list of dicts. Objects
-        are labelled ktest.io/run=<run id> and deleted at cleanup unless undo=False
+        are labelled ktest.io/run=<the label of the engine> and deleted at cleanup unless undo=False
         (which is required to change objects this run did not create)."""
         if isinstance(manifest, Mapping):
             text = json.dumps(plain(manifest))
@@ -968,7 +968,7 @@ class K8s:
 
     def scale(self, kind: str, name: str, namespace: str, replicas: int, undo: int | None = None) -> Handle:
         """Set the replicas of a Deployment, StatefulSet or ReplicaSet. `undo` is the count to set at
-        cleanup (None: no undo, for example for objects the run deletes anyway)."""
+        cleanup (None: no undo, for example for objects that are deleted anyway)."""
         return self.patch("apps/v1",
                           kind,
                           name, {"spec": {

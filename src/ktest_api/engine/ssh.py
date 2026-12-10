@@ -106,7 +106,7 @@ class Client:
 
     def _ensure_master(self, ctx: Context, n: Node) -> None:
         """Start the node's shared connection when there is none: no stdio, backgrounded (-f),
-        so no command waits on it; it exits when the run ends (close_masters), after an hour
+        so no command waits on it; it exits when the engine closes (close_masters), after an hour
         unused, or when the node goes away."""
         if not self.control_dir:
             return

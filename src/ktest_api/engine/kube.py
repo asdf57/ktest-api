@@ -357,7 +357,7 @@ class Client:
             raise KubeError(f"unexpected GroupVersion string: {api_version}")
         found = self._resources(ctx, api_version).get(kind)
         if found is None and retry:
-            # The kind may be new since discovery was cached (e.g. a CRD applied earlier in the run).
+            # The kind may be new since discovery was cached (e.g. a CRD applied earlier).
             found = self._resources(ctx, api_version, reset=True).get(kind)
         if found is None:
             raise KubeError(f'no matches for kind "{kind}" in version "{api_version}"')
