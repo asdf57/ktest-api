@@ -13,7 +13,6 @@ incomplete, or the process stops before close(), `ktest-api recover <that direct
 undo entries that are left."""
 
 import atexit
-import dataclasses
 import io
 import json
 import os
@@ -32,7 +31,7 @@ from ._current import attach
 from ._json import JSONValue
 from .engine.engine import Engine, ask_on_terminal, load_env
 from .engine.proc import background
-from .engine.site import NodeSpec, Site, SiteError, dump, inventory_nodes, parse
+from .engine.site import Site, SiteError, dump, inventory_nodes, parse
 
 STATE = "session.json"  # in the state directory: the site and the directory of the session, for recover
 
@@ -40,15 +39,11 @@ STATE = "session.json"  # in the state directory: the site and the directory of 
 class Config(TypedDict, total=False):
     """What connect() takes (every key optional): the pieces of a site, or a complete `site`.
 
-    nodes: the nodes, with their addresses: [NodeSpec("w1", address="10.0.0.11", port=22)]. With
-        an inventory too, an entry here changes the inventory entry of the same name.
-
     inventory: an Ansible inventory; its hosts (or those of `group`) are the nodes, with their
         ansible_host/ansible_user/ansible_port (without ansible_host, the name is the address, as
         Ansible does), ansible_ssh_common_args (-o options such as HostKeyAlias) and
         ansible_ssh_private_key_file, groups and vars (node.groups, node.hostvars); also the
-        inventory for session.ansible.play. Without an inventory and nodes, the nodes come from
-        the cluster.
+        inventory for session.ansible.play. Without it the nodes come from the cluster.
     ansible_dir: the Ansible project dir: session.ansible.play("plays/x.yml") paths are relative to it and
         ansible-playbook runs there (default: the inventory's directory).
     kubeconfig: default $KUBECONFIG, then ~/.kube/config.
@@ -71,7 +66,6 @@ class Config(TypedDict, total=False):
     known_hosts: str
     strict_host_keys: bool
     sudo: bool
-    nodes: list[NodeSpec]
     site: Site
     yes: bool
     out: TextIO
@@ -233,10 +227,6 @@ def _site_data(cfg: Config) -> dict[str, JSONValue]:
         data["discover"] = False  # the inventory says which nodes; the cluster still says which are in it
         project = path(cfg["ansible_dir"]) if "ansible_dir" in cfg else os.path.dirname(path(inventory))
         data["ansible"] = {"project_dir": project, "inventory": path(inventory)}
-    for spec in cfg.get("nodes", []):
-        node = nodes.setdefault(spec.name, {"name": spec.name})
-        node.update({k: v for k, v in dataclasses.asdict(spec).items() if v})
-        data["discover"] = False  # only the listed nodes
     if isinstance(key, dict):
         for name, k in key.items():
             node = nodes.setdefault(name, {"name": name})

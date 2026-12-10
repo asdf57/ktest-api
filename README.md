@@ -20,13 +20,8 @@ uv add "ktest-api[server] @ git+https://github.com/asdf57/ktest-api"   # with th
 
 ```python
 import ktest_api
-from ktest_api import NodeSpec
 
-with ktest_api.connect(
-    nodes=[NodeSpec("worker-1", address="10.0.0.11"), NodeSpec("worker-2", address="10.0.0.12", port=2222)],
-    ssh_user="root",
-    ssh_key="~/.ssh/id_ed25519",
-) as api:
+with ktest_api.connect(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as api:
     node = api.node("worker-1")
     print(node.run("uname -r").stdout)
     node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", undo="sysctl -w net.ipv4.tcp_keepalive_time=7200")
@@ -39,10 +34,11 @@ ktest-api reads no configuration file. `connect()` takes keywords. `Config` in
 `ktest_api/session.py` lists them:
 
 - `kubeconfig`: the default is `$KUBECONFIG`, then `~/.kube/config`.
-- `nodes`: the nodes and their addresses (`NodeSpec`: name, address, port, user, SSH options).
-- `inventory`, `group`: an Ansible inventory. Its hosts are the nodes. An entry
-  in `nodes` changes the inventory entry of the same name.
-- Without `nodes` and `inventory`, the nodes come from the cluster (their InternalIP).
+- `inventory`, `group`: an Ansible inventory. Its hosts (or the hosts of `group`)
+  are the nodes, with `ansible_host`, `ansible_port`, `ansible_user`,
+  `ansible_ssh_common_args` and `ansible_ssh_private_key_file`. ktest-api reads
+  it with `ansible-inventory`, so ansible-core must be installed.
+- Without `inventory`, the nodes come from the cluster (their InternalIP).
 - `ssh_key` (one key, or a key for each node), `ssh_user`, `sudo`, `known_hosts`,
   `strict_host_keys`: how to reach the nodes. ktest-api does not check host keys
   unless `strict_host_keys` is true.

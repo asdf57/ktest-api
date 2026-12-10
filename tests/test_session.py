@@ -10,7 +10,8 @@ from unittest import mock
 
 from fake.cluster import Cluster
 
-from ktest_api import Session, Site, connect, recover
+from ktest_api import Session, connect, recover
+from ktest_api.engine.site import NodeSpec, Site
 
 
 class SessionTest(unittest.TestCase):
@@ -51,7 +52,7 @@ class SessionTest(unittest.TestCase):
     def test_a_site_object(self) -> None:
         site = Site(kubeconfig=str(self.cluster.root / "kubeconfig"),
                     discover=False,
-                    nodes=self.cluster.config()["nodes"])
+                    nodes=[NodeSpec("a", address="a"), NodeSpec("b", address="b")])
         with connect(site=site, yes=True) as p:
             self.assertEqual([n.name for n in p.nodes], ["a", "b"])
 

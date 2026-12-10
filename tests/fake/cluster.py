@@ -11,7 +11,7 @@ import shutil
 import threading
 from typing import override
 
-from ktest_api import Config, NodeSpec
+from ktest_api import Config
 
 FAKE_SSH = pathlib.Path(__file__).with_name("ssh")
 
@@ -68,6 +68,25 @@ class Cluster:
         threading.Thread(target=self.api.serve_forever, daemon=True).start()
         (self.root / "bin").mkdir()
         shutil.copy(FAKE_SSH, self.root / "bin" / "ssh")
+        # ansible-inventory --list for an inventory with the two nodes.
+        inventory = {
+            "all": {
+                "hosts": ["a", "b"]
+            },
+            "_meta": {
+                "hostvars": {
+                    "a": {
+                        "ansible_host": "a"
+                    },
+                    "b": {
+                        "ansible_host": "b"
+                    }
+                }
+            }
+        }
+        (self.root / "bin" / "ansible-inventory").write_text(f"#!/bin/sh\necho '{json.dumps(inventory)}'\n")
+        (self.root / "bin" / "ansible-inventory").chmod(0o755)
+        (self.root / "inventory.yaml").write_text("all: {hosts: {a: {ansible_host: a}, b: {ansible_host: b}}}\n")
         for node in ("a", "b"):
             (self.root / "nodes" / node).mkdir(parents=True)
             (self.root / "nodes" / node / "boot_id").write_text("boot-1\n")
@@ -102,8 +121,8 @@ class Cluster:
         """The connect() keywords for the two nodes."""
         return {
             "kubeconfig": str(self.root / "kubeconfig"),
-            "nodes": [NodeSpec("a", address="a"), NodeSpec("b", address="b")],
-            "sudo": False,
+            "inventory": str(self.root / "inventory.yaml"),
+            "sudo": False
         }
 
     def close(self) -> None:

@@ -6,8 +6,7 @@ as the `t` of a scenario.
 
     import ktest_api
 
-    with ktest_api.connect(nodes=[ktest_api.NodeSpec("worker-1", address="10.0.0.11")],
-                           ssh_user="root", ssh_key="~/.ssh/id_ed25519") as p:
+    with ktest_api.connect(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as p:
         node = p.node("worker-1")
         print(node.run("uname -r").stdout)
         p.k8s.namespace("demo")             # close() deletes it
@@ -41,7 +40,6 @@ from ._api import (
 )
 from ._current import Cancelled, GuardRefused, KtestError
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
-from .engine.site import NodeSpec, Site
 from .net import Expectation
 from .session import Config, Session, connect, recover
 
@@ -66,14 +64,12 @@ __all__ = [
     "KtestError",
     "Node",
     "NodeGroup",
-    "NodeSpec",
     "Platform",
     "Pod",
     "Process",
     "RebootMethod",
     "Result",
     "Session",
-    "Site",
     "Unit",
     "WaitResult",
     "WaitTimeout",
