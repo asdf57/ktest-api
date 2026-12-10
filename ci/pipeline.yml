@@ -1,0 +1,39 @@
+# Test ktest-api and build the wheel on each push to main. The ktest pipeline (job ktest-api-main)
+# also tests ktest with each new ktest-api main.
+#   fly -t <target> set-pipeline -p ktest-api -c ci/pipeline.yml
+resources:
+  - name: ktest-api
+    type: git
+    icon: github
+    source:
+      uri: https://github.com/asdf57/ktest-api.git
+      branch: main
+
+jobs:
+  - name: wheel
+    plan:
+      - get: ktest-api
+        trigger: true
+      - task: test-and-build
+        config:
+          platform: linux
+          image_resource:
+            type: registry-image
+            source:
+              repository: python
+              tag: "3.12"
+          inputs:
+            - name: ktest-api
+          outputs:
+            - name: dist
+          run:
+            path: sh
+            args:
+              - -exc
+              - |
+                curl -LsSf https://astral.sh/uv/install.sh | sh
+                export PATH="$HOME/.local/bin:$PATH"
+                cd ktest-api
+                make test
+                uv build --wheel
+                cp dist/*.whl ../dist/
