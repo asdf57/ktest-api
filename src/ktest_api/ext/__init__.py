@@ -11,6 +11,21 @@ use the node's API (node.run, node.file, shell...):
 
 Thus an extension is typed like the rest of the API, and it needs no registration. One module in
 ktest/ext/ for each extension; osb.py is an example.
+
+An extension for a custom resource, or for a product on the cluster, is one class that gets the API
+(not a node). Each method gets the objects that it needs, with the scope as a keyword of the call. A
+check method returns an Expectation; the other methods return Json, Pod or Node:
+
+    class Shields:
+        def __init__(self, api: Platform) -> None:
+            self.api = api
+
+        def expect_all_protected(self, namespace: str | None = None) -> Expectation:
+            objs = self.api.k8s.list("demo.ktest.io/v1", "Shield", namespace=namespace,
+                                     all_namespaces=namespace is None)
+            ...
+
+ktest's demos/crd_extension.py is a full example.
 """
 
 from .._api import Node
