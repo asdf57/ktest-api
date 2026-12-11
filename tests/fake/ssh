@@ -24,6 +24,8 @@ if [ -e "$state/down" ]; then
   echo "ssh: connect to host $host: Connection refused" >&2
   exit 255
 fi
+# Like ssh with UserKnownHostsFile=/dev/null: the engine must remove this line from stderr.
+echo "Warning: Permanently added '$host' (ED25519) to the list of known hosts." >&2
 remote=$(printf '%s' "$remote" | sed "s|/proc/sys/kernel/random/boot_id|$state/boot_id|g; s|sudo -n ||g")
 export KTEST_FAKE_NODE=$state
 exec sh -c "$remote"

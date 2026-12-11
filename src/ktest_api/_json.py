@@ -13,6 +13,8 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import TypeAlias, TypeVar, overload
 
+from ._current import KtestError
+
 D = TypeVar("D")
 
 # What ktest gives back: plain JSON. What it takes: anything JSON-shaped (Mapping/Sequence are
@@ -23,7 +25,7 @@ JSONInput: TypeAlias = None | bool | int | float | str | Sequence["JSONInput"] |
 Key: TypeAlias = str | int
 
 
-class JSONError(LookupError):
+class JSONError(KtestError, LookupError):
     """A JSON path is missing or holds another type than asked for."""
 
 

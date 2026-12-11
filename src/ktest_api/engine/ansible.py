@@ -6,12 +6,13 @@ import shutil
 from collections.abc import Callable
 from typing import Any
 
+from .._current import KtestError
 from .proc import Context, run_command
 from .site import AnsibleCfg, SiteError, group_hosts, list_inventory
 
 
-class AnsibleError(Exception):
-    pass
+class AnsibleError(KtestError):
+    """An Ansible run failed."""
 
 
 class Runner:

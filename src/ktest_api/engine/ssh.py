@@ -2,6 +2,7 @@
 certificates and jump hosts all apply."""
 
 import os
+import re
 import subprocess
 import threading
 from dataclasses import dataclass
@@ -9,6 +10,9 @@ from dataclasses import dataclass
 from .._current import KtestError
 from .proc import Context, background, run_command
 from .site import SSH, Node
+
+# The line that ssh logs for each new host key when the keys are not recorded (UserKnownHostsFile=/dev/null).
+_KNOWN_HOSTS_LINE = re.compile(r"^Warning: Permanently added .* to the list of known hosts\.\r?\n", re.MULTILINE)
 
 
 @dataclass
@@ -56,13 +60,14 @@ class Client:
         args = ["ssh", *self._args(n), "--", remote]
         data = stdin.encode() if isinstance(stdin, str) else stdin
         done = run_command(ctx, args, stdin=data if data else None)
-        res = Result(done.rc, done.stdout.decode(errors="replace"), done.stderr.decode(errors="replace"), done.duration,
-                     done.stdout)
+        stderr = _KNOWN_HOSTS_LINE.sub("", done.stderr.decode(errors="replace"))
+        res = Result(done.rc, done.stdout.decode(errors="replace"), stderr, done.duration, done.stdout)
         e = ctx.err()
         if e is not None:
             raise KtestError(f"ssh {n.name}: {e}")
-        if done.rc == 255:  # ssh's own failure; a remote command exiting 255 is reported the same way
-            raise KtestError(f"ssh to {n.name} failed: {res.stderr.strip()}")  # exit 255: ssh did not reach the node
+        if done.rc == 255:  # ssh did not reach the node; a remote command exiting 255 is reported the same way
+            cause = res.stderr.strip() or "exit 255 and no message from ssh"
+            raise KtestError(f"ssh to {n.name} failed: {cause}")
         if done.rc < 0:  # killed by a signal
             res.rc = -1
         return res
@@ -89,8 +94,9 @@ class Client:
         if self.cfg.known_hosts:
             args += ["-o", "UserKnownHostsFile=" + self.cfg.known_hosts]
         elif not self.cfg.strict_host_keys:
-            # No check: do not record the keys either (and no "Permanently added" line in stderr).
-            args += ["-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR"]
+            # No check: do not record the keys either. run() removes the "Permanently added" line.
+            # Do not lower LogLevel: ssh logs some causes of a failure at INFO ("Connection closed by").
+            args += ["-o", "UserKnownHostsFile=/dev/null"]
         if self.cfg.proxy_jump:
             args += ["-J", self.cfg.proxy_jump]
         if self.control_dir:

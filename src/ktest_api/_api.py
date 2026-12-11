@@ -66,7 +66,7 @@ def _optional_name(node: "Node | str | None") -> str | None:
     return _name(node)
 
 
-class CommandFailed(Exception):
+class CommandFailed(KtestError):
     """A node command exited non-zero and check=True."""
 
     def __init__(self, node: str, cmd: str, result: "Result") -> None:
@@ -74,7 +74,7 @@ class CommandFailed(Exception):
         self.result = result
 
 
-class WaitTimeout(TimeoutError):
+class WaitTimeout(KtestError, TimeoutError):
     """A wait ran out of time; .result.state holds what was last observed."""
 
     def __init__(self, what: str, result: "WaitResult") -> None:
@@ -476,7 +476,9 @@ class Node(Endpoint):
         1. ktest checks the guards and reads the boot ID.
         2. The reboot method starts the reboot (default: Ssh, systemctl reboot over SSH).
         3. ktest waits for a new boot ID.
-        Returns when the node answers with a new boot ID. Raises an exception if it does not.
+        Returns when the node answers with a new boot ID.
+        Raises GuardRefused if another node is still disrupted or the reboot is not confirmed.
+        Raises KtestError if the node does not come back with a new boot ID in `timeout`.
         Running observations continue in the new boot, from before containerd and kubelet start."""
         method = via or Ssh()
         call(engine().reboot_begin, node=self.name, timeout=seconds(timeout), via=method.name)
@@ -528,7 +530,9 @@ class Node(Endpoint):
 
     def file(self, path: str) -> str | None:
         """The file's content, or None if it does not exist (read-only; sysctls are files too:
-        node.file("/proc/sys/net/ipv4/ip_forward"))."""
+        node.file("/proc/sys/net/ipv4/ip_forward")).
+
+        Raises CommandFailed if the file exists but cannot be read."""
         res = self.run(
             f"cat -- {shlex.quote(path)} 2>/dev/null || {{ test -e {shlex.quote(path)} && exit 2; exit 3; }}",
             check=False)
@@ -539,7 +543,9 @@ class Node(Endpoint):
         return res.stdout
 
     def has_file(self, path: str) -> bool:
-        """Whether the path exists on the node (a file, directory or anything else)."""
+        """Whether the path exists on the node (a file, directory or anything else).
+
+        Raises CommandFailed if `test -e` itself fails (exit 2 or more)."""
         res = self.run(f"test -e {shlex.quote(path)}", check=False)
         if res.rc not in (0, 1):
             raise CommandFailed(self.name, f"test -e {path}", res)
@@ -834,7 +840,9 @@ class K8s:
               undo: bool = True) -> Handle:
         """Server-side apply YAML/JSON text, a dict, or a list of dicts. Objects
         are labelled ktest.io/run=<the label of the engine> and deleted at cleanup unless undo=False
-        (which is required to change objects this run did not create)."""
+        (which is required to change objects this run did not create).
+
+        Raises GuardRefused if undo=True and an object exists that this run did not create."""
         if isinstance(manifest, Mapping):
             text = json.dumps(plain(manifest))
         elif isinstance(manifest, str):
@@ -1033,8 +1041,9 @@ class Wait:
                    boot_id: str | None = None,
                    timeout: Duration = "10m",
                    on_timeout: OnTimeout = "raise") -> WaitResult:
-        """Node Ready in the API (and reporting boot_id, if given). on_timeout="return" gives a falsy
-        WaitResult instead of raising."""
+        """Node Ready in the API (and reporting boot_id, if given).
+
+        Raises WaitTimeout after `timeout`. on_timeout="return" gives a falsy WaitResult instead."""
         result = call(engine().wait_node_ready, node=_name(node), boot_id=boot_id, timeout=seconds(timeout))
         return self._finish(f"{_name(node)} Ready", result, on_timeout)
 
@@ -1047,7 +1056,8 @@ class Wait:
         on_timeout: OnTimeout = "raise",
     ) -> WaitResult:
         """Every pod on the node Running+Ready or finished, none Terminating.
-        on_timeout="return" gives a falsy WaitResult instead of raising."""
+
+        Raises WaitTimeout after `timeout`. on_timeout="return" gives a falsy WaitResult instead."""
         result = call(engine().wait_pods_settled,
                       node=_name(node),
                       namespace=namespace,

@@ -12,11 +12,13 @@ import typing
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
+from .._current import KtestError
+
 T = TypeVar("T")
 
 
-class SiteError(Exception):
-    pass
+class SiteError(KtestError):
+    """The site is not valid, or a part of it cannot be read."""
 
 
 # --- the site ------------------------------------------------------------------------

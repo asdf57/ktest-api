@@ -23,6 +23,7 @@ from typing import Any, override
 import yaml
 
 from .._api import PROGRESS_EVERY, progress_line
+from .._current import KtestError
 from .proc import Context
 from .site import Discovered
 
@@ -30,8 +31,8 @@ RUN_LABEL = "ktest.io/run"
 JSON = dict[str, Any]
 
 
-class KubeError(Exception):
-    pass
+class KubeError(KtestError):
+    """A Kubernetes API call failed."""
 
 
 class StatusError(KubeError):

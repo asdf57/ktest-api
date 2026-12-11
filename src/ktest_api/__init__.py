@@ -40,6 +40,7 @@ from ._api import (
 )
 from ._current import Cancelled, GuardRefused, KtestError
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
+from .engine.site import SiteError
 from .net import Expectation
 from .session import Config, Session, connect, recover
 
@@ -70,6 +71,7 @@ __all__ = [
     "RebootMethod",
     "Result",
     "Session",
+    "SiteError",
     "Unit",
     "WaitResult",
     "WaitTimeout",

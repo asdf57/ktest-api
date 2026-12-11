@@ -120,7 +120,10 @@ class Session(Platform):
 
 
 def connect(config: Config | None = None, /, **options: Unpack[Config]) -> Session:
-    """Open a session. Give a config dict (see Config) and/or keyword arguments."""
+    """Open a session. Give a config dict (see Config) and/or keyword arguments.
+
+    Raises SiteError if the kubeconfig or the inventory is missing or not valid, and TypeError for an
+    unknown keyword."""
     return Session({**(config or {}), **options})
 
 

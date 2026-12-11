@@ -82,6 +82,32 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
 An `expect_*` method returns an `Expectation`: a name, a result, the node and
 the evidence. It records nothing. The program decides what to do with it.
 
+## Errors
+
+A method is a question or an action:
+
+- A question returns the answer. It does not raise for "no" or "not there".
+  For example, `node.reachable()` returns `False`, and `node.file()` returns
+  `None` for a file that does not exist.
+- An action raises an exception if it cannot do its work. For example:
+  `node.run()`, `k8s.apply()`, `node.reboot()`, `wait.node_ready()`.
+- Some actions have a form that does not raise: `run(check=False)` and
+  `wait.node_ready(on_timeout="return")`.
+
+Each exception of ktest-api is a subclass of `KtestError`:
+
+| Exception       | When                                         | Data                          |
+|-----------------|----------------------------------------------|-------------------------------|
+| `CommandFailed` | A command exits non-zero (`check=True`).     | `.result`: rc, stdout, stderr |
+| `WaitTimeout`   | A wait runs out of time.                     | `.result.state`: last state   |
+| `GuardRefused`  | A guard refuses a reboot or an apply.        |                               |
+| `SiteError`     | The kubeconfig or the inventory is not valid.|                               |
+| `JSONError`     | A JSON path is missing or has another type.  |                               |
+
+`WaitTimeout` is also a `TimeoutError`. `JSONError` is also a `LookupError`.
+`Cancelled` is not a `KtestError`. It derives from `BaseException` and stops
+the session.
+
 ## The HTTP server
 
 `ktest-api serve` gives an HTTP API for a site, with a Swagger page. It needs
