@@ -10,7 +10,7 @@ use the node's API (node.run, node.file, shell...):
     Bmc(node).power()
 
 Thus an extension is typed like the rest of the API, and it needs no registration. One module in
-ktest/ext/ for each extension; osb.py is an example.
+ktest_api/ext/ for each extension; osb.py is an example.
 
 An extension for a custom resource, or for a product on the cluster, is one class that gets the API
 (not a node). Each method gets the objects that it needs, with the scope as a keyword of the call. A
