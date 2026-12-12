@@ -427,23 +427,13 @@ class Engine:
             if e is not None:
                 raise KtestError(str(e))
 
-    def local_exec(self,
-                   cmd: str,
-                   timeout: float = 60,
-                   env: dict[str, str] | None = None,
-                   stream: bool = False) -> Result:
-        """sh -c cmd on this machine, in the directory of the session. With stream, each output line
-        also goes to the log."""
+    def local_exec(self, cmd: str, timeout: float = 60, env: dict[str, str] | None = None) -> Result:
+        """sh -c cmd on this machine, in the directory of the session."""
         ctx = self.ctx
         self.event("local.exec", "", {"cmd": truncate(cmd, 300)})
         environ = dict(os.environ)
         environ.update(env or {})
-
-        def to_log(line: str) -> None:
-            self.log("local| " + line)
-
-        on_line = to_log if stream else None
-        done = run_command(ctx.with_timeout(timeout), ["sh", "-c", cmd], cwd=self.cwd, env=environ, on_line=on_line)
+        done = run_command(ctx.with_timeout(timeout), ["sh", "-c", cmd], cwd=self.cwd, env=environ)
         return Result(done.rc if done.rc >= 0 else -1, done.stdout.decode(errors="replace"),
                       done.stderr.decode(errors="replace"), done.duration)
 

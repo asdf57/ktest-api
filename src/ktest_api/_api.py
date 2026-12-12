@@ -356,9 +356,10 @@ class Pod(Endpoint):
 
 
 def shell(cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
-    """Run sh -c cmd on this machine, in the directory of the session. The output also goes to the
-    log. check=True raises CommandFailed if the exit code is not 0."""
-    res = call(engine().local_exec, cmd=cmd, timeout=seconds(timeout), env=dict(env) if env else None, stream=True)
+    """Run sh -c cmd on this machine, in the directory of the session. The output is in the result
+    (stdout, stderr), as for node.run: the log does not show it. check=True raises CommandFailed if
+    the exit code is not 0."""
+    res = call(engine().local_exec, cmd=cmd, timeout=seconds(timeout), env=dict(env) if env else None)
     if check and not res.ok:
         raise CommandFailed("local", cmd, res)
     return res
