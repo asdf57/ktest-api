@@ -78,9 +78,37 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
 - `api.wait`: `node_ready`, `pods_settled`, `new_boot`, `until`.
 - `api.ansible.play(...)`: an Ansible play.
 - `ktest_api.reboot`: the reboot methods. `ktest_api.ext`: the node extensions.
+- `ktest_api.registry`: files from container images (no session).
 
 An `expect_*` method returns an `Expectation`: a name, a result, the node and
 the evidence. It records nothing. The program decides what to do with it.
+
+## Files from container images
+
+`ktest_api.registry` gets one file from an image in a registry. It does not
+need Docker, a Docker socket or a session. It uses only the Python standard
+library, so it also works in a small container (for example Alpine).
+
+```python
+from ktest_api.registry import Image
+
+img = Image("ghcr.io/flannel-io/flannel-cni-plugin:v1.9.1-flannel3")   # platform: linux/amd64
+img.digest                            # the manifest digest for the platform
+img.file("/flannel")                  # the bytes, or None if the image does not have the file
+img.extract("/flannel", "./flannel")  # writes the file with its mode
+```
+
+- The pull is anonymous. If the registry asks for a token, ktest-api gets a
+  pull token. The token goes only to the registry, not to a CDN after a redirect.
+- `Image(name, platform="linux/arm64")` selects another platform from an index.
+- ktest-api reads the layers from the top layer down, and stops at the first
+  layer that has the file. It obeys whiteouts and follows links inside the image.
+- ktest-api checks the sha256 digest of each manifest and layer that it reads.
+- Not supported: credentials (private images), zstd layers, and plain HTTP
+  (except for localhost).
+
+`python demos/image_file.py [IMAGE] [PATH]` gets the Flannel CNI plugin, runs
+it and shows its version.
 
 ## Errors
 
@@ -103,6 +131,7 @@ Each exception of ktest-api is a subclass of `KtestError`:
 | `GuardRefused`  | A guard refuses a reboot or an apply.        |                               |
 | `SiteError`     | The kubeconfig or the inventory is not valid.|                               |
 | `JSONError`     | A JSON path is missing or has another type.  |                               |
+| `RegistryError` | A registry does not give an image or a file. | `.status`: the HTTP status    |
 
 `WaitTimeout` is also a `TimeoutError`. `JSONError` is also a `LookupError`.
 `Cancelled` is not a `KtestError`. It derives from `BaseException` and stops

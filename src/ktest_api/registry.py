@@ -1,0 +1,291 @@
+"""Files from container images, without Docker. The code uses only the Python standard library, so
+it also works in a small container (for example Alpine with python3).
+
+    from ktest_api.registry import Image
+
+    img = Image("ghcr.io/flannel-io/flannel-cni-plugin:v1.9.1-flannel3")
+    img.extract("/flannel", "/tmp/flannel")
+
+The client pulls anonymously: it gets a pull token from the registry when the registry asks for one.
+It reads the layers from the top layer down, and stops at the first layer that has the file. It
+obeys whiteouts and follows symlinks inside the image. It checks the sha256 digest of each blob that
+it reads.
+
+Not supported: credentials (private images), zstd layers, and plain HTTP (except for localhost).
+"""
+
+import hashlib
+import http.client
+import io
+import json
+import os
+import posixpath
+import tarfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from collections.abc import Buffer
+from functools import cached_property
+from typing import override
+
+from ._current import KtestError
+from ._json import Json
+
+DOCKER_HUB = "docker.io"
+_DOCKER_HUB_API = "registry-1.docker.io"
+_INDEXES = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
+_MANIFESTS = ("application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json")
+_MAX_LINKS = 16
+
+
+class RegistryError(KtestError):
+    """The registry did not give an image, a manifest or a blob, or the data is not correct.
+    `status` is the HTTP status, or 0 if there is no HTTP answer."""
+
+    def __init__(self, message: str, image: str, status: int = 0) -> None:
+        super().__init__(message)
+        self.image = image
+        self.status = status
+
+
+@dataclass(frozen=True)
+class Reference:
+    """A parsed image name: nginx is docker.io, library/nginx, latest."""
+
+    registry: str
+    repository: str
+    reference: str  # a tag or a sha256: digest
+
+    @staticmethod
+    def parse(name: str) -> "Reference":
+        rest, digest = name.split("@", 1) if "@" in name else (name, "")
+        first, _, after = rest.partition("/")
+        if after and ("." in first or ":" in first or first == "localhost"):
+            registry, rest = first, after
+        else:
+            registry = DOCKER_HUB
+        repository, tag = rest, "latest"
+        if ":" in rest.rsplit("/", 1)[-1]:
+            repository, tag = rest.rsplit(":", 1)
+        if registry == DOCKER_HUB and "/" not in repository:
+            repository = "library/" + repository
+        return Reference(registry, repository, digest or tag)
+
+
+class Image:
+    """An image in a registry, for one platform ("os/arch" or "os/arch/variant")."""
+
+    def __init__(self, name: str, platform: str = "linux/amd64", timeout: float = 60) -> None:
+        self.name = name
+        self.ref = Reference.parse(name)
+        self.platform = platform
+        self.timeout = timeout
+        host = _DOCKER_HUB_API if self.ref.registry == DOCKER_HUB else self.ref.registry
+        local = host.split(":", maxsplit=1)[0] in ("localhost", "127.0.0.1")
+        self._base = f"{'http' if local else 'https'}://{host}/v2/{self.ref.repository}"
+        self._token = ""
+
+    @property
+    def digest(self) -> str:
+        """The digest of the image manifest for the platform. Raises RegistryError if the registry
+        does not have the image or the platform."""
+        return self._manifest[0]
+
+    def file(self, path: str) -> bytes | None:
+        """The content of the file at the path in the image, or None if the image does not have a
+        regular file there. Raises RegistryError if the registry does not give the image."""
+        found = self._find(path)
+        return found[0] if found else None
+
+    def extract(self, path: str, dest: str) -> None:
+        """Write the file at the path in the image to dest, with the mode of the file in the image.
+        Raises RegistryError if the image does not have the file, or the registry does not give the
+        image."""
+        found = self._find(path)
+        if found is None:
+            raise RegistryError(f"{self.name} ({self.platform}): no file {path}", self.name)
+        data, mode = found
+        with open(dest, "wb") as out:
+            out.write(data)
+        os.chmod(dest, mode & 0o777)
+
+    # The manifest and the layers.
+
+    @cached_property
+    def _manifest(self) -> tuple[str, Json]:
+        digest, manifest = self._get_manifest(self.ref.reference)
+        if manifest.str("mediaType", default="") in _INDEXES or manifest.has("manifests"):
+            digest, manifest = self._get_manifest(self._select(manifest))
+        return digest, manifest
+
+    def _get_manifest(self, reference: str) -> tuple[str, Json]:
+        with self._open(f"{self._base}/manifests/{reference}", accept=", ".join(_INDEXES + _MANIFESTS)) as res:
+            body = res.read()
+            digest = "sha256:" + hashlib.sha256(body).hexdigest()
+        if reference.startswith("sha256:") and reference != digest:
+            raise RegistryError(f"{self.name}: the manifest has the digest {digest}, not {reference}", self.name)
+        try:
+            return digest, Json(json.loads(body))
+        except ValueError as e:
+            raise RegistryError(f"{self.name}: the manifest is not JSON: {e}", self.name) from e
+
+    def _select(self, index: Json) -> str:
+        want = self.platform.split("/")
+        found = []
+        for entry in index.objs("manifests"):
+            have = [entry.str("platform", "os", default=""), entry.str("platform", "architecture", default="")]
+            variant = entry.str("platform", "variant", default="")
+            if "unknown" not in have:  # an attestation, not an image
+                found.append("/".join(have + ([variant] if variant else [])))
+            if have == want[:2] and (len(want) < 3 or variant == want[2]):
+                return entry.str("digest")
+        raise RegistryError(f"{self.name}: no image for {self.platform} (found: {', '.join(found)})", self.name)
+
+    def _find(self, path: str) -> tuple[bytes, int] | None:
+        """The data and the mode of the regular file at the path. Follows symlinks and hard links
+        inside the image."""
+        path = posixpath.normpath("/" + path).lstrip("/")
+        layers = self._manifest[1].objs("layers")
+        for _ in range(_MAX_LINKS):
+            found, target = None, None
+            for layer in reversed(layers):
+                found, target, stop = self._search(layer, path)
+                if found is not None or target is not None or stop:
+                    break
+            if found is not None or target is None:
+                return found
+            path = target
+        raise RegistryError(f"{self.name}: more than {_MAX_LINKS} links for {path}", self.name)
+
+    def _search(self, layer: Json, path: str) -> tuple[tuple[bytes, int] | None, str | None, bool]:
+        """Search one layer for the path. Returns (the file, the path of a link to follow, stop):
+        stop is True if a whiteout in this layer hides the path in the lower layers."""
+        media = layer.str("mediaType", default="")
+        if "zstd" in media:
+            raise RegistryError(f"{self.name}: the layer {layer.str('digest')} is zstd, which is not supported",
+                                self.name)
+        found: tuple[bytes, int] | None = None
+        target: str | None = None
+        stop = False
+        with self._open(f"{self._base}/blobs/{layer.str('digest')}") as res:
+            stream = _Hashed(res)
+            with tarfile.open(fileobj=stream, mode="r|*") as tar:
+                for member in tar:
+                    name = posixpath.normpath("/" + member.name).lstrip("/")
+                    base, leaf = posixpath.split(name)
+                    if leaf == ".wh..wh..opq" and (not base or path.startswith(base + "/")):
+                        stop = True  # an opaque directory: the lower layers do not show in it
+                    elif leaf.startswith(".wh.") and _covers(posixpath.join(base, leaf[4:]), path):
+                        stop = True
+                    elif member.issym() and _covers(name, path):
+                        link = posixpath.join(posixpath.dirname(name), member.linkname)
+                        target = posixpath.normpath("/" + link).lstrip("/") + path[len(name):]
+                    elif name == path and member.islnk():
+                        target = posixpath.normpath("/" + member.linkname).lstrip("/")
+                    elif name == path and member.isfile():
+                        data = tar.extractfile(member)
+                        assert data is not None
+                        found = (data.read(), member.mode)
+                    elif name == path:
+                        stop = True  # a directory or a device: not a regular file
+                    if found is not None or target is not None:
+                        stop = True
+                        break
+            stream.drain()
+        if stream.digest() != layer.str("digest"):
+            raise RegistryError(f"{self.name}: the layer has the digest {stream.digest()}, not {layer.str('digest')}",
+                                self.name)
+        return found, target, stop
+
+    # HTTP.
+
+    def _open(self, url: str, accept: str = "") -> http.client.HTTPResponse:
+        """Open the URL. Gets an anonymous pull token when the registry asks for one. The token goes
+        only to the registry: a redirect (to a CDN) does not get it."""
+        for attempt in range(2):
+            req = urllib.request.Request(url)
+            if accept:
+                req.add_header("Accept", accept)
+            if self._token:
+                req.add_unredirected_header("Authorization", f"Bearer {self._token}")
+            try:
+                res = urllib.request.urlopen(req, timeout=self.timeout)
+                assert isinstance(res, http.client.HTTPResponse)
+                return res
+            except urllib.error.HTTPError as e:
+                challenge = e.headers.get("WWW-Authenticate", "")
+                if e.code == 401 and attempt == 0 and challenge.lower().startswith("bearer "):
+                    self._token = self._get_token(challenge)
+                    continue
+                body = e.read(300).decode(errors="replace").strip()
+                raise RegistryError(f"{self.name}: GET {url}: {e.code} {e.reason}: {body or 'no message'}", self.name,
+                                    e.code) from e
+            except (urllib.error.URLError, OSError) as e:
+                raise RegistryError(f"{self.name}: GET {url}: {e}", self.name) from e
+        raise RegistryError(f"{self.name}: GET {url}: the registry refuses the anonymous token", self.name, 401)
+
+    def _get_token(self, challenge: str) -> str:
+        params = _challenge_params(challenge[len("bearer "):])
+        realm = params.pop("realm", "")
+        if not realm:
+            raise RegistryError(f"{self.name}: the registry asks for a token, but gives no realm: {challenge}",
+                                self.name, 401)
+        params.setdefault("scope", f"repository:{self.ref.repository}:pull")
+        url = realm + ("&" if "?" in realm else "?") + urllib.parse.urlencode(params)
+        try:
+            with urllib.request.urlopen(url, timeout=self.timeout) as res:
+                answer = Json(json.loads(res.read()))
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise RegistryError(f"{self.name}: no anonymous token from {realm}: {e}", self.name) from e
+        token = answer.str("token", default="") or answer.str("access_token", default="")
+        if not token:
+            raise RegistryError(f"{self.name}: the answer of {realm} has no token", self.name)
+        return token
+
+
+def _covers(name: str, path: str) -> bool:
+    """True if name is the path or a parent directory of the path."""
+    return path == name or path.startswith(name + "/")
+
+
+def _challenge_params(text: str) -> dict[str, str]:
+    """The key="value" pairs of a WWW-Authenticate challenge. A value can contain commas."""
+    params: dict[str, str] = {}
+    while text:
+        key, _, text = text.strip().partition("=")
+        if text.startswith('"'):
+            value, _, text = text[1:].partition('"')
+        else:
+            value, _, text = text.partition(",")
+        params[key.strip().lower()] = value
+        text = text.lstrip(",")
+    return params
+
+
+class _Hashed(io.RawIOBase):
+    """A stream that computes the sha256 digest of the bytes that it reads."""
+
+    def __init__(self, raw: http.client.HTTPResponse) -> None:
+        super().__init__()
+        self._raw = raw
+        self._sha = hashlib.sha256()
+
+    @override
+    def readable(self) -> bool:
+        return True
+
+    @override
+    def readinto(self, buffer: Buffer) -> int:
+        view = memoryview(buffer).cast("B")
+        data = self._raw.read(len(view))
+        view[:len(data)] = data
+        self._sha.update(data)
+        return len(data)
+
+    def drain(self) -> None:
+        while self.read(1 << 20):
+            pass
+
+    def digest(self) -> str:
+        return "sha256:" + self._sha.hexdigest()
