@@ -2,6 +2,8 @@
 run), or at its deadline. Then the commands that started under it are killed."""
 
 import datetime
+import os
+import signal
 import subprocess
 import threading
 import time
@@ -107,6 +109,16 @@ class Completed:
         self.killed = killed
 
 
+def _kill(proc: subprocess.Popen[bytes]) -> None:
+    """Kill the process group of the command. A child that holds the pipes open also stops, so the
+    readers get EOF."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # the group has no process now
+    proc.wait()
+
+
 def run_command(ctx: Context,
                 args: list[str],
                 *,
@@ -123,7 +135,8 @@ def run_command(ctx: Context,
                             stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
                             cwd=cwd,
-                            env=env)
+                            env=env,
+                            start_new_session=True)  # kill() stops the children of the command too
     out_chunks: list[bytes] = []
     err_chunks: list[bytes] = []
 
@@ -170,14 +183,12 @@ def run_command(ctx: Context,
             except subprocess.TimeoutExpired:
                 poll = min(poll * 2, 0.05)
                 if ctx.err() is not None:
-                    proc.kill()
+                    _kill(proc)
                     killed = True
-                    proc.wait()
                     break
     except BaseException:
         # An exception (for example Cancelled from a signal) stops the wait. The command must also stop.
-        proc.kill()
-        proc.wait()
+        _kill(proc)
         raise
     for th in threads:
         th.join()
