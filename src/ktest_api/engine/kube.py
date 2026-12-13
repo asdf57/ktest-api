@@ -3,6 +3,7 @@ node and pod reads that the waits need. It uses plain REST over http.client, wit
 tokens and exec plugins of the kubeconfig, API discovery from kind to resource, and server-side
 apply."""
 
+import copy
 import base64
 import datetime
 import builtins
@@ -27,7 +28,6 @@ from .._current import KtestError
 from .proc import Context
 from .site import Discovered
 
-RUN_LABEL = "ktest.io/run"
 JSON = dict[str, Any]
 
 
@@ -389,21 +389,10 @@ class Client:
             namespace = str(meta.get("namespace") or "") or "default"
         return Ref(api_version, kind, str(meta.get("name") or ""), namespace)
 
-    def owner(self, ctx: Context, ref: Ref) -> tuple[str, bool]:
-        obj = self.get(ctx, ref)
-        if obj is None:
-            return "", False
-        labels = (obj.get("metadata") or {}).get("labels") or {}
-        return str(labels.get(RUN_LABEL) or ""), True
-
-    def apply(self, ctx: Context, obj: JSON, run_label: str) -> Ref:
-        """Server-side apply one object. With a run_label value, set the run label on the object."""
+    def apply(self, ctx: Context, obj: JSON) -> Ref:
+        """Server-side apply one object, as it is."""
         ref = self.ref_of(ctx, obj)
         meta = obj.setdefault("metadata", {})
-        if run_label:
-            labels = meta.get("labels") or {}
-            labels[RUN_LABEL] = run_label
-            meta["labels"] = labels
         if ref.namespace:
             meta["namespace"] = ref.namespace
         else:
@@ -612,3 +601,19 @@ def decode(manifest: str) -> list[JSON]:
             raise KubeError("every object needs apiVersion, kind and metadata.name")
         objs.append(doc)
     return objs
+
+
+SERVER_FIELDS = ("resourceVersion", "uid", "creationTimestamp", "generation", "managedFields", "selfLink",
+                 "deletionTimestamp", "deletionGracePeriodSeconds")
+
+
+def applyable(obj: JSON) -> JSON:
+    """Returns a copy of an object from the API that can be applied again: without the status and
+    the metadata that the API server sets."""
+    out = copy.deepcopy(obj)
+    out.pop("status", None)
+    meta = out.get("metadata")
+    if isinstance(meta, dict):
+        for key in SERVER_FIELDS:
+            meta.pop(key, None)
+    return out

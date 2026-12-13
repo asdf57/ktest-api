@@ -41,7 +41,8 @@ t.wait.until(lambda: shields.expect_all_protected(namespace="a"), timeout="1m")
   - A question returns data: `Json`, `Pod`, `Node`, a plain value or a small
     dataclass. "No" and "not there" are answers (`False`, `None`, `[]`).
   - An action has a verb as its name. It raises an exception if it cannot do
-    its work. A change has an undo (`node.run(undo=...)`, `api.k8s.apply`).
+    its work. A change returns a `Handle` with the old state, if it can restore
+    it. It undoes nothing by itself.
   - A check has the name `expect_<expected result>`. It returns an
     `Expectation` with the evidence. It records nothing: the caller gives it to
     `t.check` or to `wait.until`.

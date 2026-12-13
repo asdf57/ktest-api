@@ -1,15 +1,17 @@
 """ktest-api: the nodes and the cluster of a Kubernetes site, from Python.
 
-A session (connect()) reaches the nodes over SSH and the cluster through its API. Each change has
-an undo in a journal, and close() runs the journal. ktest, the test platform, uses the same objects
-as the `t` of a scenario.
+A session (connect()) reaches the nodes over SSH and the cluster through its API. ktest-api is a
+mechanism with no opinions: it does what the caller asks, records nothing and undoes nothing by
+itself. A change returns a Handle; handle.undo() restores the old state. ktest, the test platform,
+is one consumer: it uses the same objects as the `t` of a scenario.
 
     import ktest_api
 
     with ktest_api.connect(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as p:
         node = p.node("worker-1")
         print(node.run("uname -r").stdout)
-        p.k8s.namespace("demo")             # close() deletes it
+        demo = p.k8s.namespace("demo")      # a Handle
+        demo.undo()                         # deletes the namespace again, because this call made it
 
 Data from the platform (Kubernetes objects, command output from .json(), inventory vars) is a Json.
 A Json is a dict with typed reads along a path, for example pod.raw.str("spec", "nodeName",
@@ -39,11 +41,11 @@ from ._api import (
     seconds,
     shell,
 )
-from ._current import Cancelled, GuardRefused, KtestError
+from ._current import Cancelled, KtestError, cancel, in_call, interrupt
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
 from .engine.site import SiteError
 from .net import Expectation
-from .session import Config, Session, connect, recover
+from .session import Config, Session, connect
 
 __all__ = [
     "JSON",
@@ -54,7 +56,6 @@ __all__ = [
     "Config",
     "Duration",
     "Expectation",
-    "GuardRefused",
     "Handle",
     "Hooks",
     "JSONError",
@@ -76,8 +77,10 @@ __all__ = [
     "Unit",
     "WaitResult",
     "WaitTimeout",
+    "cancel",
     "connect",
-    "recover",
+    "in_call",
+    "interrupt",
     "seconds",
     "shell",
 ]

@@ -4,21 +4,17 @@
 
     with ktest_api.connect(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as p:
         p.node("worker-1").run("uname -r").stdout
-        p.k8s.apply({...})                  # the session writes an undo to the journal
-    # Here the session has undone the changes.
+        pod = p.k8s.apply({...})            # a Handle with the old state
+        pod.undo()                          # only if you want the old state back
 
-Without `with`, call close(), or the session closes when Python exits. The state of a session (the
-undo journal and the site) is in a temporary directory, and close() removes it. If the undo is
-incomplete, or the process stops before close(), `ktest-api recover <that directory>` runs the
-undo entries that are left."""
+A session records nothing and undoes nothing by itself. close() stops the local SSH master
+processes; it changes nothing on the site. Without `with`, call close(), or the session closes
+when Python exits."""
 
 import atexit
 import io
-import json
 import os
-import secrets
 import shutil
-import sys
 import tempfile
 import threading
 import time
@@ -27,13 +23,11 @@ from types import TracebackType
 from typing import TextIO, TypedDict, Unpack
 
 from ._api import Platform
-from ._current import attach
+from ._current import attach, cancel, interrupt
 from ._json import JSONValue
-from .engine.engine import Engine, ask_on_terminal, load_env
+from .engine.engine import Engine, load_env
 from .engine.proc import background
 from .engine.site import Site, SiteError, dump, inventory_nodes, parse
-
-STATE = "session.json"  # in the state directory: the site and the directory of the session, for recover()
 
 
 class Config(TypedDict, total=False):
@@ -51,11 +45,10 @@ class Config(TypedDict, total=False):
         user that ssh selects (~/.ssh/config, then the local login name).
     site: a complete Site, for a program with its own site file (see engine.site.parse). It
         replaces the other site keywords.
-    yes: do not ask on the terminal before a reboot.
     out: where the log goes, for example sys.stderr. Default: nowhere. A session prints nothing.
 
-    Node commands run under sudo, except on a node with the user root. ktest-api does not check
-    the SSH host keys and does not record them.
+    A node command runs as the SSH user. With sudo=True, it runs under sudo (not needed for the user
+    root). ktest-api does not check the SSH host keys and does not record them.
     """
 
     kubeconfig: str
@@ -63,7 +56,6 @@ class Config(TypedDict, total=False):
     ssh_key: str
     user: str
     site: Site
-    yes: bool
     out: TextIO
 
 
@@ -71,8 +63,8 @@ _lock = threading.Lock()
 
 
 class Session(Platform):
-    """A connection to a cluster and its nodes, with the engine in this process. close() undoes
-    the changes. Open it with connect()."""
+    """A connection to a cluster and its nodes, with the engine in this process. Open it with
+    connect()."""
 
     _open: "Session | None" = None  # the open session of this process
 
@@ -83,34 +75,39 @@ class Session(Platform):
         with _lock:
             if Session._open is not None:
                 raise RuntimeError("a session is already open in this process: close() it first")
-            self.state = tempfile.mkdtemp(prefix="ktest-api-")
+            self._sockets = tempfile.mkdtemp(prefix="ktest-api-")  # the sockets of the SSH masters
             try:
-                self._engine = _start(cfg, self.state)
+                self._engine = _start(cfg, self._sockets)
             except BaseException:
-                shutil.rmtree(self.state, ignore_errors=True)
+                shutil.rmtree(self._sockets, ignore_errors=True)
                 raise
             attach(self._engine)
             Session._open = self
-        self.left = -1  # the number of undo entries that are left after close()
+        self._closed = False
         super().__init__()
         atexit.register(self.close)
 
-    def close(self) -> int:
-        """Undo the changes (newest first). Return the number of undo entries that are left. A
-        second close() does nothing."""
-        if self.left >= 0:
-            return self.left
+    def close(self) -> None:
+        """Stop the local SSH master processes. It changes nothing on the site. A second close() does
+        nothing."""
+        if self._closed:
+            return
+        self._closed = True
         try:
-            self.left = self._engine.undo_all(background().with_timeout(30 * 60))
-        finally:
             self._engine.close()
+        finally:
             attach(None)
             Session._open = None
-        if self.left:
-            sys.stderr.write(f"ktest-api: the undo is incomplete. Run `ktest-api recover {self.state}`\n")
-        else:
-            shutil.rmtree(self.state, ignore_errors=True)
-        return self.left
+            shutil.rmtree(self._sockets, ignore_errors=True)
+
+    def interrupt(self) -> None:
+        """Stop gracefully: the running call finishes, then raises Cancelled one time. Later calls
+        work. Call it from your own signal handler (ktest-api installs none)."""
+        interrupt()
+
+    def cancel(self) -> None:
+        """Stop at once: the running call ends and raises Cancelled. Each later call raises Cancelled."""
+        cancel()
 
     def __enter__(self) -> "Session":
         return self
@@ -138,46 +135,18 @@ def _writer(out: TextIO | None) -> Callable[[str], None] | None:
     return line
 
 
-def _start(cfg: Config, state: str) -> Engine:
-    """Load the site, open the engine with its journal in the state directory, and connect to the nodes."""
+def _start(cfg: Config, sockets: str) -> Engine:
+    """Load the site, open the engine, and connect to the nodes. sockets: a directory for the sockets
+    of the SSH masters."""
     site = make_site(cfg)
-    cwd = os.path.dirname(site.path) if site.path else os.getcwd()  # the directory of shell()
-    with open(os.path.join(state, STATE), "w", encoding="utf-8") as f:
-        json.dump({"site": dump(site), "cwd": cwd}, f)
     warnings = io.StringIO()
     env = load_env(background(), site, warnings)
-    log = _writer(cfg.get("out"))
-    label = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + secrets.token_hex(2)
-    e = Engine(env.site,
-               env.kube,
-               env.ssh,
-               env.nodes,
-               os.path.join(state, "undo.jsonl"),
-               label,
-               log=log,
-               confirm=None if cfg.get("yes") else ask_on_terminal())
-    e.cwd = cwd
+    e = Engine(env.site, env.kube, env.ssh, env.nodes, log=_writer(cfg.get("out")))
+    e.cwd = os.path.dirname(site.path) if site.path else os.getcwd()  # the directory of shell()
     for w in warnings.getvalue().splitlines():
         e.log(w)
-    control = os.path.join(state, "ssh")
-    os.mkdir(control)
-    e.open(control)
+    e.open(sockets)
     return e
-
-
-def recover(state: str, out: TextIO = sys.stderr) -> int:
-    """Run the undo entries that a session left in its state directory. Return the number of entries
-    that are still left. If no entry is left, remove the directory."""
-    with open(os.path.join(state, STATE), encoding="utf-8") as f:
-        saved = json.load(f)
-    cwd = str(saved["cwd"])
-    env = load_env(background(), parse(saved["site"]), out)
-    e = Engine(env.site, env.kube, env.ssh, env.nodes, os.path.join(state, "undo.jsonl"), "", log=_writer(out))
-    e.cwd = cwd
-    left = e.undo_all(background().with_timeout(30 * 60))
-    if not left:
-        shutil.rmtree(state, ignore_errors=True)
-    return left
 
 
 def make_site(cfg: Config) -> Site:

@@ -1,6 +1,6 @@
 """Tour: the basic operations on a node. It shows files and sysctls, systemd units, the API object
-and the inventory vars of the node, one command on all nodes at the same time, and a change with an
-undo.
+and the inventory vars of the node, one command on all nodes at the same time, and a change that the
+demo removes itself.
 
     python3 demos/tour_node.py
 """
@@ -33,9 +33,9 @@ with connect(config()) as api:
     kernels = api.nodes.run(lambda n: n.run("uname -r", check=False).stdout.strip())
     print("kernels:", dict(zip([n.name for n in api.nodes], kernels)))
 
-    # A change with its undo. The undo runs when the session closes, or now with .handle.undo().
-    node.run("touch /run/ktest-tour", undo="rm -f /run/ktest-tour")
-    print("marker while open:", node.has_file("/run/ktest-tour"))
-
-with connect(config()) as api:
-    print("marker after close:", api.node(NODE).has_file("/run/ktest-tour"))
+    # A command runs as the SSH user. sudo=True runs it as root. Nothing is undone by itself: the demo
+    # removes its file.
+    node.run("touch /run/ktest-tour", sudo=True)
+    print("marker:", node.has_file("/run/ktest-tour"))
+    node.run("rm -f /run/ktest-tour", sudo=True)
+    print("marker after rm:", node.has_file("/run/ktest-tour"))

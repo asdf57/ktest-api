@@ -1,7 +1,7 @@
 """An HTTP API for a site, with a Swagger page at /docs. It needs the extra ktest-api[server].
 
-The server has one session at a time. POST /session opens it. DELETE /session undoes its changes
-and closes it. When the server stops, it closes the open session.
+The server has one session at a time. POST /session opens it, and DELETE /session closes it. The
+server records nothing and undoes nothing. When the server stops, it closes the open session.
 
     ktest-api serve --inventory hosts.yaml --ssh-key ~/.ssh/id    # http://127.0.0.1:8765/docs
 """
@@ -27,15 +27,6 @@ from .session import Session, connect
 TOKEN_ENV = "KTEST_API_TOKEN"  # the bearer token. serve needs it for an address other than loopback.
 
 
-class OpenSession(BaseModel):
-    state: str  # the state directory: `ktest-api recover <state>` runs the undo entries that the session leaves
-
-
-class ClosedSession(BaseModel):
-    left: int  # the number of undo entries that are left. 0 when the undo is complete.
-    state: str
-
-
 class NodeInfo(BaseModel):
     name: str
     address: str
@@ -43,9 +34,8 @@ class NodeInfo(BaseModel):
 
 class RunRequest(BaseModel):
     cmd: str
-    sudo: bool = True
+    sudo: bool = False
     timeout: float = 60
-    undo: str | None = None  # a command that undoes cmd when the session closes
 
 
 class RunResult(BaseModel):
@@ -57,7 +47,6 @@ class RunResult(BaseModel):
 
 class ApplyRequest(BaseModel):
     manifest: str  # YAML or JSON, one or more objects
-    undo: bool = True  # delete the objects when the session closes
 
 
 class NodeReadyRequest(BaseModel):
@@ -94,9 +83,8 @@ def app(site: Site, token: str = "") -> FastAPI:
             raise HTTPException(409, "no open session: POST /session first")
         return open_sessions[0]
 
-    def close() -> ClosedSession:
-        s = open_sessions.pop()
-        return ClosedSession(left=s.close(), state=s.state)
+    def close() -> None:
+        open_sessions.pop().close()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
@@ -119,21 +107,21 @@ def app(site: Site, token: str = "") -> FastAPI:
     async def not_found(_: Request, e: KeyError) -> JSONResponse:
         return JSONResponse({"detail": str(e.args[0]) if e.args else "not found"}, status_code=404)
 
-    @api.post("/session", tags=["session"])
-    def open_session() -> OpenSession:
+    @api.post("/session", tags=["session"], status_code=204)
+    def open_session() -> Response:
         """Open the session. The server has one session at a time."""
         with lock:
             if open_sessions:
                 raise HTTPException(409, "a session is open: DELETE /session first")
-            s = connect(site=site, yes=True, out=sys.stderr)
-            open_sessions.append(s)
-            return OpenSession(state=s.state)
+            open_sessions.append(connect(site=site, out=sys.stderr))
+            return Response(status_code=204)
 
-    @api.delete("/session", tags=["session"])
-    def close_session(_: Current) -> ClosedSession:
-        """Undo the changes of the session (newest first) and close it."""
+    @api.delete("/session", tags=["session"], status_code=204)
+    def close_session(_: Current) -> Response:
+        """Close the session. It changes nothing on the site."""
         with lock:
-            return close()
+            close()
+            return Response(status_code=204)
 
     @api.get("/nodes", tags=["nodes"])
     def nodes(s: Current) -> list[NodeInfo]:
@@ -141,8 +129,9 @@ def app(site: Site, token: str = "") -> FastAPI:
 
     @api.post("/nodes/{name}/run", tags=["nodes"])
     def run(name: str, body: RunRequest, s: Current) -> RunResult:
-        """Run a command on the node over SSH. A failed command is not an error: see rc."""
-        r = s.node(name).run(body.cmd, sudo=body.sudo, timeout=body.timeout, check=False, undo=body.undo)
+        """Run a command on the node over SSH, as the SSH user, or under sudo with sudo=true. A failed
+        command is not an error: see rc."""
+        r = s.node(name).run(body.cmd, sudo=body.sudo, timeout=body.timeout, check=False)
         return RunResult(rc=r.rc, stdout=r.stdout, stderr=r.stderr, duration=r.duration)
 
     @api.get("/k8s/objects", tags=["k8s"])
@@ -170,8 +159,8 @@ def app(site: Site, token: str = "") -> FastAPI:
 
     @api.post("/k8s/apply", tags=["k8s"], status_code=204)
     def k8s_apply(body: ApplyRequest, s: Current) -> Response:
-        """Server-side apply. With undo, the session deletes the objects when it closes."""
-        s.k8s.apply(body.manifest, undo=body.undo)
+        """Server-side apply, as it is."""
+        s.k8s.apply(body.manifest)
         return Response(status_code=204)
 
     @api.delete("/k8s/object", tags=["k8s"], status_code=204)

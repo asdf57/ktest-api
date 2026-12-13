@@ -1,6 +1,5 @@
 """`ktest-api` on the command line.
 
-    ktest-api recover DIR                    run the undo entries that a session left
     ktest-api serve --inventory hosts.yaml   an HTTP API with a Swagger page (needs ktest-api[server])
 """
 
@@ -9,7 +8,7 @@ import os
 import sys
 
 from .engine.site import SiteError
-from .session import Config, make_site, recover
+from .session import Config, make_site
 
 
 def main() -> None:
@@ -17,8 +16,6 @@ def main() -> None:
                                      description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    rec = commands.add_parser("recover", help="run the undo entries that a session left")
-    rec.add_argument("state", help="the state directory of the session")
     srv = commands.add_parser("serve",
                               help="an HTTP API with a Swagger page at /docs",
                               description="The flags are the keywords of connect().")
@@ -29,10 +26,6 @@ def main() -> None:
     srv.add_argument("--host", default="127.0.0.1", help="another address needs $KTEST_API_TOKEN")
     srv.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
-    if args.command == "recover":
-        left = recover(args.state)
-        print("the undo is complete" if not left else f"{left} undo entries are still left", file=sys.stderr)
-        sys.exit(1 if left else 0)
     try:
         from .server import TOKEN_ENV, serve  # pylint: disable=import-outside-toplevel  # an optional extra
     except ImportError as e:

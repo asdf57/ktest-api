@@ -1,10 +1,9 @@
-"""The engine: the nodes (SSH), the cluster (the Kubernetes API), Ansible plays, and the undo
-journal of each change. It knows nothing about tests. A caller gives it functions for the log
-lines, the events and the reboot confirmation."""
+"""The engine: the nodes (SSH), the cluster (the Kubernetes API) and Ansible plays. It knows nothing
+about its consumers. It records no changes and undoes nothing by itself. A caller gives it functions
+for the log lines and the events."""
 
 import copy
 import io
-import json
 import os
 import tarfile
 import threading
@@ -13,20 +12,18 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TextIO
 
-from .._api import PROGRESS_EVERY, Boot, Handle, Result, WaitResult, progress_line
-from .._current import GuardRefused, KtestError
-from . import journal as undo
+from .._api import PROGRESS_EVERY, Boot, Result, WaitResult, progress_line
+from .._current import KtestError
 from .ansible import AnsibleError, Runner
-from .journal import Journal, UndoAction
 from .kube import Client as KubeClient
-from .kube import KubeError, ListOptions, Ref, count_states, decode, format_counts
+from .kube import KubeError, ListOptions, Ref, applyable, count_states, decode, format_counts
 from .proc import Context, background, run_command
 from .proc import timestamp
 from .site import Node, Site, resolve
 from .ssh import Client as SSHClient
 from .ssh import quote
 
-UNDO_DELETE_WAIT = 1800.0  # seconds: the longest time that an undo waits until a deleted object is gone
+RESTORE_DELETE_WAIT = 600.0  # seconds: the longest time that a restore waits until a deleted object is gone
 
 Log = Callable[[str], None]
 Event = Callable[[str, str, "dict[str, Any] | None"], None]  # name, node (or ""), attributes
@@ -76,63 +73,27 @@ def load_env(ctx: Context, s: Site, warn: TextIO) -> Env:
     return Env(s, k, SSHClient(s.ssh), nodes)
 
 
-def ask_on_terminal(hint: str = "") -> Callable[[str], None]:
-    """Returns a confirm function for Engine. The function asks on the terminal before the first
-    reboot of each node. It raises GuardRefused if the answer is not yes, or if there is no terminal.
-    The error for no terminal ends with `hint`, for example ": pass --yes"."""
-    lock = threading.Lock()
-    confirmed: set[str] = set()
-
-    def confirm(node: str) -> None:
-        with lock:
-            if node in confirmed:
-                return
-        try:
-            tty = open("/dev/tty", "r+", encoding="utf-8")  # noqa: SIM115
-        except OSError:
-            raise GuardRefused(f"a reboot of {node} needs confirmation and there is no terminal{hint}") from None
-        with tty:
-            tty.write(f"\n>>> reboot node {node}. Proceed? [y/N] ")
-            tty.flush()
-            words = tty.readline().split()
-        if (words[0] if words else "") not in ("y", "Y", "yes"):
-            raise GuardRefused(f"the reboot of {node} was not confirmed")
-        with lock:
-            confirmed.add(node)
-
-    return confirm
-
-
 class Engine:
-    """The connections to the nodes and the cluster, and the undo journal at journal_path. Its
-    public methods are the calls of the objects in ktest_api."""
+    """The connections to the nodes and the cluster. Its public methods are the calls of the objects
+    in ktest_api."""
 
     def __init__(self,
                  site: Site,
                  kube: KubeClient,
                  ssh: SSHClient,
                  nodes: list[Node],
-                 journal_path: str,
-                 label: str,
                  log: Log | None = None,
-                 event: Event | None = None,
-                 confirm: Callable[[str], None] | None = None) -> None:
-        """label: the value of the label ktest.io/run on the objects that this engine creates. The
-        undo uses it to check the owner. confirm(node) raises GuardRefused if the reboot must not start."""
+                 event: Event | None = None) -> None:
         self.site = site
-        self.label = label
         self.kube = kube
         self.ssh = ssh
         self.nodes = nodes
         self.log: Log = log or (lambda line: None)
         self.event: Event = event or (lambda name, node, attrs: None)
-        self.confirm = confirm or (lambda node: None)
         self.ansible = Runner(site.ansible, self.log)
-        self.j = Journal(journal_path)
         self.cwd = os.path.dirname(site.path)  # the directory of the local commands (t.shell)
         self.ctx = background()  # the context of the API calls (connect)
         self._lock = threading.Lock()
-        self.disrupted: dict[str, bool] = {}
         self.pending_reboots: dict[str, PendingReboot] = {}
         self._inventory_once = threading.Lock()
         self._inventory: tuple[dict[str, Any] | None, Exception | None] | None = None
@@ -145,10 +106,6 @@ class Engine:
     def close(self) -> None:
         """Close the SSH connections."""
         self.ssh.close_masters(self.nodes)
-
-    def undo_all(self, ctx: Context) -> int:
-        """Run the undo journal. Return the number of entries that are left."""
-        return self.j.run_all(ctx, self.undo, self.log)
 
     def node(self, name: str) -> Node:
         for n in self.nodes:
@@ -176,40 +133,22 @@ class Engine:
     def exec(self,
              node: str,
              cmd: str,
-             sudo: bool = True,
+             sudo: bool = False,
              timeout: float = 60,
-             stdin: str | bytes | None = None,
-             undo_cmd: str | None = None) -> Result:
-        """Run cmd on the node. With undo_cmd, the engine writes the undo to the journal before cmd runs."""
+             stdin: str | bytes | None = None) -> Result:
+        """Run cmd on the node, as the SSH user or under sudo."""
         n = self.node(node)
-        undo_id = 0
-        if undo_cmd:
-            undo_id = self.j.push(f"exec on {n.name}: {truncate(undo_cmd, 200)}", undo.exec_(n.name, undo_cmd, sudo))
         res = self.ssh.run(self.ctx.with_timeout(timeout), n, cmd, sudo, stdin or "")
-        return Result(res.rc, res.stdout, res.stderr, res.duration, Handle([undo_id]))
+        return Result(res.rc, res.stdout, res.stderr, res.duration)
 
     def boot_id(self, node: str) -> str:
         return self.ssh.boot_id(self.ctx.with_timeout(30), self.node(node))
 
-    def disrupt(self, n: Node) -> None:
-        """Mark a node as disrupted until a wait.node_ready on it succeeds. Only one node at a time
-        can be disrupted.
-
-        Raises GuardRefused if a different node is still disrupted."""
-        with self._lock:
-            others = [name for name in self.disrupted if name != n.name]
-            if others:
-                raise GuardRefused(
-                    f"reboot of {n.name} refused: {others[0]} is still disrupted (wait.node_ready on it first)")
-            self.disrupted[n.name] = True
-
     def reboot_begin(self, node: str, via: str, timeout: float) -> None:
-        """Step 1 of node.reboot(): check the guards and read the boot ID. Step 2 (the start of the
-        reboot) is the reboot method in the test."""
+        """Step 1 of node.reboot(): read the boot ID. Step 2 (the start of the reboot) is the reboot
+        method of the caller."""
         n = self.node(node)
         seconds_left = timeout
-        self.confirm(n.name)
-        self.disrupt(n)
         try:
             old = self.ssh.boot_id(self.ctx.with_timeout(30), n)
         except Exception as e:
@@ -267,28 +206,32 @@ class Engine:
                          f" {time.time() - pending.requested:.0f}s after the reboot was requested")
                 return Boot(n.name, pending.old, bid, issued, down, up)
 
-    def k8s_apply(self, manifest: str, with_undo: bool = True) -> list[int]:
-        """Apply the objects in the manifest. Return the undo IDs.
-
-        Raises GuardRefused if with_undo is true and an object exists that this run did not create."""
+    def k8s_apply(self, manifest: str) -> list[dict[str, Any]]:
+        """Apply the objects in the manifest as they are. Return the old state of each object, in the
+        order of the manifest: {"ref": ..., "old": the object before the apply, or None}."""
         ctx = self.ctx
         try:
             objs = decode(manifest)
         except KubeError as e:
             raise KtestError(str(e)) from None
-        undo_ids: list[int] = []
+        changes: list[dict[str, Any]] = []
         for obj in objs:
             ref = self.kube.ref_of(ctx, obj)
-            if with_undo:
-                owner, exists = self.kube.owner(ctx, ref)
-                if exists and owner != self.label:
-                    raise GuardRefused(f"{ref} already exists and was not created by this run; undo would delete it."
-                                       " Pass undo=False to change it without undo")
+            old = self.kube.get(ctx, ref)
             self.event("k8s.apply", "", {"ref": str(ref)})
-            if with_undo:
-                undo_ids.append(self.j.push(f"delete {ref}", undo.k8s_delete(ref.to_json())))
-            self.kube.apply(ctx, obj, self.label if with_undo else "")
-        return undo_ids
+            self.kube.apply(ctx, obj)
+            changes.append({"ref": ref.to_json(), "old": old})
+        return changes
+
+    def k8s_restore(self, ref: dict[str, Any], old: dict[str, Any] | None) -> None:
+        """Restore an object to its old state: apply the old object again, or delete the object if it
+        did not exist (and wait until it is gone)."""
+        r = Ref.from_json(ref)
+        self.event("k8s.restore", "", {"ref": str(r)})
+        if old is None:
+            self.kube.delete(self.ctx, r, RESTORE_DELETE_WAIT, self.log)
+        else:
+            self.kube.apply(self.ctx, applyable(old))
 
     def k8s_get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> dict[str, Any] | None:
         return self.kube.get(self.ctx, Ref(api_version, kind, name, namespace or ""))
@@ -310,17 +253,14 @@ class Engine:
                   name: str,
                   patch: Any,
                   namespace: str | None = None,
-                  type: str = "merge",
-                  undo_patch: Any = None) -> int:
-        """Patch the object. Return the undo ID (0: no undo)."""
+                  type: str = "merge") -> dict[str, Any] | None:
+        """Patch the object. Return the object before the patch (None if it did not exist)."""
         ctx = self.ctx
         ref = Ref(api_version, kind, name, namespace or "")
+        old = self.kube.get(ctx, ref)
         self.event("k8s.patch", "", {"ref": str(ref), "patch": patch})
-        undo_id = 0
-        if undo_patch is not None:
-            undo_id = self.j.push(f"patch {ref} back", undo.k8s_patch(ref.to_json(), type, undo_patch))
         self.kube.patch(ctx, ref, type, patch)
-        return undo_id
+        return old
 
     def k8s_delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: float = 0) -> None:
         ctx = self.ctx
@@ -332,49 +272,15 @@ class Engine:
              play: str,
              limit: str | None = None,
              vars: dict[str, Any] | None = None,
-             undo_play: str | None = None,
-             undo_limit: str | None = None,
-             undo_vars: dict[str, Any] | None = None,
-             env: dict[str, str] | None = None) -> int:
-        """Run the play. Return the undo ID (0: no undo)."""
+             env: dict[str, str] | None = None) -> None:
+        """Run the play."""
         ctx = self.ctx
         self.ansible.available()
         path = self.ansible.resolve(play)
         if not os.path.exists(path):
             raise KtestError(f"play {play}: {path} does not exist")
         self.event("ansible.play", limit or "", {"play": play, "vars": vars})
-        undo_id = 0
-        if undo_play or undo_vars is not None:
-            back = undo_play or play
-            back_limit = undo_limit or limit or ""
-            undo_id = self.j.push(f"play {back} limit={back_limit} vars={json.dumps(undo_vars)}",
-                                  undo.ansible(back, back_limit, undo_vars, env))
         self.ansible.play(ctx, play, limit or "", vars, env)
-        return undo_id
-
-    def undo_run(self, undo_id: int) -> None:
-        ctx = self.ctx
-        self.j.run_one(ctx, undo_id, self.undo)
-
-    def undo(self, ctx: Context, a: UndoAction) -> None:
-        """Do one undo action from the journal."""
-        if a.get("k8s_delete"):
-            self.kube.delete(ctx, Ref.from_json(a["k8s_delete"]), UNDO_DELETE_WAIT, self.log)
-        elif a.get("k8s_patch"):
-            body = a["k8s_patch"]
-            self.kube.patch(ctx, Ref.from_json(body.get("ref") or {}), str(body.get("type") or ""), body.get("patch"))
-        elif a.get("ansible"):
-            body = a["ansible"]
-            self.ansible.play(ctx, str(body.get("play") or ""), str(body.get("limit") or ""), body.get("vars"),
-                              body.get("env"))
-        elif a.get("exec"):
-            body = a["exec"]
-            n = self.node(str(body.get("node") or ""))
-            res = self.ssh.run(ctx.with_timeout(300), n, str(body.get("cmd") or ""), bool(body.get("sudo")))
-            if res.rc != 0:
-                raise KtestError(f"rc={res.rc} {truncate(res.stderr, 500)}")
-        else:
-            raise KtestError("empty undo action")
 
     def wait_node_ready(self, node: str, timeout: float, boot_id: str | None = None) -> WaitResult:
         ctx = self.ctx
@@ -390,8 +296,6 @@ class Engine:
             else:
                 last = st.to_json()
                 if st.ready and (not boot_id or st.boot_id == boot_id):
-                    with self._lock:
-                        self.disrupted.pop(n.name, None)
                     self.event("node.ready", n.name, {"boot_id": st.boot_id})
                     return WaitResult(True, time.monotonic() - start, last)
                 status = "Ready, old boot" if st.ready else "not Ready"
@@ -445,10 +349,6 @@ class Engine:
         done = run_command(ctx.with_timeout(timeout), ["sh", "-c", cmd], cwd=self.cwd, env=environ)
         return Result(done.rc if done.rc >= 0 else -1, done.stdout.decode(errors="replace"),
                       done.stderr.decode(errors="replace"), done.duration)
-
-    def undo_release(self, undo_id: int) -> None:
-        """Remove an undo entry and do not run it."""
-        self.j.release(undo_id)
 
     def pull(self, node: str, remote: str, local: str, timeout: float) -> None:
         """Copy the files in a node directory to the local directory `local` (tar over SSH)."""

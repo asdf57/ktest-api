@@ -26,7 +26,7 @@ OPERATOR_SCRIPT = "/work/ktest-site/reboot-via-operator.sh"
 
 
 def config() -> Config:
-    """The settings of the session. A demo adds keywords: connect(config(), yes=True)."""
+    """The settings of the session. A demo can add keywords, for example connect({**config(), "user": "root"})."""
     cfg: Config = {
         "inventory": os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml"),
         "out": sys.stderr,  # the session log. The report of the demo goes to stdout.

@@ -9,16 +9,14 @@ If the boot ID does not change, node.reboot() raises an exception.
 After the reboot, wait.node_ready() waits until the API reports the node Ready with the new boot
 ID. That wait also releases the guard, so another node can reboot.
 
-    python3 demos/reboot.py           # asks before the reboot. --yes skips the question.
+    python3 demos/reboot.py           # reboots the node at once, with no question
 """
-
-import sys
 
 from lab import NODE, config, reboot_method
 
 from ktest_api import connect
 
-with connect(config(), yes="--yes" in sys.argv) as api:
+with connect(config()) as api:
     node = api.node(NODE)
     print(f"{node.name}: boot ID before the reboot: {node.boot_id()}")
 

@@ -15,8 +15,8 @@ with connect(config()) as api:
     node = api.node(NODE)
 
     # The data of containerd: crictl prints JSON. The typed accessors read it.
-    sandboxes = node.run("crictl pods -o json", check=True).json().objs("items")
-    containers = node.run("crictl ps -a -o json", check=True).json().objs("containers")
+    sandboxes = node.run("crictl pods -o json", sudo=True).json().objs("items")
+    containers = node.run("crictl ps -a -o json", sudo=True).json().objs("containers")
     print(f"containerd: {len(sandboxes)} sandboxes "
           f"({dict(Counter(s.str('state') for s in sandboxes))}), {len(containers)} containers "
           f"({dict(Counter(c.str('state') for c in containers))})")

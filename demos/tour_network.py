@@ -31,7 +31,7 @@ with connect(config()) as api:
         print(f"  {route.str('dst'):<18} dev {route.str('dev'):<12} {'via ' + via if via else ''}")
 
     # Text output: .lines().
-    nat = node.run("iptables-save -t nat", check=False).lines()
+    nat = node.run("iptables-save -t nat", sudo=True, check=False).lines()
     # ":KUBE-SVC-ABC123 - [0:0]" declares a chain. Count the chains by kind (KUBE-SVC, KUBE-SEP and others).
     chains = Counter("-".join(line[1:].split()[0].split("-")[:2]) for line in nat if line.startswith(":KUBE-"))
     print(f"iptables nat: {len(nat)} lines; kube-proxy chains: " + ", ".join(f"{k} {n}"

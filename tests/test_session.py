@@ -4,13 +4,15 @@ import contextlib
 import io
 import os
 import tempfile
+import time
+import threading
 import unittest
 from typing import override
 from unittest import mock
 
 from fake.cluster import Cluster
 
-from ktest_api import KtestError, Session, connect, recover
+from ktest_api import Cancelled, KtestError, Session, connect
 from ktest_api.session import make_site
 from ktest_api.engine.site import NodeSpec, Site, SiteError
 
@@ -27,28 +29,38 @@ class SessionTest(unittest.TestCase):
         self.enterContext(mock.patch.object(tempfile, "tempdir", self.tmp))
 
     def session(self) -> Session:
-        return connect(self.cluster.config(), yes=True)
+        return connect(self.cluster.config())
 
-    def test_quiet_undone_and_no_files_left(self) -> None:
+    def test_quiet_and_no_files_left(self) -> None:
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), self.session() as p:
-            p.node("a").run("touch $KTEST_FAKE_NODE/marker", undo="rm -f $KTEST_FAKE_NODE/marker")
-            self.assertTrue(self.cluster.node_file("a", "marker").exists())
-        self.assertEqual(p.left, 0)
-        self.assertFalse(self.cluster.node_file("a", "marker").exists())
+            p.node("a").run("touch $KTEST_FAKE_NODE/marker")
         self.assertEqual((stdout.getvalue(), stderr.getvalue()), ("", ""))
         self.assertEqual(os.listdir(self.tmp), [])
 
-    def test_incomplete_cleanup_keeps_the_state_dir_for_recover(self) -> None:
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr), self.session() as p:
-            p.node("a").run("true", undo="test -e $KTEST_FAKE_NODE/fixed")
-        self.assertEqual(p.left, 1)
-        [state] = os.listdir(self.tmp)
-        self.assertIn(f"ktest-api recover {os.path.join(self.tmp, state)}", stderr.getvalue())
-        self.cluster.node_file("a", "fixed").touch()
-        self.assertEqual(recover(os.path.join(self.tmp, state), io.StringIO()), 0)
-        self.assertEqual(os.listdir(self.tmp), [])
+    def test_close_undoes_nothing(self) -> None:
+        with self.session() as p:
+            p.node("a").run("touch $KTEST_FAKE_NODE/marker")
+        self.assertTrue(self.cluster.node_file("a", "marker").exists())
+
+    def test_interrupt_lets_the_call_finish_then_raises_one_time(self) -> None:
+        with self.session() as p:
+            threading.Timer(0.2, p.interrupt).start()
+            with self.assertRaises(Cancelled):
+                p.node("a").run("sleep 1; touch $KTEST_FAKE_NODE/done")
+            self.assertTrue(self.cluster.node_file("a", "done").exists())  # the call ran to completion
+            self.assertEqual(p.node("a").run("echo again").stdout, "again\n")  # later calls work
+
+    def test_cancel_ends_the_call_and_each_later_call(self) -> None:
+        with self.session() as p:
+            threading.Timer(0.2, p.cancel).start()
+            start = time.monotonic()
+            with self.assertRaises(Cancelled):
+                p.node("a").run("sleep 30; touch $KTEST_FAKE_NODE/done")
+            self.assertLess(time.monotonic() - start, 10)
+            self.assertFalse(self.cluster.node_file("a", "done").exists())
+            with self.assertRaises(Cancelled):
+                p.node("a").run("true")
 
     def test_stderr_has_only_the_command_output(self) -> None:
         with self.session() as p:
@@ -58,11 +70,11 @@ class SessionTest(unittest.TestCase):
         with self.session() as p, self.assertRaises(KtestError):
             p.node("a").run("exit 3")
         with self.assertRaises(KtestError):
-            connect(kubeconfig=str(self.cluster.root / "kubeconfig"), yes=True)
+            connect(kubeconfig=str(self.cluster.root / "kubeconfig"))
 
     def test_the_inventory_is_required(self) -> None:
         with self.assertRaisesRegex(SiteError, "inventory is required"):
-            connect(kubeconfig=str(self.cluster.root / "kubeconfig"), yes=True)
+            connect(kubeconfig=str(self.cluster.root / "kubeconfig"))
 
     def test_the_user_replaces_ansible_user(self) -> None:
         self.assertEqual([n.user for n in make_site(self.cluster.config()).nodes], ["root", "root"])
@@ -73,7 +85,7 @@ class SessionTest(unittest.TestCase):
         site = Site(kubeconfig=str(self.cluster.root / "kubeconfig"),
                     discover=False,
                     nodes=[NodeSpec("a", address="a"), NodeSpec("b", address="b")])
-        with connect(site=site, yes=True) as p:
+        with connect(site=site) as p:
             self.assertEqual([n.name for n in p.nodes], ["a", "b"])
 
     def test_one_session_at_a_time(self) -> None:

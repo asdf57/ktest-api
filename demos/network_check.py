@@ -1,27 +1,27 @@
 """Checks the pod network on the node. A temporary pod on the node must reach each node and the API
 server through eth0. It must carry full-size packets at the MTU of its interface without
 fragmentation. The ping loss and the latency must stay low. Each result is a line with its
-evidence. The undo deletes the pod. The demo only pings the other nodes and watches them with
-tcpdump. It does not change them.
+evidence. The demo deletes its namespace at the start and at the end. It only pings the other
+nodes and watches them with tcpdump. It does not change them.
 
     python3 demos/network_check.py
 """
-
-import secrets
 
 from lab import NODE, config
 
 from ktest_api import Json, connect
 
+NAMESPACE = "ktest-api-demo-network"
+
 with connect(config()) as api:
-    namespace = "ktest-demo-" + secrets.token_hex(2)
-    api.k8s.namespace(namespace)
+    api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")  # the rest of an earlier run
+    namespace = api.k8s.namespace(NAMESPACE)
     api.k8s.apply({
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
             "name": "probe",
-            "namespace": namespace
+            "namespace": NAMESPACE
         },
         "spec": {
             "nodeName": NODE,
@@ -32,7 +32,7 @@ with connect(config()) as api:
             }]
         },
     })
-    pod = api.wait.until(lambda: next(iter(api.k8s.running_pods(namespace)), None), timeout="3m", what="pod running")
+    pod = api.wait.until(lambda: next(iter(api.k8s.running_pods(NAMESPACE)), None), timeout="3m", what="pod running")
     assert pod is not None  # until() returns the first true value
 
     eth0 = next(i for i in pod.interfaces() if i.name == "eth0")
@@ -63,3 +63,5 @@ with connect(config()) as api:
         if remote.has_file("/sys/class/net/flannel.1"):
             fits = pod.probe(remote.at("flannel.1")).run().expect_mtu(eth0.mtu)
             print(f"  path MTU {eth0.mtu} over VXLAN to {remote.name}: {'ok' if fits else 'FAILED'}")
+
+    namespace.undo()

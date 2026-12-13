@@ -38,21 +38,4 @@ class Command(RebootMethod):
         shell(self.cmd, timeout=self.timeout, env=env)
 
 
-class IpmiPowerCycle(RebootMethod):
-    """Stub: a cold boot through the BMC of the node (ipmitool chassis power cycle). start() raises
-    NotImplementedError."""
-
-    @override
-    def start(self, node: Node) -> None:
-        raise NotImplementedError(f"IpmiPowerCycle: not implemented ({node.name})")
-
-
-class IloColdBoot(RebootMethod):
-    """Stub: a cold boot through HPE iLO. start() raises NotImplementedError."""
-
-    @override
-    def start(self, node: Node) -> None:
-        raise NotImplementedError(f"IloColdBoot: not implemented ({node.name})")
-
-
-__all__ = ["Command", "IloColdBoot", "IpmiPowerCycle", "RebootMethod", "Ssh"]
+__all__ = ["Command", "RebootMethod", "Ssh"]

@@ -2,8 +2,17 @@
 
 ktest-api controls the nodes and the cluster of a Kubernetes site from Python.
 It runs commands on the nodes over SSH, applies and reads Kubernetes objects,
-waits for nodes and pods, and reboots nodes. It records an undo for each
-change. When the session closes, ktest-api undoes the changes, newest first.
+waits for nodes and pods, and reboots nodes.
+
+ktest-api is a mechanism with no opinions. It does exactly what the caller asks:
+
+- It sends the manifest and the command of the caller as they are. It adds no labels or names.
+- It records nothing and undoes nothing by itself. A change returns a `Handle`
+  with the old state. `handle.undo()` restores the old state when the caller calls it.
+- It has no guards and no prompts. A reboot does not ask, and it does not check the other nodes.
+- It installs no signal handler. The caller stops it with `interrupt()` or `cancel()`.
+
+[DESIGN.md](DESIGN.md) gives the rules.
 
 [ktest](https://github.com/asdf57/ktest) is a test platform that uses ktest-api.
 
@@ -24,10 +33,14 @@ import ktest_api
 with ktest_api.connect(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as api:
     node = api.node("worker-1")
     print(node.run("uname -r").stdout)
-    node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", undo="sysctl -w net.ipv4.tcp_keepalive_time=7200")
-    api.k8s.namespace("demo")              # deleted when the session closes
-    api.wait.pods_settled(node, timeout="5m")
-# Here the session has undone the changes.
+    node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", sudo=True)
+    demo = api.k8s.namespace("demo")       # a Handle with the old state
+    try:
+        api.wait.pods_settled(node, timeout="5m")
+    finally:
+        demo.undo()                        # deletes the namespace, because this call made it
+        node.run("sysctl -w net.ipv4.tcp_keepalive_time=7200", sudo=True)
+# close() only stops the local SSH connections. It changes nothing on the site.
 ```
 
 ktest-api reads no configuration file. A site has three items and an optional SSH user.
@@ -46,23 +59,54 @@ ktest-api reads no configuration file. A site has three items and an optional SS
   ktest-api uses `ansible_user`. Without both, SSH selects the user: first
   `~/.ssh/config`, then the local login name.
 
-Two keywords are not about the site:
+One keyword is not about the site:
 
-- `yes`: do not ask on the terminal before a reboot.
 - `out`: where the log goes, for example `sys.stderr`. By default, a session prints nothing.
 
-Node commands run under sudo, except on a node with the user root. ktest-api
-does not check the SSH host keys and does not record them.
+`node.run(cmd)` runs `cmd` as the SSH user. `node.run(cmd, sudo=True)` runs it
+under sudo. A method that needs root for its own work uses sudo, and its
+docstring tells this: for example `node.journal()`, `node.replace_file()`,
+`pod.run()` and the network probes. ktest-api does not check the SSH host keys
+and does not record them.
 
 Relative paths are relative to the current directory. Only one session can be
 open in a process.
 
-The undo journal is in a temporary state directory. If an undo fails, or if
-the process stops before the end, the directory stays. Then run:
+## Changes and undo
 
-```sh
-ktest-api recover <state directory>
-```
+A change returns a `Handle`. The handle keeps the old state in memory:
+
+| Change | `handle.undo()` |
+|---|---|
+| `k8s.apply(manifest)` | applies each old object again, or deletes an object that did not exist |
+| `k8s.namespace(name)` | deletes the namespace, if the call made it |
+| `k8s.label`, `k8s.annotate`, `k8s.patch` (merge or strategic), `k8s.scale` | sets the old values of the changed keys |
+| `node.cordon()`, `node.uncordon()` | sets the old value of `spec.unschedulable` |
+| `node.replace_file(path, content)` | moves the original file back (also `node.restore_file(path)`) |
+
+Nothing calls `undo()` unless the caller calls it. If the process stops, the
+handles are lost. A program that must clean up after a crash cleans up at its
+start: it deletes its own objects by their names, and it sets known good
+values. `k8s.delete()` and `node.restore_file()` do nothing if there is
+nothing to remove. Thus a cleanup can call them in each case.
+
+`node.run()` and `ansible.play()` return no handle: the caller knows how to
+undo its own command or play.
+
+## Stop a session
+
+ktest-api installs no signal handler. A program stops the calls in two ways:
+
+- `api.interrupt()`: the running call runs to completion, then raises
+  `Cancelled` one time. Later calls work, for example in a `finally` block.
+- `api.cancel()`: the running call ends at once (its remote command is
+  killed), and each later call raises `Cancelled`.
+
+A typical signal handler calls `interrupt()` on the first Ctrl-C and `cancel()`
+on the second. `ktest_api.in_call()` tells if the thread is in a call of
+ktest-api: a handler that raises its own exception raises it only outside a
+call. `Cancelled` derives from `BaseException`, so `except Exception` does not
+catch it.
 
 A program with its own configuration file (ktest has a site file) reads the
 file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
@@ -112,18 +156,17 @@ The defaults are the reboot lab. For a different cluster, set
 
 | Demo | Shows |
 |---|---|
-| `tour_node.py` | files, sysctls, units, the API object of a node, a command on all nodes, undo |
+| `tour_node.py` | files, sysctls, units, the API object of a node, a command on all nodes, sudo |
 | `tour_network.py`, `tour_containers.py` | the network state and the containers of a node (read-only) |
 | `journal.py` | journal entries with filters |
 | `node_report.py`, `boot_story.py` | a node report; the milestones of a boot |
-| `crash_safe.py` | a crash after a change: the session still undoes the change |
 | `pod_latency.py`, `network_check.py` | a change in a pod network namespace; network checks |
 | `reboot.py` | one reboot, step by step |
 | `reboot_methods.py` | reboot methods: a custom one, and a failed one |
 | `reboot_timeline.py` | a reboot and the recovery times |
 | `extension.py` | a node extension |
 | `crd_extension.py` | a cluster extension: Shields, a product on the cluster (it must be installed) |
-| `k8s_objects.py` | a namespace, labels, annotations and scale, with the undo |
+| `k8s_objects.py` | a namespace, labels, annotations and scale, with `handle.undo()` |
 | `image_file.py` | a file from a container image (no session) |
 | `server.sh` | the HTTP server, step by step with curl |
 
@@ -172,14 +215,12 @@ Each exception of ktest-api is a subclass of `KtestError`:
 |-----------------|----------------------------------------------------------|---------------------------------|
 | `CommandFailed` | A command exits with a code other than 0 (`check=True`). | `.result`: rc, stdout, stderr   |
 | `WaitTimeout`   | A wait runs out of time.                                 | `.result.state`: the last state |
-| `GuardRefused`  | A guard refuses a reboot or an apply.                    |                                 |
 | `SiteError`     | The kubeconfig or the inventory is not valid.            |                                 |
 | `JSONError`     | A JSON path is missing or has another type.              |                                 |
 | `RegistryError` | A registry does not give an image or a file.             | `.status`: the HTTP status      |
 
 `WaitTimeout` is also a `TimeoutError`. `JSONError` is also a `LookupError`.
-`Cancelled` is not a `KtestError`. It derives from `BaseException` and stops
-the session.
+`Cancelled` is not a `KtestError`. It derives from `BaseException`. See "Stop a session".
 
 ## The HTTP server
 
@@ -198,7 +239,7 @@ The server has one session at a time:
 
 1. `POST /session` opens the session.
 2. Use the endpoints: `/nodes`, `/nodes/{name}/run`, `/k8s/...`, `/wait/...`.
-3. `DELETE /session` undoes the changes and closes the session.
+3. `DELETE /session` closes the session. It changes nothing on the site.
 
 When the server stops, it closes the open session. A failed command is not an
 HTTP error: see `rc` in the result. A wait that times out gives `ok: false`.

@@ -21,6 +21,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from ._current import operation
 from ._json import JSON, Json, JSONInput, JSONValue, plain
 
 if TYPE_CHECKING:
@@ -63,11 +64,10 @@ class Endpoint:
 
     def run(self,
             cmd: str,
-            sudo: bool = True,
+            sudo: bool = False,
             timeout: "Duration" = 60,
             stdin: str | None = None,
-            check: bool = True,
-            undo: str | None = None) -> "Result":
+            check: bool = True) -> "Result":
         raise NotImplementedError
 
     @property
@@ -83,7 +83,7 @@ class Endpoint:
     def interfaces(self) -> list[Interface]:
         """The namespace's interfaces (ip -j -d addr)."""
         found: list[Interface] = []
-        for link in self.run("ip -j -d addr show", timeout=30, check=False).json_list():
+        for link in self.run("ip -j -d addr show", timeout=30, check=False, sudo=True).json_list():
             kind = link.str("linkinfo", "info_kind", default="")
             vlan_id = link.int("linkinfo", "info_data", "id", default=None) if kind == "vlan" else None
             found.append(
@@ -116,12 +116,17 @@ class Endpoint:
         """Start building a probe from this endpoint; .run() sends it."""
         return Probe(self, _target(destination))
 
+    @operation
     def tc(self, dev: str) -> "TcState":
         """The tc qdiscs and filters on one device in this namespace (tc -j -s -d)."""
-        qdiscs = self.run(f"tc -j -s -d qdisc show dev {shlex.quote(dev)}", timeout=30, check=False).json_list()
+        qdiscs = self.run(f"tc -j -s -d qdisc show dev {shlex.quote(dev)}", timeout=30, check=False,
+                          sudo=True).json_list()
         filters: dict[str, list[Json]] = {}
         for direction in ("ingress", "egress"):
-            out = self.run(f"tc -j -s -d filter show dev {shlex.quote(dev)} {direction}", timeout=30, check=False)
+            out = self.run(f"tc -j -s -d filter show dev {shlex.quote(dev)} {direction}",
+                           timeout=30,
+                           check=False,
+                           sudo=True)
             filters[direction] = [e for e in out.json_list() if e.has("options")]
         return TcState(self, dev, qdiscs, filters)
 
@@ -176,12 +181,13 @@ class Probe:
             cmd += f" -M do -s {size - 28}"  # 20 bytes IP header + 8 bytes ICMP header
         return cmd + f" {shlex.quote(self.target.address)} 2>&1"
 
+    @operation
     def run(self) -> "ProbeResult":
         result = ProbeResult(self)
         route_cmd = f"ip -j route get {shlex.quote(self.target.address)}"
         if self._via:
             route_cmd += f" oif {shlex.quote(self._via)}"
-        routes = self.source.run(route_cmd + " 2>/dev/null || echo []", timeout=30, check=False).json_list()
+        routes = self.source.run(route_cmd + " 2>/dev/null || echo []", timeout=30, check=False, sudo=True).json_list()
         if routes:
             result.out_interface = routes[0].str("dev", default="")
             result.source_address = routes[0].str("prefsrc", default="")
@@ -190,7 +196,8 @@ class Probe:
             watcher = threading.Thread(target=result._watch_arrivals, daemon=True)  # pylint: disable=protected-access
             watcher.start()
             time.sleep(1)  # let tcpdump start before the first packet
-        result.output = self.source.run(self._ping(None), timeout=self._count + REPLY_WAIT + 30, check=False).stdout
+        result.output = self.source.run(self._ping(None), timeout=self._count + REPLY_WAIT + 30, check=False,
+                                        sudo=True).stdout
         result.sent, result.received, result.rtt_avg, result.rtt_max = _parse_ping(result.output)
         if watcher is not None:
             watcher.join(timeout=REPLY_WAIT + 10)
@@ -238,7 +245,7 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         listen = REPLY_WAIT + self.probe._count + 3
         cmd = (f"timeout {listen} tcpdump -i any -nn -l -q -c {self.probe._count} "
                f"'icmp[icmptype] = icmp-echo and dst host {target.address}' 2>/dev/null")
-        out = target.endpoint.run(cmd, timeout=listen + 30, check=False).stdout
+        out = target.endpoint.run(cmd, timeout=listen + 30, check=False, sudo=True).stdout
         for line in out.splitlines():
             # 16:50:01.123456 eth0  In  IP 10.244.1.2 > 10.244.0.5: ICMP echo request, ...
             found = re.match(r"\S+ (\S+) +\S+ +IP (\S+) > ", line)
@@ -301,6 +308,7 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         evidence = {**self._evidence(), "problems": problems}
         return _expect(f"path: {self.probe.describe()}", not problems, self.probe.source.host, evidence)
 
+    @operation
     def expect_mtu(self, mtu: int) -> Expectation:
         """The path carries packets of exactly `mtu` bytes with Don't Fragment set, and nothing larger."""
         fits = self._resend(mtu)
@@ -317,7 +325,8 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         again = ProbeResult(self.probe)
         again.output = self.probe.source.run(self.probe._ping(size),
                                              timeout=self.probe._count + REPLY_WAIT + 30,
-                                             check=False).stdout
+                                             check=False,
+                                             sudo=True).stdout
         again.sent, again.received, again.rtt_avg, again.rtt_max = _parse_ping(again.output)
         return again
 

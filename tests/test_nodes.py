@@ -137,9 +137,11 @@ class NodeCommandTest(SDKTestCase):
         self.assertTrue(self.node.has_file(self.dir))
         self.assertFalse(self.node.has_file(f"{self.dir}/nope"))
 
-    def test_run_sends_its_undo(self) -> None:
-        self.node.run("true", undo="rm -f /run/x")
-        self.assertEqual(self.calls[-1][1]["undo_cmd"], "rm -f /run/x")
+    def test_run_has_no_sudo_unless_asked(self) -> None:
+        self.node.run("true")
+        self.assertFalse(self.calls[-1][1]["sudo"])
+        self.node.run("true", sudo=True)
+        self.assertTrue(self.calls[-1][1]["sudo"])
 
     def test_run_raises_when_the_command_fails_unless_check_is_off(self) -> None:
         self.assertEqual(self.node.run("exit 4", check=False).rc, 4)

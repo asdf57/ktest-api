@@ -1,6 +1,6 @@
 """The objects of the platform: nodes, pods, the cluster (k8s), Ansible plays and waits. Each
-method is one engine call or a few commands over SSH. The engine writes an undo to the journal for
-each change. It runs the journal when the session closes."""
+method is one engine call or a few commands over SSH. Nothing is recorded or undone by itself: a
+change returns a Handle, and the caller calls handle.undo() if it wants the old state back."""
 
 import abc
 import base64
@@ -8,7 +8,6 @@ import builtins
 import concurrent.futures
 import contextlib
 import copy
-import dataclasses
 import hashlib
 import datetime
 import json
@@ -23,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, overload, override
 
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_list, loads, plain
-from ._current import KtestError, call, engine
+from ._current import KtestError, call, checkpoint, engine, marked, operation
 from .net import Endpoint, pod_netns_command
 
 if TYPE_CHECKING:
@@ -58,6 +57,12 @@ def _name(node: "Node | str") -> str:
     if isinstance(node, str):
         return node
     return node.name
+
+
+def _replace_paths(path: str) -> tuple[str, str]:
+    """The quoted paths of the new file and of the original that replace_file uses for `path`."""
+    d, base = os.path.split(path)
+    return shlex.quote(os.path.join(d, f".{base}.ktest-new")), shlex.quote(os.path.join(d, f".{base}.ktest-orig"))
 
 
 def _optional_name(node: "Node | str | None") -> str | None:
@@ -100,21 +105,37 @@ class Process:
 
 
 class Handle:
-    """A change with an undo in the journal. undo() undoes the change now, not when the undo journal runs."""
+    """A change, with the old state in memory. undo() restores the old state now. A second undo()
+    does nothing. Nothing calls undo() unless the caller calls it. If the process stops, the handle
+    is lost."""
 
-    def __init__(self, undo_ids: list[int]) -> None:
-        self.undo_ids: list[int] = [i for i in undo_ids if i]
+    def __init__(self, restore: Callable[[], None] | None = None) -> None:
+        self._restore = restore
 
     def undo(self) -> None:
-        for undo_id in reversed(self.undo_ids):
-            call(engine().undo_run, undo_id=undo_id)
-        self.undo_ids = []
+        """Restore the state from before the change.
 
-    def release(self) -> None:
-        """Remove the undo from the journal and do not run it. Use it when the change is already undone."""
-        for undo_id in self.undo_ids:
-            call(engine().undo_release, undo_id=undo_id)
-        self.undo_ids = []
+        Raises KtestError if the restore fails. Then a second undo() tries again."""
+        if self._restore is not None:
+            self._restore()
+            self._restore = None
+
+
+def inverse_merge(old: JSONValue, patch: JSONValue) -> JSONValue:
+    """Returns the JSON merge patch that sets the values that `patch` changes back to their values in
+    `old` (RFC 7386). A key that was not in `old` gets null: the merge patch removes it."""
+    if not isinstance(patch, dict):
+        return copy.deepcopy(old)
+    before = old if isinstance(old, dict) else {}
+    back: dict[str, JSONValue] = {}
+    for key, value in patch.items():
+        if key not in before:
+            back[key] = inverse_merge({}, value) if isinstance(value, dict) else None
+        elif isinstance(value, dict) and isinstance(before[key], dict):
+            back[key] = inverse_merge(before[key], value)
+        else:
+            back[key] = copy.deepcopy(before[key])
+    return back
 
 
 @dataclass
@@ -123,7 +144,6 @@ class Result:
     stdout: str
     stderr: str
     duration: float
-    handle: Handle = dataclasses.field(default_factory=lambda: Handle([]))
 
     @property
     def ok(self) -> bool:
@@ -336,20 +356,18 @@ class Pod(Endpoint):
             sudo: bool = True,
             timeout: Duration = 60,
             stdin: str | None = None,
-            check: bool = True,
-            undo: str | None = None) -> "Result":
-        """Run a command in the network namespace of the pod, on its node. With undo=<cmd>, the undo
-        journal runs <cmd> in the namespace.
+            check: bool = True) -> "Result":
+        """Run a command in the network namespace of the pod, on its node, with the tools of the node.
+        The command enters the namespace with nsenter, which needs root: thus the default is
+        sudo=True.
 
         Raises CommandFailed if check=True and the exit code is not 0."""
-        undo_cmd = pod_netns_command(self.uid, undo) if undo is not None else None
         res = call(engine().exec,
                    node=self.host,
                    cmd=pod_netns_command(self.uid, cmd),
                    sudo=sudo,
                    timeout=seconds(timeout),
-                   stdin=stdin,
-                   undo_cmd=undo_cmd)
+                   stdin=stdin)
         if check and not res.ok:
             raise CommandFailed(self.label, cmd, res)
         return res
@@ -391,7 +409,9 @@ class Ssh(RebootMethod):
 
     @override
     def start(self, node: "Node") -> None:
-        node.run("systemd-run --quiet --on-active=2 --timer-property=AccuracySec=1s systemctl reboot", timeout=60)
+        node.run("systemd-run --quiet --on-active=2 --timer-property=AccuracySec=1s systemctl reboot",
+                 timeout=60,
+                 sudo=True)
 
 
 class Hooks:
@@ -399,7 +419,7 @@ class Hooks:
     object to platform.hooks. A hook runs in the thread of the event."""
 
     def before_reboot(self, node: "Node") -> None:
-        """The guards of node.reboot() passed. The reboot method starts after the hooks."""
+        """node.reboot() read the boot ID. The reboot method starts after the hooks."""
 
     def after_reboot(self, node: "Node", boot: "Boot | None") -> None:
         """The node is back with a new boot (boot), or the reboot method failed (boot is None)."""
@@ -453,22 +473,15 @@ class Node(Endpoint):
     @override
     def run(self,
             cmd: str,
-            sudo: bool = True,
+            sudo: bool = False,
             timeout: Duration = 60,
             stdin: str | bytes | None = None,
-            check: bool = True,
-            undo: str | None = None) -> Result:
-        """Run a command on the node over SSH. With check=False, the caller examines .rc. With
-        undo=<cmd>, ktest-api writes <cmd> to the undo journal before the command runs.
+            check: bool = True) -> Result:
+        """Run a command on the node over SSH, as it is: as the SSH user, or under sudo with
+        sudo=True. With check=False, the caller examines .rc.
 
         Raises CommandFailed if check=True and the exit code is not 0."""
-        res = call(engine().exec,
-                   node=self.name,
-                   cmd=cmd,
-                   sudo=sudo,
-                   timeout=seconds(timeout),
-                   stdin=stdin,
-                   undo_cmd=undo)
+        res = call(engine().exec, node=self.name, cmd=cmd, sudo=sudo, timeout=seconds(timeout), stdin=stdin)
         if check and not res.ok:
             raise CommandFailed(self.name, cmd, res)
         return res
@@ -483,15 +496,16 @@ class Node(Endpoint):
         except KtestError:
             return False
 
+    @operation
     def reboot(self, via: RebootMethod | None = None, timeout: Duration = "15m") -> Boot:
         """Reboot the node in three steps:
-        1. ktest-api checks the guards and reads the boot ID.
+        1. ktest-api reads the boot ID.
         2. The reboot method starts the reboot (default: Ssh, systemctl reboot over SSH).
         3. ktest-api waits for a new boot ID.
-        Returns the Boot when the node answers with a new boot ID.
-        Raises GuardRefused if another node is still disrupted or the reboot is not confirmed.
-        Raises KtestError if the node does not come back with a new boot ID in `timeout`.
-        The observations that run continue in the new boot, from before containerd and kubelet start."""
+        Returns the Boot when the node answers with a new boot ID. It does not ask for a
+        confirmation, and it does not check the other nodes.
+
+        Raises KtestError if the node does not come back with a new boot ID in `timeout`."""
         method = via or Ssh()
         call(engine().reboot_begin, node=self.name, timeout=seconds(timeout), via=method.name)
         hooks = list(self._platform.hooks)
@@ -514,33 +528,40 @@ class Node(Endpoint):
         """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH)."""
         call(engine().pull, node=self.name, remote=remote, local=local, timeout=seconds(timeout))
 
-    def replace_file(self, path: str, content: bytes, mode: str = "0644", undo: bool = True) -> Handle:
-        """Replace the file at `path` with `content`. ktest-api writes the new file next to `path` and
-        renames it to `path`. Thus a running program does not change ("Text file busy"), and no reader
-        sees a partial file. With undo (the default), the original file stays as a hard link, and the
-        undo renames it back. With undo=False, the change stays.
+    @operation
+    def replace_file(self, path: str, content: bytes, mode: str = "0644") -> Handle:
+        """Replace the file at `path` with `content`, as root. ktest-api writes the new file next to
+        `path` and renames it to `path`. Thus a running program does not change ("Text file busy"),
+        and no reader sees a partial file. The original file stays on the node as a hard link
+        (.<name>.ktest-orig). handle.undo() and restore_file(path) move it back.
 
-        Raises CommandFailed if undo=True and a file is mounted over `path`, or a copy from an earlier
-        run is left."""
+        Raises CommandFailed if a file is mounted over `path`, or if the original of an earlier
+        replace_file is still there (call restore_file first)."""
         q = shlex.quote(path)
-        d, base = os.path.split(path)
-        new = shlex.quote(os.path.join(d, f".{base}.ktest-new"))
-        orig = shlex.quote(os.path.join(d, f".{base}.ktest-orig"))
-        if undo:
-            self.run(f"if grep -q ' {path} ' /proc/self/mountinfo; then echo 'a file is mounted over {path}' >&2;"
-                     f" exit 3; fi\nif [ -e {orig} ]; then echo '{orig} exists: an earlier run did not restore"
-                     f" {path}' >&2; exit 3; fi")
+        new, orig = _replace_paths(path)
+        self.run(
+            f"if grep -q ' {path} ' /proc/self/mountinfo; then echo 'a file is mounted over {path}' >&2;"
+            f" exit 3; fi\nif [ -e {orig} ]; then echo '{orig} exists: an earlier replace_file of"
+            f" {path} is not restored (call restore_file)' >&2; exit 3; fi",
+            sudo=True)
         sha = hashlib.sha256(content).hexdigest()
-        upload = self.run(
-            f"set -e\nbase64 -d > {new}\nchmod {mode} {new}\necho '{sha}  {new}' | sha256sum -c >/dev/null",
-            stdin=base64.b64encode(content).decode(),
-            timeout=300,
-            undo=f"rm -f {new}" if undo else None)
-        if not undo:
-            self.run(f"mv -f {new} {q}")
-            return Handle([])
-        swap = self.run(f"set -e\nln {q} {orig}\nmv -f {new} {q}", undo=f"if [ -e {orig} ]; then mv -f {orig} {q}; fi")
-        return Handle(upload.handle.undo_ids + swap.handle.undo_ids)
+        try:
+            self.run(f"set -e\nbase64 -d > {new}\nchmod {mode} {new}\necho '{sha}  {new}' | sha256sum -c >/dev/null",
+                     stdin=base64.b64encode(content).decode(),
+                     timeout=300,
+                     sudo=True)
+            self.run(f"set -e\nln {q} {orig}\nmv -f {new} {q}", sudo=True)
+        finally:
+            self.run(f"rm -f {new}", sudo=True, check=False)
+        return Handle(lambda: self.restore_file(path))
+
+    def restore_file(self, path: str) -> None:
+        """Move the original of an earlier replace_file back to `path`, as root. If there is no
+        original, do nothing. Thus a cleanup can call it in each case.
+
+        Raises CommandFailed if the move fails."""
+        new, orig = _replace_paths(path)
+        self.run(f"rm -f {new}\nif [ -e {orig} ]; then mv -f {orig} {shlex.quote(path)}; fi", sudo=True)
 
     def file(self, path: str) -> str | None:
         """The content of the file, or None if the file does not exist. It changes nothing. A sysctl
@@ -549,7 +570,8 @@ class Node(Endpoint):
         Raises CommandFailed if the file exists but ktest-api cannot read it."""
         res = self.run(
             f"cat -- {shlex.quote(path)} 2>/dev/null || {{ test -e {shlex.quote(path)} && exit 2; exit 3; }}",
-            check=False)
+            check=False,
+            sudo=True)
         if res.rc == 3:
             return None
         if not res.ok:
@@ -560,7 +582,7 @@ class Node(Endpoint):
         """True if the path exists on the node (a file, a directory or a different type).
 
         Raises CommandFailed if `test -e` itself fails (exit code 2 or more)."""
-        res = self.run(f"test -e {shlex.quote(path)}", check=False)
+        res = self.run(f"test -e {shlex.quote(path)}", check=False, sudo=True)
         if res.rc not in (0, 1):
             raise CommandFailed(self.name, f"test -e {path}", res)
         return res.ok
@@ -584,21 +606,16 @@ class Node(Endpoint):
         """The Node object of the API for this node, or None if the node is not in the cluster."""
         return self._platform.k8s.get("v1", "Node", self.name)
 
-    def cordon(self) -> None:
-        """Stop new pods on the node (spec.unschedulable). The undo uncordons the node."""
-        self._platform.k8s.patch("v1",
-                                 "Node",
-                                 self.name, {"spec": {
-                                     "unschedulable": True
-                                 }},
-                                 undo={"spec": {
-                                     "unschedulable": False
-                                 }})
+    def cordon(self) -> Handle:
+        """Stop new pods on the node (spec.unschedulable). handle.undo() sets the old value again."""
+        return self._platform.k8s.patch("v1", "Node", self.name, {"spec": {"unschedulable": True}})
 
-    def uncordon(self) -> None:
-        """Let new pods run on the node again. This change has no undo."""
-        self._platform.k8s.patch("v1", "Node", self.name, {"spec": {"unschedulable": False}}, undo=False)
+    def uncordon(self) -> Handle:
+        """Let new pods run on the node again. It does nothing if the node is not cordoned. Thus a
+        cleanup can call it in each case. handle.undo() sets the old value again."""
+        return self._platform.k8s.patch("v1", "Node", self.name, {"spec": {"unschedulable": False}})
 
+    @operation
     def journal(
         self,
         units: list[str] | None = None,
@@ -646,11 +663,12 @@ class Node(Endpoint):
                               identifiers=identifiers,
                               fields=fields,
                               boot_wall=base)
-        res = self.run(shlex.join(cmd), timeout=300, check=False)
+        res = self.run(shlex.join(cmd), timeout=300, check=False, sudo=True)
         if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # a journalctl without PCRE2
             res = self.run(shlex.join([a for a in cmd if a not in ("-g", grep, "--case-sensitive=true")]),
                            timeout=300,
-                           check=False)
+                           check=False,
+                           sudo=True)
         pattern = re.compile(grep) if grep else None
         grouping = re.compile(group) if group else None
         lo = since if isinstance(since, (int, float)) else None
@@ -695,10 +713,12 @@ class Node(Endpoint):
         """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries."""
         res = self.run(shlex.join(["journalctl", "-b",
                                    str(boot), "-n", "1", "-o", "json", "--output-fields=_BOOT_ID"]),
-                       timeout=60)
+                       timeout=60,
+                       sudo=True)
         e = json.loads(res.stdout.splitlines()[-1])
         return (int(e["__REALTIME_TIMESTAMP"]) - int(e["__MONOTONIC_TIMESTAMP"])) / 1e6
 
+    @operation
     def boot_timeline(self,
                       units: list[str] | None = None,
                       files: list[str] | None = None,
@@ -709,7 +729,7 @@ class Node(Endpoint):
             "cat /proc/sys/kernel/random/boot_id; cut -d' ' -f1 /proc/uptime; awk '/^btime/ {print $2}' /proc/stat; "
             "systemctl show -p UserspaceTimestampMonotonic -p FinishTimestampMonotonic",
             check=True,
-        ).stdout.splitlines()
+            sudo=True).stdout.splitlines()
         boot_id, uptime, btime = head[0], float(head[1]), int(head[2])
         manager = _props("\n".join(head[3:]))
         timeline = BootTimeline(
@@ -725,7 +745,7 @@ class Node(Endpoint):
         if units:
             props = ("Id,LoadState,ActiveState,SubState,Result,NRestarts,InactiveExitTimestampMonotonic,"
                      "ExecMainStartTimestampMonotonic,ActiveEnterTimestampMonotonic,InactiveEnterTimestampMonotonic")
-            out = self.run(f"systemctl show -p {props} -- {shlex.join(units)}", check=True).stdout
+            out = self.run(f"systemctl show -p {props} -- {shlex.join(units)}", check=True, sudo=True).stdout
             for block in out.split("\n\n"):
                 p = _props(block)
                 if not p.get("Id") or p.get("LoadState") == "not-found":
@@ -741,15 +761,18 @@ class Node(Endpoint):
                     active=_usec(p.get("ActiveEnterTimestampMonotonic")),
                     inactive=_usec(p.get("InactiveEnterTimestampMonotonic")),
                 )
-        failed = self.run("systemctl list-units --state=failed --plain --no-legend --no-pager", check=False).stdout
+        failed = self.run("systemctl list-units --state=failed --plain --no-legend --no-pager", check=False,
+                          sudo=True).stdout
         timeline.failed = [line.split()[0] for line in failed.splitlines() if line.strip()]
         for f in files or []:
-            res = self.run(f"stat -c %Y {shlex.quote(f)}", check=False)
+            res = self.run(f"stat -c %Y {shlex.quote(f)}", check=False, sudo=True)
             timeline.files[f] = None
             if res.ok:
                 timeline.files[f] = float(int(res.stdout) - btime)
         for name in processes or []:
-            res = self.run(f"pid=$(pgrep -xo {shlex.quote(name)}) && awk '{{print $22}}' /proc/$pid/stat", check=False)
+            res = self.run(f"pid=$(pgrep -xo {shlex.quote(name)}) && awk '{{print $22}}' /proc/$pid/stat",
+                           check=False,
+                           sudo=True)
             timeline.processes[name] = None
             if res.ok and res.stdout.strip():
                 timeline.processes[name] = int(res.stdout) / 100  # from clock ticks (USER_HZ 100) to seconds
@@ -782,9 +805,12 @@ class NodeGroup(builtins.list[Node]):
         other nodes that failed."""
         if not self:
             return []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(self), thread_name_prefix="ktest-run") as pool:
-            futures = [pool.submit(fn, node) for node in self]
-            concurrent.futures.wait(futures)
+        with marked():  # a signal handler does not raise in the wait (see in_call)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(self), thread_name_prefix="ktest-run") as pool:
+                futures = [pool.submit(fn, node) for node in self]
+                while not all(f.done() for f in futures):
+                    concurrent.futures.wait(futures, timeout=0.05)
+        checkpoint()  # after interrupt(): each thread finished its call; raise Cancelled one time here
         failed = [(node, f.exception()) for node, f in zip(self, futures) if f.exception() is not None]
         if failed:
             first = failed[0][1]
@@ -859,21 +885,24 @@ def _plain_map(m: Mapping[str, JSONInput] | None) -> JSON | None:
 
 class K8s:
 
-    def apply(self,
-              manifest: str | Mapping[str, JSONInput] | Sequence[Mapping[str, JSONInput]],
-              undo: bool = True) -> Handle:
-        """Server-side apply YAML or JSON text, a dict, or a list of dicts. ktest-api sets the label
-        ktest.io/run=<the label of the engine> on the objects. The undo deletes them. With undo=False,
-        the objects stay. Use undo=False to change objects that this run did not create.
-
-        Raises GuardRefused if undo=True and an object exists that this run did not create."""
+    def apply(self, manifest: str | Mapping[str, JSONInput] | Sequence[Mapping[str, JSONInput]]) -> Handle:
+        """Server-side apply YAML or JSON text, a dict, or a list of dicts, as it is. handle.undo()
+        restores each object: it applies the old object again, or deletes an object that did not
+        exist before (newest first)."""
         if isinstance(manifest, Mapping):
             text = json.dumps(plain(manifest))
         elif isinstance(manifest, str):
             text = manifest
         else:
             text = "\n---\n".join(json.dumps(plain(m)) for m in manifest)
-        return Handle(call(engine().k8s_apply, manifest=text, with_undo=undo))
+        changes = call(engine().k8s_apply, manifest=text)
+
+        @operation
+        def restore() -> None:
+            for change in reversed(changes):
+                call(engine().k8s_restore, ref=change["ref"], old=change["old"])
+
+        return Handle(restore)
 
     def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> Json | None:
         found = call(engine().k8s_get, api_version=api_version, kind=kind, name=name, namespace=namespace)
@@ -927,71 +956,70 @@ class K8s:
         deleted."""
         return [p for p in self.pods(namespace, selector, node, name) if p.running]
 
-    def namespace(self, name: str, labels: Mapping[str, str] | None = None, undo: bool = True) -> str:
-        """Create the namespace `name` and return the name. The undo deletes the namespace and all
-        objects in it. With undo=False, the namespace stays."""
+    def namespace(self, name: str, labels: Mapping[str, str] | None = None) -> Handle:
+        """Create the namespace `name` (apply). handle.undo() deletes the namespace and all objects in
+        it, if this call made it."""
         metadata: dict[str, JSONInput] = {"name": name}
         if labels:
             metadata["labels"] = dict(labels)
-        self.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": metadata}, undo=undo)
-        return name
+        return self.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": metadata})
 
     def label(self,
               api_version: str,
               kind: str,
               name: str,
               labels: Mapping[str, str | None],
-              namespace: str | None = None,
-              undo: bool = True) -> Handle:
-        """Set labels on an object. None removes a label. The undo sets the old values again. With
-        undo=False, the change stays. For example: t.k8s.label("v1", "Node", "beelink", {"lab/flannel": None}).
-
-        Raises KtestError if undo=True and the object does not exist."""
-        return self._metadata("labels", api_version, kind, name, labels, namespace, undo)
+              namespace: str | None = None) -> Handle:
+        """Set labels on an object. None removes a label. handle.undo() sets the old values again. For
+        example: api.k8s.label("v1", "Node", "beelink", {"lab/flannel": None})."""
+        return self.patch(api_version, kind, name, {"metadata": {"labels": dict(labels)}}, namespace=namespace)
 
     def annotate(self,
                  api_version: str,
                  kind: str,
                  name: str,
                  annotations: Mapping[str, str | None],
-                 namespace: str | None = None,
-                 undo: bool = True) -> Handle:
+                 namespace: str | None = None) -> Handle:
         """Set annotations on an object, as label() sets labels."""
-        return self._metadata("annotations", api_version, kind, name, annotations, namespace, undo)
-
-    def _metadata(self, part: str, api_version: str, kind: str, name: str, values: Mapping[str, str | None],
-                  namespace: str | None, undo: bool) -> Handle:
-        patch: JSONInput = {"metadata": {part: dict(values)}}
-        if not undo:
-            return self.patch(api_version, kind, name, patch, undo=False, namespace=namespace)
-        current = self.get(api_version, kind, name, namespace=namespace)
-        if current is None:
-            raise KtestError(f"{kind} {name} does not exist")
-        old = current.obj("metadata", part) if current.has("metadata", part) else Json({})
-        restore: JSONInput = {"metadata": {part: {k: old.str(k) if old.has(k) else None for k in values}}}
-        return self.patch(api_version, kind, name, patch, undo=restore, namespace=namespace)
+        return self.patch(api_version,
+                          kind,
+                          name, {"metadata": {
+                              "annotations": dict(annotations)
+                          }},
+                          namespace=namespace)
 
     def patch(self,
               api_version: str,
               kind: str,
               name: str,
               patch: JSONInput,
-              *,
-              undo: JSONInput | Literal[False],
               namespace: str | None = None,
               type: str = "merge") -> Handle:
-        """Patch an object. `undo` is the patch (of the same type) that undoes the change. The undo
-        journal applies it. With undo=False, the change stays. A patch has no automatic undo."""
-        undo_patch = None if undo is False else undo
-        undo_id = call(engine().k8s_patch,
-                       api_version=api_version,
-                       kind=kind,
-                       name=name,
-                       namespace=namespace,
-                       type=type,
-                       patch=plain(patch),
-                       undo_patch=None if undo_patch is None else plain(undo_patch))
-        return Handle([undo_id])
+        """Patch an object (type "merge", "strategic" or "json"). For a merge or a strategic patch,
+        handle.undo() sets the old values of the changed keys again, with a merge patch.
+
+        Raises KtestError from handle.undo() for a json patch: it has no undo."""
+        body = plain(patch)
+        old = call(engine().k8s_patch,
+                   api_version=api_version,
+                   kind=kind,
+                   name=name,
+                   namespace=namespace,
+                   type=type,
+                   patch=body)
+
+        def restore() -> None:
+            if type == "json":
+                raise KtestError(f"{kind} {name}: a json patch has no undo")
+            call(engine().k8s_patch,
+                 api_version=api_version,
+                 kind=kind,
+                 name=name,
+                 namespace=namespace,
+                 type="merge",
+                 patch=inverse_merge(old or {}, body))
+
+        return Handle(restore)
 
     def delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Duration = 0) -> None:
         call(engine().k8s_delete,
@@ -1001,25 +1029,17 @@ class K8s:
              namespace=namespace,
              wait=seconds(wait))
 
-    def scale(self, kind: str, name: str, namespace: str, replicas: int, undo: int | None = None) -> Handle:
-        """Set the replicas of a Deployment, StatefulSet or ReplicaSet. `undo` is the count that the
-        undo sets. With None, there is no undo, for example for objects that the undo deletes."""
-        return self.patch("apps/v1",
-                          kind,
-                          name, {"spec": {
-                              "replicas": replicas
-                          }},
-                          undo=False if undo is None else {"spec": {
-                              "replicas": undo
-                          }},
-                          namespace=namespace)
+    def scale(self, kind: str, name: str, namespace: str, replicas: int) -> Handle:
+        """Set the replicas of a Deployment, StatefulSet or ReplicaSet. handle.undo() sets the old
+        count again."""
+        return self.patch("apps/v1", kind, name, {"spec": {"replicas": replicas}}, namespace=namespace)
 
     def rollout_restart(self, kind: str, name: str, namespace: str) -> None:
         """Do what `kubectl rollout restart` does: put a time stamp on the pod template. Then the
-        controller replaces each pod. This change has no undo."""
+        controller replaces each pod. A restart has no undo."""
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         patch = {"spec": {"template": {"metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": stamp}}}}}
-        self.patch("apps/v1", kind, name, patch, undo=False, namespace=namespace, type="strategic")
+        self.patch("apps/v1", kind, name, patch, namespace=namespace, type="strategic")
 
     def boot_id(self, node: "Node | str") -> str:
         """The boot ID that the API reports for the node (status.nodeInfo.bootID)."""
@@ -1034,23 +1054,17 @@ class Ansible:
         play: str,
         limit: "Node | str | None" = None,
         vars: Mapping[str, JSONInput] | None = None,
-        undo_vars: Mapping[str, JSONInput] | None = None,
-        undo_play: str | None = None,
-        undo_limit: str | None = None,
         env: dict[str, str] | None = None,
-    ) -> Handle:
-        """Run an Ansible play. The path is relative to ansible.project_dir of the site. With undo_vars
-        or undo_play, ktest-api writes the undo play to the journal before the play runs. For example:
-        vars={"mode": "install"}, undo_vars={"mode": "uninstall"}."""
-        undo_id = call(engine().play,
-                       play=play,
-                       limit=_optional_name(limit),
-                       vars=_plain_map(vars),
-                       undo_vars=_plain_map(undo_vars),
-                       undo_play=undo_play,
-                       undo_limit=undo_limit,
-                       env=dict(env) if env else None)
-        return Handle([undo_id])
+    ) -> None:
+        """Run an Ansible play. The path is relative to ansible.project_dir of the site. A play has no
+        undo: to undo a play, run a play that undoes it.
+
+        Raises KtestError if the play fails."""
+        call(engine().play,
+             play=play,
+             limit=_optional_name(limit),
+             vars=_plain_map(vars),
+             env=dict(env) if env else None)
 
 
 class Wait:

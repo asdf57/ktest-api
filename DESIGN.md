@@ -103,9 +103,6 @@ Each public function or method is a question or an action. Its name tells which.
 - **Wrappers** exist only for core operations (`k8s.namespace`, `k8s.label`, `node.cordon`). The
   general call (`k8s.apply` with a full manifest, `node.run`) always works.
 
-**Gap:** today `node.run()` and the other node calls use sudo by default, except for the user
-root. `connect()` sets `ssh.become: sudo`. The parameter `sudo=False` turns it off for one call.
-
 ## 5. Changes and undo
 
 An action that changes the site returns a `Handle`. Just before the change, the action reads the
@@ -130,14 +127,6 @@ old state. The handle keeps the old state in memory. `handle.undo()` restores it
   - `node.uncordon()` sets `unschedulable` to false, also if it is false.
   - `node.restore_file(path)` moves the original back if it exists, and does nothing if not.
 
-**Gap:** today each change writes an undo entry to a journal on disk (`engine/journal.py`,
-`undo.jsonl`), the parameter `undo=True` is the default, `Session.close()` runs the journal, and
-`ktest-api recover` runs the entries that are left. `Handle.undo()` runs the journal entry, a fixed
-inverse ("delete what apply made"), not the old state. `Handle.release()` removes an entry.
-`node.cordon()` returns no handle. `k8s.apply` adds the label `ktest.io/run` and refuses to
-change an object without that label (`GuardRefused`). `node.restore_file` does not exist.
-`k8s.delete` is already idempotent.
-
 ## 6. Errors
 
 - Each exception of ktest-api is a subclass of `KtestError`. `except KtestError` catches each
@@ -150,16 +139,15 @@ change an object without that label (`GuardRefused`). `node.restore_file` does n
   consumer stopped the session (section 7).
 - A docstring tells each subclass that the function raises, and when.
 
-**Gap:** `GuardRefused` exists for the reboot guards and the apply guard. Both guards go (sections
-5 and 8), and `GuardRefused` goes with them.
-
 ## 7. Cancellation
 
 The engine has a `Context`. A consumer stops the calls through the session, at two levels:
 
 - **`interrupt()`**: a call that runs now runs to completion, or to its own timeout. Then it raises
-  `Cancelled` one time. If no call runs, the next call raises it. Later calls work again. Thus the
-  consumer's `finally` blocks can still call ktest-api. Use it for a graceful stop.
+  `Cancelled` one time. If no call runs, the next call raises it. Calls in other threads also raise
+  `Cancelled` after their current call. The interrupt ends when the main thread gets its
+  `Cancelled`. Then later calls work again. Thus the consumer's `finally` blocks can still call
+  ktest-api. Use it for a graceful stop.
 - **`cancel()`**: a call that runs now ends at once. The engine kills its remote command (the whole
   process group) and ends its wait. The engine (locks, connections, threads) stays consistent. The
   call raises `Cancelled`, and each later call raises `Cancelled` at once. Use it for a fast stop.
@@ -176,10 +164,6 @@ section 9).
 `NodeGroup.run` waits for its threads with a loop that checks the context. After `interrupt()`,
 each thread finishes its current call. Then `NodeGroup.run` raises `Cancelled` one time.
 
-**Gap:** today the engine has one level: `ctx.cancel()` ends the running calls at once. There is
-no `interrupt()`, no `in_call()`, and `NodeGroup.run` waits with `concurrent.futures.wait`, which a
-signal can interrupt while it holds the locks of the futures.
-
 ## 8. Reboots
 
 `node.reboot(via=<RebootMethod>)` is one action:
@@ -192,12 +176,8 @@ The reboot method is code (`RebootMethod` subclasses in `reboot.py`, or in the c
 site setting. `reboot()` does not ask for a confirmation, and it does not check the other nodes. A
 consumer that must not have two nodes down checks this before it calls `reboot()`.
 
-**Gap:** today the engine refuses a reboot while another node is down (`reboot_begin`), and
-`wait.node_ready` clears that state. `connect()` asks on the terminal before the first reboot of
-each node (`ask_on_terminal`), unless `Config.yes`. `reboot()` calls the `before_reboot` and
-`after_reboot` methods of each `Hooks` object in `platform.hooks`. The `Node.reboot` docstring
-names the observations of ktest. The stubs `IpmiPowerCycle` and `IloColdBoot` raise
-`NotImplementedError`.
+**Gap:** `reboot()` calls the `before_reboot` and `after_reboot` methods of each `Hooks` object
+in `platform.hooks` (section 9).
 
 ## 9. Extensions and the server
 
@@ -213,25 +193,12 @@ boot unit; after the reboot, a hook adopts that unit. ktest must change first: t
 the boot unit when the observation starts, and writes to a directory on disk, one subdirectory for
 each boot ID. Then `Hooks` goes.
 
-**Gap:** today `DELETE /session` undoes the changes before it closes the session, and the request
-bodies have `undo` fields. `ext/osb.py` reads `KTEST_OSB_*` variables and has placeholder paths.
+**Gap:** `ext/osb.py` reads `KTEST_OSB_*` variables and has placeholder paths.
 
 ## 10. All gaps
 
 | Area | Today | Target | Section |
 |---|---|---|---|
-| Undo | a journal on disk, `undo=True` by default, the undo at `close()`, `ktest-api recover` | a `Handle` with the old state in memory; the caller calls `undo()` | 5 |
-| `Handle` | runs a journal entry, a fixed inverse; `release()` | restores the old state; no `release()` | 5 |
-| Labels | `k8s.apply` adds `ktest.io/run` | nothing added | 2, 5 |
-| Apply guard | `GuardRefused` for an object without the run label | no guard | 5 |
-| `restore_file` | does not exist | `node.restore_file(path)`, idempotent | 5 |
-| `cordon()` | no handle | returns a `Handle` | 5 |
-| Cancellation | one level, `cancel()` | `interrupt()` and `cancel()`, `in_call()` | 7 |
-| `NodeGroup.run` | `concurrent.futures.wait` | a loop that checks the context | 7 |
-| Reboot guards | in the engine; confirmation on the terminal; `Config.yes` | none; a consumer checks before its call | 2, 8 |
 | `Hooks` | `before_reboot`, `after_reboot`, used only by the ktest observer | removed, after the observer changes | 2, 9 |
-| `GuardRefused` | used by both guards | removed | 6 |
-| Reboot stubs | `IpmiPowerCycle`, `IloColdBoot` | removed | 8 |
-| Server | `DELETE /session` undoes; `undo` fields | closes only | 9 |
-| sudo | node calls use sudo by default (`become: sudo`), except as root | no sudo unless `sudo=True` | 4 |
+| `ext/osb.py` | `KTEST_OSB_*` variables, placeholder paths | open: needs the real OSB API | 9 |
 | Names | `ktest-api`, field manager and User-Agent `ktest`, `KTEST_*` variables | open: a separate decision | 1 |
