@@ -17,16 +17,20 @@ with connect(config()) as api:
     # The data of containerd: crictl prints JSON. The typed accessors read it.
     sandboxes = node.run("crictl pods -o json", sudo=True).json().objs("items")
     containers = node.run("crictl ps -a -o json", sudo=True).json().objs("containers")
-    print(f"containerd: {len(sandboxes)} sandboxes "
-          f"({dict(Counter(s.str('state') for s in sandboxes))}), {len(containers)} containers "
-          f"({dict(Counter(c.str('state') for c in containers))})")
+    print(
+        f"containerd: {len(sandboxes)} sandboxes "
+        f"({dict(Counter(s.str('state') for s in sandboxes))}), {len(containers)} containers "
+        f"({dict(Counter(c.str('state') for c in containers))})"
+    )
 
     # The containers with the most restarts: the attempt counter of crictl.
     by_attempt = sorted(containers, key=lambda c: -c.int("metadata", "attempt", default=0))
     for c in by_attempt[:5]:
-        print(f"  attempt {c.int('metadata', 'attempt', default=0):>4}  {c.str('state'):<18} "
-              f"{c.str('labels', 'io.kubernetes.pod.namespace', default='?')}/"
-              f"{c.str('labels', 'io.kubernetes.pod.name', default='?')} [{c.str('metadata', 'name')}]")
+        print(
+            f"  attempt {c.int('metadata', 'attempt', default=0):>4}  {c.str('state'):<18} "
+            f"{c.str('labels', 'io.kubernetes.pod.namespace', default='?')}/"
+            f"{c.str('labels', 'io.kubernetes.pod.name', default='?')} [{c.str('metadata', 'name')}]"
+        )
 
     # The data of the API for the same node: typed Pods.
     pods = node.pods()

@@ -166,8 +166,9 @@ class Image:
         stop is True if a whiteout in this layer hides the path in the lower layers."""
         media = layer.str("mediaType", default="")
         if "zstd" in media:
-            raise RegistryError(f"{self.name}: the layer {layer.str('digest')} is zstd, which is not supported",
-                                self.name)
+            raise RegistryError(
+                f"{self.name}: the layer {layer.str('digest')} is zstd, which is not supported", self.name
+            )
         found: tuple[bytes, int] | None = None
         target: str | None = None
         stop = False
@@ -183,7 +184,7 @@ class Image:
                         stop = True
                     elif member.issym() and _covers(name, path):
                         link = posixpath.join(posixpath.dirname(name), member.linkname)
-                        target = posixpath.normpath("/" + link).lstrip("/") + path[len(name):]
+                        target = posixpath.normpath("/" + link).lstrip("/") + path[len(name) :]
                     elif name == path and member.islnk():
                         target = posixpath.normpath("/" + member.linkname).lstrip("/")
                     elif name == path and member.isfile():
@@ -197,8 +198,9 @@ class Image:
                         break
             stream.drain()
         if stream.digest() != layer.str("digest"):
-            raise RegistryError(f"{self.name}: the layer has the digest {stream.digest()}, not {layer.str('digest')}",
-                                self.name)
+            raise RegistryError(
+                f"{self.name}: the layer has the digest {stream.digest()}, not {layer.str('digest')}", self.name
+            )
         return found, target, stop
 
     # HTTP.
@@ -224,18 +226,20 @@ class Image:
                     self._token = self._get_token(challenge)
                     continue
                 body = e.read(300).decode(errors="replace").strip()
-                raise RegistryError(f"{self.name}: GET {url}: {e.code} {e.reason}: {body or 'no message'}", self.name,
-                                    e.code) from e
+                raise RegistryError(
+                    f"{self.name}: GET {url}: {e.code} {e.reason}: {body or 'no message'}", self.name, e.code
+                ) from e
             except (urllib.error.URLError, OSError) as e:
                 raise RegistryError(f"{self.name}: GET {url}: {e}", self.name) from e
         raise RegistryError(f"{self.name}: GET {url}: the registry refuses the anonymous token", self.name, 401)
 
     def _get_token(self, challenge: str) -> str:
-        params = _challenge_params(challenge[len("bearer "):])
+        params = _challenge_params(challenge[len("bearer ") :])
         realm = params.pop("realm", "")
         if not realm:
-            raise RegistryError(f"{self.name}: the registry asks for a token, but gives no realm: {challenge}",
-                                self.name, 401)
+            raise RegistryError(
+                f"{self.name}: the registry asks for a token, but gives no realm: {challenge}", self.name, 401
+            )
         params.setdefault("scope", f"repository:{self.ref.repository}:pull")
         url = realm + ("&" if "?" in realm else "?") + urllib.parse.urlencode(params)
         try:
@@ -284,7 +288,7 @@ class _Hashed(io.RawIOBase):
     def readinto(self, buffer: Buffer) -> int:
         view = memoryview(buffer).cast("B")
         data = self._raw.read(len(view))
-        view[:len(data)] = data
+        view[: len(data)] = data
         self._sha.update(data)
         return len(data)
 

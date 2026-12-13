@@ -16,30 +16,13 @@ from ktest_api import Config
 FAKE_SSH = pathlib.Path(__file__).with_name("ssh")
 
 RESOURCES = {
-    "kind":
-    "APIResourceList",
-    "groupVersion":
-    "v1",
+    "kind": "APIResourceList",
+    "groupVersion": "v1",
     "resources": [
-        {
-            "name": "nodes",
-            "kind": "Node",
-            "namespaced": False,
-            "verbs": ["list"]
-        },
-        {
-            "name": "pods",
-            "kind": "Pod",
-            "namespaced": True,
-            "verbs": ["list"]
-        },
-        {
-            "name": "events",
-            "kind": "Event",
-            "namespaced": True,
-            "verbs": ["list"]
-        },
-    ]
+        {"name": "nodes", "kind": "Node", "namespaced": False, "verbs": ["list"]},
+        {"name": "pods", "kind": "Pod", "namespaced": True, "verbs": ["list"]},
+        {"name": "events", "kind": "Event", "namespaced": True, "verbs": ["list"]},
+    ],
 }
 
 
@@ -69,36 +52,24 @@ class Cluster:
         (self.root / "bin").mkdir()
         shutil.copy(FAKE_SSH, self.root / "bin" / "ssh")
         (self.root / "inventory.yaml").write_text(
-            "all: {hosts: {a: {ansible_host: a, ansible_user: root}, b: {ansible_host: b, ansible_user: root}}}\n")
+            "all: {hosts: {a: {ansible_host: a, ansible_user: root}, b: {ansible_host: b, ansible_user: root}}}\n"
+        )
         for node in ("a", "b"):
             (self.root / "nodes" / node).mkdir(parents=True)
             (self.root / "nodes" / node / "boot_id").write_text("boot-1\n")
         port = self.api.server_address[1]
         (self.root / "kubeconfig").write_text(
-            json.dumps({
-                "apiVersion": "v1",
-                "kind": "Config",
-                "current-context": "fake",
-                "clusters": [{
-                    "name": "fake",
-                    "cluster": {
-                        "server": f"http://127.0.0.1:{port}"
-                    }
-                }],
-                "users": [{
-                    "name": "fake",
-                    "user": {
-                        "token": "x"
-                    }
-                }],
-                "contexts": [{
-                    "name": "fake",
-                    "context": {
-                        "cluster": "fake",
-                        "user": "fake"
-                    }
-                }],
-            }))
+            json.dumps(
+                {
+                    "apiVersion": "v1",
+                    "kind": "Config",
+                    "current-context": "fake",
+                    "clusters": [{"name": "fake", "cluster": {"server": f"http://127.0.0.1:{port}"}}],
+                    "users": [{"name": "fake", "user": {"token": "x"}}],
+                    "contexts": [{"name": "fake", "context": {"cluster": "fake", "user": "fake"}}],
+                }
+            )
+        )
 
     def config(self) -> Config:
         """The connect() keywords for the two nodes."""

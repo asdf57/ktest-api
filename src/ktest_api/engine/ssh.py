@@ -88,8 +88,16 @@ class Client:
     def _args(self, n: Node) -> list[str]:
         strict = "yes" if self.cfg.strict_host_keys else "no"
         args = [
-            "-o", "BatchMode=yes", "-o", f"ConnectTimeout={self.cfg.connect_timeout}", "-o", "ServerAliveInterval=5",
-            "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=" + strict
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            f"ConnectTimeout={self.cfg.connect_timeout}",
+            "-o",
+            "ServerAliveInterval=5",
+            "-o",
+            "ServerAliveCountMax=3",
+            "-o",
+            "StrictHostKeyChecking=" + strict,
         ]
         if self.cfg.identity:
             args += ["-i", self.cfg.identity, "-o", "IdentitiesOnly=yes"]
@@ -142,12 +150,14 @@ class Client:
             if rem is not None:
                 timeout = min(timeout, rem)
             try:
-                subprocess.run(["ssh", *args],
-                               stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL,
-                               timeout=timeout,
-                               check=False)
+                subprocess.run(
+                    ["ssh", *args],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=timeout,
+                    check=False,
+                )
             except subprocess.TimeoutExpired:
                 pass
 

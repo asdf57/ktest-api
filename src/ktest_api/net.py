@@ -35,6 +35,7 @@ REPLY_WAIT = 2
 class Expectation:
     """The result of an expect_* method: a named statement about the platform, true or false, with
     the evidence. It records nothing. A test framework records it (ktest: t.check(expectation))."""
+
     name: str
     ok: bool
     node: str | None = None
@@ -62,12 +63,9 @@ class Endpoint:
     """What Node and Pod share: a network namespace you can run commands in. Subclasses provide
     run(cmd) (runs in the namespace) and the two names below."""
 
-    def run(self,
-            cmd: str,
-            sudo: bool = False,
-            timeout: "Duration" = 60,
-            stdin: str | None = None,
-            check: bool = True) -> "Result":
+    def run(
+        self, cmd: str, sudo: bool = False, timeout: "Duration" = 60, stdin: str | None = None, check: bool = True
+    ) -> "Result":
         raise NotImplementedError
 
     @property
@@ -94,7 +92,8 @@ class Endpoint:
                     mtu=link.int("mtu", default=0),
                     up="UP" in link.strs("flags"),
                     addresses=[a.str("local") for a in link.objs("addr_info") if a.str("scope", default="") != "host"],
-                ))
+                )
+            )
         return found
 
     def address_of(self, ifname: str | None = None) -> str:
@@ -119,14 +118,14 @@ class Endpoint:
     @operation
     def tc(self, dev: str) -> "TcState":
         """The tc qdiscs and filters on one device in this namespace (tc -j -s -d)."""
-        qdiscs = self.run(f"tc -j -s -d qdisc show dev {shlex.quote(dev)}", timeout=30, check=False,
-                          sudo=True).json_list()
+        qdiscs = self.run(
+            f"tc -j -s -d qdisc show dev {shlex.quote(dev)}", timeout=30, check=False, sudo=True
+        ).json_list()
         filters: dict[str, list[Json]] = {}
         for direction in ("ingress", "egress"):
-            out = self.run(f"tc -j -s -d filter show dev {shlex.quote(dev)} {direction}",
-                           timeout=30,
-                           check=False,
-                           sudo=True)
+            out = self.run(
+                f"tc -j -s -d filter show dev {shlex.quote(dev)} {direction}", timeout=30, check=False, sudo=True
+            )
             filters[direction] = [e for e in out.json_list() if e.has("options")]
         return TcState(self, dev, qdiscs, filters)
 
@@ -196,8 +195,9 @@ class Probe:
             watcher = threading.Thread(target=result._watch_arrivals, daemon=True)  # pylint: disable=protected-access
             watcher.start()
             time.sleep(1)  # let tcpdump start before the first packet
-        result.output = self.source.run(self._ping(None), timeout=self._count + REPLY_WAIT + 30, check=False,
-                                        sudo=True).stdout
+        result.output = self.source.run(
+            self._ping(None), timeout=self._count + REPLY_WAIT + 30, check=False, sudo=True
+        ).stdout
         result.sent, result.received, result.rtt_avg, result.rtt_max = _parse_ping(result.output)
         if watcher is not None:
             watcher.join(timeout=REPLY_WAIT + 10)
@@ -243,8 +243,10 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         if target.endpoint is None:
             return
         listen = REPLY_WAIT + self.probe._count + 3
-        cmd = (f"timeout {listen} tcpdump -i any -nn -l -q -c {self.probe._count} "
-               f"'icmp[icmptype] = icmp-echo and dst host {target.address}' 2>/dev/null")
+        cmd = (
+            f"timeout {listen} tcpdump -i any -nn -l -q -c {self.probe._count} "
+            f"'icmp[icmptype] = icmp-echo and dst host {target.address}' 2>/dev/null"
+        )
         out = target.endpoint.run(cmd, timeout=listen + 30, check=False, sudo=True).stdout
         for line in out.splitlines():
             # 16:50:01.123456 eth0  In  IP 10.244.1.2 > 10.244.0.5: ICMP echo request, ...
@@ -267,33 +269,41 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
 
     def expect_reachable(self) -> Expectation:
         """At least one echo came back."""
-        return _expect(f"reachable: {self.probe.describe()}", self.received > 0, self.probe.source.host,
-                       self._evidence())
+        return _expect(
+            f"reachable: {self.probe.describe()}", self.received > 0, self.probe.source.host, self._evidence()
+        )
 
     def expect_unreachable(self) -> Expectation:
         """Nothing came back (for paths that must stay isolated, e.g. across VLANs)."""
-        return _expect(f"not reachable: {self.probe.describe()}", self.sent > 0 and self.received == 0,
-                       self.probe.source.host, self._evidence())
+        return _expect(
+            f"not reachable: {self.probe.describe()}",
+            self.sent > 0 and self.received == 0,
+            self.probe.source.host,
+            self._evidence(),
+        )
 
     def expect_loss(self, below: float) -> Expectation:
         """Less than `below` percent of the echoes were lost."""
         loss = 100.0
         if self.sent:
             loss = 100.0 * (self.sent - self.received) / self.sent
-        return _expect(f"loss under {below:g}%: {self.probe.describe()}", loss < below, self.probe.source.host, {
-            **self._evidence(), "loss_percent": loss
-        })
+        return _expect(
+            f"loss under {below:g}%: {self.probe.describe()}",
+            loss < below,
+            self.probe.source.host,
+            {**self._evidence(), "loss_percent": loss},
+        )
 
     def expect_latency(self, max_below_ms: float) -> Expectation:
         """Every echo came back within `max_below_ms` milliseconds."""
         ok = self.rtt_max is not None and self.rtt_max < max_below_ms
-        return _expect(f"latency under {max_below_ms:g} ms: {self.probe.describe()}", ok, self.probe.source.host,
-                       self._evidence())
+        return _expect(
+            f"latency under {max_below_ms:g} ms: {self.probe.describe()}", ok, self.probe.source.host, self._evidence()
+        )
 
-    def expect_path(self,
-                    out: str | None = None,
-                    source: str | None = None,
-                    arrives_on: str | None = None) -> Expectation:
+    def expect_path(
+        self, out: str | None = None, source: str | None = None, arrives_on: str | None = None
+    ) -> Expectation:
         """The probe left through interface `out` with source address `source` (the source's route), and its
         echo requests arrived on interface `arrives_on` at the far end (seen there by tcpdump)."""
         problems = []
@@ -317,16 +327,15 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         evidence = {
             "probe": self.probe.describe(),
             f"{mtu} bytes received": fits.received,
-            f"{mtu + 1} bytes received": too_big.received
+            f"{mtu + 1} bytes received": too_big.received,
         }
         return _expect(f"path MTU {mtu}: {self.probe.describe()}", ok, self.probe.source.host, evidence)
 
     def _resend(self, size: int) -> "ProbeResult":
         again = ProbeResult(self.probe)
-        again.output = self.probe.source.run(self.probe._ping(size),
-                                             timeout=self.probe._count + REPLY_WAIT + 30,
-                                             check=False,
-                                             sudo=True).stdout
+        again.output = self.probe.source.run(
+            self.probe._ping(size), timeout=self.probe._count + REPLY_WAIT + 30, check=False, sudo=True
+        ).stdout
         again.sent, again.received, again.rtt_avg, again.rtt_max = _parse_ping(again.output)
         return again
 
@@ -371,14 +380,13 @@ class TcState:
 
     def expect_qdisc(self, kind: str) -> Expectation:
         kinds = [q.str("kind", default="") for q in self.qdiscs]
-        return _expect(f"tc qdisc {kind} on {self.endpoint.label} {self.dev}", kind in kinds, self.endpoint.host,
-                       {"qdiscs": kinds})
+        return _expect(
+            f"tc qdisc {kind} on {self.endpoint.label} {self.dev}", kind in kinds, self.endpoint.host, {"qdiscs": kinds}
+        )
 
-    def expect_filter(self,
-                      direction: str,
-                      kind: str,
-                      match: Mapping[str, JSONInput] | None = None,
-                      offloaded: bool | None = None) -> Expectation:
+    def expect_filter(
+        self, direction: str, kind: str, match: Mapping[str, JSONInput] | None = None, offloaded: bool | None = None
+    ) -> Expectation:
         """A filter of this kind in `direction` whose options contain `match`. With offloaded=True it must be in
         hardware (in_hw); with offloaded=False it must not be."""
         found = self.find(direction, kind, match)

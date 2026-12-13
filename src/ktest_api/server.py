@@ -158,19 +158,23 @@ def run(name: str, body: RunRequest, s: Current) -> RunResult:
 
 
 @router.get("/k8s/objects", tags=["k8s"])
-def k8s_list(s: Current,
-             api_version: str,
-             kind: str,
-             namespace: str | None = None,
-             label_selector: str | None = None,
-             field_selector: str | None = None) -> list[dict[str, Any]]:
+def k8s_list(
+    s: Current,
+    api_version: str,
+    kind: str,
+    namespace: str | None = None,
+    label_selector: str | None = None,
+    field_selector: str | None = None,
+) -> list[dict[str, Any]]:
     """The objects of a kind. Without a namespace, the objects of all namespaces."""
-    found = s.k8s.list(api_version,
-                       kind,
-                       namespace=namespace,
-                       all_namespaces=namespace is None,
-                       label_selector=label_selector,
-                       field_selector=field_selector)
+    found = s.k8s.list(
+        api_version,
+        kind,
+        namespace=namespace,
+        all_namespaces=namespace is None,
+        label_selector=label_selector,
+        field_selector=field_selector,
+    )
     return [dict(o) for o in found]
 
 
@@ -211,10 +215,12 @@ def pods_settled(body: PodsSettledRequest, s: Current) -> WaitResponse:
 
 def app(site: Site, token: str = "") -> FastAPI:
     """Returns the API for the site. With a token, each request must send "Authorization: Bearer <token>"."""
-    api = FastAPI(title="ktest-api",
-                  description="The nodes and the cluster of a site. Open a session first: POST /session.",
-                  lifespan=_lifespan,
-                  dependencies=[Depends(_authorize)])
+    api = FastAPI(
+        title="ktest-api",
+        description="The nodes and the cluster of a site. Open a session first: POST /session.",
+        lifespan=_lifespan,
+        dependencies=[Depends(_authorize)],
+    )
     api.state.server = _State(site, token)
     api.add_exception_handler(KtestError, _ktest_error)
     api.add_exception_handler(KeyError, _not_found)

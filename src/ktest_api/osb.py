@@ -23,6 +23,7 @@ from ktest_api import Duration, Json, KtestError, Node, shell
 @dataclass(frozen=True)
 class OsbEntry:
     """The OSB entry of a node."""
+
     lom: str  # the LOM address
     raw: Json  # the whole entry
 

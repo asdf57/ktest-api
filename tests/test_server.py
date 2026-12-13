@@ -14,7 +14,6 @@ from ktest_api.session import make_site
 
 
 class ServerTest(unittest.TestCase):
-
     @override
     def setUp(self) -> None:
         self.cluster = Cluster(self.enterContext(tempfile.TemporaryDirectory()))

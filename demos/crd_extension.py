@@ -23,13 +23,8 @@ def shield(name: str, namespace: str, protect: bool) -> dict[str, JSONInput]:
     return {
         "apiVersion": API_VERSION,
         "kind": KIND,
-        "metadata": {
-            "name": name,
-            "namespace": namespace
-        },
-        "spec": {
-            "protect": protect
-        }
+        "metadata": {"name": name, "namespace": namespace},
+        "spec": {"protect": protect},
     }
 
 
@@ -45,18 +40,19 @@ def main() -> None:
         namespace = api.k8s.namespace(NAMESPACE)
         try:
             api.k8s.apply([shield("a", NAMESPACE, True), shield("b", NAMESPACE, False)])
-            api.wait.until(lambda: len([o for o in shields.objects(NAMESPACE) if o.has("status")]) == 2,
-                           timeout=60,
-                           interval=1,
-                           what="the controller sees both shields")
+            api.wait.until(
+                lambda: len([o for o in shields.objects(NAMESPACE) if o.has("status")]) == 2,
+                timeout=60,
+                interval=1,
+                what="the controller sees both shields",
+            )
             first = shields.expect_all_protected(NAMESPACE)
             print(f"before the change: ok={first.ok}, evidence={first.evidence}")  # b is not protected
 
             api.k8s.patch(API_VERSION, KIND, "b", {"spec": {"protect": True}}, namespace=NAMESPACE)
-            api.wait.until(lambda: shields.expect_all_protected(NAMESPACE),
-                           timeout=60,
-                           interval=1,
-                           what="all shields protected")
+            api.wait.until(
+                lambda: shields.expect_all_protected(NAMESPACE), timeout=60, interval=1, what="all shields protected"
+            )
             result = shields.expect_all_protected(NAMESPACE)
             report(result.name, result.ok, evidence=result.evidence)
             for p in shields.pods():

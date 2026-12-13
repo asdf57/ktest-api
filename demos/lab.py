@@ -53,11 +53,9 @@ def run_reboot_command(command: str, node: Node) -> None:
     shell(command, timeout="30m", env={"KTEST_NODE": node.name, "KTEST_BOOT_ID": node.boot_id()})
 
 
-def report(name: str,
-           ok: object,
-           node: Node | str | None = None,
-           evidence: JSONInput = None,
-           severity: str = "fail") -> bool:
+def report(
+    name: str, ok: object, node: Node | str | None = None, evidence: JSONInput = None, severity: str = "fail"
+) -> bool:
     """Print a result line: "ok", "FAIL" or "warn", the name and the node. A result that is not ok
     also prints the evidence. The arguments match those of t.check in a ktest scenario."""
     word = "ok  " if ok else ("warn" if severity == "warn" else "FAIL")

@@ -69,8 +69,12 @@ class Ref:
 
     @classmethod
     def from_json(cls, raw: JSON) -> "Ref":
-        return cls(str(raw.get("api_version") or ""), str(raw.get("kind") or ""), str(raw.get("name") or ""),
-                   str(raw.get("namespace") or ""))
+        return cls(
+            str(raw.get("api_version") or ""),
+            str(raw.get("kind") or ""),
+            str(raw.get("name") or ""),
+            str(raw.get("namespace") or ""),
+        )
 
 
 # --- kubeconfig ---------------------------------------------------------------------------------
@@ -131,11 +135,13 @@ def _load_kubeconfig(path: str) -> _Auth:
     user = _named(cfg, "users", str(context.get("user") or ""))
     server = str(cluster.get("server") or "")
     if not server:
-        raise KubeError(f"kubeconfig {path}: no server for cluster \"{context.get('cluster')}\"")
+        raise KubeError(f'kubeconfig {path}: no server for cluster "{context.get("cluster")}"')
 
     auth = _Auth(server=server, insecure=bool(cluster.get("insecure-skip-tls-verify")))
-    auth.ca_file, auth.ca = _rel(base, cluster.get("certificate-authority")), _data(cluster,
-                                                                                    "certificate-authority-data")
+    auth.ca_file, auth.ca = (
+        _rel(base, cluster.get("certificate-authority")),
+        _data(cluster, "certificate-authority-data"),
+    )
     auth.cert_file, auth.cert = _rel(base, user.get("client-certificate")), _data(user, "client-certificate-data")
     auth.key_file, auth.key = _rel(base, user.get("client-key")), _data(user, "client-key-data")
     auth.token = str(user.get("token") or "")
@@ -187,7 +193,6 @@ class PodState:
 
 
 class Client:
-
     def __init__(self, kubeconfig: str) -> None:
         self._auth = _load_kubeconfig(kubeconfig)
         self.host = self._auth.server
@@ -259,22 +264,24 @@ class Client:
             env = dict(os.environ)
             for item in spec.get("env") or []:
                 env[str(item.get("name"))] = str(item.get("value"))
-            env["KUBERNETES_EXEC_INFO"] = json.dumps({
-                "apiVersion":
-                spec.get("apiVersion", "client.authentication.k8s.io/v1beta1"),
-                "kind":
-                "ExecCredential",
-                "spec": {
-                    "interactive": False
+            env["KUBERNETES_EXEC_INFO"] = json.dumps(
+                {
+                    "apiVersion": spec.get("apiVersion", "client.authentication.k8s.io/v1beta1"),
+                    "kind": "ExecCredential",
+                    "spec": {"interactive": False},
                 }
-            })
-            proc = subprocess.run([str(spec.get("command")), *[str(a) for a in spec.get("args") or []]],
-                                  env=env,
-                                  capture_output=True,
-                                  check=False)
+            )
+            proc = subprocess.run(
+                [str(spec.get("command")), *[str(a) for a in spec.get("args") or []]],
+                env=env,
+                capture_output=True,
+                check=False,
+            )
             if proc.returncode != 0:
-                raise KubeError(f"getting credentials: exec: executable {spec.get('command')} failed"
-                                f" with exit code {proc.returncode}")
+                raise KubeError(
+                    f"getting credentials: exec: executable {spec.get('command')} failed"
+                    f" with exit code {proc.returncode}"
+                )
             status = (json.loads(proc.stdout) or {}).get("status") or {}
             token = str(status.get("token") or "")
             expiry = time.time() + 300
@@ -287,13 +294,15 @@ class Client:
             self._exec_token = (token, expiry)
             return token
 
-    def request(self,
-                ctx: Context,
-                method: str,
-                path: str,
-                query: dict[str, str] | None = None,
-                body: bytes | None = None,
-                content_type: str = "application/json") -> Any:
+    def request(
+        self,
+        ctx: Context,
+        method: str,
+        path: str,
+        query: dict[str, str] | None = None,
+        body: bytes | None = None,
+        content_type: str = "application/json",
+    ) -> Any:
         """Do one API call, with JSON in and out.
 
         Raises StatusError if the API returns an error. Raises KubeError if the API does not answer."""
@@ -315,8 +324,9 @@ class Client:
             return None
         return json.loads(data)
 
-    def _send(self, method: str, url: str, body: bytes | None, headers: dict[str, str], timeout: float,
-              ctx: Context) -> tuple[int, bytes]:
+    def _send(
+        self, method: str, url: str, body: bytes | None, headers: dict[str, str], timeout: float, ctx: Context
+    ) -> tuple[int, bytes]:
         """Do one HTTP exchange on the connection of this thread. If a keep-alive connection is
         closed, try again one time."""
         attempt = 0
@@ -387,8 +397,11 @@ class Client:
     # --- objects ---
 
     def ref_of(self, ctx: Context, obj: JSON) -> Ref:
-        api_version, kind, meta = str(obj.get("apiVersion") or ""), str(obj.get("kind")
-                                                                        or ""), obj.get("metadata") or {}
+        api_version, kind, meta = (
+            str(obj.get("apiVersion") or ""),
+            str(obj.get("kind") or ""),
+            obj.get("metadata") or {},
+        )
         m = self._mapping(ctx, api_version, kind)
         namespace = ""
         if m.namespaced:
@@ -405,11 +418,14 @@ class Client:
             meta.pop("namespace", None)
         m = self._mapping(ctx, ref.api_version, ref.kind)
         try:
-            self.request(ctx, "PATCH", self._url(m, ref.namespace, ref.name), {
-                "fieldManager": "ktest",
-                "force": "true"
-            },
-                         json.dumps(obj).encode(), "application/apply-patch+yaml")
+            self.request(
+                ctx,
+                "PATCH",
+                self._url(m, ref.namespace, ref.name),
+                {"fieldManager": "ktest", "force": "true"},
+                json.dumps(obj).encode(),
+                "application/apply-patch+yaml",
+            )
         except KubeError as e:
             raise KubeError(f"apply {ref}: {e}") from None
         return ref
@@ -449,14 +465,20 @@ class Client:
         content = {
             "merge": "application/merge-patch+json",
             "strategic": "application/strategic-merge-patch+json",
-            "json": "application/json-patch+json"
+            "json": "application/json-patch+json",
         }.get(patch_type)
         if content is None:
             raise KubeError(f'patch type must be merge, strategic or json, not "{patch_type}"')
         m = self._mapping(ctx, ref.api_version, ref.kind)
         try:
-            self.request(ctx, "PATCH", self._url(m, ref.namespace, ref.name), {"fieldManager": "ktest"},
-                         json.dumps(patch).encode(), content)
+            self.request(
+                ctx,
+                "PATCH",
+                self._url(m, ref.namespace, ref.name),
+                {"fieldManager": "ktest"},
+                json.dumps(patch).encode(),
+                content,
+            )
         except KubeError as e:
             raise KubeError(f"patch {ref}: {e}") from None
 
@@ -511,8 +533,11 @@ class Client:
     def node_status(self, ctx: Context, name: str) -> NodeStatus:
         n = self.request(ctx, "GET", "/api/v1/nodes/" + urllib.parse.quote(name, safe="")) or {}
         status = n.get("status") or {}
-        st = NodeStatus(False, str((status.get("nodeInfo") or {}).get("bootID") or ""),
-                        bool((n.get("spec") or {}).get("unschedulable")))
+        st = NodeStatus(
+            False,
+            str((status.get("nodeInfo") or {}).get("bootID") or ""),
+            bool((n.get("spec") or {}).get("unschedulable")),
+        )
         for cond in status.get("conditions") or []:
             if cond.get("type") == "Ready":
                 st.ready = cond.get("status") == "True"
@@ -602,15 +627,28 @@ def decode(manifest: str) -> list[JSON]:
         if doc is None:
             continue
         meta = doc.get("metadata") if isinstance(doc, dict) else None
-        if not isinstance(doc, dict) or not doc.get("apiVersion") or not doc.get("kind") or not isinstance(
-                meta, dict) or not meta.get("name"):
+        if (
+            not isinstance(doc, dict)
+            or not doc.get("apiVersion")
+            or not doc.get("kind")
+            or not isinstance(meta, dict)
+            or not meta.get("name")
+        ):
             raise KubeError("every object needs apiVersion, kind and metadata.name")
         objs.append(doc)
     return objs
 
 
-SERVER_FIELDS = ("resourceVersion", "uid", "creationTimestamp", "generation", "managedFields", "selfLink",
-                 "deletionTimestamp", "deletionGracePeriodSeconds")
+SERVER_FIELDS = (
+    "resourceVersion",
+    "uid",
+    "creationTimestamp",
+    "generation",
+    "managedFields",
+    "selfLink",
+    "deletionTimestamp",
+    "deletionGracePeriodSeconds",
+)
 
 
 def applyable(obj: JSON) -> JSON:

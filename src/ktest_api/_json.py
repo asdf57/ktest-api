@@ -121,13 +121,11 @@ def _wrong(path: tuple[Key, ...], want: str, found: JSONValue) -> JSONError:
 
 
 @overload
-def get_str(value: JSONValue, *path: Key) -> str:
-    ...
+def get_str(value: JSONValue, *path: Key) -> str: ...
 
 
 @overload
-def get_str(value: JSONValue, *path: Key, default: D) -> str | D:
-    ...
+def get_str(value: JSONValue, *path: Key, default: D) -> str | D: ...
 
 
 def get_str(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
@@ -140,13 +138,11 @@ def get_str(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
 
 
 @overload
-def get_int(value: JSONValue, *path: Key) -> int:
-    ...
+def get_int(value: JSONValue, *path: Key) -> int: ...
 
 
 @overload
-def get_int(value: JSONValue, *path: Key, default: D) -> int | D:
-    ...
+def get_int(value: JSONValue, *path: Key, default: D) -> int | D: ...
 
 
 def get_int(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
@@ -163,13 +159,11 @@ def get_int(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
 
 
 @overload
-def get_float(value: JSONValue, *path: Key) -> float:
-    ...
+def get_float(value: JSONValue, *path: Key) -> float: ...
 
 
 @overload
-def get_float(value: JSONValue, *path: Key, default: D) -> float | D:
-    ...
+def get_float(value: JSONValue, *path: Key, default: D) -> float | D: ...
 
 
 def get_float(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
@@ -182,13 +176,11 @@ def get_float(value: JSONValue, *path: Key, default: object = _MISSING) -> objec
 
 
 @overload
-def get_bool(value: JSONValue, *path: Key) -> bool:
-    ...
+def get_bool(value: JSONValue, *path: Key) -> bool: ...
 
 
 @overload
-def get_bool(value: JSONValue, *path: Key, default: D) -> bool | D:
-    ...
+def get_bool(value: JSONValue, *path: Key, default: D) -> bool | D: ...
 
 
 def get_bool(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
@@ -201,13 +193,11 @@ def get_bool(value: JSONValue, *path: Key, default: object = _MISSING) -> object
 
 
 @overload
-def get_list(value: JSONValue, *path: Key) -> list[JSONValue]:
-    ...
+def get_list(value: JSONValue, *path: Key) -> list[JSONValue]: ...
 
 
 @overload
-def get_list(value: JSONValue, *path: Key, default: D) -> list[JSONValue] | D:
-    ...
+def get_list(value: JSONValue, *path: Key, default: D) -> list[JSONValue] | D: ...
 
 
 def get_list(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
@@ -221,13 +211,11 @@ def get_list(value: JSONValue, *path: Key, default: object = _MISSING) -> object
 
 
 @overload
-def get_dict(value: JSONValue, *path: Key) -> JSON:
-    ...
+def get_dict(value: JSONValue, *path: Key) -> JSON: ...
 
 
 @overload
-def get_dict(value: JSONValue, *path: Key, default: D) -> JSON | D:
-    ...
+def get_dict(value: JSONValue, *path: Key, default: D) -> JSON | D: ...
 
 
 def get_dict(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
@@ -252,56 +240,46 @@ class Json(dict[str, JSONValue]):
     with the path, unless a default is given. A value of a different type always raises JSONError."""
 
     @overload
-    def str(self, *path: Key) -> builtins.str:
-        ...
+    def str(self, *path: Key) -> builtins.str: ...
 
     @overload
-    def str(self, *path: Key, default: D) -> builtins.str | D:
-        ...
+    def str(self, *path: Key, default: D) -> builtins.str | D: ...
 
     def str(self, *path: Key, default: object = _MISSING) -> object:
         return get_str(self, *path, default=default)
 
     @overload
-    def int(self, *path: Key) -> builtins.int:
-        ...
+    def int(self, *path: Key) -> builtins.int: ...
 
     @overload
-    def int(self, *path: Key, default: D) -> builtins.int | D:
-        ...
+    def int(self, *path: Key, default: D) -> builtins.int | D: ...
 
     def int(self, *path: Key, default: object = _MISSING) -> object:
         return get_int(self, *path, default=default)
 
     @overload
-    def float(self, *path: Key) -> builtins.float:
-        ...
+    def float(self, *path: Key) -> builtins.float: ...
 
     @overload
-    def float(self, *path: Key, default: D) -> builtins.float | D:
-        ...
+    def float(self, *path: Key, default: D) -> builtins.float | D: ...
 
     def float(self, *path: Key, default: object = _MISSING) -> object:
         return get_float(self, *path, default=default)
 
     @overload
-    def bool(self, *path: Key) -> builtins.bool:
-        ...
+    def bool(self, *path: Key) -> builtins.bool: ...
 
     @overload
-    def bool(self, *path: Key, default: D) -> builtins.bool | D:
-        ...
+    def bool(self, *path: Key, default: D) -> builtins.bool | D: ...
 
     def bool(self, *path: Key, default: object = _MISSING) -> object:
         return get_bool(self, *path, default=default)
 
     @overload
-    def list(self, *path: Key) -> builtins.list[JSONValue]:
-        ...
+    def list(self, *path: Key) -> builtins.list[JSONValue]: ...
 
     @overload
-    def list(self, *path: Key, default: D) -> builtins.list[JSONValue] | D:
-        ...
+    def list(self, *path: Key, default: D) -> builtins.list[JSONValue] | D: ...
 
     def list(self, *path: Key, default: object = _MISSING) -> object:
         """A list of any JSON values. For a list of objects, use objs()."""

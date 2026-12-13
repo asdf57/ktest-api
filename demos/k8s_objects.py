@@ -16,39 +16,27 @@ with connect(config()) as api:
     namespace = api.k8s.namespace(NAMESPACE)  # a Handle: undo() deletes the namespace and its objects
 
     # Any object can go to apply() as a full manifest.
-    api.k8s.apply({
-        "apiVersion": "apps/v1",
-        "kind": "Deployment",
-        "metadata": {
-            "name": "web",
-            "namespace": NAMESPACE
-        },
-        "spec": {
-            "replicas": 2,
-            "selector": {
-                "matchLabels": {
-                    "app": "web"
-                }
-            },
-            "template": {
-                "metadata": {
-                    "labels": {
-                        "app": "web"
-                    }
+    api.k8s.apply(
+        {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "web", "namespace": NAMESPACE},
+            "spec": {
+                "replicas": 2,
+                "selector": {"matchLabels": {"app": "web"}},
+                "template": {
+                    "metadata": {"labels": {"app": "web"}},
+                    "spec": {"containers": [{"name": "pause", "image": "registry.k8s.io/pause:3.10"}]},
                 },
-                "spec": {
-                    "containers": [{
-                        "name": "pause",
-                        "image": "registry.k8s.io/pause:3.10"
-                    }]
-                }
             },
-        },
-    })
-    api.wait.until(lambda: len(api.k8s.running_pods(NAMESPACE, selector="app=web")) == 2,
-                   timeout="3m",
-                   what="2 web pods run",
-                   status=lambda: f"{len(api.k8s.running_pods(NAMESPACE, selector='app=web'))} run")
+        }
+    )
+    api.wait.until(
+        lambda: len(api.k8s.running_pods(NAMESPACE, selector="app=web")) == 2,
+        timeout="3m",
+        what="2 web pods run",
+        status=lambda: f"{len(api.k8s.running_pods(NAMESPACE, selector='app=web'))} run",
+    )
     print("2 web pods run")
 
     # Scale to 0 and wait until the pods are gone.
@@ -60,9 +48,12 @@ with connect(config()) as api:
     label = api.k8s.label("v1", "Node", NODE, {"ktest-demo/role": "test"})
     note = api.k8s.annotate("v1", "Node", NODE, {"ktest-demo/note": "a demo ran here"})
     metadata = (api.k8s.get("v1", "Node", NODE) or Json()).obj("metadata")
-    print("label:",
-          metadata.obj("labels").str("ktest-demo/role"), "| annotation:",
-          metadata.obj("annotations").str("ktest-demo/note"))
+    print(
+        "label:",
+        metadata.obj("labels").str("ktest-demo/role"),
+        "| annotation:",
+        metadata.obj("annotations").str("ktest-demo/note"),
+    )
 
     # The cleanup: the caller decides what to undo, and when.
     note.undo()

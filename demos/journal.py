@@ -32,10 +32,9 @@ with connect(config()) as api:
     end = datetime.datetime.now(datetime.UTC).replace(microsecond=0)  # whole seconds, as in the string
     start = end - datetime.timedelta(hours=1)
     by_datetime = node.journal(since=start, until=end, boot=None, priority="0..4")
-    by_string = node.journal(since=f"{start:%Y-%m-%d %H:%M:%S} UTC",
-                             until=f"{end:%Y-%m-%d %H:%M:%S} UTC",
-                             boot=None,
-                             priority="0..4")
+    by_string = node.journal(
+        since=f"{start:%Y-%m-%d %H:%M:%S} UTC", until=f"{end:%Y-%m-%d %H:%M:%S} UTC", boot=None, priority="0..4"
+    )
     print(f"warnings in the last hour: {by_datetime.matched} (datetime), {by_string.matched} (string)")
 
     previous = node.journal(boot=-1, units=["kubelet.service"], priority="0..3", max_entries=3)

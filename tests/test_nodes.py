@@ -18,41 +18,20 @@ NODES = [
 ]
 INVENTORY = {
     "hosts": {
-        "cp1": {
-            "groups": ["k8s", "k8s_coordinators"],
-            "hostvars": {
-                "api_port": 6443
-            }
-        },
-        "cp2": {
-            "groups": ["k8s", "k8s_coordinators"],
-            "hostvars": {
-                "api_port": 6443,
-                "etcd_member": True
-            }
-        },
-        "w1": {
-            "groups": ["k8s", "k8s_workers"],
-            "hostvars": {}
-        },
+        "cp1": {"groups": ["k8s", "k8s_coordinators"], "hostvars": {"api_port": 6443}},
+        "cp2": {"groups": ["k8s", "k8s_coordinators"], "hostvars": {"api_port": 6443, "etcd_member": True}},
+        "w1": {"groups": ["k8s", "k8s_workers"], "hostvars": {}},
     },
     "groups": {
-        "all": {
-            "site_name": "lab"
-        },
-        "k8s": {
-            "k8s_version": "1.31"
-        },
-        "k8s_coordinators": {
-            "api_port": 6443
-        },
-        "k8s_workers": {}
+        "all": {"site_name": "lab"},
+        "k8s": {"k8s_version": "1.31"},
+        "k8s_coordinators": {"api_port": 6443},
+        "k8s_workers": {},
     },
 }
 
 
 class NodesTest(SDKTestCase):
-
     @override
     def setUp(self) -> None:
         super().setUp()

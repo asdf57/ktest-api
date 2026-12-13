@@ -1,6 +1,6 @@
 """`ktest-api` on the command line.
 
-    ktest-api serve --inventory hosts.yaml   an HTTP API with a Swagger page (needs ktest-api[server])
+ktest-api serve --inventory hosts.yaml   an HTTP API with a Swagger page (needs ktest-api[server])
 """
 
 import argparse
@@ -12,13 +12,13 @@ from .session import Config, make_site
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="ktest-api",
-                                     description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        prog="ktest-api", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     commands = parser.add_subparsers(dest="command", required=True)
-    srv = commands.add_parser("serve",
-                              help="an HTTP API with a Swagger page at /docs",
-                              description="The flags are the keywords of connect().")
+    srv = commands.add_parser(
+        "serve", help="an HTTP API with a Swagger page at /docs", description="The flags are the keywords of connect()."
+    )
     srv.add_argument("--kubeconfig", help="default: $KUBECONFIG, then ~/.kube/config")
     srv.add_argument("--inventory", required=True, help="an Ansible inventory (INI or YAML): its hosts are the nodes")
     srv.add_argument("--ssh-key", help="the private key for each node")

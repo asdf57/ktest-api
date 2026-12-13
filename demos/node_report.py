@@ -44,13 +44,17 @@ with connect(config()) as api:
 
     print(f"{node.name} ({node.address})")
     print(f"  {os_name}, kernel {kernel}, cgroup {cgroup}, up {float(uptime) / 3600:.1f} h")
-    print(f"  {cpus} CPUs, {int(mem_mb) / 1024:.1f} GiB; allocatable {allocatable.str('cpu', default='?')} CPU, "
-          f"{allocatable.str('pods', default='?')} pods")
+    print(
+        f"  {cpus} CPUs, {int(mem_mb) / 1024:.1f} GiB; allocatable {allocatable.str('cpu', default='?')} CPU, "
+        f"{allocatable.str('pods', default='?')} pods"
+    )
     print(f"  kubelet {kubelet}, containerd {containerd}")
     print("  conditions: " + ", ".join(f"{k}={v}" for k, v in sorted(conditions.items())))
     for name, unit in timeline.units.items():
-        print(f"  {name}: {unit.active_state}/{unit.sub_state}, {unit.restarts} restarts,"
-              f" active at {unit.active}s since boot")
+        print(
+            f"  {name}: {unit.active_state}/{unit.sub_state}, {unit.restarts} restarts,"
+            f" active at {unit.active}s since boot"
+        )
     print(f"  failed units: {', '.join(timeline.failed) or 'none'}")
     print("  pressure (avg10 %): " + ", ".join(f"{k} {v}" for k, v in pressure.items()))
     print(f"  {len(pods)} pods: " + ", ".join(f"{n} {s}" for s, n in states.most_common()))

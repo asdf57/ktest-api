@@ -20,8 +20,9 @@ def errors(journal: Journal) -> str:
 
 with connect(config()) as api:
     node = api.node(NODE)
-    tl = node.boot_timeline(units=["containerd.service", "kubelet.service"],
-                            processes=["kubelet", "containerd-shim", "flanneld"])
+    tl = node.boot_timeline(
+        units=["containerd.service", "kubelet.service"], processes=["kubelet", "containerd-shim", "flanneld"]
+    )
     first_sandbox = node.journal(units=["containerd.service"], grep="RunPodSandbox", max_entries=1).first
 
     def at(value: float | None) -> str:
@@ -45,6 +46,8 @@ with connect(config()) as api:
         for e in kernel.entries:
             print(f"      {e.t:8.1f}s  {e.message[:100]}")
 
-    report("kubelet active this boot", (u := tl.units.get("kubelet.service")) is not None
-           and u.active_state == "active",
-           node=node)
+    report(
+        "kubelet active this boot",
+        (u := tl.units.get("kubelet.service")) is not None and u.active_state == "active",
+        node=node,
+    )

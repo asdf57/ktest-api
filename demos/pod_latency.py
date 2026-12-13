@@ -18,16 +18,10 @@ def pause_pod(ns: str, pod: str, node: str) -> JSON:
     return {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {
-            "name": pod,
-            "namespace": ns
-        },
+        "metadata": {"name": pod, "namespace": ns},
         "spec": {
             "nodeName": node,
-            "containers": [{
-                "name": "pause",
-                "image": "registry.k8s.io/pause:3.10"
-            }],
+            "containers": [{"name": "pause", "image": "registry.k8s.io/pause:3.10"}],
             "terminationGracePeriodSeconds": 0,
         },
     }
@@ -61,10 +55,9 @@ with connect(config()) as api:
     print(f"  netem {DELAY_MS} ms  {during:8.3f} ms")
     print(f"  removed       {after:8.3f} ms")
 
-    report(f"netem adds about {DELAY_MS} ms",
-           during - before >= DELAY_MS * 0.9,
-           evidence={
-               "before": before,
-               "during": during
-           })
+    report(
+        f"netem adds about {DELAY_MS} ms",
+        during - before >= DELAY_MS * 0.9,
+        evidence={"before": before, "during": during},
+    )
     report("the RTT is normal again", after < before + 5, evidence={"before": before, "after": after})

@@ -8,7 +8,6 @@ from ktest_api.engine.proc import Canceled, Context, run_command
 
 
 class ContextTest(unittest.TestCase):
-
     def test_a_child_of_a_cancelled_context_is_cancelled(self) -> None:
         parent = Context()
         parent.cancel()
@@ -27,7 +26,6 @@ class ContextTest(unittest.TestCase):
 
 
 class RunCommandTest(unittest.TestCase):
-
     def test_a_cancel_stops_the_children_of_the_command(self) -> None:
         # The child "sleep" holds stdout open. Without a kill of the group, the readers wait for it.
         ctx = Context()

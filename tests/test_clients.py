@@ -17,7 +17,6 @@ NODES = [SiteNode("w1", "10.0.0.1", in_cluster=True)]
 
 
 class _OSB(http.server.BaseHTTPRequestHandler):
-
     def do_GET(self) -> None:
         body = json.dumps({"lom": "10.0.40.12", "path": self.path}).encode()
         self.send_response(200)
@@ -31,7 +30,6 @@ class _OSB(http.server.BaseHTTPRequestHandler):
 
 
 class OsbTest(SDKTestCase):
-
     @override
     def setUp(self) -> None:
         super().setUp()
@@ -61,24 +59,13 @@ def _shield(name: str, protect: bool, protected: bool | None) -> dict[str, objec
 
 def _pod(name: str, phase: str) -> dict[str, object]:
     return {
-        "metadata": {
-            "name": name,
-            "namespace": NAMESPACE
-        },
-        "spec": {
-            "nodeName": "w1"
-        },
-        "status": {
-            "phase": phase,
-            "containerStatuses": [{
-                "ready": phase == "Running"
-            }]
-        },
+        "metadata": {"name": name, "namespace": NAMESPACE},
+        "spec": {"nodeName": "w1"},
+        "status": {"phase": phase, "containerStatuses": [{"ready": phase == "Running"}]},
     }
 
 
 class ShieldsTest(SDKTestCase):
-
     def lists(self, shields: list[dict[str, object]], pods: list[dict[str, object]]) -> None:
         self.answer("k8s_list", lambda kind, **_: shields if kind == KIND else pods)
 
@@ -88,8 +75,9 @@ class ShieldsTest(SDKTestCase):
         self.assertFalse(result.ok)
         self.assertEqual(result.evidence, {"shields": 3, "unprotected": ["y", "z"]})
         _, params = self.calls[-1]
-        self.assertEqual((params["api_version"], params["namespace"], params["all_namespaces"]),
-                         (API_VERSION, "a", False))
+        self.assertEqual(
+            (params["api_version"], params["namespace"], params["all_namespaces"]), (API_VERSION, "a", False)
+        )
 
     def test_all_protected_needs_a_shield(self) -> None:
         self.lists([], [])

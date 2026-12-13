@@ -61,28 +61,19 @@ class Registry:
             self.paths[f"/v2/{repo}/blobs/{_digest(gz)}"] = ("", gz + (b"x" if bad_layer else b""))
             described.append({"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": _digest(gz)})
         manifest = json.dumps({"mediaType": "application/vnd.oci.image.manifest.v1+json", "layers": described}).encode()
-        self.paths[f"/v2/{repo}/manifests/{_digest(manifest)}"] = ("application/vnd.oci.image.manifest.v1+json",
-                                                                   manifest)
-        index = json.dumps({
-            "mediaType":
-            "application/vnd.oci.image.index.v1+json",
-            "manifests": [
-                {
-                    "digest": _digest(b"other"),
-                    "platform": {
-                        "os": "linux",
-                        "architecture": "arm64"
-                    }
-                },
-                {
-                    "digest": _digest(manifest),
-                    "platform": {
-                        "os": "linux",
-                        "architecture": "amd64"
-                    }
-                },
-            ],
-        }).encode()
+        self.paths[f"/v2/{repo}/manifests/{_digest(manifest)}"] = (
+            "application/vnd.oci.image.manifest.v1+json",
+            manifest,
+        )
+        index = json.dumps(
+            {
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+                "manifests": [
+                    {"digest": _digest(b"other"), "platform": {"os": "linux", "architecture": "arm64"}},
+                    {"digest": _digest(manifest), "platform": {"os": "linux", "architecture": "amd64"}},
+                ],
+            }
+        ).encode()
         self.paths[f"/v2/{repo}/manifests/{tag}"] = ("application/vnd.oci.image.index.v1+json", index)
 
 
@@ -95,7 +86,6 @@ class _RegistryServer(http.server.ThreadingHTTPServer):
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
-
     def do_GET(self) -> None:
         assert isinstance(self.server, _RegistryServer)
         registry = self.server.registry
@@ -104,7 +94,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._send(200, "application/json", json.dumps({"token": TOKEN}).encode())
         if self.path.startswith("/cdn/"):
             registry.auth_on_cdn.append(self.headers.get("Authorization", ""))
-            return self._send(200, "", registry.paths[self.path[len("/cdn"):]][1])
+            return self._send(200, "", registry.paths[self.path[len("/cdn") :]][1])
         if self.headers.get("Authorization") != f"Bearer {TOKEN}":
             challenge = f'Bearer realm="{host}/token",service="fake,registry"'
             return self._send(401, "", b"", {"WWW-Authenticate": challenge})
@@ -130,7 +120,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
 
 class RegistryTest(unittest.TestCase):
-
     @override
     def setUp(self) -> None:
         self.registry = Registry()
@@ -140,15 +129,17 @@ class RegistryTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.host = f"127.0.0.1:{server.server_address[1]}"
         lower = _tar([("bin/tool", b"lower tool"), ("etc/gone", b"x"), ("opt/hidden/f", b"x"), ("data/a", b"A")])
-        upper = _tar([
-            ("bin/tool", b"upper tool"),
-            ("etc/.wh.gone", b""),
-            ("opt/hidden/.wh..wh..opq", b""),
-            _link("usr/bin/tool", "../../bin/tool"),
-            _link("lib", "data"),
-            _link("bin/hard", "bin/tool", tarfile.LNKTYPE),
-            _dir("bin"),
-        ])
+        upper = _tar(
+            [
+                ("bin/tool", b"upper tool"),
+                ("etc/.wh.gone", b""),
+                ("opt/hidden/.wh..wh..opq", b""),
+                _link("usr/bin/tool", "../../bin/tool"),
+                _link("lib", "data"),
+                _link("bin/hard", "bin/tool", tarfile.LNKTYPE),
+                _dir("bin"),
+            ]
+        )
         self.registry.image("demo/tool", "v1", [lower, upper])
         self.image = Image(f"{self.host}/demo/tool:v1")
 
@@ -199,7 +190,6 @@ class RegistryTest(unittest.TestCase):
 
 
 class ReferenceTest(unittest.TestCase):
-
     def test_names(self) -> None:
         cases = {
             "nginx": ("docker.io", "library/nginx", "latest"),

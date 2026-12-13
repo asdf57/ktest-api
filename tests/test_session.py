@@ -82,9 +82,11 @@ class SessionTest(unittest.TestCase):
         self.assertEqual([n.user for n in site.nodes], ["admin", "admin"])
 
     def test_a_site_object(self) -> None:
-        site = Site(kubeconfig=str(self.cluster.root / "kubeconfig"),
-                    discover=False,
-                    nodes=[NodeSpec("a", address="a"), NodeSpec("b", address="b")])
+        site = Site(
+            kubeconfig=str(self.cluster.root / "kubeconfig"),
+            discover=False,
+            nodes=[NodeSpec("a", address="a"), NodeSpec("b", address="b")],
+        )
         with connect(site=site) as p:
             self.assertEqual([n.name for n in p.nodes], ["a", "b"])
 

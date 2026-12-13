@@ -312,6 +312,6 @@ starts the server for the temporary kind cluster of ktest.
 ## Development
 
 ```sh
-make test    # ty, pylint, yapf, and the unit tests with coverage
-make fmt     # format with yapf
+make test    # ty, pylint, ruff format, and the unit tests with coverage
+make fmt     # format with ruff format
 ```

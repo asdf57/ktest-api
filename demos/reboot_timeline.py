@@ -28,7 +28,8 @@ with connect(config()) as api:
     tl = node.boot_timeline(units=["containerd.service", "kubelet.service"])
 
     print(
-        f"{node.name}: boot {boot.old_boot_id and boot.old_boot_id[:8]} -> {boot.new_boot_id and boot.new_boot_id[:8]}")
+        f"{node.name}: boot {boot.old_boot_id and boot.old_boot_id[:8]} -> {boot.new_boot_id and boot.new_boot_id[:8]}"
+    )
     print("  since the reboot was issued:")
     print(f"    SSH back with the new boot   {ssh_back:6.0f}s")
     print(f"    node Ready in the API        {ready:6.0f}s")

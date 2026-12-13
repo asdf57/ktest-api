@@ -16,7 +16,6 @@ class AnsibleError(KtestError):
 
 
 class Runner:
-
     def __init__(self, cfg: AnsibleCfg, out: Callable[[str], None]) -> None:
         self.cfg = cfg
         self.out = out
@@ -34,8 +33,9 @@ class Runner:
             return play
         return os.path.join(self.cfg.project_dir, play)
 
-    def play(self, ctx: Context, play: str, limit: str, vars_: dict[str, Any] | None,
-             env: dict[str, str] | None) -> None:
+    def play(
+        self, ctx: Context, play: str, limit: str, vars_: dict[str, Any] | None, env: dict[str, str] | None
+    ) -> None:
         """Run one play on the hosts in limit, with the extra vars as JSON. Each output line goes to
         the log.
 
@@ -53,11 +53,14 @@ class Runner:
         self.out(f"ansible| {self.cfg.playbook} {' '.join(args)}")
         tail: list[str] = []
         try:
-            done = run_command(ctx, [self.cfg.playbook, *args],
-                               cwd=self.cfg.project_dir or None,
-                               env=environ,
-                               on_line=lambda text: self._line(text, tail),
-                               merge_stderr=True)
+            done = run_command(
+                ctx,
+                [self.cfg.playbook, *args],
+                cwd=self.cfg.project_dir or None,
+                env=environ,
+                on_line=lambda text: self._line(text, tail),
+                merge_stderr=True,
+            )
         except FileNotFoundError as e:
             raise AnsibleError(f"running {self.cfg.playbook}: {e}") from None
         if done.rc != 0:
@@ -78,7 +81,8 @@ class Runner:
         Raises AnsibleError if the site has no inventory, or ansible-inventory fails."""
         if not self.cfg.inventory:
             raise AnsibleError(
-                "the site has no Ansible inventory (connect(inventory=...)); node groups and vars come from it")
+                "the site has no Ansible inventory (connect(inventory=...)); node groups and vars come from it"
+            )
         binary = "ansible-inventory"
         if "/" in self.cfg.playbook:  # ansible-inventory is next to ansible-playbook
             binary = os.path.join(os.path.dirname(self.cfg.playbook), binary)

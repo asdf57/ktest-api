@@ -23,18 +23,11 @@ def pod(name: str, node: str) -> ktest_api.JSON:
     return {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {
-            "name": name,
-            "namespace": NS,
-            "labels": labels
-        },
+        "metadata": {"name": name, "namespace": NS, "labels": labels},
         "spec": {
             "nodeName": node,
-            "containers": [{
-                "name": "pause",
-                "image": "registry.k8s.io/pause:3.10"
-            }],
-            "terminationGracePeriodSeconds": 0
+            "containers": [{"name": "pause", "image": "registry.k8s.io/pause:3.10"}],
+            "terminationGracePeriodSeconds": 0,
         },
     }
 
@@ -47,9 +40,9 @@ with ktest_api.connect(inventory=args.inventory, ssh_key=args.ssh_key) as api:
     namespace = api.k8s.namespace(NS)
     pods = api.k8s.apply([pod("probe-a", a.name), pod("probe-b", b.name)])
     try:
-        api.wait.until(lambda: len(api.k8s.running_pods(NS, selector="app=latency-check")) == 2,
-                       timeout="2m",
-                       what="both pods run")
+        api.wait.until(
+            lambda: len(api.k8s.running_pods(NS, selector="app=latency-check")) == 2, timeout="2m", what="both pods run"
+        )
         src, dst = sorted(api.k8s.pods(NS, selector="app=latency-check"), key=lambda p: p.name)
         result = src.probe(dst).count(20).run()  # a measurement: it returns data, also for a failure
         print(f"{a.name} -> {b.name}: {result.received} of {result.sent} replies, rtt avg {result.rtt_avg} ms")

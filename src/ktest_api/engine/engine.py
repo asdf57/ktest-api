@@ -32,6 +32,7 @@ Event = Callable[[str, str, "dict[str, Any] | None"], None]  # name, node (or ""
 @dataclass
 class PendingReboot:
     """A reboot between its start and the new boot ID."""
+
     via: str
     old: str
     requested: float  # the wall-clock time
@@ -54,6 +55,7 @@ def truncate(s: str, n: int) -> str:
 @dataclass
 class Env:
     """A loaded site: the cluster, the SSH client and the nodes."""
+
     site: Site
     kube: KubeClient
     ssh: SSHClient
@@ -77,13 +79,15 @@ class Engine:
     """The connections to the nodes and the cluster. Its public methods are the calls of the objects
     in ktest_api."""
 
-    def __init__(self,
-                 site: Site,
-                 kube: KubeClient,
-                 ssh: SSHClient,
-                 nodes: list[Node],
-                 log: Log | None = None,
-                 event: Event | None = None) -> None:
+    def __init__(
+        self,
+        site: Site,
+        kube: KubeClient,
+        ssh: SSHClient,
+        nodes: list[Node],
+        log: Log | None = None,
+        event: Event | None = None,
+    ) -> None:
         self.site = site
         self.kube = kube
         self.ssh = ssh
@@ -130,12 +134,9 @@ class Engine:
             raise err
         return copy.deepcopy(value)  # a test that changes the value must not change the next answer
 
-    def exec(self,
-             node: str,
-             cmd: str,
-             sudo: bool = False,
-             timeout: float = 60,
-             stdin: str | bytes | None = None) -> Result:
+    def exec(
+        self, node: str, cmd: str, sudo: bool = False, timeout: float = 60, stdin: str | bytes | None = None
+    ) -> Result:
         """Run cmd on the node, as the SSH user or under sudo."""
         n = self.node(node)
         res = self.ssh.run(self.ctx.with_timeout(timeout), n, cmd, sudo, stdin or "")
@@ -183,8 +184,10 @@ class Engine:
         first = True
         while True:
             if time.monotonic() > pending.deadline:
-                raise KtestError(f"reboot of {n.name}: boot ID still {pending.old} after {pending.timeout:g}s"
-                                 f" (down seen: {'yes' if down else 'no'})")
+                raise KtestError(
+                    f"reboot of {n.name}: boot ID still {pending.old} after {pending.timeout:g}s"
+                    f" (down seen: {'yes' if down else 'no'})"
+                )
             # Check before the sleep: some reboot methods return only when the node is back.
             if not first:
                 e = ctx.sleep(3)
@@ -202,8 +205,10 @@ class Engine:
             if bid != pending.old:
                 up = timestamp()
                 self.event("node.booted", n.name, {"boot_id": bid})
-                self.log(f"{n.name} is back with boot_id {bid},"
-                         f" {time.time() - pending.requested:.0f}s after the reboot was requested")
+                self.log(
+                    f"{n.name} is back with boot_id {bid},"
+                    f" {time.time() - pending.requested:.0f}s after the reboot was requested"
+                )
                 return Boot(n.name, pending.old, bid, issued, down, up)
 
     def k8s_apply(self, manifest: str) -> list[dict[str, Any]]:
@@ -236,24 +241,23 @@ class Engine:
     def k8s_get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> dict[str, Any] | None:
         return self.kube.get(self.ctx, Ref(api_version, kind, name, namespace or ""))
 
-    def k8s_list(self,
-                 api_version: str,
-                 kind: str,
-                 namespace: str | None = None,
-                 all_namespaces: bool = False,
-                 label_selector: str | None = None,
-                 field_selector: str | None = None) -> list[dict[str, Any]]:
-        opts = ListOptions(api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector
-                           or "")
+    def k8s_list(
+        self,
+        api_version: str,
+        kind: str,
+        namespace: str | None = None,
+        all_namespaces: bool = False,
+        label_selector: str | None = None,
+        field_selector: str | None = None,
+    ) -> list[dict[str, Any]]:
+        opts = ListOptions(
+            api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector or ""
+        )
         return self.kube.list(self.ctx, opts)
 
-    def k8s_patch(self,
-                  api_version: str,
-                  kind: str,
-                  name: str,
-                  patch: Any,
-                  namespace: str | None = None,
-                  type: str = "merge") -> dict[str, Any] | None:
+    def k8s_patch(
+        self, api_version: str, kind: str, name: str, patch: Any, namespace: str | None = None, type: str = "merge"
+    ) -> dict[str, Any] | None:
         """Patch the object. Return the object before the patch (None if it did not exist)."""
         ctx = self.ctx
         ref = Ref(api_version, kind, name, namespace or "")
@@ -268,11 +272,9 @@ class Engine:
         self.event("k8s.delete", "", {"ref": str(ref)})
         self.kube.delete(ctx, ref, wait)
 
-    def play(self,
-             play: str,
-             limit: str | None = None,
-             vars: dict[str, Any] | None = None,
-             env: dict[str, str] | None = None) -> None:
+    def play(
+        self, play: str, limit: str | None = None, vars: dict[str, Any] | None = None, env: dict[str, str] | None = None
+    ) -> None:
         """Run the play."""
         ctx = self.ctx
         self.ansible.available()
@@ -347,8 +349,12 @@ class Engine:
         environ = dict(os.environ)
         environ.update(env or {})
         done = run_command(ctx.with_timeout(timeout), ["sh", "-c", cmd], cwd=self.cwd, env=environ)
-        return Result(done.rc if done.rc >= 0 else -1, done.stdout.decode(errors="replace"),
-                      done.stderr.decode(errors="replace"), done.duration)
+        return Result(
+            done.rc if done.rc >= 0 else -1,
+            done.stdout.decode(errors="replace"),
+            done.stderr.decode(errors="replace"),
+            done.duration,
+        )
 
     def pull(self, node: str, remote: str, local: str, timeout: float) -> None:
         """Copy the files in a node directory to the local directory `local` (tar over SSH)."""

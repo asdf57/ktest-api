@@ -10,7 +10,6 @@ from ktest_api.engine.site import Discovered, Site, SiteError, dump, inventory_n
 
 
 class SiteFileTest(unittest.TestCase):
-
     @override
     def setUp(self) -> None:
         self.dir = self.enterContext(tempfile.TemporaryDirectory())
@@ -37,24 +36,28 @@ class SiteFileTest(unittest.TestCase):
         self.assertEqual(again, s)
 
     def test_mistakes_are_rejected(self) -> None:
-        for text, message in (("ssh: {user: x}\n", "kubeconfig is required"), ("kubeconfig: k\nbogus: 1\n", "bogus"),
-                              ("kubeconfig: k\nssh: {strict_host_keys: maybe}\n",
-                               "true or false"), ("kubeconfig: k\nnodes: [{name: a, address: x}, {name: a}]\n",
-                                                  "listed twice"), ("kubeconfig: k\nssh: {become: doas}\n", "become"),
-                              ("kubeconfig: k\nguards: {max_disrupted: 2}\n",
-                               "guards"), ("kubeconfig: k\nreboot: ./x.sh\n", "reboot")):
+        for text, message in (
+            ("ssh: {user: x}\n", "kubeconfig is required"),
+            ("kubeconfig: k\nbogus: 1\n", "bogus"),
+            ("kubeconfig: k\nssh: {strict_host_keys: maybe}\n", "true or false"),
+            ("kubeconfig: k\nnodes: [{name: a, address: x}, {name: a}]\n", "listed twice"),
+            ("kubeconfig: k\nssh: {become: doas}\n", "become"),
+            ("kubeconfig: k\nguards: {max_disrupted: 2}\n", "guards"),
+            ("kubeconfig: k\nreboot: ./x.sh\n", "reboot"),
+        ):
             with self.subTest(text), self.assertRaisesRegex(SiteError, message):
                 self.load((text))
 
 
 class ResolveTest(unittest.TestCase):
-
     def load(self, text: str) -> Site:
         return parse(yaml.safe_load(text))
 
     def test_discovered_nodes_with_site_overrides(self) -> None:
-        s = self.load("kubeconfig: k\nssh: {user: keiichi}\nnodes:\n"
-                      "  - {name: zima, address: 10.0.0.9, user: root}\n  - {name: outside, address: 10.0.0.50}\n")
+        s = self.load(
+            "kubeconfig: k\nssh: {user: keiichi}\nnodes:\n"
+            "  - {name: zima, address: 10.0.0.9, user: root}\n  - {name: outside, address: 10.0.0.50}\n"
+        )
         nodes, warnings = resolve(s, [Discovered("beelink", "10.0.0.8"), Discovered("zima", "10.0.0.99")])
         by_name = {n.name: n for n in nodes}
         self.assertEqual((by_name["beelink"].address, by_name["beelink"].user), ("10.0.0.8", "keiichi"))
@@ -74,14 +77,17 @@ class ResolveTest(unittest.TestCase):
 
 
 class AnsibleTest(unittest.TestCase):
-
     def test_ini_and_yaml_inventories_give_the_same_nodes(self) -> None:
-        ini = ("[workers]\nw1 ansible_host=10.0.0.11 ansible_port=2222 ansible_user=root\nw2 ansible_host=10.0.0.12\n"
-               "[control]\ncp1 ansible_host=10.0.0.10\n")
-        yml = ("all:\n  children:\n    workers:\n      hosts:\n"
-               "        w1: {ansible_host: 10.0.0.11, ansible_port: 2222, ansible_user: root}\n"
-               "        w2: {ansible_host: 10.0.0.12}\n"
-               "    control:\n      hosts:\n        cp1: {ansible_host: 10.0.0.10}\n")
+        ini = (
+            "[workers]\nw1 ansible_host=10.0.0.11 ansible_port=2222 ansible_user=root\nw2 ansible_host=10.0.0.12\n"
+            "[control]\ncp1 ansible_host=10.0.0.10\n"
+        )
+        yml = (
+            "all:\n  children:\n    workers:\n      hosts:\n"
+            "        w1: {ansible_host: 10.0.0.11, ansible_port: 2222, ansible_user: root}\n"
+            "        w2: {ansible_host: 10.0.0.12}\n"
+            "    control:\n      hosts:\n        cp1: {ansible_host: 10.0.0.10}\n"
+        )
         with tempfile.TemporaryDirectory() as d:
             found = []
             for name, text in (("hosts.ini", ini), ("hosts.yaml", yml)):
@@ -93,34 +99,18 @@ class AnsibleTest(unittest.TestCase):
         self.assertEqual(found[0], found[1])
 
     def test_ssh_options_from_ansible_args(self) -> None:
-        self.assertEqual(ssh_options('-o HostKeyAlias=server-1 -oUser=x -C -o "ProxyCommand=none"'),
-                         ["HostKeyAlias=server-1", "User=x", "ProxyCommand=none"])
+        self.assertEqual(
+            ssh_options('-o HostKeyAlias=server-1 -oUser=x -C -o "ProxyCommand=none"'),
+            ["HostKeyAlias=server-1", "User=x", "ProxyCommand=none"],
+        )
 
     def test_inventory_groups_and_hostvars(self) -> None:
         listing = {
-            "_meta": {
-                "hostvars": {
-                    "cp1": {
-                        "api_port": 6443,
-                        "site_name": "lab"
-                    },
-                    "w1": {
-                        "site_name": "lab"
-                    }
-                }
-            },
-            "all": {
-                "children": ["k8s", "ungrouped"]
-            },
-            "k8s": {
-                "children": ["cp", "workers"]
-            },
-            "cp": {
-                "hosts": ["cp1"]
-            },
-            "workers": {
-                "hosts": ["w1"]
-            },
+            "_meta": {"hostvars": {"cp1": {"api_port": 6443, "site_name": "lab"}, "w1": {"site_name": "lab"}}},
+            "all": {"children": ["k8s", "ungrouped"]},
+            "k8s": {"children": ["cp", "workers"]},
+            "cp": {"hosts": ["cp1"]},
+            "workers": {"hosts": ["w1"]},
         }
         inv = parse_inventory(listing)
         self.assertEqual(inv["hosts"]["cp1"]["groups"], ["cp", "k8s"])

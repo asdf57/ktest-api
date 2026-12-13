@@ -12,13 +12,11 @@ from typing import Any
 
 
 class Canceled(Exception):
-
     def __init__(self, message: str = "cancelled") -> None:
         super().__init__(message)
 
 
 class DeadlineExceeded(Exception):
-
     def __init__(self, message: str = "timed out") -> None:
         super().__init__(message)
 
@@ -100,7 +98,6 @@ def background() -> Context:
 
 
 class Completed:
-
     def __init__(self, rc: int, stdout: bytes, stderr: bytes, duration: float, killed: bool) -> None:
         self.rc = rc
         self.stdout = stdout
@@ -147,24 +144,28 @@ def _feed(pipe: Any, data: bytes) -> None:
         pass
 
 
-def run_command(ctx: Context,
-                args: list[str],
-                *,
-                stdin: bytes | None = None,
-                cwd: str | None = None,
-                env: dict[str, str] | None = None,
-                on_line: Callable[[str], None] | None = None,
-                merge_stderr: bool = False) -> Completed:
+def run_command(
+    ctx: Context,
+    args: list[str],
+    *,
+    stdin: bytes | None = None,
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+    on_line: Callable[[str], None] | None = None,
+    merge_stderr: bool = False,
+) -> Completed:
     """Run a command until it ends. The command is killed when ctx ends. With on_line, each line of
     stdout and stderr goes to on_line when it arrives. The result also contains the lines."""
     start = time.monotonic()
-    proc = subprocess.Popen(args,
-                            stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                            stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
-                            cwd=cwd,
-                            env=env,
-                            start_new_session=True)  # kill() stops the children of the command too
+    proc = subprocess.Popen(
+        args,
+        stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
+        cwd=cwd,
+        env=env,
+        start_new_session=True,
+    )  # kill() stops the children of the command too
     out_chunks: list[bytes] = []
     err_chunks: list[bytes] = []
     threads = [threading.Thread(target=_pump, args=(proc.stdout, out_chunks, on_line), daemon=True)]

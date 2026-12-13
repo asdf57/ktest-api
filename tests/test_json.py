@@ -3,34 +3,16 @@ import unittest
 from ktest_api import Json, JSONError
 from ktest_api._json import loads, plain
 
-POD = Json({
-    "metadata": {
-        "name": "web-0",
-        "labels": {
-            "app": "web"
-        }
-    },
-    "spec": {
-        "containers": [{
-            "name": "app",
-            "ports": [{
-                "containerPort": 80
-            }]
-        }, {
-            "name": "sidecar"
-        }]
-    },
-    "status": {
-        "phase": "Running",
-        "restarts": 2,
-        "ready": True,
-        "cpu": 0.5
-    },
-})
+POD = Json(
+    {
+        "metadata": {"name": "web-0", "labels": {"app": "web"}},
+        "spec": {"containers": [{"name": "app", "ports": [{"containerPort": 80}]}, {"name": "sidecar"}]},
+        "status": {"phase": "Running", "restarts": 2, "ready": True, "cpu": 0.5},
+    }
+)
 
 
 class JsonTest(unittest.TestCase):
-
     def test_typed_reads_along_a_path(self) -> None:
         self.assertEqual(POD.str("metadata", "name"), "web-0")
         self.assertEqual(POD.int("status", "restarts"), 2)

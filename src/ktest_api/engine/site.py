@@ -175,6 +175,7 @@ def resolve_path(base: str, p: str) -> str:
 @dataclass
 class Node:
     """A resolved node: from the Kubernetes API, from the nodes of the site, or from both."""
+
     name: str
     address: str = ""
     user: str = ""
@@ -272,11 +273,9 @@ def list_inventory(inventory: str, binary: str = "", cwd: str | None = None) -> 
     Raises SiteError if ansible-inventory is not found, fails, or gives output that is not JSON."""
     binary = binary or ansible_command("ansible-inventory")
     try:
-        proc = subprocess.run([binary, "-i", inventory, "--list"],
-                              capture_output=True,
-                              check=False,
-                              cwd=cwd,
-                              timeout=300)
+        proc = subprocess.run(
+            [binary, "-i", inventory, "--list"], capture_output=True, check=False, cwd=cwd, timeout=300
+        )
     except FileNotFoundError:
         raise SiteError(f"{binary} not found") from None
     except subprocess.TimeoutExpired:

@@ -16,22 +16,18 @@ NAMESPACE = "ktest-api-demo-network"
 with connect(config()) as api:
     api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")  # the rest of an earlier run
     namespace = api.k8s.namespace(NAMESPACE)
-    api.k8s.apply({
-        "apiVersion": "v1",
-        "kind": "Pod",
-        "metadata": {
-            "name": "probe",
-            "namespace": NAMESPACE
-        },
-        "spec": {
-            "nodeName": NODE,
-            "terminationGracePeriodSeconds": 0,
-            "containers": [{
-                "name": "pause",
-                "image": "registry.k8s.io/pause:3.10"
-            }]
-        },
-    })
+    api.k8s.apply(
+        {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "probe", "namespace": NAMESPACE},
+            "spec": {
+                "nodeName": NODE,
+                "terminationGracePeriodSeconds": 0,
+                "containers": [{"name": "pause", "image": "registry.k8s.io/pause:3.10"}],
+            },
+        }
+    )
     pod = api.wait.until(lambda: next(iter(api.k8s.running_pods(NAMESPACE)), None), timeout="3m", what="pod running")
     assert pod is not None  # until() returns the first true value
 
@@ -43,18 +39,24 @@ with connect(config()) as api:
 
     for other in api.nodes:
         result = pod.probe(other).count(5).run()
-        ok = all([
-            result.expect_reachable(),
-            result.expect_loss(below=20),
-            result.expect_path(out="eth0"),
-            result.expect_latency(max_below_ms=20)
-        ])
-        print(f"  -> node {other.name:<10} {result.received}/{result.sent} back,"
-              f" avg {result.rtt_avg} ms {'ok' if ok else 'FAILED'}")
+        ok = all(
+            [
+                result.expect_reachable(),
+                result.expect_loss(below=20),
+                result.expect_path(out="eth0"),
+                result.expect_latency(max_below_ms=20),
+            ]
+        )
+        print(
+            f"  -> node {other.name:<10} {result.received}/{result.sent} back,"
+            f" avg {result.rtt_avg} ms {'ok' if ok else 'FAILED'}"
+        )
     if api_ip:
         result = pod.probe(api_ip).count(5).run()
-        print(f"  -> API server {api_ip}: {result.received}/{result.sent} back"
-              f" {'ok' if result.expect_reachable() else 'FAILED'}")
+        print(
+            f"  -> API server {api_ip}: {result.received}/{result.sent} back"
+            f" {'ok' if result.expect_reachable() else 'FAILED'}"
+        )
 
     # Full-size packets across the overlay (to flannel.1 of a different node), with Don't Fragment set.
     # The MTU of the pod must fit, and one byte more must not fit. If not, the overlay fragments or

@@ -15,21 +15,12 @@ from ktest_api._api import inverse_merge
 
 
 class InverseMergeTest(SDKTestCase):
-
     def test_old_values_come_back_and_new_keys_go(self) -> None:
         old: JSONValue = {"metadata": {"labels": {"a": "1", "keep": "x"}}, "spec": {"replicas": 3}}
         patch: JSONValue = {"metadata": {"labels": {"a": "2", "new": "y"}}, "spec": {"replicas": 0}}
-        self.assertEqual(inverse_merge(old, patch), {
-            "metadata": {
-                "labels": {
-                    "a": "1",
-                    "new": None
-                }
-            },
-            "spec": {
-                "replicas": 3
-            }
-        })
+        self.assertEqual(
+            inverse_merge(old, patch), {"metadata": {"labels": {"a": "1", "new": None}}, "spec": {"replicas": 3}}
+        )
 
     def test_a_new_map_is_removed_key_by_key(self) -> None:
         self.assertEqual(inverse_merge({}, {"metadata": {"labels": {"a": "1"}}}), {"metadata": {"labels": {"a": None}}})
@@ -39,7 +30,6 @@ class InverseMergeTest(SDKTestCase):
 
 
 class K8sHandleTest(SDKTestCase):
-
     def test_apply_undo_deletes_a_new_object_and_restores_an_old_one(self) -> None:
         old = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "b", "namespace": "n"}}
         self.answer("k8s_apply", [{"ref": {"name": "a"}, "old": None}, {"ref": {"name": "b"}, "old": old}])
@@ -104,7 +94,6 @@ class ReplaceFileTest(SDKTestCase):
 
 
 class InterruptTest(SDKTestCase):
-
     @override
     def setUp(self) -> None:
         super().setUp()

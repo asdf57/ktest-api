@@ -39,8 +39,10 @@ class Shields:
 
     def installed(self) -> bool:
         """True if the CRD exists."""
-        return self.api.k8s.get("apiextensions.k8s.io/v1", "CustomResourceDefinition",
-                                "shields.shields.ktest.io") is not None
+        return (
+            self.api.k8s.get("apiextensions.k8s.io/v1", "CustomResourceDefinition", "shields.shields.ktest.io")
+            is not None
+        )
 
     def expect_controller_running(self) -> Expectation:
         """At least one controller pod runs."""
@@ -55,12 +57,9 @@ class Shields:
         bad: list[JSONValue] = [
             o.str("metadata", "name") for o in objs if not o.bool("status", "protected", default=False)
         ]
-        return Expectation("all shields protected",
-                           bool(objs) and not bad,
-                           evidence={
-                               "shields": len(objs),
-                               "unprotected": bad
-                           })
+        return Expectation(
+            "all shields protected", bool(objs) and not bad, evidence={"shields": len(objs), "unprotected": bad}
+        )
 
 
 __all__ = ["API_VERSION", "KIND", "NAMESPACE", "POD_SELECTOR", "Shields"]
