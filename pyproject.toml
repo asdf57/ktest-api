@@ -81,16 +81,16 @@ disable = [
 
 [tool.ty.environment]
 python-version = "3.12"
-extra-paths = ["src", "tests"]
+extra-paths = ["src", "tests", "demos"]
 
 # For pyright/Pylance/basedpyright: the same paths, and the project venv.
 [tool.pyright]
 venvPath = "."
 venv = ".venv"
-extraPaths = ["src", "tests"]
+extraPaths = ["src", "tests", "demos"]
 
 [tool.ty.src]
-include = ["src", "tests"]
+include = ["src", "tests", "demos"]
 
 [tool.ty.terminal]
 error-on-warning = true

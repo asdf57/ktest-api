@@ -77,11 +77,55 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
   `delete`, `scale`.
 - `api.wait`: `node_ready`, `pods_settled`, `new_boot`, `until`.
 - `api.ansible.play(...)`: an Ansible play.
-- `ktest_api.reboot`: the reboot methods. `ktest_api.ext`: the node extensions.
+- `ktest_api.reboot`: the reboot methods. `ktest_api.ext`: the extensions.
 - `ktest_api.registry`: files from container images (no session).
 
 An `expect_*` method returns an `Expectation`: a name, a result, the node and
 the evidence. It records nothing. The program decides what to do with it.
+
+## Extensions
+
+An extension adds the methods of one product or one system to the API. A node
+extension wraps a node (`Osb(node)`). A cluster extension wraps the API, for a
+product on the cluster (`Shields(api)`):
+
+```python
+from ktest_api.ext.shields import Shields
+
+shields = Shields(api)
+shields.expect_all_protected(namespace="a").ok
+api.wait.until(lambda: shields.expect_all_protected(namespace="a"), timeout="1m")
+```
+
+[src/ktest_api/ext/README.md](src/ktest_api/ext/README.md) tells how to write
+and use an extension.
+
+## Demos
+
+`demos/` has short programs. Each one opens a session and prints a result line
+for each check (`report()` in `demos/lab.py`). Run a demo from the root of the
+checkout, for example `uv run python demos/tour_node.py`.
+
+The defaults are the reboot lab. For a different cluster, set
+`KTEST_INVENTORY`, `KTEST_SSH_KEY`, `KUBECONFIG` and `KTEST_NODE`.
+`demos/lab.py` describes each variable.
+
+| Demo | Shows |
+|---|---|
+| `tour_node.py` | files, sysctls, units, the API object of a node, a command on all nodes, undo |
+| `tour_network.py`, `tour_containers.py` | the network state and the containers of a node (read-only) |
+| `journal.py` | journal entries with filters |
+| `node_report.py`, `boot_story.py` | a node report; the milestones of a boot |
+| `crash_safe.py` | a crash after a change: the session still undoes the change |
+| `pod_latency.py`, `network_check.py` | a change in a pod network namespace; network checks |
+| `reboot.py` | one reboot, step by step |
+| `reboot_methods.py` | reboot methods: a custom one, and a failed one |
+| `reboot_timeline.py` | a reboot and the recovery times |
+| `extension.py` | a node extension |
+| `crd_extension.py` | a cluster extension: Shields, a product on the cluster (it must be installed) |
+| `k8s_objects.py` | a namespace, labels, annotations and scale, with the undo |
+| `image_file.py` | a file from a container image (no session) |
+| `server.sh` | the HTTP server, step by step with curl |
 
 ## Files from container images
 

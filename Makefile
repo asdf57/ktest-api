@@ -2,8 +2,8 @@
 # coverage.
 PYTHON := uv run --python 3.12 python
 TY := uv run --python 3.12 ty
-PY_SRC := src tests
-PY_PATH := src:tests
+PY_SRC := src tests demos
+PY_PATH := src:tests:demos
 
 .PHONY: test typecheck lint fmt serve
 
