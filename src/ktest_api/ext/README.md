@@ -29,6 +29,10 @@ t.wait.until(lambda: shields.expect_all_protected(namespace="a"), timeout="1m")
 
 - **One module for each product or system:** `ext/<name>.py`. Put the constants
   of the product (API version, kind, namespace, labels) at the top of the module.
+- **Only the public API:** import from `ktest_api` and `ktest_api.ext`, not from
+  the private modules (`_api`, `_json`). An extension outside ktest-api has only
+  the public API. The extensions in `ext/` use the same API, so they show that it
+  is sufficient.
 - **The constructor** gets the node or the API only. The scope (a namespace, a
   selector) is a keyword of each method, not of the constructor.
 - **Each method gets its own data.** It calls `self.api` or `self.node` each
@@ -54,16 +58,15 @@ t.wait.until(lambda: shields.expect_all_protected(namespace="a"), timeout="1m")
 ## A product on the cluster
 
 A cluster extension wraps a product that is installed on the cluster. The
-extension does not install the product. Tests and demos expect it to be there,
-like any other part of the cluster. Put the manifest of the product next to
-the extension when the product is a part of this repository (`shields.yaml`,
-`MANIFEST` in `shields.py`).
+extension does not install the product, and ktest-api does not contain its
+manifests. Tests and demos expect the product to be there, like any other part
+of the cluster.
 
 Shields is such a product. A Shield (`shields.ktest.io/v1`) is a namespaced
 custom resource. `spec.protect` is the wish. The controller (the pods with
 `app=shield` in `shields-system`) sets `status.protected` to the same value.
-Install it with `kubectl apply -f shields.yaml`. `make kind` in ktest installs
-it in the kind cluster.
+`make kind` in ktest installs it on the kind cluster (`hack/shields.yaml` in
+ktest).
 
 ## Where an extension goes
 

@@ -10,21 +10,17 @@ status.protected to the same value.
     t.check(shields.expect_all_protected(namespace="a"))
     t.wait.until(lambda: shields.expect_all_protected(namespace="a"), timeout="1m")
 
-MANIFEST is the file that installs the product: kubectl apply -f <MANIFEST>.
+The product is not a part of ktest-api. In ktest, make kind installs it on the kind cluster
+(hack/shields.yaml).
 """
 
-import os
-
-from .._api import Pod
-from ..net import Expectation
-from .._json import Json, JSONValue
-from . import ClusterExtension
+from ktest_api import Expectation, Json, JSONValue, Pod
+from ktest_api.ext import ClusterExtension
 
 API_VERSION = "shields.ktest.io/v1"
 KIND = "Shield"
 NAMESPACE = "shields-system"  # the namespace of the controller
 POD_SELECTOR = "app=shield"
-MANIFEST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shields.yaml")
 
 
 class Shields(ClusterExtension):
@@ -64,4 +60,4 @@ class Shields(ClusterExtension):
                            })
 
 
-__all__ = ["API_VERSION", "KIND", "MANIFEST", "NAMESPACE", "POD_SELECTOR", "Shields"]
+__all__ = ["API_VERSION", "KIND", "NAMESPACE", "POD_SELECTOR", "Shields"]

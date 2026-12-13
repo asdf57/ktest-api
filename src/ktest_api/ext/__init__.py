@@ -3,10 +3,11 @@
 A node extension wraps one node (NodeExtension). A cluster extension wraps the API, for a product
 or a custom resource on the cluster (ClusterExtension). README.md in this directory tells how to
 write and use an extension. osb.py (a node extension) and shields.py (a cluster extension) are
-examples.
+examples. An extension uses only the public API (import ktest_api), as an extension outside
+ktest-api must.
 """
 
-from .._api import Node, Platform
+from ktest_api import Node, Platform
 
 
 class NodeExtension:  # pylint: disable=too-few-public-methods

@@ -15,6 +15,7 @@ The entry path (/nodes/<name>) and the cold boot script are placeholders until t
 known.
 """
 
+import json
 import os
 import shlex
 import ssl
@@ -23,9 +24,8 @@ import urllib.request
 from dataclasses import dataclass
 from typing import override
 
-from .._api import KtestError, Node, RebootMethod, shell
-from .._json import Json, get_dict, loads
-from . import NodeExtension
+from ktest_api import Json, KtestError, Node, RebootMethod, shell
+from ktest_api.ext import NodeExtension
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,8 @@ class Osb(NodeExtension):
     def entry(self, timeout: float = 30) -> OsbEntry:
         """The node's entry: GET <KTEST_OSB_URL>/nodes/<node name>.
 
-        Raises KtestError if KTEST_OSB_URL is not set or the API does not answer."""
+        Raises KtestError if KTEST_OSB_URL is not set, if the API does not answer, or if the answer
+        is not a JSON object."""
         base = os.environ.get("KTEST_OSB_URL", "")
         if not base:
             raise KtestError(f"OSB entry of {self.node.name}: KTEST_OSB_URL is not set")
@@ -54,9 +55,12 @@ class Osb(NodeExtension):
                 context.load_cert_chain(cert, os.environ.get("KTEST_OSB_KEY") or None)
         try:
             with urllib.request.urlopen(url, timeout=timeout, context=context) as response:
-                raw = Json(get_dict(loads(response.read().decode())))
-        except OSError as e:  # URLError and HTTPError are OSErrors
+                found = json.loads(response.read().decode())
+        except (OSError, ValueError) as e:  # URLError and HTTPError are OSErrors; bad JSON is a ValueError
             raise KtestError(f"OSB entry of {self.node.name}: GET {url}: {e}") from e
+        if not isinstance(found, dict):
+            raise KtestError(f"OSB entry of {self.node.name}: GET {url}: the answer is not a JSON object")
+        raw = Json(found)
         return OsbEntry(lom=raw.str("lom"), raw=raw)
 
 

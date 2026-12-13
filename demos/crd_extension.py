@@ -5,8 +5,8 @@ status.protected. The demo makes two Shields, one with protect false. Then it se
 and waits until the controller protects it. At the end, the session deletes the namespace and the
 Shields in it.
 
-The product must be installed: kubectl apply -f src/ktest_api/ext/shields.yaml (make kind in ktest
-installs it).
+The product must be installed. make kind in ktest installs it on the kind cluster
+(hack/shields.yaml in ktest).
 
     python3 demos/crd_extension.py
 """
@@ -37,7 +37,7 @@ def main() -> None:
     with connect(config()) as api:
         shields = Shields(api)
         if not shields.installed():
-            raise SystemExit("Shields is not installed: kubectl apply -f src/ktest_api/ext/shields.yaml")
+            raise SystemExit("Shields is not installed: make kind in ktest installs it (hack/shields.yaml)")
         running = shields.expect_controller_running()
         report(running.name, running.ok, evidence=running.evidence)
 
