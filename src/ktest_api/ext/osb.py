@@ -1,6 +1,6 @@
 """OSB: the inventory API that knows each server's LOM (lights-out management) address.
 
-    from ktest.ext.osb import Osb, OsbColdBoot
+    from ktest_api.ext.osb import Osb, OsbColdBoot
 
     Osb(node).entry().lom                  # e.g. "10.0.40.12"
     node.reboot(via=OsbColdBoot())         # a cold boot through the LOM
@@ -23,7 +23,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import override
 
-from .._api import Node, RebootMethod, shell
+from .._api import KtestError, Node, RebootMethod, shell
 from .._json import Json, get_dict, loads
 from . import NodeExtension
 
@@ -39,10 +39,12 @@ class Osb(NodeExtension):
     """OSB data for one node."""
 
     def entry(self, timeout: float = 30) -> OsbEntry:
-        """The node's entry: GET <KTEST_OSB_URL>/nodes/<node name>."""
+        """The node's entry: GET <KTEST_OSB_URL>/nodes/<node name>.
+
+        Raises KtestError if KTEST_OSB_URL is not set or the API does not answer."""
         base = os.environ.get("KTEST_OSB_URL", "")
         if not base:
-            raise RuntimeError("KTEST_OSB_URL is not set")
+            raise KtestError(f"OSB entry of {self.node.name}: KTEST_OSB_URL is not set")
         url = f"{base.rstrip('/')}/nodes/{urllib.parse.quote(self.node.name)}"
         context = None
         if url.startswith("https:"):
@@ -50,8 +52,11 @@ class Osb(NodeExtension):
             cert = os.environ.get("KTEST_OSB_CERT", "")
             if cert:
                 context.load_cert_chain(cert, os.environ.get("KTEST_OSB_KEY") or None)
-        with urllib.request.urlopen(url, timeout=timeout, context=context) as response:
-            raw = Json(get_dict(loads(response.read().decode())))
+        try:
+            with urllib.request.urlopen(url, timeout=timeout, context=context) as response:
+                raw = Json(get_dict(loads(response.read().decode())))
+        except OSError as e:  # URLError and HTTPError are OSErrors
+            raise KtestError(f"OSB entry of {self.node.name}: GET {url}: {e}") from e
         return OsbEntry(lom=raw.str("lom"), raw=raw)
 
 

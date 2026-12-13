@@ -276,7 +276,7 @@ class BootTimeline:
 @dataclass
 class Pod(Endpoint):
     """A pod as the API reports it. It is also a network endpoint: run() runs in the pod's network
-    namespace, entered from its node with the node's own tools (see ktest.net)."""
+    namespace, entered from its node with the node's own tools (see ktest_api.net)."""
 
     namespace: str
     name: str
@@ -367,7 +367,7 @@ def shell(cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, s
 
 class RebootMethod(abc.ABC):
     """How node.reboot() starts a reboot. A reboot method is a subclass that implements start().
-    ktest.reboot has the built-in methods."""
+    ktest_api.reboot has the built-in methods."""
 
     @abc.abstractmethod
     def start(self, node: "Node") -> None:
@@ -400,7 +400,7 @@ class Hooks:
 
 
 class Node(Endpoint):
-    """A site node. It is also a network endpoint (its host network namespace, see ktest.net)."""
+    """A site node. It is also a network endpoint (its host network namespace, see ktest_api.net)."""
 
     def __init__(self, spec: "SiteNode", inventory: Callable[[], Json], platform: "Platform") -> None:
         self.name: str = spec.name

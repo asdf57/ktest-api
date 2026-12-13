@@ -11,7 +11,7 @@ reboot did not start.
 
     node.reboot(via=PowerCycle())
 
-Put a reboot method for one site in ktest/ext/, or next to the tests that use it.
+Put a reboot method for one site in ktest_api/ext/, or next to the tests that use it.
 """
 
 from typing import override
