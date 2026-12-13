@@ -5,11 +5,21 @@ deletes the namespace and sets the old labels and annotations again.
     python3 demos/k8s_objects.py
 """
 
+import sys
+
 from lab import NODE, config
 
-from ktest_api import Json, connect
+from ktest_api import Json, Session, connect
 
 NAMESPACE = "ktest-api-demo-objects"
+LABEL, NOTE = "ktest-demo/role", "ktest-demo/note"
+
+
+def node_values(session: Session, node: str) -> tuple[str | None, str | None]:
+    """The values of the demo label and annotation on the node. None: the key is not there."""
+    metadata = (session.k8s.get("v1", "Node", node) or Json()).obj("metadata")
+    return metadata.obj("labels").str(LABEL, default=None), metadata.obj("annotations").str(NOTE, default=None)
+
 
 with connect(config()) as api:
     api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")  # the rest of an earlier run
@@ -45,17 +55,20 @@ with connect(config()) as api:
     print("the web pods are gone")
 
     # Labels and annotations on the node. None removes a label. undo() sets the old values again.
-    label = api.k8s.label("v1", "Node", NODE, {"ktest-demo/role": "test"})
-    note = api.k8s.annotate("v1", "Node", NODE, {"ktest-demo/note": "a demo ran here"})
-    metadata = (api.k8s.get("v1", "Node", NODE) or Json()).obj("metadata")
-    print(
-        "label:",
-        metadata.obj("labels").str("ktest-demo/role"),
-        "| annotation:",
-        metadata.obj("annotations").str("ktest-demo/note"),
-    )
+    before = node_values(api, NODE)
+    label = api.k8s.label("v1", "Node", NODE, {LABEL: "test"})
+    note = api.k8s.annotate("v1", "Node", NODE, {NOTE: "a demo ran here"})
+    print("label and annotation:", node_values(api, NODE))
 
     # The cleanup: the caller decides what to undo, and when.
     note.undo()
     label.undo()
-    namespace.undo()
+    namespace.undo()  # it waits until the namespace is gone
+
+    # Check that each undo brought the old state back.
+    after = node_values(api, NODE)
+    gone = api.k8s.get("v1", "Namespace", NAMESPACE) is None
+    print(f"label and annotation: {after} (before: {before}): {'ok' if after == before else 'NOT REVERTED'}")
+    print(f"namespace {NAMESPACE} is gone: {'ok' if gone else 'NOT REVERTED'}")
+    if after != before or not gone:
+        sys.exit(1)
