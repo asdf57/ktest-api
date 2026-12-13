@@ -5,7 +5,7 @@ each reboot, the script checks that the other nodes are Ready. ktest-api has no 
 policy is in this script, where you can read it.
 
 The script also shows how a consumer stops ktest-api gracefully. ktest-api installs no signal
-handler. The script installs its own: the first Ctrl-C lets the running call finish (stop()), the
+handler. The script installs its own: the first Ctrl-C lets the running call finish (interrupt()), the
 second ends it at once (cancel()).
 
     python3 rolling_reboot.py --inventory hosts.yaml --group workers
@@ -42,9 +42,9 @@ with ktest_api.connect(inventory=args.inventory, out=sys.stderr) as api:
         signals += 1
         if signals == 1:
             print("stopping after the current call (Ctrl-C again to stop now)", file=sys.stderr)
-            api.stop()  # the running call finishes; the next call raises Cancelled
+            api.interrupt()  # the running call finishes, then raises Cancelled one time
         else:
-            api.cancel()  # the running call ends now, then raises Cancelled
+            api.cancel()  # the running call ends now; each later call raises Cancelled
 
     signal.signal(signal.SIGINT, on_signal)
 

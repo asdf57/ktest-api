@@ -157,24 +157,27 @@ change an object without that label (`GuardRefused`). `node.restore_file` does n
 
 The engine has a `Context`. A consumer stops the calls through the session, at two levels:
 
-- **`stop()`**: a call that runs now runs to completion, or to its own timeout. Each new call
-  raises `Cancelled` at once. Use it for a graceful stop.
+- **`interrupt()`**: a call that runs now runs to completion, or to its own timeout. Then it raises
+  `Cancelled` one time. If no call runs, the next call raises it. Later calls work again. Thus the
+  consumer's `finally` blocks can still call ktest-api. Use it for a graceful stop.
 - **`cancel()`**: a call that runs now ends at once. The engine kills its remote command (the whole
-  process group) and ends its wait. The engine (locks, connections, threads) stays consistent. Then
-  the call raises `Cancelled`. Use it for a fast stop.
+  process group) and ends its wait. The engine (locks, connections, threads) stays consistent. The
+  call raises `Cancelled`, and each later call raises `Cancelled` at once. Use it for a fast stop.
 
-ktest-api installs no signal handler. A consumer that handles SIGINT calls `stop()` or `cancel()`.
+ktest-api installs no signal handler. A consumer that handles SIGINT calls `interrupt()` or
+`cancel()`.
 
 **In a call:** ktest-api marks the time in which a thread runs an engine call or `NodeGroup.run`.
 A consumer reads the mark (`in_call()`). A consumer that raises an exception from a signal handler
-must not raise it while the mark is set: an exception there can leave a lock held. ktest uses the
-mark (ktest DESIGN.md).
+must not raise it while the mark is set: an exception there can leave a lock held. Example: ktest
+calls `interrupt()`, and raises `Cancelled` itself only if `in_call()` is false (ktest DESIGN.md,
+section 9).
 
-`NodeGroup.run` waits for its threads with a loop that checks the context. After `stop()`, each
-thread finishes its current call, and its next call raises `Cancelled`.
+`NodeGroup.run` waits for its threads with a loop that checks the context. After `interrupt()`,
+each thread finishes its current call. Then `NodeGroup.run` raises `Cancelled` one time.
 
 **Gap:** today the engine has one level: `ctx.cancel()` ends the running calls at once. There is
-no `stop()`, no `in_call()`, and `NodeGroup.run` waits with `concurrent.futures.wait`, which a
+no `interrupt()`, no `in_call()`, and `NodeGroup.run` waits with `concurrent.futures.wait`, which a
 signal can interrupt while it holds the locks of the futures.
 
 ## 8. Reboots
@@ -223,7 +226,7 @@ bodies have `undo` fields. `ext/osb.py` reads `KTEST_OSB_*` variables and has pl
 | Apply guard | `GuardRefused` for an object without the run label | no guard | 5 |
 | `restore_file` | does not exist | `node.restore_file(path)`, idempotent | 5 |
 | `cordon()` | no handle | returns a `Handle` | 5 |
-| Cancellation | one level, `cancel()` | `stop()` and `cancel()`, `in_call()` | 7 |
+| Cancellation | one level, `cancel()` | `interrupt()` and `cancel()`, `in_call()` | 7 |
 | `NodeGroup.run` | `concurrent.futures.wait` | a loop that checks the context | 7 |
 | Reboot guards | in the engine; confirmation on the terminal; `Config.yes` | none; a consumer checks before its call | 2, 8 |
 | `Hooks` | `before_reboot`, `after_reboot`, used only by the ktest observer | removed, after the observer changes | 2, 9 |

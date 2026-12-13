@@ -1,7 +1,7 @@
 # Sketches of the target design
 
 These scripts show ktest-api as a generic API after the planned change (`DESIGN.md`). They do not
-run today: they use calls that do not exist yet (`Handle` from each change, `stop()` and
+run today: they use calls that do not exist yet (`Handle` from each change, `interrupt()` and
 `cancel()`, no `undo=`). `make test` does not read this directory. When the change is complete,
 the sketches go to `demos/`, and this directory goes.
 
@@ -12,7 +12,7 @@ site.
 |---|---|
 | `node_facts.py` | reads only: SSH, the API and the journal of each node. Commands run as the SSH user. |
 | `deploy_and_probe.py` | a change and its cleanup in the script's own `try/finally`, with `handle.undo()`; the script's own labels |
-| `rolling_reboot.py` | a reboot policy in the script (one node at a time, the others Ready); the script's own SIGINT handler with `stop()` and `cancel()` |
+| `rolling_reboot.py` | a reboot policy in the script (one node at a time, the others Ready); the script's own SIGINT handler with `interrupt()` and `cancel()` |
 | `label_nodes.py` | a change that stays: ktest-api does not undo it at the end |
 
 ## What ktest-api does not do
