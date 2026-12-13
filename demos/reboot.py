@@ -12,7 +12,7 @@ ID. That wait also releases the guard, so another node can reboot.
     python3 demos/reboot.py           # reboots the node at once, with no question
 """
 
-from lab import NODE, config, reboot_method
+from lab import NODE, config, reboot_start
 
 from ktest_api import connect
 
@@ -20,7 +20,7 @@ with connect(config()) as api:
     node = api.node(NODE)
     print(f"{node.name}: boot ID before the reboot: {node.boot_id()}")
 
-    boot = node.reboot(via=reboot_method(), timeout="20m")
+    boot = node.reboot(via=reboot_start(node), timeout="20m")
     print(f"{node.name}: boot ID after the reboot:  {boot.new_boot_id}")
     print(f"  reboot started: {boot.issued_at}")
     print(f"  node went down: {boot.down_at or 'not seen'}")  # None if the session did not see it

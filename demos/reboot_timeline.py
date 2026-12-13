@@ -9,7 +9,7 @@ back, containerd and kubelet are active, the node is Ready, each pod is settled.
 
 import time
 
-from lab import NODE, config, reboot_method
+from lab import NODE, config, reboot_start
 
 from ktest_api import connect
 
@@ -18,7 +18,7 @@ with connect(config()) as api:
     api.wait.pods_settled(node, timeout="10m")
 
     started = time.monotonic()
-    boot = node.reboot(via=reboot_method())  # returns when SSH answers with a new boot ID
+    boot = node.reboot(via=reboot_start(node))  # returns when SSH answers with a new boot ID
     ssh_back = time.monotonic() - started
     api.wait.node_ready(node, boot_id=boot.new_boot_id, timeout="10m")
     ready = time.monotonic() - started

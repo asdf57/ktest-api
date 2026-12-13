@@ -52,8 +52,8 @@ consumer (ktest, a script, the server)
    │                                │  each call: call(engine().<method>, ...)
    ▼                                ▼
  Node, Pod, NodeGroup, K8s ...    Engine (engine/engine.py)
- net (probes), registry (images)   ├─ ssh.py      OpenSSH client, one master connection per node
- ext/ (products)                   ├─ kube.py     a small REST client for the API server
+ net, registry, osb, shields       ├─ ssh.py      OpenSSH client, one master connection per node
+ (clients for other systems)       ├─ kube.py     a small REST client for the API server
                                    ├─ ansible.py  ansible-playbook and ansible-inventory
                                    └─ proc.py     child processes and cancellation (Context)
 ```
@@ -76,8 +76,8 @@ consumer (ktest, a script, the server)
   of the source, with the tools of the node (`nsenter`). Thus a pod needs no tools.
 - **Images** (`registry.py`): `Image(ref).file(path)` and `.extract(path, dest)` read files from a
   registry over HTTPS with the standard library. No Docker is needed.
-- **Extensions** (`ext/`): node extensions and cluster extensions for products. See
-  `src/ktest_api/ext/README.md`.
+- **Clients for other systems** (`osb.py`, `shields.py`): plain classes over the public API. The
+  constructor takes the settings, and the methods take the node or the object (section 9).
 - **HTTP server** (`server.py`, the extra `ktest-api[server]`): a consumer. It gives a session
   over HTTP, one session at a time.
 - **CLI** (`cli.py`): `ktest-api serve`.
@@ -166,29 +166,31 @@ each thread finishes its current call. Then `NodeGroup.run` raises `Cancelled` o
 
 ## 8. Reboots
 
-`node.reboot(via=<RebootMethod>)` is one action:
+`node.reboot(via=<function>)` is one action:
 
 1. The engine reads the boot ID.
-2. The reboot method starts the reboot (default: `Ssh`, `systemctl reboot` over SSH).
+2. `via()` starts the reboot. `via` is a function with no arguments. Default: `systemctl reboot`
+   over SSH, under sudo.
 3. The engine waits for a new boot ID, and returns the new `Boot`.
 
-The reboot method is code (`RebootMethod` subclasses in `reboot.py`, or in the consumer), not a
-site setting. `reboot()` does not ask for a confirmation, and it does not check the other nodes. A
+The start of a reboot is code in the consumer, not a site setting. There are no reboot classes: a
+function is enough, for example `via=lambda: osb.cold_boot(node)`. `reboot()` does not ask for a confirmation, and it does not check the other nodes. A
 consumer that must not have two nodes down checks this before it calls `reboot()`.
 
-## 9. Extensions and the server
+## 9. Clients and the server
 
-- **Extensions** (`ext/`): one module for each product or system. A node extension wraps a node,
-  and a cluster extension wraps the platform. An extension uses only the public API of
-  `ktest_api`, and follows sections 2 and 4. See `src/ktest_api/ext/README.md`.
+- **Clients for other systems** (`net.py`, `registry.py`, `osb.py`, `shields.py`): one module for
+  each system, at the top of `ktest_api`. A client is a plain class over the public API of
+  `ktest_api`. Its constructor takes its settings. Its methods take the node or the object, and
+  follow sections 2 and 4. ktest-api calls no code of a client. The README tells how to write one.
 - **The HTTP server** is a consumer of the session. It maps the calls to HTTP. It adds no policy.
   `DELETE /session` closes the session.
 
-**Gap:** `ext/osb.py` reads `KTEST_OSB_*` variables and has placeholder paths.
+**Gap:** `osb.py` has placeholder paths (`/nodes/<name>`, `./ilo_reboot.sh`).
 
 ## 10. All gaps
 
 | Area | Today | Target | Section |
 |---|---|---|---|
-| `ext/osb.py` | `KTEST_OSB_*` variables, placeholder paths | open: needs the real OSB API | 9 |
+| `osb.py` | placeholder paths | open: needs the real OSB API | 9 |
 | Names | `ktest-api`, field manager and User-Agent `ktest`, `KTEST_*` variables | open: a separate decision | 1 |

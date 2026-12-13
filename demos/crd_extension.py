@@ -1,4 +1,4 @@
-"""Use a cluster extension: ktest_api.ext.shields wraps Shields, a product on the cluster.
+"""Use a client for a product on the cluster: ktest_api.shields wraps Shields.
 
 A Shield is a custom resource. spec.protect is the requested state. The controller of the product
 sets status.protected. The demo makes two Shields, one with protect false. Then it sets protect to true
@@ -14,7 +14,7 @@ The product must be installed. make kind in ktest installs it on the kind cluste
 from lab import config, report
 
 from ktest_api import JSONInput, connect
-from ktest_api.ext.shields import API_VERSION, KIND, Shields
+from ktest_api.shields import API_VERSION, KIND, Shields
 
 NAMESPACE = "ktest-api-demo-shields"
 

@@ -1,19 +1,17 @@
-"""Extensions (ktest_api.ext): OSB against a local HTTP server, Shields against the fake engine."""
+"""The clients of other systems: OSB against a local HTTP server, Shields against the fake engine."""
 
 import http.server
 import json
-import os
 import threading
 import unittest
 from typing import override
-from unittest import mock
 
 from _fake import SDKTestCase
 
 from ktest_api.engine.site import Node as SiteNode
 from ktest_api import KtestError
-from ktest_api.ext.osb import Osb
-from ktest_api.ext.shields import API_VERSION, KIND, NAMESPACE, POD_SELECTOR, Shields
+from ktest_api.osb import Osb
+from ktest_api.shields import API_VERSION, KIND, NAMESPACE, POD_SELECTOR, Shields
 
 NODES = [SiteNode("w1", "10.0.0.1", in_cluster=True)]
 
@@ -42,23 +40,16 @@ class OsbTest(SDKTestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        url = f"http://127.0.0.1:{server.server_address[1]}"
-        self.enterContext(mock.patch.dict(os.environ, {"KTEST_OSB_URL": url}))
+        self.osb = Osb(f"http://127.0.0.1:{server.server_address[1]}/")
 
     def test_entry_is_parsed(self) -> None:
-        entry = Osb(self.t.node("w1")).entry()
+        entry = self.osb.entry(self.t.node("w1"))
         self.assertEqual(entry.lom, "10.0.40.12")
         self.assertEqual(entry.raw.str("path"), "/nodes/w1")
 
-    def test_no_url_raises_a_ktest_error(self) -> None:
-        with mock.patch.dict(os.environ, {"KTEST_OSB_URL": ""}):
-            with self.assertRaisesRegex(KtestError, "w1: KTEST_OSB_URL is not set"):
-                Osb(self.t.node("w1")).entry()
-
     def test_an_unreachable_api_raises_a_ktest_error(self) -> None:
-        with mock.patch.dict(os.environ, {"KTEST_OSB_URL": "http://127.0.0.1:1"}):
-            with self.assertRaisesRegex(KtestError, "OSB entry of w1: GET http://127.0.0.1:1/nodes/w1"):
-                Osb(self.t.node("w1")).entry()
+        with self.assertRaisesRegex(KtestError, "OSB entry of w1: GET http://127.0.0.1:1/nodes/w1"):
+            Osb("http://127.0.0.1:1").entry(self.t.node("w1"))
 
 
 def _shield(name: str, protect: bool, protected: bool | None) -> dict[str, object]:

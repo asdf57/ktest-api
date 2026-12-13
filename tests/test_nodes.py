@@ -158,5 +158,44 @@ class NodeCommandTest(SDKTestCase):
         self.assertFalse(self.node.reachable())
 
 
+class RebootTest(SDKTestCase):
+    """node.reboot(via=...): read the boot ID, call via(), wait for a new boot ID."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.answer("node_list", [SiteNode("w1", "10.0.0.1", in_cluster=True)])
+        self.answer("exec", Result(0, "", "", 0.0))
+        self.node = self.t.node("w1")
+
+    def test_the_default_is_systemctl_reboot_over_ssh_with_sudo(self) -> None:
+        self.node.reboot()
+        self.assertEqual(self.methods(), ["node_list", "reboot_begin", "exec", "reboot_end"])
+        self.assertEqual(self.calls[1][1]["via"], "ssh")
+        self.assertIn("systemctl reboot", self.calls[2][1]["cmd"])
+        self.assertTrue(self.calls[2][1]["sudo"])
+
+    def test_via_starts_the_reboot_and_names_it_in_the_log(self) -> None:
+        started: list[str] = []
+
+        def power_cycle() -> None:
+            started.append(self.node.name)
+
+        self.node.reboot(via=power_cycle)
+        self.assertEqual(started, ["w1"])
+        self.assertEqual(self.methods(), ["node_list", "reboot_begin", "reboot_end"])
+        self.assertIn("power_cycle", self.calls[1][1]["via"])
+
+    def test_a_failed_start_ends_the_reboot_with_the_error_and_raises(self) -> None:
+
+        def fail() -> None:
+            raise RuntimeError("the BMC refused")
+
+        with self.assertRaisesRegex(RuntimeError, "the BMC refused"):
+            self.node.reboot(via=fail)
+        self.assertEqual(self.calls[-1][0], "reboot_end")
+        self.assertIn("RuntimeError: the BMC refused", self.calls[-1][1]["error"])
+
+
 if __name__ == "__main__":
     unittest.main()

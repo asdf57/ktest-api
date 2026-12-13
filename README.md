@@ -121,28 +121,78 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
   `delete`, `scale`.
 - `api.wait`: `node_ready`, `pods_settled`, `new_boot`, `until`.
 - `api.ansible.play(...)`: an Ansible play.
-- `ktest_api.reboot`: the reboot methods. `ktest_api.ext`: the extensions.
-- `ktest_api.registry`: files from container images (no session).
+- `ktest_api.net`: network probes. `ktest_api.registry`: files from container images
+  (no session). `ktest_api.osb` and `ktest_api.shields`: clients for other systems.
 
 An `expect_*` method returns an `Expectation`: a name, a result, the node and
 the evidence. It records nothing. The program decides what to do with it.
 
-## Extensions
+## Reboots
 
-An extension adds the methods of one product or one system to the API. A node
-extension wraps a node (`Osb(node)`). A cluster extension wraps the API, for a
-product on the cluster (`Shields(api)`):
+`node.reboot(via=...)` reads the boot ID, calls `via()`, and waits for a new boot
+ID. `via` is a function with no arguments. It starts the reboot and returns. It
+raises an exception if the reboot did not start. `node.reboot()` returns the
+`Boot` when the node answers with a new boot ID. It does not ask, and it does not
+check the other nodes. The log names the function (a lambda shows as `<lambda>`).
 
 ```python
-from ktest_api.ext.shields import Shields
-
-shields = Shields(api)
-shields.expect_all_protected(namespace="a").ok
-api.wait.until(lambda: shields.expect_all_protected(namespace="a"), timeout="1m")
+node.reboot()                                                      # systemctl reboot over SSH, under sudo (the default)
+node.reboot(via=lambda: osb.cold_boot(node))                       # a client method: osb = Osb(url, cert=...)
+node.reboot(via=lambda: shell(f"./bmc-cycle.sh {node.address}"))   # a command on this machine
+node.reboot(via=lambda: node.run("reboot -f", sudo=True))          # a command on the node
+node.reboot(via=power_cycle)                                       # your own function: def power_cycle() -> None: ...
+shell(f"./bmc-cycle.sh {node.address}")                            # no node.reboot(): ktest-api does not see a reboot
+node.run("systemd-run --on-active=2 systemctl reboot", sudo=True)  # no node.reboot(): ktest-api does not see a reboot
 ```
 
-[src/ktest_api/ext/README.md](src/ktest_api/ext/README.md) tells how to write
-and use an extension.
+The last two lines reboot the node without `node.reboot()`. The caller waits for
+the new boot itself, for example with `api.wait.new_boot(node, old_boot_id)`.
+
+## Clients for other systems
+
+A client is a plain class over the public API (`import ktest_api`). Its
+constructor takes its settings: an API session, a URL, a certificate. Its methods
+take the node or the object. ktest-api calls none of it: give its values to
+`t.check`, `wait.until` and `node.reboot(via=...)`.
+
+```python
+from ktest_api import osb, shields
+
+o = osb.Osb("https://osb.example", cert="client.pem")
+o.entry(node).lom                                         # a question: the OSB entry of the node
+node.reboot(via=lambda: o.cold_boot(node))                # an action, with the boot ID check
+
+s = shields.Shields(api)                                  # api: a session, or t in a ktest test
+s.expect_all_protected(namespace="a").ok
+api.wait.until(lambda: s.expect_all_protected(namespace="a"), timeout="1m")
+```
+
+The rules for a client:
+
+- **One module for each system** at the top of `ktest_api`, like `net` and
+  `registry`. Put the constants of the system (API version, kind, namespace) at
+  the top of the module.
+- **Only the public API:** import from `ktest_api`, not from the private modules
+  (`_api`, `_json`). A client outside ktest-api has the same API.
+- **Explicit settings:** the constructor takes them. A client reads no
+  environment variables.
+- **Questions, actions and checks:** a question returns data, or `None` for "not
+  there". An action has a verb as its name and raises an exception if it cannot
+  do its work. A change returns a `Handle`. A check has the name
+  `expect_<expected result>` and returns an `Expectation`. It records nothing.
+- **Fresh data:** each method reads the system again. Thus a wait sees new data.
+- **Errors:** raise `KtestError` or a subclass. The message tells what failed,
+  where, and the cause. Keep the cause: `raise KtestError(...) from e`.
+- **No core changes:** do not add the kinds or the labels of a product to the
+  core `k8s` API.
+- **Tests:** test a client with the fake engine in `tests/_fake.py`, or with a
+  local HTTP server (`tests/test_clients.py`).
+- **Where:** a client for a public system goes in `ktest_api`. A client for a
+  private system goes in a private package. A client for one family of tests goes
+  next to those tests.
+
+Shields (`shields.ktest.io/v1`) is a product on the cluster. The client does not
+install it. In ktest, `make kind` installs it (`hack/shields.yaml`).
 
 ## Demos
 
@@ -165,10 +215,10 @@ Each is a plain program that acts on a site.
 | `node_report.py`, `boot_story.py` | a node report; the milestones of a boot |
 | `pod_latency.py`, `network_check.py` | a change in a pod network namespace; network checks |
 | `reboot.py` | one reboot, step by step |
-| `reboot_methods.py` | reboot methods: a custom one, and a failed one |
+| `reboot_methods.py` | the start of a reboot (`via=`), and a start that fails |
 | `reboot_timeline.py` | a reboot and the recovery times |
-| `extension.py` | a node extension |
-| `crd_extension.py` | a cluster extension: Shields, a product on the cluster (it must be installed) |
+| `extension.py` | a small client for a system on the node |
+| `crd_extension.py` | a client for a product on the cluster: Shields (it must be installed) |
 | `k8s_objects.py` | a namespace, labels, annotations and scale, with `handle.undo()` |
 | `image_file.py` | a file from a container image (no session) |
 | `node_facts.py` | reads only: SSH, the API and the journal of each node; commands run as the SSH user |

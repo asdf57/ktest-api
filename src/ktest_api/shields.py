@@ -2,20 +2,19 @@
 spec.protect is the requested state. The controller (the pods with app=shield in shields-system) sets
 status.protected to the same value.
 
-    from ktest_api.ext.shields import Shields
+    from ktest_api import shields
 
-    shields = Shields(api)
-    shields.objects(namespace="a")                 # the Shield objects (Json)
-    shields.pods()                                 # the controller pods (Pod)
-    t.check(shields.expect_all_protected(namespace="a"))
-    t.wait.until(lambda: shields.expect_all_protected(namespace="a"), timeout="1m")
+    s = shields.Shields(api)
+    s.objects(namespace="a")                       # the Shield objects (Json)
+    s.pods()                                       # the controller pods (Pod)
+    t.check(s.expect_all_protected(namespace="a"))
+    t.wait.until(lambda: s.expect_all_protected(namespace="a"), timeout="1m")
 
 The product is not a part of ktest-api. In ktest, make kind installs it on the kind cluster
 (hack/shields.yaml).
 """
 
-from ktest_api import Expectation, Json, JSONValue, Pod
-from ktest_api.ext import ClusterExtension
+from ktest_api import Expectation, Json, JSONValue, Platform, Pod
 
 API_VERSION = "shields.ktest.io/v1"
 KIND = "Shield"
@@ -23,8 +22,12 @@ NAMESPACE = "shields-system"  # the namespace of the controller
 POD_SELECTOR = "app=shield"
 
 
-class Shields(ClusterExtension):
-    """The Shield objects and the controller. The scope (the namespace) is a keyword of each call."""
+class Shields:
+    """A client for the Shield objects and the controller. api: a ktest-api session, or t in a ktest
+    test. The scope (the namespace) is a keyword of each call."""
+
+    def __init__(self, api: Platform) -> None:
+        self.api = api
 
     def objects(self, namespace: str | None = None) -> list[Json]:
         """The Shield objects of the namespace (None: all namespaces)."""

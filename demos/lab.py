@@ -15,7 +15,9 @@ import json
 import os
 import sys
 
-from ktest_api import Config, JSONInput, Node, RebootMethod, reboot
+from collections.abc import Callable
+
+from ktest_api import Config, JSONInput, Node, shell
 from ktest_api._json import plain
 
 NODE = os.environ.get("KTEST_NODE", "beelink")
@@ -36,14 +38,18 @@ def config() -> Config:
     return cfg
 
 
-def reboot_method() -> RebootMethod:
-    """The reboot method for the node: KTEST_REBOOT_COMMAND, the lab's operator script, or
-    systemctl reboot over SSH (reboot.Ssh)."""
-    if command := os.environ.get("KTEST_REBOOT_COMMAND"):
-        return reboot.Command(command)
-    if os.path.exists(OPERATOR_SCRIPT):
-        return reboot.Command(OPERATOR_SCRIPT)
-    return reboot.Ssh()
+def reboot_start(node: Node) -> Callable[[], object] | None:
+    """The start of a reboot for node.reboot(via=...): KTEST_REBOOT_COMMAND, the lab's operator
+    script, or None (systemctl reboot over SSH, the default). The command gets KTEST_NODE and
+    KTEST_BOOT_ID."""
+    command = os.environ.get("KTEST_REBOOT_COMMAND") or (OPERATOR_SCRIPT if os.path.exists(OPERATOR_SCRIPT) else "")
+    if not command:
+        return None
+
+    def run_command() -> None:
+        shell(command, timeout="30m", env={"KTEST_NODE": node.name, "KTEST_BOOT_ID": node.boot_id()})
+
+    return run_command
 
 
 def report(name: str,

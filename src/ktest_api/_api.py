@@ -2,7 +2,6 @@
 method is one engine call or a few commands over SSH. Nothing is recorded or undone by itself: a
 change returns a Handle, and the caller calls handle.undo() if it wants the old state back."""
 
-import abc
 import base64
 import builtins
 import concurrent.futures
@@ -389,29 +388,14 @@ def shell(cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, s
     return res
 
 
-class RebootMethod(abc.ABC):
-    """How node.reboot() starts a reboot. A reboot method is a subclass that implements start().
-    ktest_api.reboot has the built-in methods."""
-
-    @abc.abstractmethod
-    def start(self, node: "Node") -> None:
-        """Start the reboot of the node. Return when the reboot is started. Raise an exception if the
-        reboot did not start."""
-
-    @property
-    def name(self) -> str:
-        """The name in the log and the timeline."""
-        return type(self).__name__
+# The default start of node.reboot(): systemctl reboot over SSH. The reboot starts two seconds later,
+# so that the SSH session ends first.
+SSH_REBOOT = "systemd-run --quiet --on-active=2 --timer-property=AccuracySec=1s systemctl reboot"
 
 
-class Ssh(RebootMethod):
-    """systemctl reboot over SSH. The reboot starts two seconds later, so that the SSH session ends first."""
-
-    @override
-    def start(self, node: "Node") -> None:
-        node.run("systemd-run --quiet --on-active=2 --timer-property=AccuracySec=1s systemctl reboot",
-                 timeout=60,
-                 sudo=True)
+def _start_name(fn: Callable[[], object]) -> str:
+    """The name of a reboot start in the log: the qualified name of the function."""
+    return str(getattr(fn, "__qualname__", None) or repr(fn))
 
 
 class Node(Endpoint):
@@ -486,19 +470,22 @@ class Node(Endpoint):
             return False
 
     @operation
-    def reboot(self, via: RebootMethod | None = None, timeout: Duration = "15m") -> Boot:
+    def reboot(self, via: Callable[[], object] | None = None, timeout: Duration = "15m") -> Boot:
         """Reboot the node in three steps:
         1. ktest-api reads the boot ID.
-        2. The reboot method starts the reboot (default: Ssh, systemctl reboot over SSH).
+        2. via() starts the reboot. It returns when the reboot is started, and raises an exception
+           if the reboot did not start. Default: systemctl reboot over SSH, under sudo.
         3. ktest-api waits for a new boot ID.
         Returns the Boot when the node answers with a new boot ID. It does not ask for a
-        confirmation, and it does not check the other nodes.
+        confirmation, and it does not check the other nodes. For example:
+            node.reboot(via=lambda: osb.cold_boot(node))
+            node.reboot(via=lambda: shell(f"./bmc-cycle.sh {node.address}"))
 
         Raises KtestError if the node does not come back with a new boot ID in `timeout`."""
-        method = via or Ssh()
-        call(engine().reboot_begin, node=self.name, timeout=seconds(timeout), via=method.name)
+        start = via or (lambda: self.run(SSH_REBOOT, timeout=60, sudo=True))
+        call(engine().reboot_begin, node=self.name, timeout=seconds(timeout), via=_start_name(via) if via else "ssh")
         try:
-            method.start(self)
+            start()
         except BaseException as e:
             with contextlib.suppress(KtestError):  # the engine records the failed reboot. e is the cause.
                 call(engine().reboot_end, node=self.name, error=f"{type(e).__name__}: {e}")

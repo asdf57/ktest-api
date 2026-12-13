@@ -1,26 +1,25 @@
-"""Write a node extension: a class that adds methods to a node.
+"""Write a client for a system: a class that takes its settings and gets the node in each method.
 
-An extension is a subclass of NodeExtension. It gets the node in its constructor (self.node), and
-its methods use the API of the node. ktest_api/ext/osb.py is a full example. The demo changes nothing.
+A client is a plain class over the public API (import ktest_api). ktest_api/osb.py and
+ktest_api/shields.py are full examples. The demo changes nothing.
 
     python3 demos/extension.py
 """
 
 from lab import NODE, config
 
-from ktest_api import connect
-from ktest_api.ext import NodeExtension
+from ktest_api import Node, connect
 
 
-class Kubelet(NodeExtension):
+class Kubelet:
     """Data about the kubelet of a node."""
 
-    def version(self) -> str:
-        return self.node.run("kubelet --version").stdout.strip()
+    def version(self, node: Node) -> str:
+        return node.run("kubelet --version").stdout.strip()
 
-    def config_file(self) -> str:
+    def config_file(self, node: Node) -> str:
         """The path of the kubelet config file, from the command line of the kubelet process."""
-        cmdline = self.node.run("tr '\\0' ' ' < /proc/$(pgrep -xo kubelet)/cmdline").stdout
+        cmdline = node.run("tr '\\0' ' ' < /proc/$(pgrep -xo kubelet)/cmdline", sudo=True).stdout
         for word in cmdline.split():
             if word.startswith("--config="):
                 return word.removeprefix("--config=")
@@ -28,5 +27,5 @@ class Kubelet(NodeExtension):
 
 
 with connect(config()) as api:
-    kubelet = Kubelet(api.node(NODE))
-    print(f"{NODE}: {kubelet.version()}, config {kubelet.config_file() or 'not set'}")
+    target, kubelet = api.node(NODE), Kubelet()
+    print(f"{NODE}: {kubelet.version(target)}, config {kubelet.config_file(target) or 'not set'}")
