@@ -1,7 +1,7 @@
 """Deploy two pods on different nodes, measure the latency between them, and delete them again. The
 script cleans up itself, in its own code. ktest-api does not record or undo anything.
 
-    python3 deploy_and_probe.py --inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519 --namespace latency-check
+    python3 deploy_and_probe.py --inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519 --nodes node1,node2
 """
 
 import argparse
@@ -11,6 +11,7 @@ import ktest_api
 parser = argparse.ArgumentParser()
 parser.add_argument("--inventory", required=True)
 parser.add_argument("--ssh-key", default="", help="the SSH key; empty: the SSH agent")
+parser.add_argument("--nodes", default="", help="two nodes, for example node1,node2; empty: the first two nodes")
 parser.add_argument("--namespace", default="latency-check")
 args = parser.parse_args()
 NS = args.namespace
@@ -39,7 +40,7 @@ def pod(name: str, node: str) -> ktest_api.JSON:
 
 
 with ktest_api.connect(inventory=args.inventory, ssh_key=args.ssh_key) as api:
-    a, b = api.nodes.group("workers")[:2]
+    a, b = [api.node(n) for n in args.nodes.split(",")] if args.nodes else list(api.nodes)[:2]
 
     # Each change returns a Handle with the old state. The namespace handle knows if the namespace
     # existed before: undo() deletes it only if this call made it.
