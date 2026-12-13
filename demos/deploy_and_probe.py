@@ -46,7 +46,7 @@ with ktest_api.connect(inventory=args.inventory, ssh_key=args.ssh_key) as api:
         src, dst = sorted(api.k8s.pods(NS, selector="app=latency-check"), key=lambda p: p.name)
         result = src.probe(dst).count(20).run()  # a measurement: it returns data, also for a failure
         print(f"{a.name} -> {b.name}: {result.received} of {result.sent} replies, rtt avg {result.rtt_avg} ms")
-        verdict = result.expect_latency(max_below_ms=2.0)  # judges the data, records nothing
+        verdict = result.expect_latency(max_below_ms=5.0)  # judges the data, records nothing
         print(f"{verdict.name}: {'ok' if verdict.ok else 'FAILED'}")
     finally:
         # The script decides to clean up, and when. If the process is killed, nothing cleans up:

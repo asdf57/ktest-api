@@ -116,7 +116,8 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
 ## The objects
 
 - `api.nodes`, `api.node(name)`: the nodes. `node.run()`, `node.reboot(via=...)`,
-  `node.journal()`, `node.boot_timeline()`, the network methods (`ktest_api.net`).
+  `node.journal()`, `node.boot_timeline()`, `node.unit_timeline()` (every unit that started in
+  this boot, in order, as `systemd-analyze plot`), the network methods (`ktest_api.net`).
 - `api.k8s`: `apply`, `get`, `list`, `pods`, `namespace`, `label`, `patch`,
   `delete`, `scale`.
 - `api.wait`: `node_ready`, `pods_settled`, `new_boot`, `until`.
@@ -217,6 +218,7 @@ Each is a plain program that acts on a site.
 | `reboot.py` | one reboot, step by step |
 | `reboot_methods.py` | the start of a reboot (`via=`), and a start that fails |
 | `reboot_timeline.py` | a reboot and the recovery times |
+| `unit_timeline.py` | every unit that started in this boot, in the order of its start |
 | `extension.py` | a small client for a system on the node |
 | `crd_extension.py` | a client for a product on the cluster: Shields (it must be installed) |
 | `k8s_objects.py` | a namespace, labels, annotations and scale, with `handle.undo()` |

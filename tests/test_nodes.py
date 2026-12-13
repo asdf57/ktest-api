@@ -111,6 +111,25 @@ class NodeCommandTest(SDKTestCase):
         with self.assertRaises(CommandFailed):
             self.node.run("exit 4")
 
+    def test_unit_timeline_orders_the_started_units_by_activation(self) -> None:
+        show = "\n\n".join(
+            [
+                "Id=kubelet.service\nLoadState=loaded\nActiveState=active\nNRestarts=2\n"
+                "InactiveExitTimestampMonotonic=30500000\nActiveEnterTimestampMonotonic=31000000",
+                "Id=never.service\nLoadState=loaded\nActiveState=inactive\n"
+                "InactiveExitTimestampMonotonic=0\nActiveEnterTimestampMonotonic=0",
+                "Id=-.slice\nLoadState=loaded\nActiveState=active\nActiveEnterTimestampMonotonic=1000000",
+                "Id=containerd.service\nLoadState=loaded\nActiveState=active\n"
+                "InactiveExitTimestampMonotonic=20000000\nActiveEnterTimestampMonotonic=21500000",
+            ]
+        )
+        self.answer("exec", lambda cmd, **_: Result(0, show, "", 0.0))
+        units = self.node.unit_timeline()
+        self.assertEqual([u.name for u in units], ["-.slice", "containerd.service", "kubelet.service"])
+        self.assertEqual((units[2].activating, units[2].active, units[2].restarts), (30.5, 31.0, 2))
+        cmd, sudo = self.calls[-1][1]["cmd"], self.calls[-1][1]["sudo"]
+        self.assertTrue(cmd.startswith("systemctl show -p Id,") and "list-units --all" in cmd and sudo)
+
     def test_reachable_is_false_when_the_node_is_down(self) -> None:
         self.assertTrue(self.node.reachable())
         self.answer("exec", _down)

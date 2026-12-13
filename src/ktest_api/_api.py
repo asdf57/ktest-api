@@ -299,9 +299,10 @@ class Unit:
     sub_state: str
     result: str
     restarts: int
-    activating: float | None
+    activating: float | None  # the start of the activation
     main_started: float | None
     active: float | None
+    deactivating: float | None  # the start of the stop
     inactive: float | None
 
 
@@ -749,26 +750,8 @@ class Node(Endpoint):
             processes={},
         )
         if units:
-            props = (
-                "Id,LoadState,ActiveState,SubState,Result,NRestarts,InactiveExitTimestampMonotonic,"
-                "ExecMainStartTimestampMonotonic,ActiveEnterTimestampMonotonic,InactiveEnterTimestampMonotonic"
-            )
-            out = self.run(f"systemctl show -p {props} -- {shlex.join(units)}", check=True, sudo=True).stdout
-            for block in out.split("\n\n"):
-                p = _props(block)
-                if not p.get("Id") or p.get("LoadState") == "not-found":
-                    continue
-                timeline.units[p["Id"]] = Unit(
-                    name=p["Id"],
-                    active_state=p.get("ActiveState", ""),
-                    sub_state=p.get("SubState", ""),
-                    result=p.get("Result", ""),
-                    restarts=int(p.get("NRestarts") or 0),
-                    activating=_usec(p.get("InactiveExitTimestampMonotonic")),
-                    main_started=_usec(p.get("ExecMainStartTimestampMonotonic")),
-                    active=_usec(p.get("ActiveEnterTimestampMonotonic")),
-                    inactive=_usec(p.get("InactiveEnterTimestampMonotonic")),
-                )
+            out = self.run(f"systemctl show -p {_UNIT_PROPS} -- {shlex.join(units)}", check=True, sudo=True).stdout
+            timeline.units = {u.name: u for u in _units(out)}
         failed = self.run(
             "systemctl list-units --state=failed --plain --no-legend --no-pager", check=False, sudo=True
         ).stdout
@@ -787,6 +770,17 @@ class Node(Endpoint):
                 timeline.processes[name] = int(res.stdout) / 100  # from clock ticks (USER_HZ 100) to seconds
         return timeline
 
+    def unit_timeline(self) -> list[Unit]:
+        """Every unit that started in the current boot, from the start of the boot to now, in the order of
+        the start of its activation. These are the units of `systemd-analyze plot`, also the units that
+        started after the boot finished (the plot stops there). Also the units that ran and stopped. The
+        times are seconds since the boot. A unit that started more than one time shows its last start.
+        systemd forgets a stopped unit that nothing needs, so that unit is not in the list. Uses sudo."""
+        names = "$(systemctl list-units --all --plain --no-legend --no-pager | awk '{print $1}')"
+        out = self.run(f"systemctl show -p {_UNIT_PROPS} -- {names}", check=True, sudo=True).stdout
+        started = [u for u in _units(out) if u.activating is not None or u.active is not None]
+        return sorted(started, key=lambda u: (_first(u.activating, u.active), u.name))
+
 
 def _props(text: str) -> dict[str, str]:
     out: dict[str, str] = {}
@@ -795,6 +789,42 @@ def _props(text: str) -> dict[str, str]:
         if sep:
             out[key] = value
     return out
+
+
+_UNIT_PROPS = (
+    "Id,LoadState,ActiveState,SubState,Result,NRestarts,InactiveExitTimestampMonotonic,"
+    "ExecMainStartTimestampMonotonic,ActiveEnterTimestampMonotonic,ActiveExitTimestampMonotonic,"
+    "InactiveEnterTimestampMonotonic"
+)
+
+
+def _units(out: str) -> list[Unit]:
+    """The units in the output of `systemctl show -p _UNIT_PROPS`. A unit that is not found is not in the list."""
+    found = []
+    for block in out.split("\n\n"):
+        p = _props(block)
+        if not p.get("Id") or p.get("LoadState") == "not-found":
+            continue
+        found.append(
+            Unit(
+                name=p["Id"],
+                active_state=p.get("ActiveState", ""),
+                sub_state=p.get("SubState", ""),
+                result=p.get("Result", ""),
+                restarts=int(p.get("NRestarts") or 0),
+                activating=_usec(p.get("InactiveExitTimestampMonotonic")),
+                main_started=_usec(p.get("ExecMainStartTimestampMonotonic")),
+                active=_usec(p.get("ActiveEnterTimestampMonotonic")),
+                deactivating=_usec(p.get("ActiveExitTimestampMonotonic")),
+                inactive=_usec(p.get("InactiveEnterTimestampMonotonic")),
+            )
+        )
+    return found
+
+
+def _first(*values: float | None) -> float:
+    """The first value that is not None, or 0."""
+    return next((v for v in values if v is not None), 0.0)
 
 
 def _usec(value: str | None) -> float | None:
