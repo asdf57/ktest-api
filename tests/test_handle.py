@@ -85,12 +85,7 @@ class ReplaceFileTest(SDKTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.answer("node_list", NODES)
-
-        def run(cmd: str, stdin: str | None = None, **_: object) -> Result:
-            done = subprocess.run(["sh", "-c", cmd], input=stdin or "", capture_output=True, text=True, check=False)
-            return Result(done.returncode, done.stdout, done.stderr, 0.0)
-
-        self.answer("exec", run)
+        self.answer("exec", _run_here)
         self.path = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()), "conf")
         self.path.write_text("old\n", encoding="utf-8")
         self.node = self.t.node("w1")
@@ -117,12 +112,7 @@ class InterruptTest(SDKTestCase):
         self.addCleanup(_current.attach, None)
 
     def slow(self, seconds: float) -> None:
-
-        def run(**_: Any) -> Result:
-            time.sleep(seconds)
-            return Result(0, "", "", seconds)
-
-        self.answer("exec", run)
+        self.answer("exec", lambda **_: _sleep(seconds))
 
     def test_the_call_finishes_then_raises_one_time(self) -> None:
         self.slow(0.3)
@@ -134,24 +124,35 @@ class InterruptTest(SDKTestCase):
 
     def test_node_group_waits_for_each_thread_then_raises(self) -> None:
         self.slow(0.3)
-
-        def each(node: Any) -> None:
-            node.run("x")  # runs to completion, then raises Cancelled in this thread
-            node.run("never")
-
         threading.Timer(0.1, _current.interrupt).start()
         with self.assertRaises(Cancelled):
-            NodeGroup(self.t.nodes).run(each)
+            NodeGroup(self.t.nodes).run(_run_twice)
         self.assertEqual(self.methods().count("exec"), len(NODES))  # each first call finished, no second call
         self.t.node("w1").run("again")  # the main thread got its Cancelled: later calls work
 
     def test_in_call_is_true_only_inside_a_call(self) -> None:
         seen: list[bool] = []
-
-        def run(**_: Any) -> Result:
-            seen.append(_current.in_call())
-            return Result(0, "", "", 0.0)
-
-        self.answer("exec", run)
+        self.answer("exec", lambda **_: _record_in_call(seen))
         self.t.node("w1").run("x")
         self.assertEqual((seen, _current.in_call()), ([True], False))
+
+
+def _run_here(cmd: str, stdin: str | None = None, **_: object) -> Result:
+    """Run the command on this machine with sh."""
+    done = subprocess.run(["sh", "-c", cmd], input=stdin or "", capture_output=True, text=True, check=False)
+    return Result(done.returncode, done.stdout, done.stderr, 0.0)
+
+
+def _sleep(seconds: float) -> Result:
+    time.sleep(seconds)
+    return Result(0, "", "", seconds)
+
+
+def _run_twice(node: Any) -> None:
+    node.run("x")  # runs to completion, then raises Cancelled in this thread
+    node.run("never")
+
+
+def _record_in_call(seen: list[bool]) -> Result:
+    seen.append(_current.in_call())
+    return Result(0, "", "", 0.0)

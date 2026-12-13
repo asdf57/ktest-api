@@ -45,11 +45,12 @@ def reboot_start(node: Node) -> Callable[[], object] | None:
     command = os.environ.get("KTEST_REBOOT_COMMAND") or (OPERATOR_SCRIPT if os.path.exists(OPERATOR_SCRIPT) else "")
     if not command:
         return None
+    return lambda: run_reboot_command(command, node)
 
-    def run_command() -> None:
-        shell(command, timeout="30m", env={"KTEST_NODE": node.name, "KTEST_BOOT_ID": node.boot_id()})
 
-    return run_command
+def run_reboot_command(command: str, node: Node) -> None:
+    """Run the reboot command on this machine, with KTEST_NODE and KTEST_BOOT_ID."""
+    shell(command, timeout="30m", env={"KTEST_NODE": node.name, "KTEST_BOOT_ID": node.boot_id()})
 
 
 def report(name: str,

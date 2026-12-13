@@ -91,6 +91,27 @@ class _Auth:
     exec_spec: JSON | None = None
 
 
+def _named(cfg: dict[str, Any], section: str, name: str) -> JSON:
+    """The item of a kubeconfig section ("contexts", "clusters", "users") with the name, or {}."""
+    for item in cfg.get(section) or []:
+        if item.get("name") == name:
+            return dict(item.get(section[:-1]) or {})
+    return {}
+
+
+def _rel(base: str, p: Any) -> str:
+    """A path of the kubeconfig, relative to its directory `base`."""
+    p = str(p or "")
+    if p and not os.path.isabs(p):
+        p = os.path.join(base, p)
+    return p
+
+
+def _data(section: JSON, key: str) -> bytes:
+    """The base64 data of a key, decoded."""
+    return base64.b64decode(str(section.get(key) or ""))
+
+
 def _load_kubeconfig(path: str) -> _Auth:
     try:
         with open(path, encoding="utf-8") as f:
@@ -103,37 +124,22 @@ def _load_kubeconfig(path: str) -> _Auth:
     current = cfg.get("current-context") or ""
     if not current:
         raise KubeError(f"kubeconfig {path}: no current-context")
-
-    def named(section: str, name: str) -> JSON:
-        for item in cfg.get(section) or []:
-            if item.get("name") == name:
-                return dict(item.get(section[:-1]) or {})
-        return {}
-
-    context = named("contexts", current)
+    context = _named(cfg, "contexts", current)
     if not context:
         raise KubeError(f'kubeconfig {path}: no context "{current}"')
-    cluster = named("clusters", str(context.get("cluster") or ""))
-    user = named("users", str(context.get("user") or ""))
+    cluster = _named(cfg, "clusters", str(context.get("cluster") or ""))
+    user = _named(cfg, "users", str(context.get("user") or ""))
     server = str(cluster.get("server") or "")
     if not server:
         raise KubeError(f"kubeconfig {path}: no server for cluster \"{context.get('cluster')}\"")
 
-    def rel(p: Any) -> str:
-        p = str(p or "")
-        if p and not os.path.isabs(p):
-            p = os.path.join(base, p)
-        return p
-
-    def data(section: JSON, key: str) -> bytes:
-        return base64.b64decode(str(section.get(key) or ""))
-
     auth = _Auth(server=server, insecure=bool(cluster.get("insecure-skip-tls-verify")))
-    auth.ca_file, auth.ca = rel(cluster.get("certificate-authority")), data(cluster, "certificate-authority-data")
-    auth.cert_file, auth.cert = rel(user.get("client-certificate")), data(user, "client-certificate-data")
-    auth.key_file, auth.key = rel(user.get("client-key")), data(user, "client-key-data")
+    auth.ca_file, auth.ca = _rel(base, cluster.get("certificate-authority")), _data(cluster,
+                                                                                    "certificate-authority-data")
+    auth.cert_file, auth.cert = _rel(base, user.get("client-certificate")), _data(user, "client-certificate-data")
+    auth.key_file, auth.key = _rel(base, user.get("client-key")), _data(user, "client-key-data")
     auth.token = str(user.get("token") or "")
-    auth.token_file = rel(user.get("tokenFile"))
+    auth.token_file = _rel(base, user.get("tokenFile"))
     if isinstance(user.get("exec"), dict):
         auth.exec_spec = dict(user["exec"])
     return auth

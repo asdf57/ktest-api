@@ -87,23 +87,12 @@ class NodesTest(SDKTestCase):
 
     def test_run_is_concurrent_and_keeps_node_order(self) -> None:
         all_started = threading.Barrier(len(NODES), timeout=5)  # passes only if all nodes run at the same time
-
-        def fn(node: Node) -> str:
-            all_started.wait()
-            return node.name
-
-        self.assertEqual(self.t.nodes.run(fn), ["cp1", "w1", "cp2", "extra"])
+        self.assertEqual(self.t.nodes.run(lambda node: _name_after(all_started, node)), ["cp1", "w1", "cp2", "extra"])
 
     def test_run_finishes_every_node_then_raises_the_first_failure(self) -> None:
         finished: list[str] = []
-
-        def fn(node: Node) -> None:
-            if node.name in ("w1", "extra"):
-                raise RuntimeError(node.name)
-            finished.append(node.name)
-
         with self.assertRaises(RuntimeError) as raised:
-            self.t.nodes.run(fn)
+            self.t.nodes.run(lambda node: _fail_on_w1_and_extra(node, finished))
         self.assertEqual(str(raised.exception), "w1")
         self.assertIn("failed on 2 of 4 nodes: w1, extra", raised.exception.__notes__[0])
         self.assertEqual(sorted(finished), ["cp1", "cp2"])
@@ -116,12 +105,7 @@ class NodeCommandTest(SDKTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.answer("node_list", NODES)
-
-        def run(cmd: str, **_: object) -> Result:
-            done = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, check=False)
-            return Result(done.returncode, done.stdout, done.stderr, 0.0)
-
-        self.answer("exec", run)
+        self.answer("exec", _run_here)
         self.dir = self.enterContext(tempfile.TemporaryDirectory())
         pathlib.Path(self.dir, "hostname").write_text("w1\n", encoding="utf-8")
         pathlib.Path(self.dir, "empty").touch()
@@ -150,11 +134,7 @@ class NodeCommandTest(SDKTestCase):
 
     def test_reachable_is_false_when_the_node_is_down(self) -> None:
         self.assertTrue(self.node.reachable())
-
-        def down(**_: object) -> None:
-            raise KtestError("ssh: connect to host w1: Connection refused")
-
-        self.answer("exec", down)
+        self.answer("exec", _down)
         self.assertFalse(self.node.reachable())
 
 
@@ -177,24 +157,51 @@ class RebootTest(SDKTestCase):
 
     def test_via_starts_the_reboot_and_names_it_in_the_log(self) -> None:
         started: list[str] = []
-
-        def power_cycle() -> None:
-            started.append(self.node.name)
-
-        self.node.reboot(via=power_cycle)
+        self.node.reboot(via=lambda: _power_cycle(self.node, started))
         self.assertEqual(started, ["w1"])
         self.assertEqual(self.methods(), ["node_list", "reboot_begin", "reboot_end"])
-        self.assertIn("power_cycle", self.calls[1][1]["via"])
+        self.assertIn("<lambda>", self.calls[1][1]["via"])
+        self.node.reboot(via=_fail_never)
+        self.assertIn("_fail_never", self.calls[-2][1]["via"])
 
     def test_a_failed_start_ends_the_reboot_with_the_error_and_raises(self) -> None:
-
-        def fail() -> None:
-            raise RuntimeError("the BMC refused")
-
         with self.assertRaisesRegex(RuntimeError, "the BMC refused"):
-            self.node.reboot(via=fail)
+            self.node.reboot(via=_refuse)
         self.assertEqual(self.calls[-1][0], "reboot_end")
         self.assertIn("RuntimeError: the BMC refused", self.calls[-1][1]["error"])
+
+
+def _run_here(cmd: str, **_: object) -> Result:
+    """Run the command on this machine with sh."""
+    done = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, check=False)
+    return Result(done.returncode, done.stdout, done.stderr, 0.0)
+
+
+def _name_after(barrier: threading.Barrier, node: Node) -> str:
+    barrier.wait()
+    return node.name
+
+
+def _fail_on_w1_and_extra(node: Node, finished: list[str]) -> None:
+    if node.name in ("w1", "extra"):
+        raise RuntimeError(node.name)
+    finished.append(node.name)
+
+
+def _down(**_: object) -> None:
+    raise KtestError("ssh: connect to host w1: Connection refused")
+
+
+def _power_cycle(node: Node, started: list[str]) -> None:
+    started.append(node.name)
+
+
+def _fail_never() -> None:
+    """A start that does nothing (the fake engine needs no reboot)."""
+
+
+def _refuse() -> None:
+    raise RuntimeError("the BMC refused")
 
 
 if __name__ == "__main__":

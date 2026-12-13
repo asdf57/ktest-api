@@ -52,25 +52,25 @@ class Runner:
         environ.update(env or {})
         self.out(f"ansible| {self.cfg.playbook} {' '.join(args)}")
         tail: list[str] = []
-
-        def line(text: str) -> None:
-            if not text.strip():
-                return
-            self.out(f"ansible| {text}")
-            tail.append(text)
-            del tail[:-20]
-
         try:
             done = run_command(ctx, [self.cfg.playbook, *args],
                                cwd=self.cfg.project_dir or None,
                                env=environ,
-                               on_line=line,
+                               on_line=lambda text: self._line(text, tail),
                                merge_stderr=True)
         except FileNotFoundError as e:
             raise AnsibleError(f"running {self.cfg.playbook}: {e}") from None
         if done.rc != 0:
             status = "killed" if done.killed else f"exit status {done.rc}"
             raise AnsibleError(f"play {play} failed ({status}); last lines:\n" + "\n".join(tail))
+
+    def _line(self, text: str, tail: list[str]) -> None:
+        """Log a line of the play, and keep the last 20 lines in `tail`."""
+        if not text.strip():
+            return
+        self.out(f"ansible| {text}")
+        tail.append(text)
+        del tail[:-20]
 
     def inventory(self) -> dict[str, Any]:
         """The hosts of the site inventory, with their groups and hostvars.

@@ -1,5 +1,6 @@
 """A fake engine for the tests of the objects. Their calls go to plain Python functions, not to an engine."""
 
+import functools
 import unittest
 from collections.abc import Callable
 from typing import Any, TypeAlias, override
@@ -20,13 +21,13 @@ class FakeEngine:
         self.answers: dict[str, Handler] = {}
 
     def __getattr__(self, method: str) -> Handler:
+        return functools.partial(self.handle, method)
 
-        def handle(**params: Any) -> Any:
-            self.calls.append((method, dict(params)))
-            handler = self.answers.get(method)
-            return handler(**params) if handler else {}
-
-        return handle
+    def handle(self, method: str, **params: Any) -> Any:
+        """Record the call, and return the answer that the test set for the method, or {}."""
+        self.calls.append((method, dict(params)))
+        handler = self.answers.get(method)
+        return handler(**params) if handler else {}
 
 
 class SDKTestCase(unittest.TestCase):

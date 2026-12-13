@@ -119,6 +119,34 @@ def _kill(proc: subprocess.Popen[bytes]) -> None:
     proc.wait()
 
 
+def _pump(stream: Any, sink: list[bytes], on_line: Callable[[str], None] | None) -> None:
+    """Read the stream to its end into `sink`. With on_line, also give each line to on_line."""
+    if on_line is None:
+        sink.append(stream.read())
+        return
+    partial = b""
+    while True:
+        chunk = stream.read1(65536) if hasattr(stream, "read1") else stream.read(65536)
+        if not chunk:
+            break
+        sink.append(chunk)
+        partial += chunk
+        *lines, partial = partial.split(b"\n")
+        for line in lines:
+            on_line(line.decode(errors="replace"))
+    if partial:
+        on_line(partial.decode(errors="replace"))
+
+
+def _feed(pipe: Any, data: bytes) -> None:
+    """Write the data to the stdin pipe of a child, then close it. A child that stopped is not an error."""
+    try:
+        pipe.write(data)
+        pipe.close()
+    except (BrokenPipeError, OSError):
+        pass
+
+
 def run_command(ctx: Context,
                 args: list[str],
                 *,
@@ -139,40 +167,13 @@ def run_command(ctx: Context,
                             start_new_session=True)  # kill() stops the children of the command too
     out_chunks: list[bytes] = []
     err_chunks: list[bytes] = []
-
-    def pump(stream: Any, sink: list[bytes]) -> None:
-        if on_line is None:
-            sink.append(stream.read())
-            return
-        partial = b""
-        while True:
-            chunk = stream.read1(65536) if hasattr(stream, "read1") else stream.read(65536)
-            if not chunk:
-                break
-            sink.append(chunk)
-            partial += chunk
-            *lines, partial = partial.split(b"\n")
-            for line in lines:
-                on_line(line.decode(errors="replace"))
-        if partial:
-            on_line(partial.decode(errors="replace"))
-
-    threads = [threading.Thread(target=pump, args=(proc.stdout, out_chunks), daemon=True)]
+    threads = [threading.Thread(target=_pump, args=(proc.stdout, out_chunks, on_line), daemon=True)]
     if not merge_stderr:
-        threads.append(threading.Thread(target=pump, args=(proc.stderr, err_chunks), daemon=True))
+        threads.append(threading.Thread(target=_pump, args=(proc.stderr, err_chunks, on_line), daemon=True))
     for th in threads:
         th.start()
     if stdin is not None:
-
-        def feed() -> None:
-            try:
-                assert proc.stdin is not None
-                proc.stdin.write(stdin)
-                proc.stdin.close()
-            except (BrokenPipeError, OSError):
-                pass
-
-        threading.Thread(target=feed, daemon=True).start()
+        threading.Thread(target=_feed, args=(proc.stdin, stdin), daemon=True).start()
     killed = False
     poll = 0.001  # short commands return in milliseconds: poll fast first, then each 50 ms
     try:

@@ -18,7 +18,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, overload, override
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar, overload, override
 
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_list, loads, plain
 from ._current import KtestError, call, checkpoint, engine, marked, operation
@@ -68,6 +68,27 @@ def _optional_name(node: "Node | str | None") -> str | None:
     if not node:
         return None
     return _name(node)
+
+
+@operation
+def _restore_applied(changes: list[dict[str, Any]]) -> None:
+    """Restore the objects of one apply, the last one first."""
+    for change in reversed(changes):
+        call(engine().k8s_restore, ref=change["ref"], old=change["old"])
+
+
+def _restore_patched(api_version: str, kind: str, name: str, namespace: str | None, type: str, old: JSONValue,
+                     body: JSONValue) -> None:
+    """Set the old values of the keys that a patch changed, with a merge patch."""
+    if type == "json":
+        raise KtestError(f"{kind} {name}: a json patch has no undo")
+    call(engine().k8s_patch,
+         api_version=api_version,
+         kind=kind,
+         name=name,
+         namespace=namespace,
+         type="merge",
+         patch=inverse_merge(old, body))
 
 
 class CommandFailed(KtestError):
@@ -864,13 +885,7 @@ class K8s:
         else:
             text = "\n---\n".join(json.dumps(plain(m)) for m in manifest)
         changes = call(engine().k8s_apply, manifest=text)
-
-        @operation
-        def restore() -> None:
-            for change in reversed(changes):
-                call(engine().k8s_restore, ref=change["ref"], old=change["old"])
-
-        return Handle(restore)
+        return Handle(lambda: _restore_applied(changes))
 
     def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> Json | None:
         found = call(engine().k8s_get, api_version=api_version, kind=kind, name=name, namespace=namespace)
@@ -975,19 +990,7 @@ class K8s:
                    namespace=namespace,
                    type=type,
                    patch=body)
-
-        def restore() -> None:
-            if type == "json":
-                raise KtestError(f"{kind} {name}: a json patch has no undo")
-            call(engine().k8s_patch,
-                 api_version=api_version,
-                 kind=kind,
-                 name=name,
-                 namespace=namespace,
-                 type="merge",
-                 patch=inverse_merge(old or {}, body))
-
-        return Handle(restore)
+        return Handle(lambda: _restore_patched(api_version, kind, name, namespace, type, old or {}, body))
 
     def delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Duration = 0) -> None:
         call(engine().k8s_delete,
@@ -1085,20 +1088,20 @@ class Wait:
         `stopping` is set first.
 
         Raises WaitTimeout after `timeout`."""
-
-        def changed() -> bool:
-            try:
-                current = self._t.k8s.boot_id(node)
-            except (KtestError, JSONError):
-                return False  # the API can be unreachable while the node reboots
-            return bool(current) and current != old_boot_id
-
-        return self.until(changed,
+        return self.until(lambda: self._boot_changed(node, old_boot_id),
                           timeout=timeout,
                           interval=interval,
                           what=f"{_name(node)} new boot in the API",
                           stopping=stopping,
                           on_timeout="raise") is not None
+
+    def _boot_changed(self, node: "Node | str", old_boot_id: str) -> bool:
+        """True if the API reports a boot ID other than old_boot_id."""
+        try:
+            current = self._t.k8s.boot_id(node)
+        except (KtestError, JSONError):
+            return False  # the API can be unreachable while the node reboots
+        return bool(current) and current != old_boot_id
 
     @overload
     def until(self,

@@ -124,15 +124,20 @@ def connect(config: Config | None = None, /, **options: Unpack[Config]) -> Sessi
     return Session({**(config or {}), **options})
 
 
-def _writer(out: TextIO | None) -> Callable[[str], None] | None:
-    if out is None:
-        return None
+def _write_line(out: TextIO, text: str) -> None:
+    """Write one log line with the time to `out`."""
+    out.write(f"{time.strftime('%H:%M:%S')} {text.rstrip()}\n")
+    out.flush()
 
-    def line(text: str) -> None:
-        out.write(f"{time.strftime('%H:%M:%S')} {text.rstrip()}\n")
-        out.flush()
 
-    return line
+def _log(out: TextIO | None) -> Callable[[str], None] | None:
+    """The log function of the engine: a line with the time to `out`, or None if out is None."""
+    return (lambda text: _write_line(out, text)) if out is not None else None
+
+
+def _path(p: str) -> str:
+    """The absolute path, with ~ expanded."""
+    return os.path.abspath(os.path.expanduser(p))
 
 
 def _start(cfg: Config, sockets: str) -> Engine:
@@ -141,7 +146,7 @@ def _start(cfg: Config, sockets: str) -> Engine:
     site = make_site(cfg)
     warnings = io.StringIO()
     env = load_env(background(), site, warnings)
-    e = Engine(env.site, env.kube, env.ssh, env.nodes, log=_writer(cfg.get("out")))
+    e = Engine(env.site, env.kube, env.ssh, env.nodes, log=_log(cfg.get("out")))
     e.cwd = os.path.dirname(site.path) if site.path else os.getcwd()  # the directory of shell()
     for w in warnings.getvalue().splitlines():
         e.log(w)
@@ -163,17 +168,14 @@ def _site_data(cfg: Config) -> dict[str, JSONValue]:
     if not kubeconfig:
         raise SiteError("no kubeconfig: pass kubeconfig or set KUBECONFIG")
 
-    def path(p: str) -> str:
-        return os.path.abspath(os.path.expanduser(p))
-
     ssh: dict[str, JSONValue] = {"become": "sudo"}
     if cfg.get("ssh_key"):
-        ssh["identity"] = path(cfg["ssh_key"])
+        ssh["identity"] = _path(cfg["ssh_key"])
     inventory = cfg.get("inventory")
     if not inventory:
         raise SiteError("connect: inventory is required: the nodes come from the Ansible inventory")
     nodes: list[JSONValue] = []
-    for n in inventory_nodes(path(inventory), ""):
+    for n in inventory_nodes(_path(inventory), ""):
         # Without ansible_host, the address is the inventory host name, as for Ansible.
         node: dict[str, JSONValue] = {"name": n.name, "address": n.address or n.name, "options": list(n.options)}
         user = cfg.get("user") or n.user
@@ -182,6 +184,6 @@ def _site_data(cfg: Config) -> dict[str, JSONValue]:
         if n.port:
             node["port"] = n.port
         nodes.append(node)
-    data: dict[str, JSONValue] = {"kubeconfig": path(kubeconfig), "ssh": ssh, "discover": False, "nodes": nodes}
-    data["ansible"] = {"project_dir": os.path.dirname(path(inventory)), "inventory": path(inventory)}
+    data: dict[str, JSONValue] = {"kubeconfig": _path(kubeconfig), "ssh": ssh, "discover": False, "nodes": nodes}
+    data["ansible"] = {"project_dir": os.path.dirname(_path(inventory)), "inventory": _path(inventory)}
     return data

@@ -86,41 +86,47 @@ class Registry:
         self.paths[f"/v2/{repo}/manifests/{tag}"] = ("application/vnd.oci.image.index.v1+json", index)
 
 
-def _handler(registry: Registry) -> type[http.server.BaseHTTPRequestHandler]:
+class _RegistryServer(http.server.ThreadingHTTPServer):
+    """An HTTP server with the fake registry that its handler serves."""
 
-    class Handler(http.server.BaseHTTPRequestHandler):
+    def __init__(self, registry: Registry) -> None:
+        super().__init__(("127.0.0.1", 0), _Handler)
+        self.registry = registry
 
-        def do_GET(self) -> None:
-            host = f"http://{self.headers['Host']}"
-            if self.path.startswith("/token?"):
-                return self._send(200, "application/json", json.dumps({"token": TOKEN}).encode())
-            if self.path.startswith("/cdn/"):
-                registry.auth_on_cdn.append(self.headers.get("Authorization", ""))
-                return self._send(200, "", registry.paths[self.path[len("/cdn"):]][1])
-            if self.headers.get("Authorization") != f"Bearer {TOKEN}":
-                challenge = f'Bearer realm="{host}/token",service="fake,registry"'
-                return self._send(401, "", b"", {"WWW-Authenticate": challenge})
-            if self.path not in registry.paths:
-                return self._send(404, "application/json", b'{"errors":[{"code":"MANIFEST_UNKNOWN"}]}')
-            if "/blobs/" in self.path:
-                return self._send(307, "", b"", {"Location": f"{host}/cdn{self.path}"})
-            media, body = registry.paths[self.path]
-            return self._send(200, media, body)
 
-        def _send(self, code: int, media: str, body: bytes, headers: dict[str, str] | None = None) -> None:
-            self.send_response(code)
-            for key, value in {"Content-Type": media, **(headers or {})}.items():
-                if value:
-                    self.send_header(key, value)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+class _Handler(http.server.BaseHTTPRequestHandler):
 
-        @override
-        def log_message(self, format: str, *args: object) -> None:  # pylint: disable=redefined-builtin
-            pass
+    def do_GET(self) -> None:
+        assert isinstance(self.server, _RegistryServer)
+        registry = self.server.registry
+        host = f"http://{self.headers['Host']}"
+        if self.path.startswith("/token?"):
+            return self._send(200, "application/json", json.dumps({"token": TOKEN}).encode())
+        if self.path.startswith("/cdn/"):
+            registry.auth_on_cdn.append(self.headers.get("Authorization", ""))
+            return self._send(200, "", registry.paths[self.path[len("/cdn"):]][1])
+        if self.headers.get("Authorization") != f"Bearer {TOKEN}":
+            challenge = f'Bearer realm="{host}/token",service="fake,registry"'
+            return self._send(401, "", b"", {"WWW-Authenticate": challenge})
+        if self.path not in registry.paths:
+            return self._send(404, "application/json", b'{"errors":[{"code":"MANIFEST_UNKNOWN"}]}')
+        if "/blobs/" in self.path:
+            return self._send(307, "", b"", {"Location": f"{host}/cdn{self.path}"})
+        media, body = registry.paths[self.path]
+        return self._send(200, media, body)
 
-    return Handler
+    def _send(self, code: int, media: str, body: bytes, headers: dict[str, str] | None = None) -> None:
+        self.send_response(code)
+        for key, value in {"Content-Type": media, **(headers or {})}.items():
+            if value:
+                self.send_header(key, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:  # pylint: disable=redefined-builtin
+        pass
 
 
 class RegistryTest(unittest.TestCase):
@@ -128,7 +134,7 @@ class RegistryTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
         self.registry = Registry()
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _handler(self.registry))
+        server = _RegistryServer(self.registry)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
