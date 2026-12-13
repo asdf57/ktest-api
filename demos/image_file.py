@@ -7,16 +7,19 @@ node. The binary must show its version and stop when it runs with no arguments. 
 only Python and network access to the registry.
 """
 
+import argparse
 import subprocess
-import sys
 import tempfile
 
 from ktest_api.registry import Image
 
 
 def main() -> None:
-    name = sys.argv[1] if len(sys.argv) > 1 else "ghcr.io/flannel-io/flannel-cni-plugin:v1.9.1-flannel3"
-    path = sys.argv[2] if len(sys.argv) > 2 else "/flannel"
+    parser = argparse.ArgumentParser(description="Get a binary from a container image, and run it. No session.")
+    parser.add_argument("image", nargs="?", default="ghcr.io/flannel-io/flannel-cni-plugin:v1.9.1-flannel3")
+    parser.add_argument("path", nargs="?", default="/flannel", help="the path of the binary in the image")
+    args = parser.parse_args()
+    name, path = args.image, args.path
     img = Image(name)
     print(f"{name} ({img.platform}): {img.digest}")
     with tempfile.TemporaryDirectory() as d:
