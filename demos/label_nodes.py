@@ -1,6 +1,4 @@
-"""SKETCH of the target design (not runnable today). See design/examples/README.md.
-
-Set a label on each node from its inventory groups: role=<group> for the groups that you give. The
+"""Set a label on each node from its inventory groups: role=<group> for the groups that you give. The
 change stays: this is the purpose of the script. ktest-api does not undo it when the script ends.
 
     python3 label_nodes.py --inventory hosts.yaml --groups workers,infra

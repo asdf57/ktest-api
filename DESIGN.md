@@ -176,9 +176,6 @@ The reboot method is code (`RebootMethod` subclasses in `reboot.py`, or in the c
 site setting. `reboot()` does not ask for a confirmation, and it does not check the other nodes. A
 consumer that must not have two nodes down checks this before it calls `reboot()`.
 
-**Gap:** `reboot()` calls the `before_reboot` and `after_reboot` methods of each `Hooks` object
-in `platform.hooks` (section 9).
-
 ## 9. Extensions and the server
 
 - **Extensions** (`ext/`): one module for each product or system. A node extension wraps a node,
@@ -187,18 +184,11 @@ in `platform.hooks` (section 9).
 - **The HTTP server** is a consumer of the session. It maps the calls to HTTP. It adds no policy.
   `DELETE /session` closes the session.
 
-**Gap:** today `Hooks` and `platform.hooks` exist. Their only user is the node samplers of ktest
-(`t.observe`): before a reboot, a hook pulls the sampler data from `/run` (a tmpfs) and enables a
-boot unit; after the reboot, a hook adopts that unit. ktest must change first: the observer enables
-the boot unit when the observation starts, and writes to a directory on disk, one subdirectory for
-each boot ID. Then `Hooks` goes.
-
 **Gap:** `ext/osb.py` reads `KTEST_OSB_*` variables and has placeholder paths.
 
 ## 10. All gaps
 
 | Area | Today | Target | Section |
 |---|---|---|---|
-| `Hooks` | `before_reboot`, `after_reboot`, used only by the ktest observer | removed, after the observer changes | 2, 9 |
 | `ext/osb.py` | `KTEST_OSB_*` variables, placeholder paths | open: needs the real OSB API | 9 |
 | Names | `ktest-api`, field manager and User-Agent `ktest`, `KTEST_*` variables | open: a separate decision | 1 |

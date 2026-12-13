@@ -153,6 +153,9 @@ checkout, for example `uv run python demos/tour_node.py`.
 The defaults are the reboot lab. For a different cluster, set
 `KTEST_INVENTORY`, `KTEST_SSH_KEY`, `KUBECONFIG` and `KTEST_NODE`.
 `demos/lab.py` describes each variable.
+The scripts `node_facts.py`, `deploy_and_probe.py`, `label_nodes.py` and
+`rolling_reboot.py` do not use `lab.py`. They take `--inventory` and `--ssh-key`.
+Each is a plain program that acts on a site.
 
 | Demo | Shows |
 |---|---|
@@ -168,6 +171,10 @@ The defaults are the reboot lab. For a different cluster, set
 | `crd_extension.py` | a cluster extension: Shields, a product on the cluster (it must be installed) |
 | `k8s_objects.py` | a namespace, labels, annotations and scale, with `handle.undo()` |
 | `image_file.py` | a file from a container image (no session) |
+| `node_facts.py` | reads only: SSH, the API and the journal of each node; commands run as the SSH user |
+| `deploy_and_probe.py` | a change and its cleanup in the script's own `try/finally`, with `handle.undo()`; the script's own labels |
+| `label_nodes.py` | a change that stays: ktest-api does not undo it |
+| `rolling_reboot.py` | a reboot policy in the script (the other nodes are Ready); the script's own signal handler with `interrupt()` and `cancel()` |
 | `server.sh` | the HTTP server, step by step with curl |
 
 ## Files from container images

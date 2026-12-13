@@ -51,8 +51,8 @@ t.wait.until(lambda: shields.expect_all_protected(namespace="a"), timeout="1m")
   `raise KtestError(...) from e`.
 - **Reboots:** a reboot method of the extension is a subclass of `RebootMethod`
   in the same module (`OsbColdBoot`).
-- **Hooks:** an extension that must run code at a reboot gives a `Hooks` object
-  to `api.hooks` (`before_reboot`, `after_reboot`).
+- **No callbacks:** ktest-api calls no code of an extension. An extension that
+  must know about a reboot gets the data from the node (for example the boot ID).
 - **No core changes:** do not add the kind, its fields or its labels to the core
   `k8s` API.
 

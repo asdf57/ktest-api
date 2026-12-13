@@ -1,6 +1,4 @@
-"""SKETCH of the target design (not runnable today). See design/examples/README.md.
-
-Reboot the nodes of an inventory group one at a time, for example after a kernel update. Before
+"""Reboot the nodes of an inventory group one at a time, for example after a kernel update. Before
 each reboot, the script checks that the other nodes are Ready. ktest-api has no such guard: the
 policy is in this script, where you can read it.
 
@@ -8,7 +6,7 @@ The script also shows how a consumer stops ktest-api gracefully. ktest-api insta
 handler. The script installs its own: the first Ctrl-C lets the running call finish (interrupt()), the
 second ends it at once (cancel()).
 
-    python3 rolling_reboot.py --inventory hosts.yaml --group workers
+    python3 rolling_reboot.py --inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519 --group workers
 """
 
 import argparse
@@ -20,27 +18,27 @@ import ktest_api
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--inventory", required=True)
+parser.add_argument("--ssh-key", default="", help="the SSH key; empty: the SSH agent")
 parser.add_argument("--group", default="workers")
 args = parser.parse_args()
 
 
-def not_ready(api: ktest_api.Session, nodes: list[ktest_api.Node]) -> list[str]:
+def not_ready(nodes: list[ktest_api.Node]) -> list[str]:
     names = []
     for n in nodes:
         obj = n.k8s_object() or ktest_api.Json()
-        ready = [c for c in obj.objs("status", "conditions", default=[]) if c.str("type") == "Ready"]
+        ready = [c for c in obj.objs("status", "conditions") if c.str("type") == "Ready"]
         if not ready or ready[0].str("status") != "True":
             names.append(n.name)
     return names
 
 
-with ktest_api.connect(inventory=args.inventory, out=sys.stderr) as api:
-    signals = 0
+with ktest_api.connect(inventory=args.inventory, out=sys.stderr, ssh_key=args.ssh_key) as api:
+    signals: list[int] = []
 
     def on_signal(signum: int, frame: Any) -> None:
-        global signals
-        signals += 1
-        if signals == 1:
+        signals.append(signum)
+        if len(signals) == 1:
             print("stopping after the current call (Ctrl-C again to stop now)", file=sys.stderr)
             api.interrupt()  # the running call finishes, then raises Cancelled one time
         else:
@@ -51,7 +49,7 @@ with ktest_api.connect(inventory=args.inventory, out=sys.stderr) as api:
     group = api.nodes.group(args.group)
     try:
         for node in group:
-            down = not_ready(api, api.nodes.others(node))
+            down = not_ready(api.nodes.others(node))
             if down:
                 sys.exit(f"not rebooting {node.name}: these nodes are not Ready: {', '.join(down)}")
             # One action: read the boot ID, start the reboot (default: systemctl reboot over SSH),

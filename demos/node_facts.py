@@ -1,6 +1,4 @@
-"""SKETCH of the target design (not runnable today). See design/examples/README.md.
-
-Print the facts of each node: the kernel, the uptime, the kubelet version, the conditions, the
+"""Print the facts of each node: the kernel, the uptime, the kubelet version, the conditions, the
 pods that restart, and the errors of the kubelet in the last hour. It changes nothing.
 
     python3 node_facts.py --inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519
@@ -24,7 +22,7 @@ with ktest_api.connect(inventory=args.inventory, ssh_key=args.ssh_key) as api:
         kernel, uptime = node.run("uname -r; cut -d' ' -f1 /proc/uptime").stdout.split()
         obj = node.k8s_object() or ktest_api.Json()
         kubelet = obj.str("status", "nodeInfo", "kubeletVersion", default="?")
-        conditions = {c.str("type"): c.str("status") for c in obj.objs("status", "conditions", default=[])}
+        conditions = {c.str("type"): c.str("status") for c in obj.objs("status", "conditions")}
         pods = node.pods()
         restarts = Counter({p.name: p.restarts for p in pods if p.restarts})
         # node.journal() needs root for its own work, so it uses sudo itself. Its docstring tells this.

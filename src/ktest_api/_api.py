@@ -414,17 +414,6 @@ class Ssh(RebootMethod):
                  sudo=True)
 
 
-class Hooks:
-    """Code that an extension runs at platform events. Override the methods that you need. Add the
-    object to platform.hooks. A hook runs in the thread of the event."""
-
-    def before_reboot(self, node: "Node") -> None:
-        """node.reboot() read the boot ID. The reboot method starts after the hooks."""
-
-    def after_reboot(self, node: "Node", boot: "Boot | None") -> None:
-        """The node is back with a new boot (boot), or the reboot method failed (boot is None)."""
-
-
 class Node(Endpoint):
     """A node of the site. It is also a network endpoint: its host network namespace (see ktest_api.net)."""
 
@@ -508,21 +497,13 @@ class Node(Endpoint):
         Raises KtestError if the node does not come back with a new boot ID in `timeout`."""
         method = via or Ssh()
         call(engine().reboot_begin, node=self.name, timeout=seconds(timeout), via=method.name)
-        hooks = list(self._platform.hooks)
-        for h in hooks:
-            h.before_reboot(self)
         try:
             method.start(self)
         except BaseException as e:
             with contextlib.suppress(KtestError):  # the engine records the failed reboot. e is the cause.
                 call(engine().reboot_end, node=self.name, error=f"{type(e).__name__}: {e}")
-            for h in hooks:
-                h.after_reboot(self, None)
             raise
-        boot = call(engine().reboot_end, node=self.name)
-        for h in hooks:
-            h.after_reboot(self, boot)
-        return boot
+        return call(engine().reboot_end, node=self.name)
 
     def pull(self, remote: str, local: str, timeout: Duration = 300) -> None:
         """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH)."""
@@ -1196,7 +1177,6 @@ class Platform:
         self.k8s = K8s()
         self.ansible = Ansible()
         self.wait = Wait(self)
-        self.hooks: list[Hooks] = []  # the extensions add their Hooks here (see Hooks)
 
     def node(self, name: str) -> Node:
         return self.nodes.get(name)
