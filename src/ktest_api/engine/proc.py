@@ -36,10 +36,11 @@ class Context:
             if parent.deadline is not None and (deadline is None or parent.deadline < deadline):
                 self.deadline = parent.deadline
             with parent._lock:
-                if parent._reason is not None:
-                    self._cancel(parent._reason)
-                else:
+                reason = parent._reason
+                if reason is None:
                     parent._children.append(self)
+            if reason is not None:  # outside the lock: _cancel takes the lock of the parent
+                self._cancel(reason)
 
     def with_timeout(self, seconds: float) -> "Context":
         return Context(self, time.monotonic() + seconds)
