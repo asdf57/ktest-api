@@ -1,6 +1,6 @@
-"""How did the node's current boot go? Milestones in seconds since boot (kernel to userspace,
-containerd, kubelet, the first pod sandboxes), kubelet's errors grouped by where they come from,
-and the same for the boot before, side by side. Read-only.
+"""Shows the current boot of the node. It shows the milestones in seconds since the boot (kernel to
+userspace, containerd, kubelet, the first pod sandboxes). It groups the errors of kubelet by their
+source. It shows the same data for the previous boot. The demo changes nothing.
 
     python3 demos/boot_story.py
 """
@@ -9,7 +9,7 @@ from lab import NODE, config, report
 
 from ktest_api import Journal, connect
 
-# kubelet logs "E1207 10:01:02.123456  1234 kuberuntime_manager.go:123] ..." - group by the Go file.
+# kubelet logs "E1207 10:01:02.123456  1234 kuberuntime_manager.go:123] ...". Group by the Go file.
 SOURCE = r"\s(\w+\.go):\d+\]"
 
 

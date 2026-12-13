@@ -11,9 +11,10 @@ as the `t` of a scenario.
         print(node.run("uname -r").stdout)
         p.k8s.namespace("demo")             # close() deletes it
 
-Data from the platform (Kubernetes objects, command output via .json(), inventory vars) is a Json:
-a dict with typed reads along a path - pod.raw.str("spec", "nodeName", default=None). A missing key
-or another type raises JSONError with the path, unless a default is given.
+Data from the platform (Kubernetes objects, command output from .json(), inventory vars) is a Json.
+A Json is a dict with typed reads along a path, for example pod.raw.str("spec", "nodeName",
+default=None). A missing key raises JSONError with the path, unless a default is given. A value of
+a different type always raises JSONError.
 """
 
 from ._api import (

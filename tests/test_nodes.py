@@ -86,7 +86,7 @@ class NodesTest(SDKTestCase):
             _ = extra.hostvars
 
     def test_run_is_concurrent_and_keeps_node_order(self) -> None:
-        all_started = threading.Barrier(len(NODES), timeout=5)  # only passes if every node runs at once
+        all_started = threading.Barrier(len(NODES), timeout=5)  # passes only if all nodes run at the same time
 
         def fn(node: Node) -> str:
             all_started.wait()
@@ -110,7 +110,7 @@ class NodesTest(SDKTestCase):
 
 
 class NodeCommandTest(SDKTestCase):
-    """The node is this machine: its commands run here with sh, on files in a temp dir."""
+    """The node is this machine. Its commands run here with sh, on files in a temporary directory."""
 
     @override
     def setUp(self) -> None:

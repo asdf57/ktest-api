@@ -56,7 +56,7 @@ with connect(config()) as api:
     api.wait.until(lambda: not api.k8s.pods(namespace, selector="app=web"), timeout="3m", what="the web pods stop")
     print("the web pods are gone")
 
-    # Labels and annotations on the node. None removes a label. At the end, the session sets the old values again.
+    # Labels and annotations on the node. None removes a label. The undo sets the old values again.
     api.k8s.label("v1", "Node", NODE, {"ktest-demo/role": "test"})
     api.k8s.annotate("v1", "Node", NODE, {"ktest-demo/note": "a demo ran here"})
     metadata = (api.k8s.get("v1", "Node", NODE) or Json()).obj("metadata")

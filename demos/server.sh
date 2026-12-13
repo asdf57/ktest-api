@@ -3,7 +3,7 @@
 #     ktest-api serve --inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519
 # Then run: demos/server.sh NODE
 # The demo opens a session, runs a command with an undo, applies a namespace, waits for the node,
-# and closes the session. The close undoes the command and deletes the namespace.
+# and closes the session. The close runs the undo of the command and deletes the namespace.
 set -eu
 node=${1:?usage: demos/server.sh NODE}
 api=${KTEST_API_URL:-http://127.0.0.1:8765}

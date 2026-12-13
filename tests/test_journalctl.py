@@ -1,4 +1,4 @@
-"""The journalctl command that node.journal() runs: filters go to the node, not to Python."""
+"""The journalctl command that node.journal() runs: the filters go to the node, not to Python."""
 
 import datetime
 import unittest

@@ -38,7 +38,7 @@ ktest-api reads no configuration file. A site has three items and an optional SS
   the nodes, with `ansible_host`, `ansible_port`, `ansible_user`,
   `ansible_ssh_common_args` and `ansible_ssh_private_key_file`. ktest-api reads
   it with `ansible-inventory` of ansible-core (a dependency), so `group_vars/`
-  and `host_vars/` apply too. The cluster does not add nodes. It only tells
+  and `host_vars/` also apply. The cluster does not add nodes. It only tells
   which nodes are in it.
 - `ssh_key`: the private key for each node. Without it, SSH uses the agent and
   `~/.ssh/config`.
@@ -49,7 +49,7 @@ ktest-api reads no configuration file. A site has three items and an optional SS
 Two keywords are not about the site:
 
 - `yes`: do not ask on the terminal before a reboot.
-- `out`: where the log goes, for example `sys.stderr`. A session prints nothing by default.
+- `out`: where the log goes, for example `sys.stderr`. By default, a session prints nothing.
 
 Node commands run under sudo, except on a node with the user root. ktest-api
 does not check the SSH host keys and does not record them.
@@ -168,14 +168,14 @@ A method is a question or an action:
 
 Each exception of ktest-api is a subclass of `KtestError`:
 
-| Exception       | When                                         | Data                          |
-|-----------------|----------------------------------------------|-------------------------------|
-| `CommandFailed` | A command exits non-zero (`check=True`).     | `.result`: rc, stdout, stderr |
-| `WaitTimeout`   | A wait runs out of time.                     | `.result.state`: last state   |
-| `GuardRefused`  | A guard refuses a reboot or an apply.        |                               |
-| `SiteError`     | The kubeconfig or the inventory is not valid.|                               |
-| `JSONError`     | A JSON path is missing or has another type.  |                               |
-| `RegistryError` | A registry does not give an image or a file. | `.status`: the HTTP status    |
+| Exception       | When                                                     | Data                            |
+|-----------------|----------------------------------------------------------|---------------------------------|
+| `CommandFailed` | A command exits with a code other than 0 (`check=True`). | `.result`: rc, stdout, stderr   |
+| `WaitTimeout`   | A wait runs out of time.                                 | `.result.state`: the last state |
+| `GuardRefused`  | A guard refuses a reboot or an apply.                    |                                 |
+| `SiteError`     | The kubeconfig or the inventory is not valid.            |                                 |
+| `JSONError`     | A JSON path is missing or has another type.              |                                 |
+| `RegistryError` | A registry does not give an image or a file.             | `.status`: the HTTP status      |
 
 `WaitTimeout` is also a `TimeoutError`. `JSONError` is also a `LookupError`.
 `Cancelled` is not a `KtestError`. It derives from `BaseException` and stops

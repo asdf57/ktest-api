@@ -16,7 +16,7 @@ test: typecheck lint
 typecheck:
 	$(TY) check
 
-# pylint, and yapf in check mode: `make fmt` formats.
+# pylint, and yapf in check mode. `make fmt` formats the code.
 lint:
 	PYTHONPATH=$(PY_PATH) $(PYTHON) -m pylint $(PY_SRC)
 	$(PYTHON) -m yapf --diff --recursive $(PY_SRC)
@@ -24,7 +24,7 @@ lint:
 fmt:
 	$(PYTHON) -m yapf --in-place --recursive $(PY_SRC)
 
-# The server with its Swagger page: make serve ARGS="--inventory hosts.yaml --ssh-key ~/.ssh/id",
-# then http://127.0.0.1:8765/docs. ARGS are the flags of ktest-api serve.
+# Run the server with its Swagger page: make serve ARGS="--inventory hosts.yaml --ssh-key ~/.ssh/id".
+# Then open http://127.0.0.1:8765/docs. ARGS are the flags of ktest-api serve.
 serve:
 	uv run --extra server ktest-api serve $(ARGS)

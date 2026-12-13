@@ -1,7 +1,8 @@
-"""Typed JSON without Any. Json (a dict with typed, chainable reads along a path) is what ktest
-hands back; JSONInput is what it takes (any JSON-shaped data). The get_* functions underneath walk a
-path of keys and list indexes and return the declared type, or raise JSONError naming the path; with
-a default, a missing key gives the default instead (a value of the wrong type still raises).
+"""Typed JSON without Any. ktest-api gives back a Json: a dict with typed reads along a path, which
+you can chain. ktest-api takes a JSONInput: any JSON-shaped data. The get_* functions below follow a
+path of keys and list indexes, and return the declared type. If the path is missing, they raise
+JSONError with the path. With a default, a missing key gives the default. A value of the wrong type
+always raises JSONError.
 
     pod.raw.str("metadata", "name")
     pod.raw.objs("status", "containerStatuses")
@@ -17,8 +18,8 @@ from ._current import KtestError
 
 D = TypeVar("D")
 
-# What ktest gives back: plain JSON. What it takes: anything JSON-shaped (Mapping/Sequence are
-# covariant, so a dict[str, dict[str, str]] is accepted where JSON is expected).
+# ktest-api gives back plain JSON. It takes any JSON-shaped data. Mapping and Sequence are
+# covariant, so a dict[str, dict[str, str]] is accepted where JSON is expected.
 JSONValue: TypeAlias = None | bool | int | float | str | list["JSONValue"] | dict[str, "JSONValue"]
 JSON: TypeAlias = dict[str, JSONValue]
 JSONInput: TypeAlias = None | bool | int | float | str | Sequence["JSONInput"] | Mapping[str, "JSONInput"]
@@ -26,7 +27,7 @@ Key: TypeAlias = str | int
 
 
 class JSONError(KtestError, LookupError):
-    """A JSON path is missing or holds another type than asked for."""
+    """A JSON path is missing, or it holds a type other than the type that the caller asks for."""
 
 
 class _Missing:
@@ -37,7 +38,7 @@ _MISSING = _Missing()
 
 
 def loads(text: str) -> JSONValue:
-    """json.loads, typed: the parsed value checked into JSONValue (no Any escapes)."""
+    """json.loads with a type: the parsed value, checked as a JSONValue. No Any comes out."""
     return _checked(json.loads(text))
 
 
@@ -52,7 +53,7 @@ def _checked(value: object) -> JSONValue:
 
 
 def plain(value: JSONInput) -> JSONValue:
-    """JSON-shaped input as plain JSON: mappings as dicts, sequences (not strings) as lists."""
+    """Returns JSON-shaped input as plain JSON: mappings as dicts, sequences (not strings) as lists."""
     if isinstance(value, Mapping):
         return {str(k): plain(v) for k, v in value.items()}
     if value is None or isinstance(value, (str, bytes, bool, int, float)):
@@ -93,7 +94,7 @@ def _kind(value: JSONValue) -> str:
 
 
 def get(value: JSONValue, *path: Key) -> JSONValue:
-    """The value at path; JSONError if it is missing."""
+    """The value at the path. Raises JSONError if it is missing."""
     found = _walk(value, path)
     if isinstance(found, _Missing):
         raise JSONError(f"{_where(path)} is missing")
@@ -101,7 +102,7 @@ def get(value: JSONValue, *path: Key) -> JSONValue:
 
 
 def has(value: JSONValue, *path: Key) -> bool:
-    """Whether path exists (an existing null counts)."""
+    """True if the path exists. A null value counts as present."""
     try:
         return not isinstance(_walk(value, path), _Missing)
     except JSONError:
@@ -149,7 +150,8 @@ def get_int(value: JSONValue, *path: Key, default: D) -> int | D:
 
 
 def get_int(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
-    """An integer (a float with an integral value counts, as JSON does not tell them apart)."""
+    """An integer. A float with an integral value counts, because JSON does not make a difference
+    between them."""
     found = _found(value, path, default)
     if isinstance(found, _Missing):
         return default
@@ -209,7 +211,7 @@ def get_list(value: JSONValue, *path: Key, default: D) -> list[JSONValue] | D:
 
 
 def get_list(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
-    """A list; null counts as missing (Kubernetes omits empty lists either way)."""
+    """A list. Null counts as missing: for an empty list, Kubernetes gives no key or null."""
     found = _found(value, path, default)
     if isinstance(found, _Missing) or found is None and not isinstance(default, _Missing):
         return default
@@ -229,7 +231,7 @@ def get_dict(value: JSONValue, *path: Key, default: D) -> JSON | D:
 
 
 def get_dict(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
-    """An object; null counts as missing."""
+    """An object. Null counts as missing."""
     found = _found(value, path, default)
     if isinstance(found, _Missing) or found is None and not isinstance(default, _Missing):
         return default
@@ -239,14 +241,15 @@ def get_dict(value: JSONValue, *path: Key, default: object = _MISSING) -> object
 
 
 class Json(dict[str, JSONValue]):
-    """A JSON object that ktest hands back (a Kubernetes object, a command's JSON output, inventory
-    vars, a sampler summary), with typed reads along a path of keys and list indexes that chain:
+    """A JSON object that ktest-api gives back (a Kubernetes object, the JSON output of a command,
+    inventory vars, a sampler summary). It has typed reads along a path of keys and list indexes.
+    You can chain the reads:
 
         pod.raw.str("spec", "nodeName", default=None)
         node.run("crictl pods -o json").json().objs("items")[0].str("metadata", "name")
 
-    It is a dict too (.get, in, iteration, JSON-encoding all work). A missing path raises JSONError
-    naming it unless a default is given; a value of another type always raises."""
+    It is also a dict: .get, in, iteration and JSON encoding work. A missing path raises JSONError
+    with the path, unless a default is given. A value of a different type always raises JSONError."""
 
     @overload
     def str(self, *path: Key) -> builtins.str:
@@ -301,25 +304,25 @@ class Json(dict[str, JSONValue]):
         ...
 
     def list(self, *path: Key, default: object = _MISSING) -> object:
-        """A list of any JSON values (for a list of objects, objs())."""
+        """A list of any JSON values. For a list of objects, use objs()."""
         return get_list(self, *path, default=default)
 
     def strs(self, *path: Key) -> "builtins.list[builtins.str]":
-        """A list of strings; missing or null gives an empty list."""
+        """A list of strings. A missing path or null gives an empty list."""
         return [get_str(item) for item in get_list(self, *path, default=[])]
 
     def obj(self, *path: Key) -> "Json":
-        """An object; missing or null gives an empty one."""
+        """An object. A missing path or null gives an empty object."""
         return Json(get_dict(self, *path, default={}))
 
     def objs(self, *path: Key) -> "builtins.list[Json]":
-        """A list of objects; missing or null gives an empty list."""
+        """A list of objects. A missing path or null gives an empty list."""
         return [Json(get_dict(item)) for item in get_list(self, *path, default=[])]
 
     def has(self, *path: Key) -> builtins.bool:
-        """Whether the path exists (an existing null counts)."""
+        """True if the path exists. A null value counts as present."""
         return has(self, *path)
 
     def at(self, *path: Key) -> JSONValue:
-        """The raw value at the path, whatever its type; JSONError if it is missing."""
+        """The raw value at the path, of any type. Raises JSONError if it is missing."""
         return get(self, *path)

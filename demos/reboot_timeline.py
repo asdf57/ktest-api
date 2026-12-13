@@ -1,10 +1,10 @@
-"""Reboot the node and time its recovery, end to end: the reboot goes through the lab's operator
-(a guarded, journalled reboot - the boot ID must change or it raises), and the script reports when
-each milestone came - SSH back, containerd and kubelet active, node Ready, every pod settled.
-The node samplers (pressure during the boot) are a part of ktest: see its scenario
-scenarios/examples/observe_reboot.py.
+"""Reboot the node and measure the time of its recovery, from start to end. The reboot goes through
+the operator of the lab. The reboot has guards and an entry in the journal. If the boot ID does not
+change, node.reboot() raises an exception. The script reports the time of each milestone: SSH is
+back, containerd and kubelet are active, the node is Ready, each pod is settled. The node samplers
+(pressure during the boot) are a part of ktest. See its scenario scenarios/examples/observe_reboot.py.
 
-    python3 demos/reboot_timeline.py           # asks before rebooting; --yes to skip the question
+    python3 demos/reboot_timeline.py           # asks before the reboot. --yes skips the question.
 """
 
 import sys

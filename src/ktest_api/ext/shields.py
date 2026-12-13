@@ -1,5 +1,5 @@
 """Shields: a product on the cluster. A Shield (shields.ktest.io/v1) is a namespaced custom resource.
-spec.protect is the wish. The controller (the pods with app=shield in shields-system) sets
+spec.protect is the requested state. The controller (the pods with app=shield in shields-system) sets
 status.protected to the same value.
 
     from ktest_api.ext.shields import Shields
@@ -35,7 +35,7 @@ class Shields(ClusterExtension):
         return self.api.k8s.pods(namespace=NAMESPACE, selector=POD_SELECTOR)
 
     def installed(self) -> bool:
-        """The CRD exists."""
+        """True if the CRD exists."""
         return self.api.k8s.get("apiextensions.k8s.io/v1", "CustomResourceDefinition",
                                 "shields.shields.ktest.io") is not None
 

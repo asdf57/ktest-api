@@ -1,6 +1,6 @@
-"""Tour: the basics of poking at a node. Files and sysctls, systemd units, the node's own API
-object and inventory vars, running one thing on every node at once, and a change that undoes
-itself.
+"""Tour: the basic operations on a node. It shows files and sysctls, systemd units, the API object
+and the inventory vars of the node, one command on all nodes at the same time, and a change with an
+undo.
 
     python3 demos/tour_node.py
 """
@@ -19,7 +19,7 @@ with connect(config()) as api:
     print("CNI configs:", node.run("ls /etc/cni/net.d", check=False).lines())
     print("has /etc/containerd/config.toml:", node.has_file("/etc/containerd/config.toml"))
 
-    # A command's result: rc, stdout, stderr, ok; check=True raises CommandFailed instead.
+    # The result of a command: rc, stdout, stderr, ok. With check=True, a failure raises CommandFailed.
     res = node.run("systemctl is-active kubelet containerd", check=False)
     print("units:", res.lines(), "rc", res.rc)
 
@@ -29,11 +29,11 @@ with connect(config()) as api:
           [t.str("key") for t in obj.objs("spec", "taints")], "| groups", node.groups, "| ansible_host",
           node.hostvars.get("ansible_host"))
 
-    # Every node at once, one thread each, results in node order.
+    # All nodes at the same time, one thread for each node. The results are in the order of the nodes.
     kernels = api.nodes.run(lambda n: n.run("uname -r", check=False).stdout.strip())
     print("kernels:", dict(zip([n.name for n in api.nodes], kernels)))
 
-    # A change with its undo: put back when the client closes (or now, with .handle.undo()).
+    # A change with its undo. The undo runs when the session closes, or now with .handle.undo().
     node.run("touch /run/ktest-tour", undo="rm -f /run/ktest-tour")
     print("marker while open:", node.has_file("/run/ktest-tour"))
 

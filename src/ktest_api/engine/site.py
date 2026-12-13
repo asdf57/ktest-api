@@ -32,7 +32,7 @@ class SSH:
     certificate: str = ""
     proxy_jump: str = ""
     known_hosts: str = ""
-    strict_host_keys: bool = False  # True: check the host keys against known_hosts
+    strict_host_keys: bool = False  # True: check the SSH host keys against known_hosts
     become: str = ""
     connect_timeout: int = 0
     options: list[str] = field(default_factory=list)
@@ -44,7 +44,7 @@ class NodeSpec:
     address: str = ""
     user: str = ""
     port: int = 0
-    options: list[str] = field(default_factory=list)  # ssh -o options for this node only, after ssh.options
+    options: list[str] = field(default_factory=list)  # the ssh -o options for this node only, after ssh.options
 
 
 @dataclass
@@ -61,18 +61,20 @@ class Site:
     discover: bool | None = None
     nodes: list[NodeSpec] = field(default_factory=list)
     ansible: AnsibleCfg = field(default_factory=AnsibleCfg)
-    path: str = field(default="", init=False)  # the file itself, not a key in it
+    path: str = field(default="", init=False)  # the path of the file, not a key in the file
 
 
 _SCALARS: dict[Any, str] = {str: "a string", int: "an integer", bool: "true or false"}
 
 
 def _value(value: Any, hint: Any, where: str) -> Any:
-    """value checked against a field's type hint; dataclasses are filled from mappings."""
+    """Returns the value, checked against the type hint of a field. A dataclass gets its values from a mapping.
+
+    Raises SiteError if the value has the wrong type."""
     origin, args = typing.get_origin(hint), typing.get_args(hint)
     if hint is Any:
         return value
-    if origin is types.UnionType:  # X | None; a null was already left out
+    if origin is types.UnionType:  # X | None. The caller already left out a null.
         return _value(value, args[0], where)
     if origin is list:
         if not isinstance(value, list):
@@ -90,7 +92,9 @@ def _value(value: Any, hint: Any, where: str) -> Any:
 
 
 def fill(cls: type[T], data: Any, where: str) -> T:
-    """A dataclass from a mapping: unknown keys and values of the wrong type are errors."""
+    """Returns a dataclass from a mapping.
+
+    Raises SiteError for an unknown key or a value of the wrong type."""
     if not isinstance(data, dict):
         raise SiteError(f"{where or 'the top level'}: want a mapping, got {data!r}")
     hints = typing.get_type_hints(cls)
@@ -106,9 +110,10 @@ def fill(cls: type[T], data: Any, where: str) -> T:
 
 
 def parse(data: dict[str, Any], path: str = "") -> Site:
-    """The site in a mapping, with the defaults. An unknown key is an error. path: the file that
-    the mapping comes from. Relative paths are relative to its directory, or to the current
-    directory when path is empty."""
+    """Returns the site in a mapping, with the defaults. path is the file that the mapping comes
+    from. Relative paths are relative to its directory, or to the current directory when path is empty.
+
+    Raises SiteError for an unknown key, a value of the wrong type, or a missing kubeconfig."""
     s = fill(Site, data, "")
     s.path = os.path.abspath(path) if path else ""
     _normalize(s, os.path.dirname(s.path) if path else os.getcwd())
@@ -116,8 +121,8 @@ def parse(data: dict[str, Any], path: str = "") -> Site:
 
 
 def dump(s: Site) -> dict[str, Any]:
-    """The mapping of a site: parse(dump(s)) gives the same site. The paths in a parsed site are
-    absolute."""
+    """Returns the mapping of a site. parse(dump(s)) gives the same site. The paths in a parsed site
+    are absolute."""
     data = dataclasses.asdict(s)
     del data["path"]
     return data
@@ -169,7 +174,7 @@ def resolve_path(base: str, p: str) -> str:
 
 @dataclass
 class Node:
-    """A resolved node: discovered from the kube API and/or listed in the site."""
+    """A resolved node: from the Kubernetes API, from the nodes of the site, or from both."""
     name: str
     address: str = ""
     user: str = ""
@@ -196,7 +201,9 @@ class Discovered:
 
 
 def resolve(s: Site, discovered: list[Discovered]) -> tuple[list[Node], list[str]]:
-    """Merge discovered nodes with the site's entries (site wins field by field)."""
+    """Merge the discovered nodes with the nodes of the site. For each field, the site has priority.
+
+    Raises SiteError if a node has no address."""
     warnings: list[str] = []
     by_name: dict[str, Node] = {}
     if s.discover:
@@ -233,7 +240,9 @@ def resolve(s: Site, discovered: list[Discovered]) -> tuple[list[Node], list[str
 
 
 def group_hosts(inv: dict[str, Any], group: str, seen: set[str]) -> list[str]:
-    """The hosts of a group and its children, from `ansible-inventory --list` output."""
+    """The hosts of a group and of its child groups, from the output of `ansible-inventory --list`.
+
+    Raises SiteError if the group is not in the inventory."""
     if group in seen:
         return []
     seen.add(group)
@@ -243,21 +252,24 @@ def group_hosts(inv: dict[str, Any], group: str, seen: set[str]) -> list[str]:
     hosts: list[str] = [str(h) for h in g.get("hosts") or []]
     for child in g.get("children") or []:
         if child not in inv:
-            continue  # listed but empty: ansible-inventory leaves e.g. "ungrouped" out
+            continue  # listed but empty: ansible-inventory leaves out an empty group such as "ungrouped"
         hosts.extend(group_hosts(inv, child, seen))
     return hosts
 
 
 def ansible_command(name: str) -> str:
-    """An Ansible command of the ansible-core that ktest-api installs: next to this Python. A tool
-    install (uv tool, pipx) does not put that directory on PATH. Without it, the command on PATH."""
+    """Returns an Ansible command of the ansible-core that ktest-api installs, next to this Python.
+    A tool install (uv tool, pipx) does not put that directory on PATH. If the command is not there,
+    returns the command on PATH."""
     local = os.path.join(os.path.dirname(sys.executable), name)
     return local if os.access(local, os.X_OK) else name
 
 
 def list_inventory(inventory: str, binary: str = "", cwd: str | None = None) -> dict[str, Any]:
     """The output of `ansible-inventory --list`: the groups (hosts, children) and _meta.hostvars.
-    ansible-inventory reads each inventory format of Ansible (INI, YAML, group_vars, host_vars)."""
+    ansible-inventory reads each inventory format of Ansible (INI, YAML, group_vars, host_vars).
+
+    Raises SiteError if ansible-inventory is not found, fails, or gives output that is not JSON."""
     binary = binary or ansible_command("ansible-inventory")
     try:
         proc = subprocess.run([binary, "-i", inventory, "--list"],
@@ -302,8 +314,8 @@ def inventory_nodes(inventory: str, group: str) -> list[NodeSpec]:
 
 
 def ssh_options(args: str) -> list[str]:
-    """The -o options of an ssh argument string (ansible_ssh_common_args), e.g. "-o HostKeyAlias=x
-    -oUser=y" -> [HostKeyAlias=x, User=y]."""
+    """Returns the -o options of an ssh argument string (ansible_ssh_common_args). For example,
+    "-o HostKeyAlias=x -oUser=y" gives [HostKeyAlias=x, User=y]."""
     out: list[str] = []
     fields = args.split()
     i = 0
@@ -319,6 +331,6 @@ def ssh_options(args: str) -> list[str]:
 
 
 def _expand_home(p: str) -> str:
-    """A leading ~/ as the home directory."""
+    """Returns the path with a leading ~/ changed to the home directory."""
     home = os.path.expanduser("~")
     return os.path.join(home, p[2:]) if p.startswith("~/") and home != "~" else p

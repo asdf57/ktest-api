@@ -1,4 +1,4 @@
-"""Ansible plays, with their output in the log, and the groups and vars of the inventory."""
+"""Ansible plays, with their output in the log, and the groups and the vars of the inventory."""
 
 import json
 import os
@@ -22,19 +22,24 @@ class Runner:
         self.out = out
 
     def available(self) -> None:
-        """Raises unless ansible-playbook can be run."""
+        """Check that ansible-playbook is available.
+
+        Raises AnsibleError if ansible-playbook is not found."""
         if shutil.which(self.cfg.playbook) is None:
             raise AnsibleError(f"{self.cfg.playbook} not found")
 
     def resolve(self, play: str) -> str:
-        """The play path: absolute, or relative to the project dir."""
+        """Returns the path of the play: absolute, or relative to the project directory."""
         if os.path.isabs(play) or not self.cfg.project_dir:
             return play
         return os.path.join(self.cfg.project_dir, play)
 
     def play(self, ctx: Context, play: str, limit: str, vars_: dict[str, Any] | None,
              env: dict[str, str] | None) -> None:
-        """One play limited to limit, extra vars as JSON; every output line goes to the log."""
+        """Run one play on the hosts in limit, with the extra vars as JSON. Each output line goes to
+        the log.
+
+        Raises AnsibleError if the play fails."""
         args = [self.resolve(play)]
         if self.cfg.inventory:
             args += ["-i", self.cfg.inventory]
@@ -68,12 +73,14 @@ class Runner:
             raise AnsibleError(f"play {play} failed ({status}); last lines:\n" + "\n".join(tail))
 
     def inventory(self) -> dict[str, Any]:
-        """The hosts of the site inventory, with their groups and hostvars."""
+        """The hosts of the site inventory, with their groups and hostvars.
+
+        Raises AnsibleError if the site has no inventory, or ansible-inventory fails."""
         if not self.cfg.inventory:
             raise AnsibleError(
                 "the site has no Ansible inventory (connect(inventory=...)); node groups and vars come from it")
         binary = "ansible-inventory"
-        if "/" in self.cfg.playbook:  # it is next to ansible-playbook
+        if "/" in self.cfg.playbook:  # ansible-inventory is next to ansible-playbook
             binary = os.path.join(os.path.dirname(self.cfg.playbook), binary)
         try:
             return parse_inventory(list_inventory(self.cfg.inventory, binary, self.cfg.project_dir or None))
@@ -82,7 +89,7 @@ class Runner:
 
 
 def parse_inventory(listing: dict[str, Any]) -> dict[str, Any]:
-    """`ansible-inventory --list` as {"hosts": {host: {"groups", "hostvars"}}}."""
+    """Returns the output of `ansible-inventory --list` as {"hosts": {host: {"groups", "hostvars"}}}."""
     hostvars: dict[str, Any] = (listing.get("_meta") or {}).get("hostvars") or {}
     hosts: dict[str, dict[str, Any]] = {name: {"groups": [], "hostvars": v or {}} for name, v in hostvars.items()}
     for group in listing:

@@ -1,7 +1,7 @@
-"""Reboot the node one time, and see what the session does.
+"""Reboot the node one time, and show what the session does.
 
 node.reboot() has three steps:
-1. The session checks the guards (one node at a time; a question on the terminal) and reads the boot ID.
+1. The session checks the guards (one node at a time, a question on the terminal) and reads the boot ID.
 2. The reboot method starts the reboot (here: the lab's method, see lab.py).
 3. The session waits until the node answers with a new boot ID.
 If the boot ID does not change, node.reboot() raises an exception.
@@ -9,7 +9,7 @@ If the boot ID does not change, node.reboot() raises an exception.
 After the reboot, wait.node_ready() waits until the API reports the node Ready with the new boot
 ID. That wait also releases the guard, so another node can reboot.
 
-    python3 demos/reboot.py           # asks before the reboot; --yes to skip the question
+    python3 demos/reboot.py           # asks before the reboot. --yes skips the question.
 """
 
 import sys

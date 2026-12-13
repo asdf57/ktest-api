@@ -1,6 +1,6 @@
 """The objects of the platform: nodes, pods, the cluster (k8s), Ansible plays and waits. Each
-method is one engine call or a few commands over SSH. The engine journals an undo for each change
-and runs the journal when the session closes."""
+method is one engine call or a few commands over SSH. The engine writes an undo to the journal for
+each change. It runs the journal when the session closes."""
 
 import abc
 import base64
@@ -40,7 +40,7 @@ _UNIT_SECONDS = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
 
 
 def seconds(value: Duration) -> float:
-    """A duration param ("1h30m", "90s", "250ms", or a number of seconds) in seconds."""
+    """Returns a duration param in seconds. The param is "1h30m", "90s", "250ms" or a number of seconds."""
     if isinstance(value, (int, float)):
         return float(value)
     text = value.strip()
@@ -67,7 +67,7 @@ def _optional_name(node: "Node | str | None") -> str | None:
 
 
 class CommandFailed(KtestError):
-    """A node command exited non-zero and check=True."""
+    """A node command exits with a code other than 0, and check=True."""
 
     def __init__(self, node: str, cmd: str, result: "Result") -> None:
         super().__init__(f"{node}: `{cmd}` exited {result.rc}: {result.stderr.strip()[:500]}")
@@ -75,7 +75,7 @@ class CommandFailed(KtestError):
 
 
 class WaitTimeout(KtestError, TimeoutError):
-    """A wait ran out of time; .result.state holds what was last observed."""
+    """A wait runs out of time. .result.state holds the last state that the wait saw."""
 
     def __init__(self, what: str, result: "WaitResult") -> None:
         super().__init__(
@@ -95,12 +95,12 @@ def progress_line(what: str, elapsed: float, timeout: float, status: object = No
 class Process:
     pid: int
     ppid: int
-    age: float  # seconds since it started
+    age: float  # the seconds since the process started
     comm: str
 
 
 class Handle:
-    """A change with a journalled undo. undo() reverts it now instead of at cleanup."""
+    """A change with an undo in the journal. undo() undoes the change now, not when the undo journal runs."""
 
     def __init__(self, undo_ids: list[int]) -> None:
         self.undo_ids: list[int] = [i for i in undo_ids if i]
@@ -111,7 +111,7 @@ class Handle:
         self.undo_ids = []
 
     def release(self) -> None:
-        """Remove the undo from the journal and do not run it. Use it when the change is already reverted."""
+        """Remove the undo from the journal and do not run it. Use it when the change is already undone."""
         for undo_id in self.undo_ids:
             call(engine().undo_release, undo_id=undo_id)
         self.undo_ids = []
@@ -130,16 +130,18 @@ class Result:
         return self.rc == 0
 
     def json(self) -> Json:
-        """stdout parsed as a JSON object (crictl -o json, kubectl -o json...), with typed reads:
-        .json().objs("items"). ValueError if stdout is not JSON, JSONError if it is not an object."""
+        """Returns stdout as a JSON object with typed reads, for example .json().objs("items"). Use it
+        for crictl -o json, kubectl -o json and similar commands.
+
+        Raises ValueError if stdout is not JSON. Raises JSONError if stdout is not a JSON object."""
         return Json(get_dict(loads(self.stdout)))
 
     def json_list(self) -> "builtins.list[Json]":
-        """stdout parsed as a JSON list of objects (ip -j, tc -j, nft -j); empty output is []."""
+        """Returns stdout as a JSON list of objects (ip -j, tc -j, nft -j). Empty output gives []."""
         return [Json(get_dict(item)) for item in get_list(loads(self.stdout or "[]"))]
 
     def lines(self) -> list[str]:
-        """stdout's non-empty lines, stripped."""
+        """Returns the lines of stdout that are not empty, without the leading and trailing spaces."""
         return [line.strip() for line in self.stdout.splitlines() if line.strip()]
 
 
@@ -151,9 +153,9 @@ class Boot:
     node: str
     old_boot_id: str
     new_boot_id: str
-    issued_at: str  # the reboot method returned
-    down_at: str | None  # ktest saw the node go down (None: it did not see it)
-    up_at: str  # the node answered with the new boot ID
+    issued_at: str  # the time when the reboot method returned
+    down_at: str | None  # the time when ktest-api saw the node go down (None: it did not see it)
+    up_at: str  # the time when the node answered with the new boot ID
 
 
 @dataclass
@@ -168,18 +170,18 @@ class WaitResult:
 
 @dataclass
 class JournalEntry:
-    t: float  # seconds since boot
+    t: float  # the seconds since the boot
     unit: str
     message: str
-    wall: float = 0.0  # unix seconds
+    wall: float = 0.0  # the Unix time in seconds
     identifier: str = ""  # SYSLOG_IDENTIFIER
 
 
-# Wall-clock margin for since/until in seconds since boot: the clock can be stepped after boot
-# (NTP), so journalctl gets a wider window and the exact cut is on monotonic time.
+# The wall-clock margin in seconds for since/until in seconds since the boot. NTP can change the
+# clock after the boot. Thus journalctl gets a wider window, and Python cuts on the monotonic time.
 CLOCK_MARGIN = 120.0
 
-# A time for node.journal(since=, until=): seconds since the boot, an exact datetime, or a
+# A time for node.journal(since=, until=): the seconds since the boot, an exact datetime, or a
 # journalctl time string.
 JournalTime: TypeAlias = float | datetime.datetime | str
 
@@ -194,7 +196,7 @@ def journalctl_args(boot: int | None = 0,
                     identifiers: list[str] | None = None,
                     fields: dict[str, str] | None = None,
                     boot_wall: float | None = None) -> list[str]:
-    """The journalctl command for node.journal(). Seconds since boot need boot_wall."""
+    """Returns the journalctl command for node.journal(). Seconds since the boot need boot_wall."""
     cmd: list[str] = [
         "journalctl", "-o", "json", "--no-pager", "--output-fields=MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER"
     ]
@@ -214,7 +216,7 @@ def journalctl_args(boot: int | None = 0,
         if isinstance(value, str):
             cmd.append(f"{flag}={value}")
         elif isinstance(value, datetime.datetime):
-            # Unix seconds: the time zone of the node has no effect. Python cuts the exact time.
+            # Unix seconds: the time zone of the node has no effect. Python cuts at the exact time.
             cmd.append(f"{flag}=@{math.floor(value.timestamp()) if margin < 0 else math.ceil(value.timestamp())}")
         elif value is not None:
             assert boot_wall is not None
@@ -226,7 +228,7 @@ def journalctl_args(boot: int | None = 0,
 
 @dataclass
 class Journal:
-    """Matching journal entries of one boot."""
+    """The matching journal entries of one boot."""
 
     matched: int = 0
     entries: list[JournalEntry] = field(default_factory=list)
@@ -241,7 +243,7 @@ class Journal:
 
 @dataclass
 class Unit:
-    """A systemd unit's state and milestones in seconds since boot (None = never)."""
+    """The state of a systemd unit, and its milestones in seconds since the boot (None: never)."""
 
     name: str
     active_state: str
@@ -256,7 +258,7 @@ class Unit:
 
 @dataclass
 class BootTimeline:
-    """Milestones of the node's current boot, all in seconds since boot."""
+    """The milestones of the current boot of the node, all in seconds since the boot."""
 
     boot_id: str
     uptime: float
@@ -275,16 +277,17 @@ class BootTimeline:
 
 @dataclass
 class Pod(Endpoint):
-    """A pod as the API reports it. It is also a network endpoint: run() runs in the pod's network
-    namespace, entered from its node with the node's own tools (see ktest_api.net)."""
+    """A pod as the API reports it. It is also a network endpoint. run() runs in the network
+    namespace of the pod. The command enters the namespace from the node of the pod, with the tools of
+    the node (see ktest_api.net)."""
 
     namespace: str
     name: str
     uid: str
     node: str | None
     phase: str
-    state: str  # like kubectl's STATUS column
-    ready: bool  # every container ready
+    state: str  # as the STATUS column of kubectl
+    ready: bool  # True if each container is ready
     restarts: int
     deleting: bool
     raw: Json
@@ -335,8 +338,10 @@ class Pod(Endpoint):
             stdin: str | None = None,
             check: bool = True,
             undo: str | None = None) -> "Result":
-        """Run a command in the pod's network namespace, on its node. check=True raises CommandFailed unless
-        it exits 0; undo=<cmd> runs in the namespace at cleanup."""
+        """Run a command in the network namespace of the pod, on its node. With undo=<cmd>, the undo
+        journal runs <cmd> in the namespace.
+
+        Raises CommandFailed if check=True and the exit code is not 0."""
         undo_cmd = pod_netns_command(self.uid, undo) if undo is not None else None
         res = call(engine().exec,
                    node=self.host,
@@ -351,14 +356,15 @@ class Pod(Endpoint):
 
     @property
     def running(self) -> bool:
-        """Phase Running, every container ready, not being deleted."""
+        """True if the phase is Running, each container is ready, and the pod is not being deleted."""
         return self.phase == "Running" and self.ready and not self.deleting
 
 
 def shell(cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
     """Run sh -c cmd on this machine, in the directory of the session. The output is in the result
-    (stdout, stderr), as for node.run: the log does not show it. check=True raises CommandFailed if
-    the exit code is not 0."""
+    (stdout, stderr), as for node.run. The log does not show it.
+
+    Raises CommandFailed if check=True and the exit code is not 0."""
     res = call(engine().local_exec, cmd=cmd, timeout=seconds(timeout), env=dict(env) if env else None)
     if check and not res.ok:
         raise CommandFailed("local", cmd, res)
@@ -381,7 +387,7 @@ class RebootMethod(abc.ABC):
 
 
 class Ssh(RebootMethod):
-    """systemctl reboot over SSH. The reboot starts two seconds later, so the SSH session ends first."""
+    """systemctl reboot over SSH. The reboot starts two seconds later, so that the SSH session ends first."""
 
     @override
     def start(self, node: "Node") -> None:
@@ -389,18 +395,18 @@ class Ssh(RebootMethod):
 
 
 class Hooks:
-    """Code that an extension runs at platform events. Override the methods that you need, and add
-    the object to platform.hooks. A hook runs in the thread of the event."""
+    """Code that an extension runs at platform events. Override the methods that you need. Add the
+    object to platform.hooks. A hook runs in the thread of the event."""
 
     def before_reboot(self, node: "Node") -> None:
         """The guards of node.reboot() passed. The reboot method starts after the hooks."""
 
     def after_reboot(self, node: "Node", boot: "Boot | None") -> None:
-        """The node is back with a new boot (boot), or the reboot method failed (None)."""
+        """The node is back with a new boot (boot), or the reboot method failed (boot is None)."""
 
 
 class Node(Endpoint):
-    """A site node. It is also a network endpoint (its host network namespace, see ktest_api.net)."""
+    """A node of the site. It is also a network endpoint: its host network namespace (see ktest_api.net)."""
 
     def __init__(self, spec: "SiteNode", inventory: Callable[[], Json], platform: "Platform") -> None:
         self.name: str = spec.name
@@ -414,18 +420,21 @@ class Node(Endpoint):
     def __repr__(self) -> str:
         return f"Node({self.name})"
 
-    # Groups and vars come from the Ansible inventory of the site (connect(inventory=...)),
-    # matched by node name; it is read once, the first time a caller asks.
+    # The groups and the vars come from the Ansible inventory of the site (connect(inventory=...)),
+    # by the node name. ktest-api reads the inventory one time, when a caller first asks.
 
     @property
     def groups(self) -> list[str]:
-        """The inventory groups this node is in, through child groups too ("all" left out).
-        Empty if the node is not in the inventory."""
+        """The inventory groups of this node, also through child groups. The list does not contain
+        "all". The list is empty if the node is not in the inventory."""
         return self._inventory().obj("hosts", self.name).strs("groups")
 
     @property
     def hostvars(self) -> Json:
-        """The node's variables as a play sees hostvars[node]: its own merged over its groups' and all's."""
+        """The variables of the node, as a play sees hostvars[node]. The variables of the node replace
+        those of its groups and of "all".
+
+        Raises KeyError if the node is not in the inventory."""
         hosts = self._inventory().obj("hosts")
         if self.name not in hosts:
             raise KeyError(f"node {self.name} is not in the Ansible inventory")
@@ -449,8 +458,10 @@ class Node(Endpoint):
             stdin: str | bytes | None = None,
             check: bool = True,
             undo: str | None = None) -> Result:
-        """Run a command on the node over SSH. check=True raises CommandFailed unless it exits 0 (check=False
-        to look at .rc yourself). undo=<cmd> is journalled before the command runs and runs at cleanup."""
+        """Run a command on the node over SSH. With check=False, the caller examines .rc. With
+        undo=<cmd>, ktest-api writes <cmd> to the undo journal before the command runs.
+
+        Raises CommandFailed if check=True and the exit code is not 0."""
         res = call(engine().exec,
                    node=self.name,
                    cmd=cmd,
@@ -466,7 +477,7 @@ class Node(Endpoint):
         return call(engine().boot_id, node=self.name)
 
     def reachable(self, timeout: Duration = 30) -> bool:
-        """Whether the node answers over SSH now (False while it is down or rebooting)."""
+        """True if the node answers over SSH now. False while the node is down or reboots."""
         try:
             return self.run("true", sudo=False, timeout=timeout, check=False).ok
         except KtestError:
@@ -474,13 +485,13 @@ class Node(Endpoint):
 
     def reboot(self, via: RebootMethod | None = None, timeout: Duration = "15m") -> Boot:
         """Reboot the node in three steps:
-        1. ktest checks the guards and reads the boot ID.
+        1. ktest-api checks the guards and reads the boot ID.
         2. The reboot method starts the reboot (default: Ssh, systemctl reboot over SSH).
-        3. ktest waits for a new boot ID.
-        Returns when the node answers with a new boot ID.
+        3. ktest-api waits for a new boot ID.
+        Returns the Boot when the node answers with a new boot ID.
         Raises GuardRefused if another node is still disrupted or the reboot is not confirmed.
         Raises KtestError if the node does not come back with a new boot ID in `timeout`.
-        Running observations continue in the new boot, from before containerd and kubelet start."""
+        The observations that run continue in the new boot, from before containerd and kubelet start."""
         method = via or Ssh()
         call(engine().reboot_begin, node=self.name, timeout=seconds(timeout), via=method.name)
         hooks = list(self._platform.hooks)
@@ -489,7 +500,7 @@ class Node(Endpoint):
         try:
             method.start(self)
         except BaseException as e:
-            with contextlib.suppress(KtestError):  # the engine records the failed reboot; e is the cause
+            with contextlib.suppress(KtestError):  # the engine records the failed reboot. e is the cause.
                 call(engine().reboot_end, node=self.name, error=f"{type(e).__name__}: {e}")
             for h in hooks:
                 h.after_reboot(self, None)
@@ -504,11 +515,13 @@ class Node(Endpoint):
         call(engine().pull, node=self.name, remote=remote, local=local, timeout=seconds(timeout))
 
     def replace_file(self, path: str, content: bytes, mode: str = "0644", undo: bool = True) -> Handle:
-        """Replace the file at `path` with `content`. The new file is written next to it and renamed over
-        it, so a running program is not changed ("Text file busy") and no reader sees a partial file.
-        With undo (the default), the original stays as a hard link and cleanup renames it back; ktest
-        refuses if a file is mounted over `path` or a copy from an earlier run is left. With
-        undo=False, the change stays."""
+        """Replace the file at `path` with `content`. ktest-api writes the new file next to `path` and
+        renames it to `path`. Thus a running program does not change ("Text file busy"), and no reader
+        sees a partial file. With undo (the default), the original file stays as a hard link, and the
+        undo renames it back. With undo=False, the change stays.
+
+        Raises CommandFailed if undo=True and a file is mounted over `path`, or a copy from an earlier
+        run is left."""
         q = shlex.quote(path)
         d, base = os.path.split(path)
         new = shlex.quote(os.path.join(d, f".{base}.ktest-new"))
@@ -530,10 +543,10 @@ class Node(Endpoint):
         return Handle(upload.handle.undo_ids + swap.handle.undo_ids)
 
     def file(self, path: str) -> str | None:
-        """The file's content, or None if it does not exist (read-only; sysctls are files too:
-        node.file("/proc/sys/net/ipv4/ip_forward")).
+        """The content of the file, or None if the file does not exist. It changes nothing. A sysctl
+        is also a file: node.file("/proc/sys/net/ipv4/ip_forward").
 
-        Raises CommandFailed if the file exists but cannot be read."""
+        Raises CommandFailed if the file exists but ktest-api cannot read it."""
         res = self.run(
             f"cat -- {shlex.quote(path)} 2>/dev/null || {{ test -e {shlex.quote(path)} && exit 2; exit 3; }}",
             check=False)
@@ -544,17 +557,17 @@ class Node(Endpoint):
         return res.stdout
 
     def has_file(self, path: str) -> bool:
-        """Whether the path exists on the node (a file, directory or anything else).
+        """True if the path exists on the node (a file, a directory or a different type).
 
-        Raises CommandFailed if `test -e` itself fails (exit 2 or more)."""
+        Raises CommandFailed if `test -e` itself fails (exit code 2 or more)."""
         res = self.run(f"test -e {shlex.quote(path)}", check=False)
         if res.rc not in (0, 1):
             raise CommandFailed(self.name, f"test -e {path}", res)
         return res.ok
 
     def processes(self, comm: str) -> "builtins.list[Process]":
-        """The processes whose command name (comm, at most 15 characters) matches the regexp `comm`,
-        for example node.processes(r"^(iptables|ip6tables|portmap)$")."""
+        """The processes whose command name (comm, at most 15 characters) matches the regexp `comm`.
+        For example: node.processes(r"^(iptables|ip6tables|portmap)$")."""
         pattern = re.compile(comm)
         found: builtins.list[Process] = []
         for line in self.run("ps -eo pid=,ppid=,etimes=,comm=", sudo=False).lines():
@@ -564,11 +577,11 @@ class Node(Endpoint):
         return found
 
     def pods(self) -> "builtins.list[Pod]":
-        """The pods the API has scheduled on this node, all namespaces."""
+        """The pods that the API schedules on this node, in all namespaces."""
         return self._platform.k8s.pods(node=self)
 
     def k8s_object(self) -> Json | None:
-        """The API's Node object for this node (None if it is not in the cluster)."""
+        """The Node object of the API for this node, or None if the node is not in the cluster."""
         return self._platform.k8s.get("v1", "Node", self.name)
 
     def cordon(self) -> None:
@@ -600,18 +613,24 @@ class Node(Endpoint):
         fields: dict[str, str] | None = None,
         max_entries: int = 500,
     ) -> Journal:
-        """Journal entries of a boot (0: the current boot, -1: the previous boot, None: all boots), with
-        times in seconds since that boot.
+        """The journal entries of a boot (0: the current boot, -1: the previous boot, None: all boots).
+        The times are in seconds since that boot.
 
-        journalctl filters on the node, so only matching entries come back:
-        units (-u), kernel (-k), identifiers (-t), priority (-p, e.g. "err" or "0..3"), fields
-        ({"_PID": "1234"}: FIELD=value matches), and grep (-g; the regexp is checked again in Python,
-        and journalctl without pattern support returns everything for Python to filter).
-        since/until: seconds since that boot (exact; needs a boot), a datetime (exact; without a time
-        zone, it is the local time of this machine), or a journalctl time string ("-5m",
-        "2026-12-08 10:00:00": the local time of the node, unless it ends in UTC).
-        `group` counts the matches by the first capture group. `matched` counts all matches;
-        `entries` holds the first max_entries."""
+        journalctl applies the filters on the node, so only the matching entries come back:
+        - units (-u), kernel (-k), identifiers (-t).
+        - priority (-p), for example "err" or "0..3".
+        - fields: {"_PID": "1234"} gives the match FIELD=value.
+        - grep (-g). Python checks the regexp again. A journalctl without pattern support returns
+          all entries, and Python applies the filter.
+        since/until is one of these:
+        - The seconds since that boot. The cut is exact. It needs a boot.
+        - A datetime. The cut is exact. A datetime without a time zone is the local time of this machine.
+        - A journalctl time string ("-5m", "2026-12-08 10:00:00"). It is the local time of the node,
+          unless it ends in UTC.
+        `group` counts the matches by the first capture group. `matched` counts all matches.
+        `entries` holds the first max_entries.
+
+        Raises ValueError if since/until is in seconds and boot is None."""
         base = None
         if isinstance(since, (int, float)) or isinstance(until, (int, float)):
             if boot is None:
@@ -628,7 +647,7 @@ class Node(Endpoint):
                               fields=fields,
                               boot_wall=base)
         res = self.run(shlex.join(cmd), timeout=300, check=False)
-        if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # journalctl built without PCRE2
+        if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # a journalctl without PCRE2
             res = self.run(shlex.join([a for a in cmd if a not in ("-g", grep, "--case-sensitive=true")]),
                            timeout=300,
                            check=False)
@@ -673,7 +692,7 @@ class Node(Endpoint):
         return out
 
     def _boot_wall(self, boot: int) -> float:
-        """Wall time (unix seconds) at the start of a boot, from one of its journal entries."""
+        """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries."""
         res = self.run(shlex.join(["journalctl", "-b",
                                    str(boot), "-n", "1", "-o", "json", "--output-fields=_BOOT_ID"]),
                        timeout=60)
@@ -684,8 +703,8 @@ class Node(Endpoint):
                       units: list[str] | None = None,
                       files: list[str] | None = None,
                       processes: list[str] | None = None) -> BootTimeline:
-        """Boot milestones from systemd (units started/active, failed units),
-        file appearance (mtime) and the start of the oldest process per name."""
+        """The boot milestones: from systemd (the start of a unit, the active state, the failed
+        units), the time when a file appeared (mtime), and the start of the oldest process for each name."""
         head = self.run(
             "cat /proc/sys/kernel/random/boot_id; cut -d' ' -f1 /proc/uptime; awk '/^btime/ {print $2}' /proc/stat; "
             "systemctl show -p UserspaceTimestampMonotonic -p FinishTimestampMonotonic",
@@ -733,7 +752,7 @@ class Node(Endpoint):
             res = self.run(f"pid=$(pgrep -xo {shlex.quote(name)}) && awk '{{print $22}}' /proc/$pid/stat", check=False)
             timeline.processes[name] = None
             if res.ok and res.stdout.strip():
-                timeline.processes[name] = int(res.stdout) / 100  # clock ticks (USER_HZ 100) to seconds
+                timeline.processes[name] = int(res.stdout) / 100  # from clock ticks (USER_HZ 100) to seconds
         return timeline
 
 
@@ -756,9 +775,11 @@ class NodeGroup(builtins.list[Node]):
     """A list of nodes that can run a function on all of them at the same time."""
 
     def run(self, fn: Callable[[Node], T]) -> builtins.list[T]:
-        """Call fn(node) on every node at the same time, one thread each, and return
-        the results in node order. Waits for all of them; if any raised, raises the
-        first failure in node order, with the other failed nodes noted on it."""
+        """Call fn(node) on each node at the same time, in one thread for each node. Return the
+        results in the order of the nodes. Wait for all calls.
+
+        If a call raises, raises the first exception in the order of the nodes. Its notes tell the
+        other nodes that failed."""
         if not self:
             return []
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(self), thread_name_prefix="ktest-run") as pool:
@@ -789,7 +810,7 @@ class Nodes:
         return self._nodes
 
     def _inventory(self) -> Json:
-        with self._inventory_lock:  # nodes may ask from several threads at once
+        with self._inventory_lock:  # the nodes can ask from many threads at the same time
             if self._inventory_data is None:
                 self._inventory_data = Json(get_dict(call(engine().inventory)))
             return self._inventory_data
@@ -804,7 +825,7 @@ class Nodes:
         return self._load()[index]
 
     def run(self, fn: Callable[[Node], T]) -> builtins.list[T]:
-        """Call fn(node) on every node at the same time (see NodeGroup.run)."""
+        """Call fn(node) on each node at the same time (see NodeGroup.run)."""
         return NodeGroup(self._load()).run(fn)
 
     def get(self, name: str) -> Node:
@@ -814,12 +835,14 @@ class Nodes:
         raise KeyError(f"no node {name!r}; nodes: {[n.name for n in self._load()]}")
 
     def others(self, node: "Node | str") -> NodeGroup:
-        """Every site node but this one."""
+        """All nodes of the site, except this one."""
         return NodeGroup(n for n in self._load() if n.name != _name(node))
 
     def group(self, name: str) -> NodeGroup:
-        """The nodes in an inventory group, sorted by name: t.nodes.group("workers")[0] selects one
-        node. If the group has no node, the test fails."""
+        """The nodes in an inventory group, sorted by name. t.nodes.group("workers")[0] selects one
+        node.
+
+        Raises KtestError if the group has no node."""
         found = NodeGroup(sorted((n for n in self._load() if name in n.groups), key=lambda n: n.name))
         if not found:
             groups = sorted({g for n in self._load() for g in n.groups})
@@ -828,7 +851,7 @@ class Nodes:
 
 
 def _plain_map(m: Mapping[str, JSONInput] | None) -> JSON | None:
-    """A mapping of JSON-shaped values as a dict of plain JSON values."""
+    """Returns a mapping of JSON-shaped values as a dict of plain JSON values."""
     if m is None:
         return None
     return {str(k): plain(v) for k, v in m.items()}
@@ -839,9 +862,9 @@ class K8s:
     def apply(self,
               manifest: str | Mapping[str, JSONInput] | Sequence[Mapping[str, JSONInput]],
               undo: bool = True) -> Handle:
-        """Server-side apply YAML/JSON text, a dict, or a list of dicts. Objects
-        are labelled ktest.io/run=<the label of the engine> and deleted at cleanup unless undo=False
-        (which is required to change objects this run did not create).
+        """Server-side apply YAML or JSON text, a dict, or a list of dicts. ktest-api sets the label
+        ktest.io/run=<the label of the engine> on the objects. The undo deletes them. With undo=False,
+        the objects stay. Use undo=False to change objects that this run did not create.
 
         Raises GuardRefused if undo=True and an object exists that this run did not create."""
         if isinstance(manifest, Mapping):
@@ -879,7 +902,7 @@ class K8s:
              selector: str | None = None,
              node: "Node | str | None" = None,
              name: str | None = None) -> builtins.list[Pod]:
-        """Pods by namespace (None = all), label selector, node and/or name regexp."""
+        """The pods by namespace (None: all namespaces), label selector, node, and name regexp."""
         fields = None
         if node:
             fields = f"spec.nodeName={_name(node)}"
@@ -900,12 +923,13 @@ class K8s:
                      selector: str | None = None,
                      node: "Node | str | None" = None,
                      name: str | None = None) -> builtins.list[Pod]:
-        """The pods() that run: phase Running, each container ready, and not being deleted."""
+        """The pods() that run: the phase is Running, each container is ready, and the pod is not being
+        deleted."""
         return [p for p in self.pods(namespace, selector, node, name) if p.running]
 
     def namespace(self, name: str, labels: Mapping[str, str] | None = None, undo: bool = True) -> str:
-        """Create the namespace `name` and return the name. At cleanup, ktest deletes the namespace and
-        all objects in it (undo=False: the namespace stays)."""
+        """Create the namespace `name` and return the name. The undo deletes the namespace and all
+        objects in it. With undo=False, the namespace stays."""
         metadata: dict[str, JSONInput] = {"name": name}
         if labels:
             metadata["labels"] = dict(labels)
@@ -919,8 +943,10 @@ class K8s:
               labels: Mapping[str, str | None],
               namespace: str | None = None,
               undo: bool = True) -> Handle:
-        """Set labels on an object. None removes a label. At cleanup, ktest sets the old values again
-        (undo=False: the change stays). For example: t.k8s.label("v1", "Node", "beelink", {"lab/flannel": None})."""
+        """Set labels on an object. None removes a label. The undo sets the old values again. With
+        undo=False, the change stays. For example: t.k8s.label("v1", "Node", "beelink", {"lab/flannel": None}).
+
+        Raises KtestError if undo=True and the object does not exist."""
         return self._metadata("labels", api_version, kind, name, labels, namespace, undo)
 
     def annotate(self,
@@ -954,8 +980,8 @@ class K8s:
               undo: JSONInput | Literal[False],
               namespace: str | None = None,
               type: str = "merge") -> Handle:
-        """Patch an object. `undo` is the patch (same type) that reverts it, applied at cleanup; undo=False
-        keeps the change on purpose (there is no automatic undo for a patch)."""
+        """Patch an object. `undo` is the patch (of the same type) that undoes the change. The undo
+        journal applies it. With undo=False, the change stays. A patch has no automatic undo."""
         undo_patch = None if undo is False else undo
         undo_id = call(engine().k8s_patch,
                        api_version=api_version,
@@ -976,8 +1002,8 @@ class K8s:
              wait=seconds(wait))
 
     def scale(self, kind: str, name: str, namespace: str, replicas: int, undo: int | None = None) -> Handle:
-        """Set the replicas of a Deployment, StatefulSet or ReplicaSet. `undo` is the count to set at
-        cleanup (None: no undo, for example for objects that are deleted anyway)."""
+        """Set the replicas of a Deployment, StatefulSet or ReplicaSet. `undo` is the count that the
+        undo sets. With None, there is no undo, for example for objects that the undo deletes."""
         return self.patch("apps/v1",
                           kind,
                           name, {"spec": {
@@ -989,13 +1015,14 @@ class K8s:
                           namespace=namespace)
 
     def rollout_restart(self, kind: str, name: str, namespace: str) -> None:
-        """What `kubectl rollout restart` does: stamp the pod template so the controller rolls every pod."""
+        """Do what `kubectl rollout restart` does: put a time stamp on the pod template. Then the
+        controller replaces each pod. This change has no undo."""
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         patch = {"spec": {"template": {"metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": stamp}}}}}
         self.patch("apps/v1", kind, name, patch, undo=False, namespace=namespace, type="strategic")
 
     def boot_id(self, node: "Node | str") -> str:
-        """The boot ID the API reports for the node (status.nodeInfo.bootID)."""
+        """The boot ID that the API reports for the node (status.nodeInfo.bootID)."""
         obj = self.get("v1", "Node", _name(node)) or Json()
         return obj.str("status", "nodeInfo", "bootID", default="")
 
@@ -1012,9 +1039,9 @@ class Ansible:
         undo_limit: str | None = None,
         env: dict[str, str] | None = None,
     ) -> Handle:
-        """Run an Ansible play (path relative to the site's ansible.project_dir).
-        With undo_vars and/or undo_play, the undo play is journalled first and
-        runs at cleanup, e.g. vars={"mode": "install"}, undo_vars={"mode": "uninstall"}."""
+        """Run an Ansible play. The path is relative to ansible.project_dir of the site. With undo_vars
+        or undo_play, ktest-api writes the undo play to the journal before the play runs. For example:
+        vars={"mode": "install"}, undo_vars={"mode": "uninstall"}."""
         undo_id = call(engine().play,
                        play=play,
                        limit=_optional_name(limit),
@@ -1042,9 +1069,9 @@ class Wait:
                    boot_id: str | None = None,
                    timeout: Duration = "10m",
                    on_timeout: OnTimeout = "raise") -> WaitResult:
-        """Node Ready in the API (and reporting boot_id, if given).
+        """Wait until the node is Ready in the API, and reports boot_id if it is given.
 
-        Raises WaitTimeout after `timeout`. on_timeout="return" gives a falsy WaitResult instead."""
+        Raises WaitTimeout after `timeout`. With on_timeout="return", returns a false WaitResult."""
         result = call(engine().wait_node_ready, node=_name(node), boot_id=boot_id, timeout=seconds(timeout))
         return self._finish(f"{_name(node)} Ready", result, on_timeout)
 
@@ -1056,9 +1083,9 @@ class Wait:
         interval: Duration = "5s",
         on_timeout: OnTimeout = "raise",
     ) -> WaitResult:
-        """Every pod on the node Running+Ready or finished, none Terminating.
+        """Wait until each pod on the node is Running and Ready, or finished, and no pod is Terminating.
 
-        Raises WaitTimeout after `timeout`. on_timeout="return" gives a falsy WaitResult instead."""
+        Raises WaitTimeout after `timeout`. With on_timeout="return", returns a false WaitResult."""
         result = call(engine().wait_pods_settled,
                       node=_name(node),
                       namespace=namespace,
@@ -1072,14 +1099,16 @@ class Wait:
                  timeout: Duration = "30m",
                  interval: Duration = 1,
                  stopping: threading.Event | None = None) -> bool:
-        """Wait until the API reports a boot ID other than old_boot_id for the node. False if `stopping`
-        was set first; WaitTimeout after `timeout`."""
+        """Wait until the API reports a boot ID other than old_boot_id for the node. Returns False if
+        `stopping` is set first.
+
+        Raises WaitTimeout after `timeout`."""
 
         def changed() -> bool:
             try:
                 current = self._t.k8s.boot_id(node)
             except (KtestError, JSONError):
-                return False  # the API may be unreachable while the node reboots
+                return False  # the API can be unreachable while the node reboots
             return bool(current) and current != old_boot_id
 
         return self.until(changed,
@@ -1119,11 +1148,12 @@ class Wait:
               on_timeout: OnTimeout = "raise",
               stopping: threading.Event | None = None,
               status: Callable[[], object] | None = None) -> T | None:
-        """Poll fn() every `interval` until it returns a truthy value, and return that value. After
-        `timeout`: raise WaitTimeout, or with on_timeout="return" return None. If `stopping` is set
-        first, return None. Each PROGRESS_EVERY seconds the log shows that the wait continues (not for a
-        wait with `stopping`: it runs in a background task), with
-        status() if given (for example "40 of 99 pods run")."""
+        """Call fn() each `interval` until it returns a true value, and return that value. If
+        `stopping` is set first, return None. Each PROGRESS_EVERY seconds, the log shows that the wait
+        continues, with status() if it is given (for example "40 of 99 pods run"). A wait with
+        `stopping` runs in a background task and does not write these lines.
+
+        Raises WaitTimeout after `timeout`. With on_timeout="return", returns None."""
         started = time.monotonic()
         reported = started
         stop = stopping or threading.Event()
@@ -1144,15 +1174,15 @@ class Wait:
 
 
 class Platform:
-    """The nodes and the cluster of a site. In a ktest scenario it is `t`; connect() opens one in a
-    program. Its objects send their calls to the engine of this process."""
+    """The nodes and the cluster of a site. In a ktest scenario, it is `t`. In a program, connect()
+    opens one. Its objects send their calls to the engine of this process."""
 
     def __init__(self) -> None:
         self.nodes = Nodes(self)
         self.k8s = K8s()
         self.ansible = Ansible()
         self.wait = Wait(self)
-        self.hooks: list[Hooks] = []  # extensions add their Hooks here (see Hooks)
+        self.hooks: list[Hooks] = []  # the extensions add their Hooks here (see Hooks)
 
     def node(self, name: str) -> Node:
         return self.nodes.get(name)

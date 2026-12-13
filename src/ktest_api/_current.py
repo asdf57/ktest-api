@@ -34,14 +34,17 @@ def attach(e: "Engine | None") -> None:
 
 
 def engine() -> "Engine":
-    """The engine of this process."""
+    """The engine of this process.
+
+    Raises RuntimeError if no session is open."""
     if _Current.engine is None:
         raise RuntimeError("no engine: open a session with ktest_api.connect()")
     return _Current.engine
 
 
 def call(fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
-    """Call an engine method. If the session stops, raise Cancelled. Other engine errors become KtestError."""
+    """Call an engine method. Raises Cancelled if the session stops. Raises KtestError for each other
+    engine error."""
     e = engine()
     if e.ctx.err() is not None:
         raise Cancelled("the session is being stopped")

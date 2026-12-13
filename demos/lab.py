@@ -3,10 +3,10 @@ it. The kubeconfig comes from $KUBECONFIG.
 
 To use the demos with a different cluster, set these environment variables:
     KTEST_INVENTORY=<file>       the Ansible inventory (default: the lab's inventory)
-    KTEST_SSH_KEY=<file>         the SSH key (default: the lab's key); empty: the SSH agent
+    KTEST_SSH_KEY=<file>         the SSH key (default: the lab's key). Empty: the SSH agent.
     KTEST_NODE=<node name>       the node that the demos use (default: beelink)
-    KTEST_REBOOT_COMMAND=<cmd>   a reboot command on this machine (default: the lab's operator
-                                 script if it exists, else systemctl reboot over SSH)
+    KTEST_REBOOT_COMMAND=<cmd>   a reboot command on this machine (default: the operator script
+                                 of the lab if it exists, if not systemctl reboot over SSH)
 
 Run a demo from the root of the ktest-api checkout: python demos/<name>.py.
 """
@@ -29,7 +29,7 @@ def config() -> Config:
     """The settings of the session. A demo adds keywords: connect(config(), yes=True)."""
     cfg: Config = {
         "inventory": os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml"),
-        "out": sys.stderr,  # the session log; the report of the demo goes to stdout
+        "out": sys.stderr,  # the session log. The report of the demo goes to stdout.
     }
     if key := os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt"):
         cfg["ssh_key"] = key  # or {"beelink": "~/.ssh/a", "zima": "~/.ssh/b"} for a key per node

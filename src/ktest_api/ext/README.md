@@ -63,7 +63,7 @@ manifests. Tests and demos expect the product to be there, like any other part
 of the cluster.
 
 Shields is such a product. A Shield (`shields.ktest.io/v1`) is a namespaced
-custom resource. `spec.protect` is the wish. The controller (the pods with
+custom resource. `spec.protect` is the requested state. The controller (the pods with
 `app=shield` in `shields-system`) sets `status.protected` to the same value.
 `make kind` in ktest installs it on the kind cluster (`hack/shields.yaml` in
 ktest).

@@ -6,9 +6,9 @@ it also works in a small container (for example Alpine with python3).
     img = Image("ghcr.io/flannel-io/flannel-cni-plugin:v1.9.1-flannel3")
     img.extract("/flannel", "/tmp/flannel")
 
-The client pulls anonymously: it gets a pull token from the registry when the registry asks for one.
+The pull is anonymous. If the registry asks for a token, the client gets a pull token from it.
 It reads the layers from the top layer down, and stops at the first layer that has the file. It
-obeys whiteouts and follows symlinks inside the image. It checks the sha256 digest of each blob that
+obeys whiteouts and follows links inside the image. It checks the sha256 digest of each blob that
 it reads.
 
 Not supported: credentials (private images), zstd layers, and plain HTTP (except for localhost).
@@ -51,7 +51,7 @@ class RegistryError(KtestError):
 
 @dataclass(frozen=True)
 class Reference:
-    """A parsed image name: nginx is docker.io, library/nginx, latest."""
+    """A parsed image name. For example, nginx is docker.io, library/nginx, latest."""
 
     registry: str
     repository: str
@@ -100,7 +100,8 @@ class Image:
 
     def extract(self, path: str, dest: str) -> None:
         """Write the file at the path in the image to dest, with the mode of the file in the image.
-        Raises RegistryError if the image does not have the file, or the registry does not give the
+
+        Raises RegistryError if the image does not have the file, or if the registry does not give the
         image."""
         found = self._find(path)
         if found is None:
@@ -143,8 +144,10 @@ class Image:
         raise RegistryError(f"{self.name}: no image for {self.platform} (found: {', '.join(found)})", self.name)
 
     def _find(self, path: str) -> tuple[bytes, int] | None:
-        """The data and the mode of the regular file at the path. Follows symlinks and hard links
-        inside the image."""
+        """The data and the mode of the regular file at the path. It follows symbolic links and hard
+        links inside the image.
+
+        Raises RegistryError if there are more than _MAX_LINKS links."""
         path = posixpath.normpath("/" + path).lstrip("/")
         layers = self._manifest[1].objs("layers")
         for _ in range(_MAX_LINKS):
@@ -159,7 +162,7 @@ class Image:
         raise RegistryError(f"{self.name}: more than {_MAX_LINKS} links for {path}", self.name)
 
     def _search(self, layer: Json, path: str) -> tuple[tuple[bytes, int] | None, str | None, bool]:
-        """Search one layer for the path. Returns (the file, the path of a link to follow, stop):
+        """Search one layer for the path. Returns (the file, the path of a link to follow, stop).
         stop is True if a whiteout in this layer hides the path in the lower layers."""
         media = layer.str("mediaType", default="")
         if "zstd" in media:
@@ -201,8 +204,10 @@ class Image:
     # HTTP.
 
     def _open(self, url: str, accept: str = "") -> http.client.HTTPResponse:
-        """Open the URL. Gets an anonymous pull token when the registry asks for one. The token goes
-        only to the registry: a redirect (to a CDN) does not get it."""
+        """Open the URL. If the registry asks for a token, get an anonymous pull token. The token goes
+        only to the registry. A redirect (to a CDN) does not get it.
+
+        Raises RegistryError if the registry does not give the URL."""
         for attempt in range(2):
             req = urllib.request.Request(url)
             if accept:

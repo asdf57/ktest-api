@@ -1,7 +1,7 @@
-"""Inject 100 ms of latency into one pod's network and watch it come and go: two throwaway pods on
-the node, ping between them, add a netem delay inside one pod's namespace (with its undo journalled
-before it runs), ping again, undo, ping again. The pods, the namespace and the qdisc are gone at
-the end however the script ends - Ctrl-C included.
+"""Add 100 ms of latency to the network of one pod, and remove it again. The demo makes two
+temporary pods on the node and pings between them. It adds a netem delay in the namespace of one
+pod, and the undo goes to the journal before the change. It pings again, undoes the delay, and
+pings again. At the end, the pods, the namespace and the qdisc are gone, also after Ctrl-C.
 
     python3 demos/pod_latency.py
 """
@@ -51,7 +51,7 @@ with connect(config()) as api:
     before = ping(a, b)
     delay = a.run(f"tc qdisc add dev eth0 root netem delay {DELAY_MS}ms", undo="tc qdisc del dev eth0 root")
     during = ping(a, b)
-    delay.handle.undo()  # or leave it: close() would remove it anyway
+    delay.handle.undo()  # optional: close() also removes it
     after = ping(a, b)
 
     print(f"{a.label} -> {b.label} on {NODE}, average RTT over 10 pings:")

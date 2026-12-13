@@ -1,7 +1,7 @@
 """Write a node extension: a class that adds methods to a node.
 
 An extension is a subclass of NodeExtension. It gets the node in its constructor (self.node), and
-its methods use the API of the node. ktest_api/ext/osb.py is a full example. Read-only.
+its methods use the API of the node. ktest_api/ext/osb.py is a full example. The demo changes nothing.
 
     python3 demos/extension.py
 """
@@ -13,7 +13,7 @@ from ktest_api.ext import NodeExtension
 
 
 class Kubelet(NodeExtension):
-    """Facts about the kubelet of a node."""
+    """Data about the kubelet of a node."""
 
     def version(self) -> str:
         return self.node.run("kubelet --version").stdout.strip()

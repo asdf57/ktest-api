@@ -1,5 +1,5 @@
 """The engine: the nodes (SSH), the cluster (the Kubernetes API), Ansible plays, and the undo
-journal of each change. It knows nothing about tests: a caller gives it functions for the log
+journal of each change. It knows nothing about tests. A caller gives it functions for the log
 lines, the events and the reboot confirmation."""
 
 import copy
@@ -26,7 +26,7 @@ from .site import Node, Site, resolve
 from .ssh import Client as SSHClient
 from .ssh import quote
 
-UNDO_DELETE_WAIT = 1800.0  # seconds: an undo waits this long until a deleted object is gone
+UNDO_DELETE_WAIT = 1800.0  # seconds: the longest time that an undo waits until a deleted object is gone
 
 Log = Callable[[str], None]
 Event = Callable[[str, str, "dict[str, Any] | None"], None]  # name, node (or ""), attributes
@@ -37,13 +37,13 @@ class PendingReboot:
     """A reboot between its start and the new boot ID."""
     via: str
     old: str
-    requested: float  # wall clock
-    deadline: float  # monotonic
+    requested: float  # the wall-clock time
+    deadline: float  # the monotonic time
     timeout: float
 
 
 def is_local(path: str) -> bool:
-    """A relative path that stays inside its directory."""
+    """True if the path is relative and stays inside its directory."""
     if path == "" or os.path.isabs(path) or "\x00" in path:
         return False
     clean = os.path.normpath(path)
@@ -77,9 +77,9 @@ def load_env(ctx: Context, s: Site, warn: TextIO) -> Env:
 
 
 def ask_on_terminal(hint: str = "") -> Callable[[str], None]:
-    """A confirm function for Engine: it asks on the terminal before the first reboot of each node,
-    and raises GuardRefused if the answer is not yes or if there is no terminal. The error for no
-    terminal ends with `hint`, for example ": pass --yes"."""
+    """Returns a confirm function for Engine. The function asks on the terminal before the first
+    reboot of each node. It raises GuardRefused if the answer is not yes, or if there is no terminal.
+    The error for no terminal ends with `hint`, for example ": pass --yes"."""
     lock = threading.Lock()
     confirmed: set[str] = set()
 
@@ -117,8 +117,8 @@ class Engine:
                  log: Log | None = None,
                  event: Event | None = None,
                  confirm: Callable[[str], None] | None = None) -> None:
-        """label: the value of the label ktest.io/run on the objects that this engine creates (the
-        owner check of the undo). confirm(node) raises GuardRefused if the reboot must not start."""
+        """label: the value of the label ktest.io/run on the objects that this engine creates. The
+        undo uses it to check the owner. confirm(node) raises GuardRefused if the reboot must not start."""
         self.site = site
         self.label = label
         self.kube = kube
@@ -129,8 +129,8 @@ class Engine:
         self.confirm = confirm or (lambda node: None)
         self.ansible = Runner(site.ansible, self.log)
         self.j = Journal(journal_path)
-        self.cwd = os.path.dirname(site.path)  # where local commands (t.shell) run
-        self.ctx = background()  # the context of the SDK calls (connect)
+        self.cwd = os.path.dirname(site.path)  # the directory of the local commands (t.shell)
+        self.ctx = background()  # the context of the API calls (connect)
         self._lock = threading.Lock()
         self.disrupted: dict[str, bool] = {}
         self.pending_reboots: dict[str, PendingReboot] = {}
@@ -160,7 +160,8 @@ class Engine:
         return list(self.nodes)
 
     def inventory(self) -> Any:
-        """The node groups and vars from the Ansible inventory of the site, read on first use."""
+        """The node groups and vars from the Ansible inventory of the site. The engine reads the
+        inventory at the first call."""
         with self._inventory_once:
             if self._inventory is None:
                 try:
@@ -170,7 +171,7 @@ class Engine:
         value, err = self._inventory
         if err is not None:
             raise err
-        return copy.deepcopy(value)  # a test that changes it must not change the next answer
+        return copy.deepcopy(value)  # a test that changes the value must not change the next answer
 
     def exec(self,
              node: str,
@@ -179,7 +180,7 @@ class Engine:
              timeout: float = 60,
              stdin: str | bytes | None = None,
              undo_cmd: str | None = None) -> Result:
-        """Run cmd on the node. With undo_cmd, the undo is in the journal before cmd runs."""
+        """Run cmd on the node. With undo_cmd, the engine writes the undo to the journal before cmd runs."""
         n = self.node(node)
         undo_id = 0
         if undo_cmd:
@@ -191,7 +192,10 @@ class Engine:
         return self.ssh.boot_id(self.ctx.with_timeout(30), self.node(node))
 
     def disrupt(self, n: Node) -> None:
-        """Mark a node disrupted until a wait.node_ready on it succeeds; one node at a time."""
+        """Mark a node as disrupted until a wait.node_ready on it succeeds. Only one node at a time
+        can be disrupted.
+
+        Raises GuardRefused if a different node is still disrupted."""
         with self._lock:
             others = [name for name in self.disrupted if name != n.name]
             if others:
@@ -200,8 +204,8 @@ class Engine:
             self.disrupted[n.name] = True
 
     def reboot_begin(self, node: str, via: str, timeout: float) -> None:
-        """Step 1 of node.reboot(): check the guards and read the boot ID. Step 2, the start of the
-        reboot, is the reboot method in the test."""
+        """Step 1 of node.reboot(): check the guards and read the boot ID. Step 2 (the start of the
+        reboot) is the reboot method in the test."""
         n = self.node(node)
         seconds_left = timeout
         self.confirm(n.name)
@@ -217,7 +221,8 @@ class Engine:
             self.pending_reboots[n.name] = pending
 
     def reboot_end(self, node: str, error: str = "") -> Boot:
-        """Step 3: wait for a new boot ID. If the reboot method failed (error), the reboot did not start."""
+        """Step 3: wait for a new boot ID. If the reboot method failed (error), the reboot did not
+        start, and this method raises KtestError."""
         ctx = self.ctx
         n = self.node(node)
         with self._lock:
@@ -230,7 +235,9 @@ class Engine:
         return self.await_reboot(ctx, n, pending)
 
     def await_reboot(self, ctx: Context, n: Node, pending: PendingReboot) -> Boot:
-        """Succeeds only when the node answers with a different boot ID."""
+        """Return the Boot when the node answers with a different boot ID.
+
+        Raises KtestError if the boot ID does not change before the deadline."""
         issued = timestamp()
         self.event("reboot.issued", n.name, None)
         down: str | None = None
@@ -261,7 +268,9 @@ class Engine:
                 return Boot(n.name, pending.old, bid, issued, down, up)
 
     def k8s_apply(self, manifest: str, with_undo: bool = True) -> list[int]:
-        """Apply the objects in the manifest. Return the undo IDs."""
+        """Apply the objects in the manifest. Return the undo IDs.
+
+        Raises GuardRefused if with_undo is true and an object exists that this run did not create."""
         ctx = self.ctx
         try:
             objs = decode(manifest)
@@ -348,7 +357,7 @@ class Engine:
         self.j.run_one(ctx, undo_id, self.undo)
 
     def undo(self, ctx: Context, a: UndoAction) -> None:
-        """Perform one journalled undo action."""
+        """Do one undo action from the journal."""
         if a.get("k8s_delete"):
             self.kube.delete(ctx, Ref.from_json(a["k8s_delete"]), UNDO_DELETE_WAIT, self.log)
         elif a.get("k8s_patch"):
@@ -428,7 +437,7 @@ class Engine:
                 raise KtestError(str(e))
 
     def local_exec(self, cmd: str, timeout: float = 60, env: dict[str, str] | None = None) -> Result:
-        """sh -c cmd on this machine, in the directory of the session."""
+        """Run sh -c cmd on this machine, in the directory of the session."""
         ctx = self.ctx
         self.event("local.exec", "", {"cmd": truncate(cmd, 300)})
         environ = dict(os.environ)
@@ -442,7 +451,7 @@ class Engine:
         self.j.release(undo_id)
 
     def pull(self, node: str, remote: str, local: str, timeout: float) -> None:
-        """Copy the files in a node directory here (tar over SSH)."""
+        """Copy the files in a node directory to the local directory `local` (tar over SSH)."""
         n = self.node(node)
         res = self.ssh.run(self.ctx.with_timeout(timeout), n, f"tar -C {quote(remote)} -cf - .", True)
         if res.rc != 0:

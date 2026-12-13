@@ -1,5 +1,5 @@
-"""Cancellation and child processes: a Context ends when cancelled (SIGINT, the end of a run)
-or at its deadline, and the commands started under it are killed then."""
+"""Cancellation and child processes. A Context ends when something cancels it (SIGINT, the end of a
+run), or at its deadline. Then the commands that started under it are killed."""
 
 import datetime
 import subprocess
@@ -22,7 +22,8 @@ class DeadlineExceeded(Exception):
 
 
 class Context:
-    """Cancelled with its parent or by cancel(); a deadline (time.monotonic) ends it too."""
+    """A Context ends when its parent ends, or when cancel() is called. A deadline (time.monotonic)
+    also ends it."""
 
     def __init__(self, parent: "Context | None" = None, deadline: float | None = None) -> None:
         self._event = threading.Event()
@@ -79,7 +80,7 @@ class Context:
         return max(0.0, self.deadline - time.monotonic())
 
     def sleep(self, seconds: float) -> Exception | None:
-        """Wait up to seconds; returns the context's error if it ended first."""
+        """Wait for `seconds` at most. Return the error of the context if the context ended first."""
         rem = self.remaining()
         wait = seconds if rem is None else min(seconds, rem)
         self._event.wait(wait)
@@ -113,8 +114,8 @@ def run_command(ctx: Context,
                 env: dict[str, str] | None = None,
                 on_line: Callable[[str], None] | None = None,
                 merge_stderr: bool = False) -> Completed:
-    """Run a command to completion; it is killed when ctx ends. With on_line, every stdout/stderr
-    line is passed on as it arrives (and still collected)."""
+    """Run a command until it ends. The command is killed when ctx ends. With on_line, each line of
+    stdout and stderr goes to on_line when it arrives. The result also contains the lines."""
     start = time.monotonic()
     proc = subprocess.Popen(args,
                             stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
@@ -159,7 +160,7 @@ def run_command(ctx: Context,
 
         threading.Thread(target=feed, daemon=True).start()
     killed = False
-    poll = 0.001  # short commands return in milliseconds: poll fast first, then every 50 ms
+    poll = 0.001  # short commands return in milliseconds: poll fast first, then each 50 ms
     try:
         while True:
             try:
@@ -173,7 +174,7 @@ def run_command(ctx: Context,
                     proc.wait()
                     break
     except BaseException:
-        # An exception (for example Cancelled from a signal) stops the wait: the command must stop too.
+        # An exception (for example Cancelled from a signal) stops the wait. The command must also stop.
         proc.kill()
         proc.wait()
         raise
@@ -186,5 +187,6 @@ def run_command(ctx: Context,
 
 
 def timestamp(fraction: bool = True) -> str:
-    """Now as an RFC 3339 UTC time: 2026-12-07T10:00:00.123456Z (fraction=False: whole seconds)."""
+    """Returns the current time as an RFC 3339 UTC time: 2026-12-07T10:00:00.123456Z. With
+    fraction=False, the time has whole seconds."""
     return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ" if fraction else "%Y-%m-%dT%H:%M:%SZ")

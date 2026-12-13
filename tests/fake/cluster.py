@@ -1,7 +1,7 @@
 """Fake nodes and a fake API server for sessions in tests.
 
-The nodes are state dirs: fake/ssh (first on PATH) runs their commands on this machine. The API
-server answers the one call a run makes at the start (list the nodes) with an empty list."""
+The nodes are state directories. fake/ssh (first on PATH) runs their commands on this machine. A
+run makes one call at the start (list the nodes). The API server answers it with an empty list."""
 
 import http.server
 import json
@@ -112,5 +112,5 @@ class Cluster:
         return self.root / "nodes" / node / name
 
     def env(self) -> dict[str, str]:
-        """The environment that makes ssh the fake one."""
+        """The environment that makes ssh the fake ssh."""
         return {"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "KTEST_FAKE_NODES": str(self.root / "nodes")}

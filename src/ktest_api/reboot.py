@@ -1,7 +1,7 @@
 """Reboot methods for node.reboot(via=...).
 
-node.reboot() has three steps: ktest reads the boot ID, the reboot method starts the reboot, and
-ktest waits for a new boot ID. A reboot method is a subclass of RebootMethod. It implements one
+node.reboot() has three steps: ktest-api reads the boot ID, the reboot method starts the reboot, and
+ktest-api waits for a new boot ID. A reboot method is a subclass of RebootMethod. It implements one
 method, start(node). start() returns when the reboot is started. It raises an exception if the
 reboot did not start.
 
@@ -39,7 +39,8 @@ class Command(RebootMethod):
 
 
 class IpmiPowerCycle(RebootMethod):
-    """Stub: a cold boot through the node's BMC (ipmitool chassis power cycle)."""
+    """Stub: a cold boot through the BMC of the node (ipmitool chassis power cycle). start() raises
+    NotImplementedError."""
 
     @override
     def start(self, node: Node) -> None:
@@ -47,7 +48,7 @@ class IpmiPowerCycle(RebootMethod):
 
 
 class IloColdBoot(RebootMethod):
-    """Stub: a cold boot through HPE iLO."""
+    """Stub: a cold boot through HPE iLO. start() raises NotImplementedError."""
 
     @override
     def start(self, node: Node) -> None:

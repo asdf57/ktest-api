@@ -22,7 +22,7 @@ from ktest_api import Node, RebootMethod, connect, reboot, shell
 
 
 class DryRun(RebootMethod):
-    """A custom reboot method. It writes what a real method would do, and then fails, so that the
+    """A custom reboot method. It writes what a real method does, and then fails, so that the
     node does not reboot."""
 
     @override

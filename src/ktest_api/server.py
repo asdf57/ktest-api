@@ -24,15 +24,15 @@ from ._json import plain
 from .engine.site import Site, SiteError
 from .session import Session, connect
 
-TOKEN_ENV = "KTEST_API_TOKEN"  # the bearer token; serve needs it for an address other than loopback
+TOKEN_ENV = "KTEST_API_TOKEN"  # the bearer token. serve needs it for an address other than loopback.
 
 
 class OpenSession(BaseModel):
-    state: str  # the state directory: `ktest-api recover <state>` runs what the session leaves
+    state: str  # the state directory: `ktest-api recover <state>` runs the undo entries that the session leaves
 
 
 class ClosedSession(BaseModel):
-    left: int  # the undo entries that are left; 0 when the cleanup is complete
+    left: int  # the number of undo entries that are left. 0 when the undo is complete.
     state: str
 
 
@@ -79,7 +79,7 @@ class WaitResponse(BaseModel):
 
 
 def app(site: Site, token: str = "") -> FastAPI:
-    """The API for the site. With a token, each request must send "Authorization: Bearer <token>"."""
+    """Returns the API for the site. With a token, each request must send "Authorization: Bearer <token>"."""
     lock = threading.Lock()
     open_sessions: list[Session] = []
     bearer = HTTPBearer(auto_error=False)
@@ -181,7 +181,7 @@ def app(site: Site, token: str = "") -> FastAPI:
 
     @api.post("/wait/node_ready", tags=["wait"])
     def node_ready(body: NodeReadyRequest, s: Current) -> WaitResponse:
-        """Wait until the node is Ready (and reports boot_id, if given). ok is false at the timeout."""
+        """Wait until the node is Ready, and reports boot_id if it is given. ok is false at the timeout."""
         r = s.wait.node_ready(body.node, boot_id=body.boot_id, timeout=body.timeout, on_timeout="return")
         return WaitResponse(ok=r.ok, elapsed=r.elapsed, state=plain(r.state))
 
@@ -195,7 +195,9 @@ def app(site: Site, token: str = "") -> FastAPI:
 
 
 def serve(site: Site, host: str, port: int, token: str) -> None:
-    """Run the server until it stops. An address other than loopback needs a token."""
+    """Run the server until it stops. An address other than loopback needs a token.
+
+    Raises SiteError if the address is not loopback and the token is empty."""
     if not token and host not in ("127.0.0.1", "::1", "localhost"):
         raise SiteError(f"serve on {host}: set {TOKEN_ENV} (a bearer token) first")
     uvicorn.run(app(site, token), host=host, port=port)

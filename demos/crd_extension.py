@@ -1,7 +1,7 @@
 """Use a cluster extension: ktest_api.ext.shields wraps Shields, a product on the cluster.
 
-A Shield is a custom resource. spec.protect is the wish, and the controller of the product sets
-status.protected. The demo makes two Shields, one with protect false. Then it sets protect to true
+A Shield is a custom resource. spec.protect is the requested state. The controller of the product
+sets status.protected. The demo makes two Shields, one with protect false. Then it sets protect to true
 and waits until the controller protects it. At the end, the session deletes the namespace and the
 Shields in it.
 

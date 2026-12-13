@@ -1,5 +1,5 @@
-"""Change the node, then crash halfway: the session still puts everything back. The demo sets a
-sysctl and makes a file in /etc on the node, and raises an exception. Then a second session shows
+"""Change the node, then crash before the end. The session still undoes all changes. The demo sets a
+sysctl and makes a file in /etc on the node. Then it raises an exception. A second session shows
 that both changes are undone. The session writes each undo to its state directory before the
 change runs. After a kill -9, `ktest-api recover <state directory>` does the same.
 

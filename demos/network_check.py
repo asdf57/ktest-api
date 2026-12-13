@@ -1,7 +1,8 @@
-"""Is the pod network healthy on the node? A throwaway pod there must reach every node and the API
-server through eth0, carry full-size packets at its interface's MTU without fragmenting, and keep
-ping loss and latency low. Each finding is a check with its evidence in the run dir; the pod is
-removed at the end. The other nodes are only pinged (and watched with tcpdump), never changed.
+"""Checks the pod network on the node. A temporary pod on the node must reach each node and the API
+server through eth0. It must carry full-size packets at the MTU of its interface without
+fragmentation. The ping loss and the latency must stay low. Each result is a line with its
+evidence. The undo deletes the pod. The demo only pings the other nodes and watches them with
+tcpdump. It does not change them.
 
     python3 demos/network_check.py
 """
@@ -32,7 +33,7 @@ with connect(config()) as api:
         },
     })
     pod = api.wait.until(lambda: next(iter(api.k8s.running_pods(namespace)), None), timeout="3m", what="pod running")
-    assert pod is not None  # until() returns the first truthy value
+    assert pod is not None  # until() returns the first true value
 
     eth0 = next(i for i in pod.interfaces() if i.name == "eth0")
     print(f"{pod.label} on {NODE}: eth0 {', '.join(eth0.addresses)}, MTU {eth0.mtu}")
@@ -55,8 +56,9 @@ with connect(config()) as api:
         print(f"  -> API server {api_ip}: {result.received}/{result.sent} back"
               f" {'ok' if result.expect_reachable() else 'FAILED'}")
 
-    # Full-size packets across the overlay (to another node's flannel.1), don't-fragment set: the
-    # pod's MTU must fit and one byte more must not - else the overlay fragments or drops.
+    # Full-size packets across the overlay (to flannel.1 of a different node), with Don't Fragment set.
+    # The MTU of the pod must fit, and one byte more must not fit. If not, the overlay fragments or
+    # drops the packets.
     for remote in api.nodes.others(NODE):
         if remote.has_file("/sys/class/net/flannel.1"):
             fits = pod.probe(remote.at("flannel.1")).run().expect_mtu(eth0.mtu)

@@ -1,7 +1,7 @@
-"""ktest's Kubernetes backend: generic apply/get/list/patch/delete of any kind, plus the
-node and pod reads the waits need. Plain REST
-over http.client: the kubeconfig's certificates, tokens and exec plugins, API discovery
-for kind -> resource, server-side apply."""
+"""The Kubernetes client of ktest-api: apply, get, list, patch and delete for each kind, and the
+node and pod reads that the waits need. It uses plain REST over http.client, with the certificates,
+tokens and exec plugins of the kubeconfig, API discovery from kind to resource, and server-side
+apply."""
 
 import base64
 import datetime
@@ -36,7 +36,7 @@ class KubeError(KtestError):
 
 
 class StatusError(KubeError):
-    """An API error response; str() is the Status message."""
+    """An error response of the API. str() is the Status message."""
 
     def __init__(self, code: int, reason: str, message: str) -> None:
         super().__init__(message)
@@ -83,7 +83,7 @@ class _Auth:
     insecure: bool = False
     cert_file: str = ""
     key_file: str = ""
-    ca: bytes = b""  # the *-data values: used over the files
+    ca: bytes = b""  # the *-data values: they have priority over the files
     cert: bytes = b""
     key: bytes = b""
     token: str = ""
@@ -210,7 +210,7 @@ class Client:
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE
             if a.cert or a.key:
-                # ssl reads a client key only from a file: one that exists while it is loaded.
+                # ssl reads a client key only from a file. The file exists only while ssl loads it.
                 with tempfile.TemporaryDirectory(prefix="ktest-kube-") as tmp:
                     cert, key = os.path.join(tmp, "cert"), os.path.join(tmp, "key")
                     for path, content, name in ((cert, a.cert, a.cert_file), (key, a.key, a.key_file)):
@@ -288,7 +288,9 @@ class Client:
                 query: dict[str, str] | None = None,
                 body: bytes | None = None,
                 content_type: str = "application/json") -> Any:
-        """One API call; JSON in and out. Errors are StatusError."""
+        """Do one API call, with JSON in and out.
+
+        Raises StatusError if the API returns an error. Raises KubeError if the API does not answer."""
         ctx.raise_if_done()
         url = self._prefix + path
         if query:
@@ -309,7 +311,8 @@ class Client:
 
     def _send(self, method: str, url: str, body: bytes | None, headers: dict[str, str], timeout: float,
               ctx: Context) -> tuple[int, bytes]:
-        """One HTTP exchange on this thread's connection; a stale keep-alive connection is retried once."""
+        """Do one HTTP exchange on the connection of this thread. If a keep-alive connection is
+        closed, try again one time."""
         attempt = 0
         while True:
             conn = self._conn(timeout)
@@ -358,7 +361,7 @@ class Client:
             raise KubeError(f"unexpected GroupVersion string: {api_version}")
         found = self._resources(ctx, api_version).get(kind)
         if found is None and retry:
-            # The kind may be new since discovery was cached (e.g. a CRD applied earlier).
+            # The kind can be newer than the cached discovery, for example a CRD that a test applied.
             found = self._resources(ctx, api_version, reset=True).get(kind)
         if found is None:
             raise KubeError(f'no matches for kind "{kind}" in version "{api_version}"')
@@ -394,7 +397,7 @@ class Client:
         return str(labels.get(RUN_LABEL) or ""), True
 
     def apply(self, ctx: Context, obj: JSON, run_label: str) -> Ref:
-        """Server-side apply one object; with a run label value it is labelled with it."""
+        """Server-side apply one object. With a run_label value, set the run label on the object."""
         ref = self.ref_of(ctx, obj)
         meta = obj.setdefault("metadata", {})
         if run_label:
@@ -441,7 +444,7 @@ class Client:
         items: list[JSON] = []
         kind = o.kind
         for item in listing.get("items") or []:
-            # The dynamic client fills in each item's apiVersion and kind from the list.
+            # As in the dynamic client, set apiVersion and kind of each item from the list.
             item.setdefault("apiVersion", listing.get("apiVersion", o.api_version))
             item.setdefault("kind", kind)
             items.append(item)
@@ -463,8 +466,10 @@ class Client:
             raise KubeError(f"patch {ref}: {e}") from None
 
     def delete(self, ctx: Context, ref: Ref, wait: float, progress: Callable[[str], None] | None = None) -> None:
-        """Remove an object (absent is fine) and, when wait > 0, wait until it is gone. `progress` gets
-        a "still waiting" line each PROGRESS_EVERY seconds."""
+        """Delete an object. An object that does not exist is not an error. When wait > 0, wait until
+        the object is gone. `progress` gets a "still waiting" line each PROGRESS_EVERY seconds.
+
+        Raises KubeError if the object is still present after `wait` seconds."""
         m = self._mapping(ctx, ref.api_version, ref.kind)
         body = json.dumps({"kind": "DeleteOptions", "apiVersion": "v1", "propagationPolicy": "Foreground"}).encode()
         try:
@@ -537,8 +542,8 @@ class Client:
 
 
 def pod_state(p: JSON) -> tuple[str, bool]:
-    """A short state like kubectl's STATUS column, and whether the pod is settled: running
-    and ready, or finished, and not being deleted."""
+    """Returns a short state as in the STATUS column of kubectl, and True if the pod is settled. A
+    settled pod is running and ready, or finished, and is not being deleted."""
     meta, status = p.get("metadata") or {}, p.get("status") or {}
     if meta.get("deletionTimestamp"):
         return "Terminating", False
@@ -565,7 +570,7 @@ def count_states(states: list[PodState]) -> dict[str, int]:
 
 
 def format_counts(counts: dict[str, int]) -> str:
-    """"ContainerCreating=3 Running=80" (sorted)."""
+    """Returns the counts as text, sorted: "ContainerCreating=3 Running=80"."""
     return " ".join(f"{k}={counts[k]}" for k in sorted(counts))
 
 
@@ -583,14 +588,16 @@ def _status_error(code: int, data: bytes) -> StatusError:
 
 
 class _ManifestLoader(yaml.SafeLoader):
-    """safe_load_all, but timestamps stay strings (the API wants them as written)."""
+    """As safe_load_all, but timestamps stay strings. The API must get them as they are written."""
 
 
 _ManifestLoader.add_constructor("tag:yaml.org,2002:timestamp", lambda loader, node: loader.construct_scalar(node))
 
 
 def decode(manifest: str) -> list[JSON]:
-    """The objects of a multi-document YAML (or JSON) manifest."""
+    """Returns the objects of a YAML (or JSON) manifest with one or more documents.
+
+    Raises KubeError if the manifest is not valid, or an object has no apiVersion, kind or metadata.name."""
     try:
         docs = list(yaml.load_all(manifest, Loader=_ManifestLoader))  # noqa: S506 - a SafeLoader subclass
     except yaml.YAMLError as e:

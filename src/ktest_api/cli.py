@@ -31,7 +31,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "recover":
         left = recover(args.state)
-        print("cleanup complete" if not left else f"{left} undo entries still left", file=sys.stderr)
+        print("the undo is complete" if not left else f"{left} undo entries are still left", file=sys.stderr)
         sys.exit(1 if left else 0)
     try:
         from .server import TOKEN_ENV, serve  # pylint: disable=import-outside-toplevel  # an optional extra

@@ -1,6 +1,6 @@
-"""A node at a glance, from SSH and the Kubernetes API together: OS, kernel, kubelet and
-containerd, the API's view (conditions, capacity), how its pods are doing, pressure stall
-information and failed units. Read-only.
+"""A short report of a node, from SSH and the Kubernetes API together: the OS, the kernel, kubelet
+and containerd, the data of the API (conditions, capacity), the state of its pods, the pressure
+stall information and the failed units. The demo changes nothing.
 
     python3 demos/node_report.py
 """
@@ -14,7 +14,7 @@ from ktest_api import Json, connect
 with connect(config()) as api:
     node = api.node(NODE)
 
-    # One SSH round trip for the host facts.
+    # One SSH round trip for the data of the node.
     host = node.run(
         ". /etc/os-release; echo \"$PRETTY_NAME\"; uname -r; cut -d' ' -f1 /proc/uptime; nproc; "
         "awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo; "
@@ -24,7 +24,7 @@ with connect(config()) as api:
     os_name, kernel, uptime, cpus, mem_mb, containerd, cgroupfs = host
     cgroup = "v2" if cgroupfs == "cgroup2fs" else "v1"
 
-    # The API's view of the same node; every field read through a typed accessor.
+    # The data of the API for the same node. A typed accessor reads each field.
     obj = node.k8s_object() or Json()
     kubelet = obj.str("status", "nodeInfo", "kubeletVersion", default="?")
     conditions = {c.str("type"): c.str("status") for c in obj.objs("status", "conditions")}
@@ -34,7 +34,7 @@ with connect(config()) as api:
     states = Counter(p.state for p in pods)
     restarting = sorted((p for p in pods if p.restarts), key=lambda p: -p.restarts)[:5]
 
-    # /proc/pressure: share of the last 10 s some task waited on the resource.
+    # /proc/pressure: the part of the last 10 s in which some task waited for the resource.
     pressure = {}
     for resource in ("cpu", "memory", "io"):
         line = node.file(f"/proc/pressure/{resource}") or ""

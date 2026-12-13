@@ -1,5 +1,5 @@
 """Read the journal of a node with filters. journalctl applies the filters on the node, so only the
-matching entries come over SSH. Read-only.
+matching entries come over SSH. The demo changes nothing.
 
     python3 demos/journal.py
 """
@@ -23,7 +23,7 @@ with connect(config()) as api:
     errors = node.journal(priority="0..3", since="-1h")
     print(f"errors in the last hour: {errors.matched}")
 
-    # grep is a regular expression; group counts the entries by the first capture group.
+    # grep is a regular expression. group counts the entries by the first capture group.
     links = node.journal(identifiers=["kernel"], grep=r"(\S+): link (?:is|becomes) (up|down)", group=r"(\S+): link")
     print(f"link changes in this boot, by interface: {links.groups}")
 

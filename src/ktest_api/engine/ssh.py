@@ -1,5 +1,5 @@
-"""Commands on nodes with the system OpenSSH client, so the user's ssh config, agent,
-certificates and jump hosts all apply."""
+"""Commands on nodes with the OpenSSH client of the system. Thus the ssh config, the agent, the
+certificates and the jump hosts of the user apply."""
 
 import os
 import re
@@ -11,7 +11,7 @@ from .._current import KtestError
 from .proc import Context, background, run_command
 from .site import SSH, Node
 
-# The line that ssh logs for each new host key when the keys are not recorded (UserKnownHostsFile=/dev/null).
+# The line that ssh logs for each new host key when it does not record the keys (UserKnownHostsFile=/dev/null).
 _KNOWN_HOSTS_LINE = re.compile(r"^Warning: Permanently added .* to the list of known hosts\.\r?\n", re.MULTILINE)
 
 
@@ -25,13 +25,14 @@ class Result:
 
 
 def quote(s: str) -> str:
-    """s as one single-quoted POSIX shell word."""
+    """Returns s as one POSIX shell word in single quotes."""
     return "'" + s.replace("'", "'\\''") + "'"
 
 
 class Client:
-    """Runs commands with the site's SSH settings. With a control dir, all commands to a node
-    share one OpenSSH master connection, so bursts of reads do not hit sshd's MaxStartups."""
+    """Runs commands with the SSH settings of the site. With a control directory, all commands to a
+    node use one OpenSSH master connection. Thus many reads at the same time do not reach the
+    MaxStartups limit of sshd."""
 
     def __init__(self, cfg: SSH) -> None:
         self.cfg = cfg
@@ -43,16 +44,19 @@ class Client:
         self.control_dir = directory
 
     def warm(self, nodes: list[Node]) -> None:
-        """Open each node's master connection now, in the background, so first commands do not
-        wait for SSH setup. A node that does not answer is reported by its first command."""
+        """Open the master connection of each node now, in the background. Thus the first commands
+        do not wait for the SSH connection. The first command to a node that does not answer reports
+        the error."""
         if not self.control_dir:
             return
         for n in nodes:
             threading.Thread(target=self._ensure_master, args=(background(), n), daemon=True).start()
 
     def run(self, ctx: Context, n: Node, cmd: str, sudo: bool, stdin: str | bytes = "") -> Result:
-        """cmd on the node with sh -c, under sudo when become is set and sudo is true. A node with
-        the user root needs no sudo."""
+        """Run cmd on the node with sh -c, under sudo when become is set and sudo is true. A node
+        with the user root needs no sudo.
+
+        Raises KtestError if ssh does not reach the node, or if ctx ends."""
         remote = "sh -c " + quote(cmd)
         if sudo and self.cfg.become == "sudo" and n.user != "root":
             remote = "sudo -n " + remote
@@ -65,10 +69,10 @@ class Client:
         e = ctx.err()
         if e is not None:
             raise KtestError(f"ssh {n.name}: {e}")
-        if done.rc == 255:  # ssh did not reach the node; a remote command exiting 255 is reported the same way
+        if done.rc == 255:  # ssh did not reach the node. A remote command with exit code 255 gives the same error.
             cause = res.stderr.strip() or "exit 255 and no message from ssh"
             raise KtestError(f"ssh to {n.name} failed: {cause}")
-        if done.rc < 0:  # killed by a signal
+        if done.rc < 0:  # a signal killed the command
             res.rc = -1
         return res
 
@@ -94,13 +98,13 @@ class Client:
         if self.cfg.known_hosts:
             args += ["-o", "UserKnownHostsFile=" + self.cfg.known_hosts]
         elif not self.cfg.strict_host_keys:
-            # No check: do not record the keys either. run() removes the "Permanently added" line.
+            # No check: also do not record the keys. run() removes the "Permanently added" line.
             # Do not lower LogLevel: ssh logs some causes of a failure at INFO ("Connection closed by").
             args += ["-o", "UserKnownHostsFile=/dev/null"]
         if self.cfg.proxy_jump:
             args += ["-J", self.cfg.proxy_jump]
         if self.control_dir:
-            # Use the node's master if it is up; otherwise ssh connects directly.
+            # Use the master connection of the node if it is up. If not, ssh connects directly.
             args += ["-o", "ControlMaster=no", "-o", "ControlPath=" + self._socket(n)]
         for o in self.cfg.options:
             args += ["-o", o]
@@ -115,9 +119,9 @@ class Client:
         return os.path.join(self.control_dir, n.name + ".sock")
 
     def _ensure_master(self, ctx: Context, n: Node) -> None:
-        """Start the node's shared connection when there is none: no stdio, backgrounded (-f),
-        so no command waits on it; it exits when the engine closes (close_masters), after an hour
-        unused, or when the node goes away."""
+        """Start the shared connection of the node if there is none. It has no stdio and runs in the
+        background (-f), so no command waits for it. It stops when the engine closes (close_masters),
+        after one hour without use, or when the node goes away."""
         if not self.control_dir:
             return
         with self._lock:
@@ -132,7 +136,7 @@ class Client:
                 if args[i] == "-o" and args[i + 1].startswith("ControlMaster="):
                     args[i + 1] = "ControlMaster=yes"
             args += ["-o", "ControlPersist=1h", "-N", "-f", target]
-            # No pipes: the backgrounded master would hold them open.
+            # No pipes: the master in the background would keep them open.
             timeout = 20.0
             rem = ctx.remaining()
             if rem is not None:

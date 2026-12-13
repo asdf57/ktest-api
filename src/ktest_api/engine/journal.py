@@ -1,5 +1,5 @@
-"""The undo journal (undo.jsonl): an entry is journalled as pending before its change
-runs, so a runner that dies mid-change still leaves the undo to replay."""
+"""The undo journal (undo.jsonl). The journal gets each entry as pending before its change runs.
+Thus, if a process stops during a change, the undo stays in the journal and can run later."""
 
 import json
 import os
@@ -16,7 +16,7 @@ DONE = "done"
 FAILED = "failed"
 RELEASED = "released"
 
-# One undo action: exactly one of k8s_delete, k8s_patch, ansible, exec (as in undo.jsonl).
+# One undo action: exactly one of k8s_delete, k8s_patch, ansible and exec (as in undo.jsonl).
 UndoAction: TypeAlias = dict[str, Any]
 
 
@@ -92,7 +92,9 @@ class Journal:
             os.close(fd)
 
     def push(self, desc: str, action: UndoAction) -> int:
-        """Journal a pending undo and return its ID. Call it before the change."""
+        """Write a pending undo to the journal and return its ID. Call it before the change.
+
+        Raises KtestError if the journal cannot be written."""
         with self._lock:
             id_ = self._next
             line: dict[str, Any] = {"id": id_}
@@ -124,11 +126,11 @@ class Journal:
             e.error = error
 
     def release(self, id_: int) -> None:
-        """Drop an undo without running it (the change is meant to stay)."""
+        """Remove an undo and do not run it. Use it when the change must stay."""
         self._mark(id_, RELEASED, None)
 
     def pending(self) -> list[Entry]:
-        """The entries still to undo, newest first."""
+        """The entries that are not undone yet, newest first."""
         with self._lock:
             return sorted((e for e in self._entries.values() if e.state in (PENDING, FAILED)), key=lambda e: -e.id)
 
@@ -150,7 +152,8 @@ class Journal:
         self._mark(id_, DONE, None)
 
     def run_all(self, ctx: Context, do: Callable[[Context, UndoAction], None], log: Callable[[str], None]) -> int:
-        """Every pending undo newest first, past failures; returns the number left undone."""
+        """Run each pending undo, newest first. A failed undo does not stop the others. Return the
+        number of entries that are left."""
         for e in self.pending():
             if ctx.err() is not None:
                 log(f"undo aborted: {len(self.pending())} entries left (run `ktest recover`)")
