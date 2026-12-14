@@ -202,13 +202,15 @@ class Node:
 class Discovered:
     name: str
     internal_ip: str = ""
+    addresses: list[str] = field(default_factory=list)  # all status.addresses: InternalIP, ExternalIP, Hostname
 
 
 def match(spec: NodeSpec, discovered: list[Discovered]) -> Discovered | None:
     """The Kubernetes node of a site entry. They match if the name or the address of the entry is the
-    name or the InternalIP of the node. Thus an inventory that lists the nodes by IP address works."""
+    name or one of the addresses of the node (InternalIP, ExternalIP, Hostname). Thus an inventory that
+    lists the nodes by IP address works."""
     keys = {spec.name, spec.address} - {""}
-    return next((d for d in discovered if d.name in keys or (d.internal_ip and d.internal_ip in keys)), None)
+    return next((d for d in discovered if keys & {d.name, d.internal_ip, *d.addresses}), None)
 
 
 def resolve(s: Site, discovered: list[Discovered]) -> tuple[list[Node], list[str]]:
@@ -232,6 +234,8 @@ def resolve(s: Site, discovered: list[Discovered]) -> tuple[list[Node], list[str
                 warnings.append(f"node {spec.name} is in the nodes of the site but not in the cluster")
         if spec.address:
             n.address = spec.address
+        elif not n.address:
+            n.address = spec.name  # as in Ansible: with no ansible_host, SSH connects to the host name
         n.inventory_name = spec.name
         n.user = spec.user
         n.port = spec.port

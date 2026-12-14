@@ -93,10 +93,24 @@ class ResolveTest(unittest.TestCase):
             )
             self.assertEqual(warnings, [])
 
-    def test_a_node_without_an_address_is_an_error(self) -> None:
-        s = self.load("kubeconfig: k\nnodes: [{name: ghost}]\n")
+    def test_an_entry_by_ip_address_with_no_address_matches_any_node_address(self) -> None:
+        # No ansible_host, and the IP address is the ExternalIP, not the first InternalIP.
+        s = self.load("kubeconfig: k\nnodes: [{name: 10.1.2.3}]\n")
+        nodes, _ = resolve(s, [Discovered("pat-i01", "192.168.0.5", ["192.168.0.5", "10.1.2.3", "pat-i01"])])
+        self.assertEqual(
+            [(n.name, n.address, n.inventory_name) for n in nodes], [("pat-i01", "192.168.0.5", "10.1.2.3")]
+        )
+
+    def test_an_entry_with_no_address_uses_its_name_as_the_address(self) -> None:
+        # As in Ansible: with no ansible_host, SSH connects to the host name.
+        s = self.load("kubeconfig: k\ndiscover: false\nnodes: [{name: 10.1.2.3}]\n")
+        nodes, _ = resolve(s, [])
+        self.assertEqual([(n.name, n.address) for n in nodes], [("10.1.2.3", "10.1.2.3")])
+
+    def test_a_discovered_node_without_an_address_is_an_error(self) -> None:
+        s = self.load("kubeconfig: k\n")
         with self.assertRaisesRegex(SiteError, "ghost has no address"):
-            resolve(s, [])
+            resolve(s, [Discovered("ghost")])
 
 
 class AnsibleTest(unittest.TestCase):

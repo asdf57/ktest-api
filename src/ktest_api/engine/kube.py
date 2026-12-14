@@ -523,11 +523,9 @@ class Client:
             raise KubeError(f"listing nodes: {e}") from None
         nodes = []
         for n in listing.get("items") or []:
-            ip = ""
-            for a in (n.get("status") or {}).get("addresses") or []:
-                if a.get("type") == "InternalIP" and not ip:
-                    ip = str(a.get("address") or "")
-            nodes.append(Discovered(str(n["metadata"]["name"]), ip))
+            addresses = [a for a in (n.get("status") or {}).get("addresses") or [] if a.get("address")]
+            ip = next((str(a["address"]) for a in addresses if a.get("type") == "InternalIP"), "")
+            nodes.append(Discovered(str(n["metadata"]["name"]), ip, [str(a["address"]) for a in addresses]))
         return nodes
 
     def node_status(self, ctx: Context, name: str) -> NodeStatus:
