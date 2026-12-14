@@ -58,7 +58,8 @@ ktest-api reads no configuration file. A site has three items and an optional SS
   the Kubernetes name, `node.address` is the address for SSH, and
   `node.inventory_name` is the name in the inventory. `api.node()` accepts each
   of the three. A host with no `ansible_host` uses its name as its SSH address,
-  as in Ansible.
+  as in Ansible. A host with `ansible_connection: local` (for example `localhost`) is not
+  a node.
 - `ssh_key`: the private key for each node. Without it, SSH uses the agent and
   `~/.ssh/config`.
 - `user`: the SSH user for each node. It replaces `ansible_user`. Without it,

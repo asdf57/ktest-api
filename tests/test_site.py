@@ -135,6 +135,14 @@ class AnsibleTest(unittest.TestCase):
         self.assertEqual(found[0], [("w1", "10.0.0.11", 2222, "root"), ("w2", "10.0.0.12", 0, "")])
         self.assertEqual(found[0], found[1])
 
+    def test_a_host_with_a_local_connection_is_not_a_node(self) -> None:
+        yml = "all:\n  hosts:\n    localhost: {ansible_connection: local}\n    w1: {ansible_host: 10.0.0.11}\n"
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "hosts.yaml")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(yml)
+            self.assertEqual([n.name for n in inventory_nodes(path, "")], ["w1"])
+
     def test_ssh_options_from_ansible_args(self) -> None:
         self.assertEqual(
             ssh_options('-o HostKeyAlias=server-1 -oUser=x -C -o "ProxyCommand=none"'),

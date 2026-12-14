@@ -312,13 +312,16 @@ def list_inventory(inventory: str, binary: str = "", cwd: str | None = None, exp
 
 
 def inventory_nodes(inventory: str, group: str) -> list[NodeSpec]:
-    """The hosts of a group in an Ansible inventory."""
+    """The hosts of a group in an Ansible inventory. A host with `ansible_connection: local` (for
+    example localhost) is not a node: Ansible runs its tasks on the control host, not by SSH."""
     inv = list_inventory(inventory)
     hostvars = (inv.get("_meta") or {}).get("hostvars") or {}
     hosts = sorted(set(group_hosts(inv, group or "all", set())))
     nodes = []
     for h in hosts:
         v = hostvars.get(h) or {}
+        if v.get("ansible_connection") == "local":
+            continue
         n = NodeSpec(name=h)
         if isinstance(v.get("ansible_host"), str):
             n.address = v["ansible_host"]
