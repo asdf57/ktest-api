@@ -1,0 +1,244 @@
+"""Files from Debian packages (.deb), without apt or dpkg. The code uses only the Python standard
+library, so it also works in a small container (for example Alpine with python3).
+
+    from ktest_api.deb import Repository
+
+    repo = Repository("https://pkgs.k8s.io/core:/stable:/v1.31/deb/")
+    pkg = repo.package("kubernetes-cni", arch="amd64")  # the newest version
+    pkg.extract("/opt/cni/bin/portmap", "/tmp/portmap")
+
+A repository is flat (as in the apt line "deb URL /") or has a suite and a component (as in
+"deb URL bookworm main"). The client reads the Packages index of the repository (.xz, .gz or
+plain), selects the package, downloads it, and checks its sha256 against the index.
+
+Not supported: the GPG signature of the repository (the sha256 check only shows that the file is
+the file of the index), credentials, and zstd packages on Python older than 3.14 (Ubuntu 21.10 and
+later compresses its own packages with zstd).
+"""
+
+import gzip
+import hashlib
+import importlib
+import io
+import lzma
+import os
+import posixpath
+import re
+import tarfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from functools import cached_property
+
+from ._current import KtestError
+from ._json import Json
+
+_INDEXES = (("Packages.xz", lzma.decompress), ("Packages.gz", gzip.decompress), ("Packages", bytes))
+
+
+class DebError(KtestError):
+    """A repository or a package failed: the URL or file, and the cause."""
+
+
+class Package:
+    """One .deb package: from a file, from a URL, or from Repository.package(). Nothing is read
+    until a method needs the data."""
+
+    def __init__(self, source: str, sha256: str = "", timeout: float = 120) -> None:
+        self.source = source
+        self.sha256 = sha256  # if set, the data of the package must have this sha256
+        self.timeout = timeout
+
+    @cached_property
+    def _data(self) -> bytes:
+        if re.match(r"https?://", self.source):
+            data = _get(self.source, self.timeout)
+        else:
+            try:
+                with open(self.source, "rb") as f:
+                    data = f.read()
+            except OSError as e:
+                raise DebError(f"{self.source}: {e}") from e
+        if self.sha256 and hashlib.sha256(data).hexdigest() != self.sha256:
+            raise DebError(f"{self.source}: the sha256 is not {self.sha256} (the sha256 of the index)")
+        return data
+
+    @cached_property
+    def _members(self) -> dict[str, bytes]:
+        """The members of the ar archive: debian-binary, control.tar.*, data.tar.*."""
+        data = self._data
+        if not data.startswith(b"!<arch>\n"):
+            raise DebError(f"{self.source}: not a .deb file (no ar header)")
+        members: dict[str, bytes] = {}
+        pos = 8
+        while pos + 60 <= len(data):
+            name = data[pos : pos + 16].decode().strip().rstrip("/")
+            size = int(data[pos + 48 : pos + 58].decode().strip())
+            members[name] = data[pos + 60 : pos + 60 + size]
+            pos += 60 + size + size % 2  # each member starts at an even offset
+        return members
+
+    def _tar(self, prefix: str) -> tarfile.TarFile:
+        for name, data in self._members.items():
+            if name.startswith(prefix):
+                return tarfile.open(fileobj=io.BytesIO(_decompress(self.source, name, data)))
+        raise DebError(f"{self.source}: the package has no {prefix}*")
+
+    @cached_property
+    def _files(self) -> dict[str, tarfile.TarInfo]:
+        with self._tar("data.tar") as tar:
+            return {_path(m.name): m for m in tar.getmembers()}
+
+    @cached_property
+    def control(self) -> Json:
+        """The fields of the control file: Package, Version, Architecture, Depends, ..."""
+        with self._tar("control.tar") as tar:
+            member = next((m for m in tar.getmembers() if _path(m.name) == "/control"), None)
+            f = tar.extractfile(member) if member else None
+            if f is None:
+                raise DebError(f"{self.source}: the package has no control file")
+            return Json(_fields(f.read().decode(errors="replace")))
+
+    def files(self) -> list[str]:
+        """The paths of the files in the package (no directories), sorted."""
+        return sorted(p for p, m in self._files.items() if not m.isdir())
+
+    def file(self, path: str) -> bytes | None:
+        """The content of a file in the package, or None if the package does not have it. A link
+        inside the package gives the file that it points to."""
+        path = _path(path)
+        for _ in range(16):
+            member = self._files.get(path)
+            if member is None:
+                return None
+            if not (member.issym() or member.islnk()):
+                break
+            target = member.linkname
+            path = _path(target if member.islnk() or target.startswith("/") else posixpath.join(path, "..", target))
+        else:
+            return None
+        with self._tar("data.tar") as tar:
+            f = tar.extractfile(member.name)
+            return f.read() if f else None
+
+    def extract(self, path: str, dest: str) -> None:
+        """Write a file of the package to dest, with the mode of the file.
+
+        Raises DebError if the package does not have the file."""
+        data = self.file(path)
+        if data is None:
+            raise DebError(f"{self.source}: the package has no file {path}")
+        with open(dest, "wb") as f:
+            f.write(data)
+        mode = self._files[_path(path)].mode
+        os.chmod(dest, mode & 0o7777 or 0o644)
+
+
+class Repository:
+    """An apt repository. Flat: Repository(url). With a suite: Repository(url, "bookworm", "main")."""
+
+    def __init__(self, url: str, suite: str = "/", component: str = "main", timeout: float = 120) -> None:
+        self.url = url.rstrip("/") + "/"
+        self.suite = suite
+        self.component = component
+        self.timeout = timeout
+        self._index: dict[str, list[dict[str, str]]] = {}
+
+    def _entries(self, arch: str) -> list[dict[str, str]]:
+        """The entries of the Packages index for the architecture."""
+        if arch not in self._index:
+            base = self.url
+            if self.suite != "/":
+                base += f"dists/{self.suite}/{self.component}/binary-{arch}/"
+            self._index[arch] = [_fields(block) for block in _read_index(base, self.timeout).split("\n\n")]
+        return self._index[arch]
+
+    def versions(self, name: str, arch: str = "amd64") -> list[str]:
+        """The versions of a package in the repository, the newest first. Empty if there is none."""
+        found = {e["Version"] for e in self._entries(arch) if _matches(e, name, arch)}
+        return sorted(found, key=_VersionKey, reverse=True)
+
+    def package(self, name: str, version: str = "", arch: str = "amd64") -> Package | None:
+        """The package with this name, version and architecture, or None if the repository does not
+        have it. Without a version: the newest version."""
+        versions = [version] if version else self.versions(name, arch)
+        for e in self._entries(arch):
+            if versions and _matches(e, name, arch) and e["Version"] == versions[0]:
+                return Package(self.url + e["Filename"], sha256=e.get("SHA256", ""), timeout=self.timeout)
+        return None
+
+
+def _matches(entry: dict[str, str], name: str, arch: str) -> bool:
+    return entry.get("Package") == name and entry.get("Architecture") in (arch, "all") and "Filename" in entry
+
+
+def _read_index(base: str, timeout: float) -> str:
+    """The text of the Packages index at base: the first form that the server has."""
+    errors = []
+    for name, decompress in _INDEXES:
+        try:
+            return decompress(_get(base + name, timeout)).decode(errors="replace")
+        except DebError as e:
+            errors.append(str(e))
+    raise DebError(f"{base}: no Packages index: " + "; ".join(errors))
+
+
+def _get(url: str, timeout: float) -> bytes:
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout) as res:
+            return bytes(res.read())
+    except urllib.error.HTTPError as e:
+        raise DebError(f"GET {url}: {e.code} {e.reason}") from e
+    except (urllib.error.URLError, OSError) as e:
+        raise DebError(f"GET {url}: {e}") from e
+
+
+def _decompress(source: str, name: str, data: bytes) -> bytes:
+    if name.endswith(".zst"):
+        try:
+            zstd = importlib.import_module("compression.zstd")  # Python 3.14 and later
+        except ImportError as e:
+            raise DebError(f"{source}: {name} is zstd; Python 3.14 or later reads zstd") from e
+        return bytes(zstd.decompress(data))
+    return data  # tarfile reads gz, xz, bz2 and plain tar itself
+
+
+def _path(name: str) -> str:
+    """The absolute path of a member name: ./opt/cni/bin/x -> /opt/cni/bin/x."""
+    return posixpath.normpath("/" + name.lstrip("./")) if name not in (".", "./") else "/"
+
+
+def _fields(text: str) -> dict[str, str]:
+    """The fields of a control block. A continuation line starts with a space."""
+    fields: dict[str, str] = {}
+    key = ""
+    for line in text.splitlines():
+        if line[:1] in (" ", "\t") and key:
+            fields[key] += "\n" + line.strip()
+        elif ":" in line:
+            key, _, value = line.partition(":")
+            fields[key] = value.strip()
+    return fields
+
+
+class _VersionKey:
+    """The order of Debian versions (as dpkg --compare-versions): epoch, then upstream, then revision.
+    In each part, digits compare as numbers, and "~" is lower than all other text."""
+
+    def __init__(self, version: str) -> None:
+        epoch, _, rest = version.rpartition(":") if ":" in version else ("0", "", version)
+        upstream, _, revision = rest.rpartition("-") if "-" in rest else (rest, "", "0")
+        self.parts = (int(epoch or 0), _split(upstream), _split(revision))
+
+    def __lt__(self, other: "_VersionKey") -> bool:
+        return self.parts < other.parts
+
+
+def _split(text: str) -> list[tuple[list[int], int]]:
+    """The parts of a version: alternate text and number. The text is a list of weights: "~" < end <
+    letters < other characters."""
+    out = []
+    for letters, digits in re.findall(r"(\D*)(\d*)", text):
+        weights = [-1 if c == "~" else ord(c) if c.isalpha() else ord(c) + 256 for c in letters]
+        out.append((weights + [0], int(digits or 0)))
+    return out

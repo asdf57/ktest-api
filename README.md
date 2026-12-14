@@ -146,8 +146,8 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
   target is a node or a pod, tcpdump on the target sees on which interface the pings arrive. Each
   version of tcpdump works. If a part of the probe cannot see its data (for example, tcpdump is not
   installed), `result.errors` and the evidence of `expect_path` tell why.
-- `ktest_api.registry`: files from container images
-  (no session). `ktest_api.osb` and `ktest_api.shields`: clients for other systems.
+- `ktest_api.registry`: files from container images. `ktest_api.deb`: files from Debian packages
+  (both with no session). `ktest_api.osb` and `ktest_api.shields`: clients for other systems.
 
 An `expect_*` method returns an `Expectation`: a name, a result, the node and
 the evidence. It records nothing. The program decides what to do with it.
@@ -247,6 +247,7 @@ Each is a plain program that acts on a site.
 | `crd_extension.py` | a client for a product on the cluster: Shields (it must be installed) |
 | `k8s_objects.py` | a namespace, labels, annotations and scale, with `handle.undo()` |
 | `image_file.py` | a file from a container image (no session) |
+| `deb_file.py` | a file from a Debian package in an apt repository (no session) |
 | `node_facts.py` | reads only: SSH, the API and the journal of each node; commands run as the SSH user |
 | `deploy_and_probe.py` | a change and its cleanup in the script's own `try/finally`, with `handle.undo()`; the script's own labels |
 | `label_nodes.py` | a change that stays: ktest-api does not undo it |
@@ -278,6 +279,39 @@ img.extract("/flannel", "./flannel")  # writes the file with its mode
 
 `python demos/image_file.py [IMAGE] [PATH]` gets the Flannel CNI plugin, runs
 it and shows its version.
+
+## Files from Debian packages
+
+`ktest_api.deb` gets files from a .deb package. It does not need apt, dpkg or a
+session. It uses only the Python standard library.
+
+```python
+from ktest_api.deb import Package, Repository
+
+repo = Repository("https://pkgs.k8s.io/core:/stable:/v1.31/deb/")   # flat, as "deb URL /"
+repo = Repository("https://deb.debian.org/debian/", "trixie", "main")    # with a suite and a component
+repo.versions("kubernetes-cni")       # ["1.5.1-1.1", "1.5.0-2.1"]: the newest first
+pkg = repo.package("kubernetes-cni", version="1.5.1-1.1", arch="amd64")  # None if it is not there
+pkg = Package("./kubernetes-cni_1.5.1-1.1_amd64.deb")   # or a file, or a URL
+
+pkg.control.str("Version")            # the fields of the control file
+pkg.files()                           # the paths of the files
+pkg.file("/opt/cni/bin/portmap")      # the bytes, or None if the package does not have the file
+pkg.extract("/opt/cni/bin/portmap", "./portmap")   # writes the file with its mode
+```
+
+- The repository has a Packages index (`.xz`, `.gz` or plain). ktest-api uses
+  the first form that the server has.
+- Without a version, `package()` selects the newest version in the order of dpkg.
+- ktest-api checks the sha256 of the package against the index.
+- Not supported: the GPG signature of the repository, credentials, and zstd
+  packages on Python older than 3.14. Ubuntu 21.10 and later compresses its own
+  packages with zstd. pkgs.k8s.io and Debian use xz.
+- `kubernetes-cni` 1.2 and later has no flannel plugin. The flannel plugin comes
+  from its image (`ktest_api.registry`).
+
+`python demos/deb_file.py [REPOSITORY] [PACKAGE] [PATH]` gets the portmap plugin
+of kubernetes-cni, runs it and shows its version.
 
 ## Errors
 
