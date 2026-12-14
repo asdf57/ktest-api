@@ -129,12 +129,8 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
   node, as a play sees them. `api.nodes.group(name)` gives the nodes of a group.
   `api.nodes.group_vars(name)` gives the vars of the group itself, as `group_vars/<name>.yml` and the
   inventory set them. The values are not rendered: `{{ ... }}` stays as text.
-- Installed packages (dpkg, no sudo): `node.packages("kube*")`, `node.package("kubelet")` (an
-  `InstalledPackage` with `name`, `version`, `arch` and `held`, or None),
-  `node.package_of("/opt/cni/bin/portmap")` (the package that has the file, or None) and
-  `node.package_files("kubernetes-cni")`. A removed package with only its config files is not
-  installed. Compare versions in the order of dpkg with `ktest_api.deb.Version`:
-  `Version(pkg.version) >= "1.5"`. A node without dpkg raises `CommandFailed`.
+- The packages that dpkg installed on a node: `node.packages()`, `node.package(name)`,
+  `node.package_of(path)`, `node.package_files(name)` (see "Installed packages on a node").
 - `node.cri`: the container runtime, through crictl (`ktest_api.cri`). It works with each crictl
   version from v1.11 to v1.37. It also works when the API server is down.
   - Questions: `version()`, `sandboxes()`, `sandbox(pod)`, `containers(pod=...)`, `status(c)`,
@@ -322,6 +318,36 @@ pkg.extract("/opt/cni/bin/portmap", "./portmap")   # writes the file with its mo
 
 `python demos/deb_file.py [REPOSITORY] [PACKAGE] [PATH]` gets the portmap plugin
 of kubernetes-cni, runs it and shows its version.
+
+## Installed packages on a node
+
+The node methods read the dpkg database of the node with `dpkg-query`. They
+change nothing, and they need no sudo.
+
+```python
+from ktest_api.deb import Repository, Version
+
+node.packages("kube*")                    # [InstalledPackage(name="kubelet", version="1.31.4-1.1", arch="amd64", held=True), ...]
+pkg = node.package("kubelet")             # one package (also "libc6:amd64"), or None if it is not installed
+pkg.version, pkg.held                     # "1.31.4-1.1", True (apt-mark hold)
+node.package_of("/opt/cni/bin/portmap")   # "kubernetes-cni": the package that has the file, or None
+node.package_files("kubernetes-cni")      # the paths of the package, as dpkg lists them, or None
+
+Version(pkg.version) >= "1.31"            # the order of dpkg: 1.0~rc1 < 1.0 < 1.0.1 < 1.10 < 1:0.1
+newest = Repository("https://pkgs.k8s.io/core:/stable:/v1.31/deb/").versions("kubelet")[0]
+pkg.version == newest                     # the installed version against the newest in the repository
+```
+
+- A removed package that has only its config files (`rc`) is not installed.
+- With a merged `/usr`, dpkg knows a file by its `/usr` path: ask
+  `package_of("/usr/bin/x")`, not `/bin/x`.
+- "No match" and "not installed" give `None` or an empty list. Each other
+  failure raises `CommandFailed` with the stderr of dpkg, for example on a node
+  without dpkg.
+- Not supported: RPM (rpm) nodes.
+
+`python demos/packages.py --inventory hosts.yaml` shows the Kubernetes packages
+on each node against the newest in the repository.
 
 ## Errors
 
