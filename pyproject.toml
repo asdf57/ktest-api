@@ -31,6 +31,7 @@ dev = [
 [tool.ruff]
 line-length = 120
 target-version = "py312"
+extend-exclude = ["*.md"]  # ruff format does not change the code blocks of the docs
 
 [tool.pylint.main]
 recursive = true
