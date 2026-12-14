@@ -1,13 +1,13 @@
 """Reboot the node one time, and show what the session does.
 
 node.reboot() has three steps:
-1. The session checks the guards (one node at a time, a question on the terminal) and reads the boot ID.
-2. The reboot method starts the reboot (here: the lab's method, see lab.py).
-3. The session waits until the node answers with a new boot ID.
+1. It reads the boot ID.
+2. The start function starts the reboot. This demo uses the method of the lab (see lab.py).
+3. It waits until the node answers with a new boot ID.
 If the boot ID does not change, node.reboot() raises an exception.
 
-After the reboot, wait.node_ready() waits until the API reports the node Ready with the new boot
-ID. That wait also releases the guard, so another node can reboot.
+ktest-api does not check the other nodes, and it does not ask a question. After the reboot,
+wait.node_ready() waits until the API reports the node Ready with the new boot ID.
 
     python3 demos/reboot.py           # reboots the node at once, with no question
 """
