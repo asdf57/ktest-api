@@ -101,6 +101,7 @@ class Engine:
         self.pending_reboots: dict[str, PendingReboot] = {}
         self._inventory_once = threading.Lock()
         self._inventory: tuple[dict[str, Any] | None, Exception | None] | None = None
+        self._group_vars: tuple[dict[str, Any] | None, Exception | None] | None = None
 
     def open(self, control: str) -> None:
         """Open the SSH connections to all nodes. control: a directory for their sockets."""
@@ -133,6 +134,19 @@ class Engine:
         if err is not None:
             raise err
         return copy.deepcopy(value)  # a test that changes the value must not change the next answer
+
+    def group_vars(self) -> Any:
+        """The vars of each inventory group, not merged. The engine reads them at the first call."""
+        with self._inventory_once:
+            if self._group_vars is None:
+                try:
+                    self._group_vars = (self.ansible.group_vars(), None)
+                except AnsibleError as e:
+                    self._group_vars = (None, e)
+        value, err = self._group_vars
+        if err is not None:
+            raise err
+        return copy.deepcopy(value)
 
     def exec(
         self, node: str, cmd: str, sudo: bool = False, timeout: float = 60, stdin: str | bytes | None = None

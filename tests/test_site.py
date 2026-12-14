@@ -1,12 +1,23 @@
 import os
+import pathlib
 import tempfile
 import unittest
 from typing import override
 
 import yaml
 
-from ktest_api.engine.ansible import parse_inventory
-from ktest_api.engine.site import Discovered, Site, SiteError, dump, inventory_nodes, parse, resolve, ssh_options
+from ktest_api.engine.ansible import parse_group_vars, parse_inventory
+from ktest_api.engine.site import (
+    Discovered,
+    Site,
+    SiteError,
+    dump,
+    inventory_nodes,
+    list_inventory,
+    parse,
+    resolve,
+    ssh_options,
+)
 
 
 class SiteFileTest(unittest.TestCase):
@@ -116,6 +127,19 @@ class AnsibleTest(unittest.TestCase):
         self.assertEqual(inv["hosts"]["cp1"]["groups"], ["cp", "k8s"])
         self.assertEqual(inv["hosts"]["w1"]["groups"], ["k8s", "workers"])
         self.assertEqual(inv["hosts"]["cp1"]["hostvars"]["api_port"], 6443)
+
+    def test_group_vars_from_ansible_inventory(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "group_vars").mkdir()
+            (root / "host_vars").mkdir()
+            (root / "hosts.yaml").write_text("all:\n  children:\n    workers:\n      hosts:\n        w1:\n")
+            (root / "group_vars" / "all.yml").write_text("site_wide: true\n")
+            (root / "group_vars" / "workers.yml").write_text("port: 8080\ntpl: '{{ port }}-x'\n")
+            (root / "host_vars" / "w1.yml").write_text("port: 9090\n")
+            got = parse_group_vars(list_inventory(str(root / "hosts.yaml"), export=True))
+        self.assertEqual(got["workers"], {"port": 8080, "tpl": "{{ port }}-x"})  # not merged, not rendered
+        self.assertEqual(got["all"], {"site_wide": True})
 
 
 if __name__ == "__main__":

@@ -904,6 +904,15 @@ class Nodes:
         """All nodes of the site, except this one."""
         return NodeGroup(n for n in self._load() if n.name != _name(node))
 
+    def group_vars(self, name: str) -> Json | None:
+        """Returns the vars of the inventory group `name`, as group_vars/<name>.yml and the inventory set them.
+
+        The vars of the hosts and of other groups are not merged in. "all" gives the vars for each host.
+        Templates are not rendered. Returns None if the inventory has no group with that name.
+        node.hostvars gives the merged vars of one node."""
+        found = get_dict(call(engine().group_vars))
+        return Json(get_dict(found, name)) if name in found else None
+
     def group(self, name: str) -> NodeGroup:
         """The nodes in an inventory group, sorted by name. t.nodes.group("workers")[0] selects one
         node.

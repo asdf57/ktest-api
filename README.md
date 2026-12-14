@@ -117,6 +117,10 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
 - `api.nodes`, `api.node(name)`: the nodes. `node.run()`, `node.reboot(via=...)`,
   `node.journal()`, `node.boot_timeline()`, `node.unit_timeline()` (every unit that started in
   this boot, in order, as `systemd-analyze plot`), the network methods (`ktest_api.net`).
+- The inventory: `node.groups` and `node.hostvars` give the groups and the merged vars of one
+  node, as a play sees them. `api.nodes.group(name)` gives the nodes of a group.
+  `api.nodes.group_vars(name)` gives the vars of the group itself, as `group_vars/<name>.yml` and the
+  inventory set them. The values are not rendered: `{{ ... }}` stays as text.
 - `node.cri`: the container runtime, through crictl (`ktest_api.cri`). It works with each crictl
   version from v1.11 to v1.37. It also works when the API server is down.
   - Questions: `version()`, `sandboxes()`, `sandbox(pod)`, `containers(pod=...)`, `status(c)`,

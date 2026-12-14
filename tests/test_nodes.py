@@ -22,13 +22,8 @@ INVENTORY = {
         "cp2": {"groups": ["k8s", "k8s_coordinators"], "hostvars": {"api_port": 6443, "etcd_member": True}},
         "w1": {"groups": ["k8s", "k8s_workers"], "hostvars": {}},
     },
-    "groups": {
-        "all": {"site_name": "lab"},
-        "k8s": {"k8s_version": "1.31"},
-        "k8s_coordinators": {"api_port": 6443},
-        "k8s_workers": {},
-    },
 }
+GROUP_VARS = {"all": {"site_name": "lab"}, "k8s": {"k8s_version": "1.31"}, "k8s_coordinators": {"api_port": 6443}}
 
 
 class NodesTest(SDKTestCase):
@@ -37,6 +32,7 @@ class NodesTest(SDKTestCase):
         super().setUp()
         self.answer("node_list", NODES)
         self.answer("inventory", INVENTORY)
+        self.answer("group_vars", GROUP_VARS)
 
     def test_nodes_in_site_order(self) -> None:
         self.assertEqual([n.name for n in self.t.nodes], ["cp1", "w1", "cp2", "extra"])
@@ -57,6 +53,11 @@ class NodesTest(SDKTestCase):
         cp2.hostvars["etcd_member"] = False
         self.assertTrue(cp2.hostvars.bool("etcd_member"))
         self.assertEqual(self.methods().count("inventory"), 1)
+
+    def test_group_vars(self) -> None:
+        self.assertEqual(self.t.nodes.group_vars("k8s"), {"k8s_version": "1.31"})
+        self.assertEqual(self.t.nodes.group_vars("all"), {"site_name": "lab"})
+        self.assertIsNone(self.t.nodes.group_vars("no_such_group"))
 
     def test_node_missing_from_the_inventory(self) -> None:
         extra = self.t.node("extra")

@@ -38,6 +38,9 @@ with connect(config()) as api:
         node.hostvars.get("ansible_host"),
     )
 
+    # The vars of the group "all" itself, before a host replaces them.
+    print("group_vars(all):", sorted(api.nodes.group_vars("all") or {}))
+
     # All nodes at the same time, one thread for each node. The results are in the order of the nodes.
     kernels = api.nodes.run(lambda n: n.run("uname -r", check=False).stdout.strip())
     print("kernels:", dict(zip([n.name for n in api.nodes], kernels)))

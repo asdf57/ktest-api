@@ -79,6 +79,15 @@ class Runner:
         """The hosts of the site inventory, with their groups and hostvars.
 
         Raises AnsibleError if the site has no inventory, or ansible-inventory fails."""
+        return parse_inventory(self._list(export=False))
+
+    def group_vars(self) -> dict[str, dict[str, Any]]:
+        """The vars of each inventory group, not merged with the vars of the hosts or of other groups.
+
+        Raises AnsibleError if the site has no inventory, or ansible-inventory fails."""
+        return parse_group_vars(self._list(export=True))
+
+    def _list(self, export: bool) -> dict[str, Any]:
         if not self.cfg.inventory:
             raise AnsibleError(
                 "the site has no Ansible inventory (connect(inventory=...)); node groups and vars come from it"
@@ -87,9 +96,14 @@ class Runner:
         if "/" in self.cfg.playbook:  # ansible-inventory is next to ansible-playbook
             binary = os.path.join(os.path.dirname(self.cfg.playbook), binary)
         try:
-            return parse_inventory(list_inventory(self.cfg.inventory, binary, self.cfg.project_dir or None))
+            return list_inventory(self.cfg.inventory, binary, self.cfg.project_dir or None, export=export)
         except SiteError as e:
             raise AnsibleError(str(e)) from None
+
+
+def parse_group_vars(listing: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Returns the vars of each group from the output of `ansible-inventory --list --export`."""
+    return {group: dict(data.get("vars") or {}) for group, data in listing.items() if group != "_meta"}
 
 
 def parse_inventory(listing: dict[str, Any]) -> dict[str, Any]:

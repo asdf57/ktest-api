@@ -266,15 +266,22 @@ def ansible_command(name: str) -> str:
     return local if os.access(local, os.X_OK) else name
 
 
-def list_inventory(inventory: str, binary: str = "", cwd: str | None = None) -> dict[str, Any]:
+def list_inventory(inventory: str, binary: str = "", cwd: str | None = None, export: bool = False) -> dict[str, Any]:
     """The output of `ansible-inventory --list`: the groups (hosts, children) and _meta.hostvars.
     ansible-inventory reads each inventory format of Ansible (INI, YAML, group_vars, host_vars).
+
+    With export=True, the command also gets --export. Then each group has its own "vars", and the
+    hostvars contain only the vars of the host itself. Ansible does not merge them.
 
     Raises SiteError if ansible-inventory is not found, fails, or gives output that is not JSON."""
     binary = binary or ansible_command("ansible-inventory")
     try:
         proc = subprocess.run(
-            [binary, "-i", inventory, "--list"], capture_output=True, check=False, cwd=cwd, timeout=300
+            [binary, "-i", inventory, "--list", *(["--export"] if export else [])],
+            capture_output=True,
+            check=False,
+            cwd=cwd,
+            timeout=300,
         )
     except FileNotFoundError:
         raise SiteError(f"{binary} not found") from None
