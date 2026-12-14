@@ -140,6 +140,10 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
     `pull(image)`.
 - `api.k8s`: `apply`, `get`, `list`, `pods`, `namespace`, `label`, `patch`,
   `delete`, `scale`.
+- A `Pod` (from `api.k8s.pods(...)` or `pod(...)`): `name`, `namespace`, `node`, `phase`,
+  `state`, `ready`, `restarts`, `ips` (the IP addresses from `status.podIPs`, IPv4 and IPv6) and
+  `raw` (the full object). `pod.interfaces()` and `pod.address_of()` read the addresses inside the
+  pod.
 - `api.wait`: `node_ready`, `pods_settled`, `new_boot`, `until`. A long wait writes a "still waiting"
   line each 60 seconds. `until(..., status=fn)` adds the return value of `fn()` to the line.
   `report_every="5s"` writes the line more often.

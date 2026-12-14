@@ -145,6 +145,13 @@ class TestEncodings(unittest.TestCase):
         plain = Pod.from_raw(Json({"metadata": {"uid": "9f00"}}))
         self.assertEqual((mirror.runtime_uid, plain.runtime_uid), ("43c5", "9f00"))
 
+    def test_the_ips_of_a_pod(self) -> None:
+        dual = Pod.from_raw(
+            Json({"status": {"podIP": "10.244.1.7", "podIPs": [{"ip": "10.244.1.7"}, {"ip": "fd00::7"}]}})
+        )
+        self.assertEqual(dual.ips, ["10.244.1.7", "fd00::7"])
+        self.assertEqual(Pod.from_raw(Json({"status": {"phase": "Pending"}})).ips, [])  # no IP yet
+
     def test_an_empty_list(self) -> None:
         self.assertEqual(parse_sandboxes("{}", 0.0), [])
         self.assertEqual(parse_containers('{"containers": null}', 0.0), [])

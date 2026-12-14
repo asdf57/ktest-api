@@ -334,6 +334,7 @@ class Pod(Endpoint):
     ready: bool  # True if each container is ready
     restarts: int
     deleting: bool
+    ips: list[str]  # status.podIPs: the IP addresses of the pod (IPv4 and IPv6); empty before it has one
     raw: Json
 
     @classmethod
@@ -359,6 +360,7 @@ class Pod(Endpoint):
             ready=bool(main) and all(s.bool("ready", default=False) for s in main),
             restarts=sum(s.int("restartCount", default=0) for s in statuses),
             deleting=deleting,
+            ips=[p.str("ip") for p in raw.objs("status", "podIPs")],
             raw=raw,
         )
 
