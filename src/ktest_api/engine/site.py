@@ -182,9 +182,12 @@ class Node:
     port: int = 0
     options: list[str] = field(default_factory=list)
     in_cluster: bool = False
+    inventory_name: str = ""  # the name of the entry in the site or the inventory, for example an IP address
 
     def to_json(self) -> dict[str, Any]:
         out: dict[str, Any] = {"name": self.name, "address": self.address}
+        if self.inventory_name and self.inventory_name != self.name:
+            out["inventory_name"] = self.inventory_name
         if self.user:
             out["user"] = self.user
         if self.port:
@@ -201,8 +204,17 @@ class Discovered:
     internal_ip: str = ""
 
 
+def match(spec: NodeSpec, discovered: list[Discovered]) -> Discovered | None:
+    """The Kubernetes node of a site entry. They match if the name or the address of the entry is the
+    name or the InternalIP of the node. Thus an inventory that lists the nodes by IP address works."""
+    keys = {spec.name, spec.address} - {""}
+    return next((d for d in discovered if d.name in keys or (d.internal_ip and d.internal_ip in keys)), None)
+
+
 def resolve(s: Site, discovered: list[Discovered]) -> tuple[list[Node], list[str]]:
     """Merge the discovered nodes with the nodes of the site. For each field, the site has priority.
+    A node has the Kubernetes name if an entry matches a Kubernetes node (see match). The name of the
+    entry stays in inventory_name.
 
     Raises SiteError if a node has no address."""
     warnings: list[str] = []
@@ -210,21 +222,21 @@ def resolve(s: Site, discovered: list[Discovered]) -> tuple[list[Node], list[str
     if s.discover:
         for d in discovered:
             by_name[d.name] = Node(name=d.name, address=d.internal_ip, in_cluster=True)
-    else:
-        known = {d.name for d in discovered}
-        for spec in s.nodes:
-            by_name[spec.name] = Node(name=spec.name, in_cluster=spec.name in known)
     for spec in s.nodes:
-        n = by_name.get(spec.name)
+        d = match(spec, discovered)
+        name = d.name if d else spec.name
+        n = by_name.get(name)
         if n is None:
-            n = Node(name=spec.name)
-            warnings.append(f"node {spec.name} is in the nodes of the site but not in the cluster")
+            n = Node(name=name, address=d.internal_ip if d else "", in_cluster=d is not None)
+            if s.discover:
+                warnings.append(f"node {spec.name} is in the nodes of the site but not in the cluster")
         if spec.address:
             n.address = spec.address
+        n.inventory_name = spec.name
         n.user = spec.user
         n.port = spec.port
         n.options = spec.options
-        by_name[spec.name] = n
+        by_name[name] = n
     nodes: list[Node] = []
     for n in sorted(by_name.values(), key=lambda n: n.name):
         if n.address == "":

@@ -81,6 +81,18 @@ class ResolveTest(unittest.TestCase):
         nodes, _ = resolve(s, [Discovered("a", "9.9.9.9"), Discovered("b", "9.9.9.8")])
         self.assertEqual([(n.name, n.address, n.in_cluster) for n in nodes], [("a", "1.2.3.4", True)])
 
+    def test_an_entry_by_ip_address_gets_the_kubernetes_name(self) -> None:
+        # The inventory lists the node by its IP address. The Kubernetes name comes from the API.
+        for discover in ("true", "false"):
+            s = self.load(f"kubeconfig: k\ndiscover: {discover}\nnodes: [{{name: 10.1.1.123, address: 10.1.1.123}}]\n")
+            nodes, warnings = resolve(s, [Discovered("patcpp103-i01", "10.1.1.123")])
+            self.assertEqual(
+                [(n.name, n.address, n.inventory_name, n.in_cluster) for n in nodes],
+                [("patcpp103-i01", "10.1.1.123", "10.1.1.123", True)],
+                discover,
+            )
+            self.assertEqual(warnings, [])
+
     def test_a_node_without_an_address_is_an_error(self) -> None:
         s = self.load("kubeconfig: k\nnodes: [{name: ghost}]\n")
         with self.assertRaisesRegex(SiteError, "ghost has no address"):

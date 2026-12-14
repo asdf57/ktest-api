@@ -15,12 +15,16 @@ NODES = [
     SiteNode("w1", "10.0.0.3", in_cluster=True),
     SiteNode("cp2", "10.0.0.2", in_cluster=True),
     SiteNode("extra", "10.0.0.9", in_cluster=False),  # not in the inventory
+    SiteNode("pat-i01", "10.1.1.123", in_cluster=True, inventory_name="10.1.1.123"),  # listed by IP
+    SiteNode("pat-i02", "10.1.1.124", in_cluster=True),  # listed by IP, found through ansible_host
 ]
 INVENTORY = {
     "hosts": {
         "cp1": {"groups": ["k8s", "k8s_coordinators"], "hostvars": {"api_port": 6443}},
         "cp2": {"groups": ["k8s", "k8s_coordinators"], "hostvars": {"api_port": 6443, "etcd_member": True}},
         "w1": {"groups": ["k8s", "k8s_workers"], "hostvars": {}},
+        "10.1.1.123": {"groups": ["infra"], "hostvars": {"kube_host_name": "pat-i01"}},
+        "pat-2": {"groups": ["infra"], "hostvars": {"ansible_host": "10.1.1.124"}},
     },
 }
 GROUP_VARS = {"all": {"site_name": "lab"}, "k8s": {"k8s_version": "1.31"}, "k8s_coordinators": {"api_port": 6443}}
@@ -35,9 +39,9 @@ class NodesTest(SDKTestCase):
         self.answer("group_vars", GROUP_VARS)
 
     def test_nodes_in_site_order(self) -> None:
-        self.assertEqual([n.name for n in self.t.nodes], ["cp1", "w1", "cp2", "extra"])
+        self.assertEqual([n.name for n in self.t.nodes], ["cp1", "w1", "cp2", "extra", "pat-i01", "pat-i02"])
         self.assertEqual(self.t.node("w1").address, "10.0.0.3")
-        self.assertEqual([n.name for n in self.t.nodes.others("w1")], ["cp1", "cp2", "extra"])
+        self.assertEqual([n.name for n in self.t.nodes.others("w1")], ["cp1", "cp2", "extra", "pat-i01", "pat-i02"])
 
     def test_unknown_node_names_the_known_ones(self) -> None:
         with self.assertRaisesRegex(KeyError, "w2.*cp1"):
@@ -59,6 +63,17 @@ class NodesTest(SDKTestCase):
         self.assertEqual(self.t.nodes.group_vars("all"), {"site_name": "lab"})
         self.assertIsNone(self.t.nodes.group_vars("no_such_group"))
 
+    def test_a_name_and_an_ip_address_give_the_same_node(self) -> None:
+        node = self.t.node("pat-i01")
+        self.assertIs(self.t.node("10.1.1.123"), node)
+        self.assertEqual((node.name, node.address, node.inventory_name), ("pat-i01", "10.1.1.123", "10.1.1.123"))
+
+    def test_an_inventory_by_ip_address_gives_the_groups_and_the_vars(self) -> None:
+        self.assertEqual(self.t.node("pat-i01").groups, ["infra"])
+        self.assertEqual(self.t.node("pat-i01").hostvars.str("kube_host_name"), "pat-i01")
+        self.assertEqual(self.t.node("pat-i02").inventory_host, "pat-2")  # through ansible_host
+        self.assertEqual([n.name for n in self.t.nodes.group("infra")], ["pat-i01", "pat-i02"])
+
     def test_node_missing_from_the_inventory(self) -> None:
         extra = self.t.node("extra")
         self.assertEqual(extra.groups, [])
@@ -67,15 +82,18 @@ class NodesTest(SDKTestCase):
 
     def test_run_is_concurrent_and_keeps_node_order(self) -> None:
         all_started = threading.Barrier(len(NODES), timeout=5)  # passes only if all nodes run at the same time
-        self.assertEqual(self.t.nodes.run(lambda node: _name_after(all_started, node)), ["cp1", "w1", "cp2", "extra"])
+        self.assertEqual(
+            self.t.nodes.run(lambda node: _name_after(all_started, node)),
+            ["cp1", "w1", "cp2", "extra", "pat-i01", "pat-i02"],
+        )
 
     def test_run_finishes_every_node_then_raises_the_first_failure(self) -> None:
         finished: list[str] = []
         with self.assertRaises(RuntimeError) as raised:
             self.t.nodes.run(lambda node: _fail_on_w1_and_extra(node, finished))
         self.assertEqual(str(raised.exception), "w1")
-        self.assertIn("failed on 2 of 4 nodes: w1, extra", raised.exception.__notes__[0])
-        self.assertEqual(sorted(finished), ["cp1", "cp2"])
+        self.assertIn("failed on 2 of 6 nodes: w1, extra", raised.exception.__notes__[0])
+        self.assertEqual(sorted(finished), ["cp1", "cp2", "pat-i01", "pat-i02"])
 
 
 class NodeCommandTest(SDKTestCase):

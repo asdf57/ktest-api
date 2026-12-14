@@ -51,7 +51,12 @@ ktest-api reads no configuration file. A site has three items and an optional SS
   `ansible_ssh_common_args` and `ansible_ssh_private_key_file`. ktest-api reads
   it with `ansible-inventory` of ansible-core (a dependency), so `group_vars/`
   and `host_vars/` also apply. The cluster does not add nodes. It only tells
-  which nodes are in it.
+  which nodes are in it. The inventory can list a node by its name or by its IP
+  address. An inventory host is a Kubernetes node if its name or its
+  `ansible_host` is the name or the InternalIP of the node. Then `node.name` is
+  the Kubernetes name, `node.address` is the address for SSH, and
+  `node.inventory_name` is the name in the inventory. `api.node()` accepts each
+  of the three.
 - `ssh_key`: the private key for each node. Without it, SSH uses the agent and
   `~/.ssh/config`.
 - `user`: the SSH user for each node. It replaces `ansible_user`. Without it,

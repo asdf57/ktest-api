@@ -433,8 +433,9 @@ class Node(Endpoint):
     """A node of the site. It is also a network endpoint: its host network namespace (see ktest_api.net)."""
 
     def __init__(self, spec: "SiteNode", inventory: Callable[[], Json], platform: "Platform") -> None:
-        self.name: str = spec.name
+        self.name: str = spec.name  # the Kubernetes name, if the node is in the cluster
         self.address: str = spec.address
+        self.inventory_name: str = spec.inventory_name or spec.name  # the name in the inventory, for example an IP
         self.user: str | None = spec.user or None
         self.in_cluster: bool = spec.in_cluster
         self.cri = Cri(self)  # the container runtime of the node, through crictl (ktest_api.cri)
@@ -445,14 +446,29 @@ class Node(Endpoint):
     def __repr__(self) -> str:
         return f"Node({self.name})"
 
-    # The groups and the vars come from the Ansible inventory of the site (connect(inventory=...)),
-    # by the node name. ktest-api reads the inventory one time, when a caller first asks.
+    # The groups and the vars come from the Ansible inventory of the site (connect(inventory=...)).
+    # ktest-api reads the inventory one time, when a caller first asks.
+
+    @property
+    def inventory_host(self) -> str | None:
+        """The name of this node in the Ansible inventory, or None if the inventory does not have it.
+        The inventory host is the one with the inventory name, the Kubernetes name or the address of
+        the node, or with an ansible_host that is the name or the address."""
+        hosts = self._inventory().obj("hosts")
+        for key in (self.inventory_name, self.name, self.address):
+            if key in hosts:
+                return key
+        for key in hosts:
+            if hosts.obj(key, "hostvars").get("ansible_host") in (self.name, self.address):
+                return key
+        return None
 
     @property
     def groups(self) -> list[str]:
         """The inventory groups of this node, also through child groups. The list does not contain
         "all". The list is empty if the node is not in the inventory."""
-        return self._inventory().obj("hosts", self.name).strs("groups")
+        host = self.inventory_host
+        return self._inventory().obj("hosts", host).strs("groups") if host else []
 
     @property
     def hostvars(self) -> Json:
@@ -460,10 +476,10 @@ class Node(Endpoint):
         those of its groups and of "all".
 
         Raises KeyError if the node is not in the inventory."""
-        hosts = self._inventory().obj("hosts")
-        if self.name not in hosts:
+        host = self.inventory_host
+        if host is None:
             raise KeyError(f"node {self.name} is not in the Ansible inventory")
-        return copy.deepcopy(hosts.obj(self.name, "hostvars"))
+        return copy.deepcopy(self._inventory().obj("hosts", host, "hostvars"))
 
     @override
     @property
@@ -895,8 +911,11 @@ class Nodes:
         return NodeGroup(self._load()).run(fn)
 
     def get(self, name: str) -> Node:
+        """The node with this Kubernetes name, inventory name or address.
+
+        Raises KeyError if no node has it."""
         for n in self._load():
-            if n.name == name:
+            if name in (n.name, n.inventory_name, n.address):
                 return n
         raise KeyError(f"no node {name!r}; nodes: {[n.name for n in self._load()]}")
 
