@@ -356,9 +356,12 @@ class Engine:
             if e is not None:
                 raise KtestError(str(e))
 
-    def local_exec(self, cmd: str, timeout: float = 60, env: dict[str, str] | None = None, cwd: str = "") -> Result:
+    def local_exec(
+        self, cmd: str, timeout: float = 60, env: dict[str, str] | None = None, cwd: str = "", stream: bool = False
+    ) -> Result:
         """Run sh -c cmd on this machine, in cwd. A relative cwd is relative to the directory of the
-        site file. Without cwd: the directory of the site file.
+        site file. Without cwd: the directory of the site file. With stream, each line of stdout and
+        stderr also goes to the log when it arrives ("shell| <line>").
 
         Raises KtestError if cwd is not a directory."""
         ctx = self.ctx
@@ -368,7 +371,8 @@ class Engine:
         self.event("local.exec", "", {"cmd": truncate(cmd, 300), "cwd": directory})
         environ = dict(os.environ)
         environ.update(env or {})
-        done = run_command(ctx.with_timeout(timeout), ["sh", "-c", cmd], cwd=directory, env=environ)
+        on_line = (lambda line: self.log("shell| " + line)) if stream else None
+        done = run_command(ctx.with_timeout(timeout), ["sh", "-c", cmd], cwd=directory, env=environ, on_line=on_line)
         return Result(
             done.rc if done.rc >= 0 else -1,
             done.stdout.decode(errors="replace"),

@@ -144,6 +144,7 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
 - `api.ansible.play(...)`: an Ansible play.
 - `api.shell(cmd, cwd="tools", env={...})`: `sh -c cmd` on this machine. A relative `cwd` is
   relative to the directory of the site file. Without `cwd`: the directory of the site file.
+  `stream=True` also sends each line of the output to the log when it arrives (`shell| <line>`).
 - `ktest_api.net`: network probes. `x.probe(target).run()` pings from a node or a pod. When the
   target is a node or a pod, tcpdump on the target sees on which interface the pings arrive. Each
   version of tcpdump works. If a part of the probe cannot see its data (for example, tcpdump is not
