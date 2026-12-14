@@ -129,6 +129,12 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
   node, as a play sees them. `api.nodes.group(name)` gives the nodes of a group.
   `api.nodes.group_vars(name)` gives the vars of the group itself, as `group_vars/<name>.yml` and the
   inventory set them. The values are not rendered: `{{ ... }}` stays as text.
+- Installed packages (dpkg, no sudo): `node.packages("kube*")`, `node.package("kubelet")` (an
+  `InstalledPackage` with `name`, `version`, `arch` and `held`, or None),
+  `node.package_of("/opt/cni/bin/portmap")` (the package that has the file, or None) and
+  `node.package_files("kubernetes-cni")`. A removed package with only its config files is not
+  installed. Compare versions in the order of dpkg with `ktest_api.deb.Version`:
+  `Version(pkg.version) >= "1.5"`. A node without dpkg raises `CommandFailed`.
 - `node.cri`: the container runtime, through crictl (`ktest_api.cri`). It works with each crictl
   version from v1.11 to v1.37. It also works when the API server is down.
   - Questions: `version()`, `sandboxes()`, `sandbox(pod)`, `containers(pod=...)`, `status(c)`,
@@ -251,6 +257,7 @@ Each is a plain program that acts on a site.
 | `k8s_objects.py` | a namespace, labels, annotations and scale, with `handle.undo()` |
 | `image_file.py` | a file from a container image (no session) |
 | `deb_file.py` | a file from a Debian package in an apt repository (no session) |
+| `packages.py` | the Kubernetes packages on each node against the newest in the repository (read-only) |
 | `node_facts.py` | reads only: SSH, the API and the journal of each node; commands run as the SSH user |
 | `deploy_and_probe.py` | a change and its cleanup in the script's own `try/finally`, with `handle.undo()`; the script's own labels |
 | `label_nodes.py` | a change that stays: ktest-api does not undo it |

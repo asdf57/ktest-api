@@ -15,7 +15,7 @@ import threading
 import unittest
 from typing import Literal, override
 
-from ktest_api.deb import DebError, Package, Repository, _VersionKey
+from ktest_api.deb import DebError, Package, Repository, Version, parse_installed
 
 
 def tar(files: dict[str, bytes], mode: Literal["w:gz", "w:xz"], links: dict[str, str] | None = None) -> bytes:
@@ -141,7 +141,26 @@ class PackageTest(unittest.TestCase):
 class VersionTest(unittest.TestCase):
     def test_the_order_of_dpkg(self) -> None:
         ordered = ["1.0~rc1-1", "1.0-1", "1.0-1.1", "1.0a-1", "1.0.1-1", "1.2-1", "1.10-1", "1:0.1-1"]
-        self.assertEqual(sorted(reversed(ordered), key=_VersionKey), ordered)
+        self.assertEqual(sorted(reversed(ordered), key=Version), ordered)
+        self.assertGreaterEqual(Version("1.5.1-1.1"), "1.5")
+        self.assertEqual(Version("1.0"), Version("0:1.0"))  # the epoch 0 is the default
+        self.assertLess(Version("1:2.0:3-1"), "1:2.0:4-1")  # a colon after the epoch is part of the version
+
+
+class InstalledTest(unittest.TestCase):
+    def test_installed_and_held_packages(self) -> None:
+        text = (
+            "kubelet\t1.31.4-1.1\tamd64\thi \n"
+            "kubernetes-cni\t1.5.1-1.1\tamd64\tii \n"
+            "libc6\t2.41-12\tamd64\tii \n"
+            "old-tool\t0.1-1\tamd64\trc \n"  # removed; only its config files are there
+            "broken\n"
+        )
+        found = [(p.name, p.version, p.held) for p in parse_installed(text)]
+        self.assertEqual(
+            found,
+            [("kubelet", "1.31.4-1.1", True), ("kubernetes-cni", "1.5.1-1.1", False), ("libc6", "2.41-12", False)],
+        )
 
 
 if __name__ == "__main__":

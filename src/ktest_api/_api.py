@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar, overload, ov
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_list, loads, plain
 from ._current import CommandFailed, KtestError, call, checkpoint, engine, marked, operation
 from .cri import Cri
+from .deb import DPKG_FORMAT, InstalledPackage, parse_installed
 from .net import Endpoint, pod_netns_command
 
 if TYPE_CHECKING:
@@ -615,6 +616,53 @@ class Node(Endpoint):
         if res.rc not in (0, 1):
             raise CommandFailed(self.name, f"test -e {path}", res)
         return res.ok
+
+    def packages(self, pattern: str = "*") -> "builtins.list[InstalledPackage]":
+        """The packages that dpkg has installed on the node, whose names match the glob pattern (as
+        dpkg-query -W takes it, for example "kube*"). Empty if none match. Needs no sudo.
+
+        Raises CommandFailed if dpkg-query fails, for example if the node has no dpkg."""
+        cmd = f"dpkg-query -W -f {shlex.quote(DPKG_FORMAT)} {shlex.quote(pattern)}"
+        res = self.run(cmd, check=False)
+        if res.rc not in (0, 1):  # 1: no package matches the pattern
+            raise CommandFailed(self.name, cmd, res)
+        return parse_installed(res.stdout)
+
+    def package(self, name: str) -> "InstalledPackage | None":
+        """The installed package with this name (or name:arch), or None if it is not installed.
+
+        Raises CommandFailed if dpkg-query fails, for example if the node has no dpkg."""
+        found = self.packages(name)
+        return next((p for p in found if name in (p.name, f"{p.name}:{p.arch}")), None)
+
+    def package_of(self, path: str) -> str | None:
+        """The name of the installed package that has the file at path, or None if no package has
+        it. dpkg knows the path as the package lists it: with a merged /usr, ask for /usr/bin/x, not
+        /bin/x.
+
+        Raises CommandFailed if dpkg-query fails for another reason than "no package"."""
+        cmd = f"dpkg-query -S {shlex.quote(path)}"
+        res = self.run(cmd, check=False)
+        if res.rc not in (0, 1):
+            raise CommandFailed(self.name, cmd, res)
+        for line in res.lines():
+            names, _, found = line.rpartition(": ")
+            if found == path and not names.startswith("diversion "):
+                return names.split(", ")[0]
+        return None
+
+    def package_files(self, name: str) -> "builtins.list[str] | None":
+        """The paths that the installed package has, as dpkg lists them (directories included), or
+        None if the package is not installed.
+
+        Raises CommandFailed if dpkg-query fails for another reason than "not installed"."""
+        cmd = f"dpkg-query -L {shlex.quote(name)}"
+        res = self.run(cmd, check=False)
+        if res.rc == 1:
+            return None
+        if res.rc != 0:
+            raise CommandFailed(self.name, cmd, res)
+        return [line for line in res.lines() if line not in ("", "/.")]
 
     def processes(self, comm: str) -> "builtins.list[Process]":
         """The processes whose command name (comm, at most 15 characters) matches the regexp `comm`.

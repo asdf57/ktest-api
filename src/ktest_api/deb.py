@@ -17,6 +17,7 @@ later compresses its own packages with zstd).
 """
 
 import gzip
+import functools
 import hashlib
 import importlib
 import io
@@ -28,7 +29,9 @@ import tarfile
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from functools import cached_property
+from typing import override
 
 from ._current import KtestError
 from ._json import Json
@@ -156,7 +159,7 @@ class Repository:
     def versions(self, name: str, arch: str = "amd64") -> list[str]:
         """The versions of a package in the repository, the newest first. Empty if there is none."""
         found = {e["Version"] for e in self._entries(arch) if _matches(e, name, arch)}
-        return sorted(found, key=_VersionKey, reverse=True)
+        return sorted(found, key=Version, reverse=True)
 
     def package(self, name: str, version: str = "", arch: str = "amd64") -> Package | None:
         """The package with this name, version and architecture, or None if the repository does not
@@ -166,6 +169,32 @@ class Repository:
             if versions and _matches(e, name, arch) and e["Version"] == versions[0]:
                 return Package(self.url + e["Filename"], sha256=e.get("SHA256", ""), timeout=self.timeout)
         return None
+
+
+@dataclass(frozen=True)
+class InstalledPackage:
+    """A package that dpkg has installed on a node (node.package, node.packages)."""
+
+    name: str
+    version: str
+    arch: str
+    held: bool  # apt-mark hold: apt does not upgrade the package
+
+
+# The output of dpkg-query for node.packages(): one line for each package.
+DPKG_FORMAT = r"${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n"
+
+
+def parse_installed(text: str) -> list[InstalledPackage]:
+    """The installed packages in the output of dpkg-query -W -f DPKG_FORMAT. The status has two
+    letters: the selection (h: hold) and the state (i: installed). A package that is removed but
+    has its config files (rc) is not installed."""
+    found = []
+    for line in text.splitlines():
+        fields = line.split("\t")
+        if len(fields) == 4 and fields[3][1:2] == "i":
+            found.append(InstalledPackage(fields[0], fields[1], fields[2], fields[3][:1] == "h"))
+    return found
 
 
 def _matches(entry: dict[str, str], name: str, arch: str) -> bool:
@@ -221,17 +250,43 @@ def _fields(text: str) -> dict[str, str]:
     return fields
 
 
-class _VersionKey:
-    """The order of Debian versions (as dpkg --compare-versions): epoch, then upstream, then revision.
-    In each part, digits compare as numbers, and "~" is lower than all other text."""
+@functools.total_ordering
+class Version:
+    """A Debian version, in the order of dpkg (dpkg --compare-versions): the epoch, then the upstream
+    version, then the revision. In each part, digits compare as numbers, and "~" is lower than all
+    other text: 1.0~rc1 < 1.0 < 1.0a < 1.0.1 < 1.10 < 1:0.1. A Version compares with a Version or a
+    string: Version(pkg.version) >= "1.5"."""
 
     def __init__(self, version: str) -> None:
-        epoch, _, rest = version.rpartition(":") if ":" in version else ("0", "", version)
+        self.text = version
+        epoch, _, rest = version.partition(":") if ":" in version else ("0", "", version)
         upstream, _, revision = rest.rpartition("-") if "-" in rest else (rest, "", "0")
-        self.parts = (int(epoch or 0), _split(upstream), _split(revision))
+        self._parts = (int(epoch or 0), _split(upstream), _split(revision))
 
-    def __lt__(self, other: "_VersionKey") -> bool:
-        return self.parts < other.parts
+    def __lt__(self, other: "Version | str") -> bool:
+        return self._parts < _version(other)._parts
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, (Version, str)):
+            return NotImplemented
+        return self._parts == _version(other)._parts
+
+    @override
+    def __hash__(self) -> int:
+        return hash(repr(self._parts))
+
+    @override
+    def __str__(self) -> str:
+        return self.text
+
+    @override
+    def __repr__(self) -> str:
+        return f"Version({self.text!r})"
+
+
+def _version(value: "Version | str") -> Version:
+    return value if isinstance(value, Version) else Version(value)
 
 
 def _split(text: str) -> list[tuple[list[int], int]]:

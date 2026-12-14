@@ -1,9 +1,11 @@
+import os
 import pathlib
 import subprocess
 import tempfile
 import threading
 import unittest
 from typing import override
+from unittest import mock
 
 from _fake import SDKTestCase
 
@@ -153,6 +155,66 @@ class NodeCommandTest(SDKTestCase):
         self.assertTrue(self.node.reachable())
         self.answer("exec", _down)
         self.assertFalse(self.node.reachable())
+
+
+# A fake dpkg-query with the exit codes of the real one: 1 for "no match" and "not installed".
+FAKE_DPKG = r"""#!/bin/sh
+case "$1 $2" in
+  "-W -f") case "$4" in
+      kube*) printf 'kubelet\t1.31.4-1.1\tamd64\thi \nkubernetes-cni\t1.5.1-1.1\tamd64\tii \n' ;;
+      libc6|libc6:amd64) printf 'libc6\t2.41-12\tamd64\tii \n' ;;
+      old-tool) printf 'old-tool\t0.1-1\tamd64\trc \n' ;;
+      locked) echo "dpkg-query: error: the dpkg database is locked" >&2; exit 2 ;;
+      *) echo "dpkg-query: no packages found matching $4" >&2; exit 1 ;;
+    esac ;;
+  "-S /opt/cni/bin/portmap") echo "kubernetes-cni: /opt/cni/bin/portmap" ;;
+  "-S /usr/bin/x") printf 'diversion by y from: /usr/bin/x\nx-tools, x-extra: /usr/bin/x\n' ;;
+  "-S "*) echo "dpkg-query: no path found matching pattern $2" >&2; exit 1 ;;
+  "-L kubernetes-cni") printf '/.\n/opt\n/opt/cni/bin/portmap\n' ;;
+  "-L "*) echo "Package '$2' is not installed." >&2; exit 1 ;;
+  *) echo "dpkg-query: unknown option" >&2; exit 2 ;;
+esac
+"""
+
+
+class PackagesTest(SDKTestCase):
+    """The package questions of a node, against a fake dpkg-query on this machine."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.answer("node_list", NODES)
+        self.answer("exec", _run_here)
+        bin_dir = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (bin_dir / "dpkg-query").write_text(FAKE_DPKG, encoding="utf-8")
+        (bin_dir / "dpkg-query").chmod(0o755)
+        self.enterContext(mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}))
+        self.node = self.t.node("w1")
+
+    def test_packages_and_held(self) -> None:
+        found = [(p.name, p.version, p.held) for p in self.node.packages("kube*")]
+        self.assertEqual(found, [("kubelet", "1.31.4-1.1", True), ("kubernetes-cni", "1.5.1-1.1", False)])
+        self.assertEqual(self.node.packages("nothing*"), [])
+        self.assertFalse(self.calls[-1][1]["sudo"])  # dpkg-query needs no root
+
+    def test_one_package_or_none(self) -> None:
+        pkg = self.node.package("libc6:amd64")
+        self.assertEqual((pkg.name, pkg.version) if pkg else None, ("libc6", "2.41-12"))
+        self.assertIsNone(self.node.package("old-tool"))  # removed; only its config files are there
+        self.assertIsNone(self.node.package("nothing"))
+
+    def test_the_package_of_a_file(self) -> None:
+        self.assertEqual(self.node.package_of("/opt/cni/bin/portmap"), "kubernetes-cni")
+        self.assertEqual(self.node.package_of("/usr/bin/x"), "x-tools")  # not the diversion
+        self.assertIsNone(self.node.package_of("/etc/nothing"))
+
+    def test_the_files_of_a_package(self) -> None:
+        self.assertEqual(self.node.package_files("kubernetes-cni"), ["/opt", "/opt/cni/bin/portmap"])
+        self.assertIsNone(self.node.package_files("nothing"))
+
+    def test_another_failure_is_an_error(self) -> None:
+        with self.assertRaisesRegex(CommandFailed, "database is locked"):
+            self.node.packages("locked")
 
 
 class RebootTest(SDKTestCase):
