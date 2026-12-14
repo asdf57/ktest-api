@@ -142,6 +142,8 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
   line each 60 seconds. `until(..., status=fn)` adds the return value of `fn()` to the line.
   `report_every="5s"` writes the line more often.
 - `api.ansible.play(...)`: an Ansible play.
+- `api.shell(cmd, cwd="tools", env={...})`: `sh -c cmd` on this machine. A relative `cwd` is
+  relative to the directory of the site file. Without `cwd`: the directory of the site file.
 - `ktest_api.net`: network probes. `x.probe(target).run()` pings from a node or a pod. When the
   target is a node or a pod, tcpdump on the target sees on which interface the pings arrive. Each
   version of tcpdump works. If a part of the probe cannot see its data (for example, tcpdump is not

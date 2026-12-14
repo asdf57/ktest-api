@@ -408,12 +408,16 @@ class Pod(Endpoint):
         return self.phase == "Running" and self.ready and not self.deleting
 
 
-def shell(cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
-    """Run sh -c cmd on this machine, in the directory of the session. The output is in the result
+def shell(
+    cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None, cwd: str = ""
+) -> Result:
+    """Run sh -c cmd on this machine, in the directory cwd. A relative cwd is relative to the directory
+    of the site file. Without cwd: the directory of the site file. The output is in the result
     (stdout, stderr), as for node.run. The log does not show it.
 
-    Raises CommandFailed if check=True and the exit code is not 0."""
-    res = call(engine().local_exec, cmd=cmd, timeout=seconds(timeout), env=dict(env) if env else None)
+    Raises KtestError if cwd is not a directory. Raises CommandFailed if check=True and the exit code
+    is not 0."""
+    res = call(engine().local_exec, cmd=cmd, timeout=seconds(timeout), env=dict(env) if env else None, cwd=cwd)
     if check and not res.ok:
         raise CommandFailed("local", cmd, res)
     return res
@@ -1269,6 +1273,8 @@ class Platform:
         """Write a line to the log of the engine."""
         call(engine().log, str(message))
 
-    def shell(self, cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
+    def shell(
+        self, cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None, cwd: str = ""
+    ) -> Result:
         """Run sh -c cmd on this machine (see shell)."""
-        return shell(cmd, timeout=timeout, check=check, env=env)
+        return shell(cmd, timeout=timeout, check=check, env=env, cwd=cwd)

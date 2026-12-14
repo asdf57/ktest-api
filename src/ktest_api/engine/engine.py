@@ -356,13 +356,19 @@ class Engine:
             if e is not None:
                 raise KtestError(str(e))
 
-    def local_exec(self, cmd: str, timeout: float = 60, env: dict[str, str] | None = None) -> Result:
-        """Run sh -c cmd on this machine, in the directory of the session."""
+    def local_exec(self, cmd: str, timeout: float = 60, env: dict[str, str] | None = None, cwd: str = "") -> Result:
+        """Run sh -c cmd on this machine, in cwd. A relative cwd is relative to the directory of the
+        site file. Without cwd: the directory of the site file.
+
+        Raises KtestError if cwd is not a directory."""
         ctx = self.ctx
-        self.event("local.exec", "", {"cmd": truncate(cmd, 300)})
+        directory = os.path.join(self.cwd, os.path.expanduser(cwd)) if cwd else self.cwd
+        if not os.path.isdir(directory):
+            raise KtestError(f"local command: {directory} is not a directory")
+        self.event("local.exec", "", {"cmd": truncate(cmd, 300), "cwd": directory})
         environ = dict(os.environ)
         environ.update(env or {})
-        done = run_command(ctx.with_timeout(timeout), ["sh", "-c", cmd], cwd=self.cwd, env=environ)
+        done = run_command(ctx.with_timeout(timeout), ["sh", "-c", cmd], cwd=directory, env=environ)
         return Result(
             done.rc if done.rc >= 0 else -1,
             done.stdout.decode(errors="replace"),

@@ -60,7 +60,7 @@ class Osb:
 
     def cold_boot(self, node: Node, timeout: Duration = "10m") -> None:
         """Start a cold boot of the node through its LOM: ./ilo_reboot.sh <LOM address>, in the
-        directory of the session. It returns when the script ends. It does not wait for the new boot:
+        directory of the site file. It returns when the script ends. It does not wait for the new boot:
         node.reboot(via=lambda: o.cold_boot(node)) does.
 
         Raises KtestError if the entry is not available, and CommandFailed if the script fails."""
