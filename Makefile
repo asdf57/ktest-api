@@ -5,7 +5,7 @@ TY := uv run --python 3.12 ty
 PY_SRC := src tests demos
 PY_PATH := src:tests:demos
 
-.PHONY: test typecheck lint fmt serve
+.PHONY: test typecheck lint fmt
 
 test: typecheck lint
 	$(PYTHON) -m coverage erase
@@ -23,8 +23,3 @@ lint:
 
 fmt:
 	$(PYTHON) -m ruff format $(PY_SRC)
-
-# Run the server with its Swagger page: make serve ARGS="--inventory hosts.yaml --ssh-key ~/.ssh/id".
-# Then open http://127.0.0.1:8765/docs. ARGS are the flags of ktest-api serve.
-serve:
-	uv run --extra server ktest-api serve $(ARGS)

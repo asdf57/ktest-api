@@ -22,7 +22,6 @@ ktest-api needs a kubeconfig, SSH access to the nodes, and Python 3.12.
 
 ```sh
 uv add "ktest-api @ git+https://github.com/asdf57/ktest-api"
-uv add "ktest-api[server] @ git+https://github.com/asdf57/ktest-api"   # with the HTTP server
 ```
 
 ## A session
@@ -230,7 +229,6 @@ Each is a plain program that acts on a site.
 | `deploy_and_probe.py` | a change and its cleanup in the script's own `try/finally`, with `handle.undo()`; the script's own labels |
 | `label_nodes.py` | a change that stays: ktest-api does not undo it |
 | `rolling_reboot.py` | a reboot policy in the script (the other nodes are Ready); the script's own signal handler with `interrupt()` and `cancel()` |
-| `server.sh` | the HTTP server, step by step with curl |
 
 ## Files from container images
 
@@ -284,35 +282,22 @@ Each exception of ktest-api is a subclass of `KtestError`:
 `WaitTimeout` is also a `TimeoutError`. `JSONError` is also a `LookupError`.
 `Cancelled` is not a `KtestError`. It derives from `BaseException`. See "Stop a session".
 
-## The HTTP server
+## Try it
 
-`ktest-api serve` gives an HTTP API for a site, with a Swagger page. It needs
-the extra `ktest-api[server]` (FastAPI and uvicorn).
+Use IPython (a dev dependency) to try the API with a live session. It completes
+the method names, and `node.cri.status?` shows the docstring.
 
 ```sh
-ktest-api serve --inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519      # http://127.0.0.1:8765/docs
-make serve ARGS="--inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519"    # the same, from this repository
+uv run ipython
 ```
 
-The flags are the keywords of `connect()`: `--kubeconfig`, `--inventory`
-(required), `--ssh-key` and `--user`.
-
-The server has one session at a time:
-
-1. `POST /session` opens the session.
-2. Use the endpoints: `/nodes`, `/nodes/{name}/run`, `/k8s/...`, `/wait/...`.
-3. `DELETE /session` closes the session. It changes nothing on the site.
-
-When the server stops, it closes the open session. A failed command is not an
-HTTP error: see `rc` in the result. A wait that times out gives `ok: false`.
-
-The server listens on 127.0.0.1. To listen on a different address, set
-`KTEST_API_TOKEN` first. Then each request must send
-`Authorization: Bearer <token>`. The Swagger page has an "Authorize" button for
-the token.
-
-`demos/server.sh NODE` shows each step with curl. In ktest, `make kind-api`
-starts the server for the temporary kind cluster of ktest.
+```python
+from ktest_api import connect
+api = connect(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519")
+node = api.node("beelink")
+node.cri.containers(state="exited")
+api.close()
+```
 
 ## Development
 

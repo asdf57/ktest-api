@@ -14,7 +14,7 @@ nodes (SSH), Ansible plays, container registries, and products on the site (exte
 OSB and Shields).
 
 ktest-api is not only for ktest. ktest, the test platform, is one consumer. A script, a notebook, a
-command in `cmd/` of ktest, the HTTP server, and other tools are also consumers.
+command in `cmd/` of ktest, and other tools are also consumers.
 
 ## 2. Principle: a mechanism with no opinions
 
@@ -78,9 +78,6 @@ consumer (ktest, a script, the server)
   registry over HTTPS with the standard library. No Docker is needed.
 - **Clients for other systems** (`osb.py`, `shields.py`): plain classes over the public API. The
   constructor takes the settings, and the methods take the node or the object (section 9).
-- **HTTP server** (`server.py`, the extra `ktest-api[server]`): a consumer. It gives a session
-  over HTTP, one session at a time.
-- **CLI** (`cli.py`): `ktest-api serve`.
 
 ## 4. Calls
 
@@ -183,8 +180,6 @@ consumer that must not have two nodes down checks this before it calls `reboot()
   each system, at the top of `ktest_api`. A client is a plain class over the public API of
   `ktest_api`. Its constructor takes its settings. Its methods take the node or the object, and
   follow sections 2 and 4. ktest-api calls no code of a client. The README tells how to write one.
-- **The HTTP server** is a consumer of the session. It maps the calls to HTTP. It adds no policy.
-  `DELETE /session` closes the session.
 
 **Gap:** `osb.py` has placeholder paths (`/nodes/<name>`, `./ilo_reboot.sh`).
 
