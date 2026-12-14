@@ -118,6 +118,9 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
 - `api.nodes`, `api.node(name)`: the nodes. `node.run()`, `node.reboot(via=...)`,
   `node.journal()`, `node.boot_timeline()`, `node.unit_timeline()` (every unit that started in
   this boot, in order, as `systemd-analyze plot`), the network methods (`ktest_api.net`).
+- `node.cri`: the container runtime, through crictl (`ktest_api.cri`). `version()`,
+  `sandboxes()`, `sandbox(pod)`, `containers(pod=...)` return typed objects. Each crictl version
+  from v1.11 to v1.37 works. The runtime view works also when the API server is down.
 - `api.k8s`: `apply`, `get`, `list`, `pods`, `namespace`, `label`, `patch`,
   `delete`, `scale`.
 - `api.wait`: `node_ready`, `pods_settled`, `new_boot`, `until`.
@@ -211,7 +214,7 @@ Each is a plain program that acts on a site.
 | Demo | Shows |
 |---|---|
 | `tour_node.py` | files, sysctls, units, the API object of a node, a command on all nodes, sudo |
-| `tour_network.py`, `tour_containers.py` | the network state and the containers of a node (read-only) |
+| `tour_network.py`, `tour_containers.py` | the network state and the containers of a node (`node.cri`, read-only) |
 | `journal.py` | journal entries with filters |
 | `node_report.py`, `boot_story.py` | a node report; the milestones of a boot |
 | `pod_latency.py`, `network_check.py` | a change in a pod network namespace; network checks |

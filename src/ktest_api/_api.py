@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar, overload, ov
 
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_list, loads, plain
 from ._current import KtestError, call, checkpoint, engine, marked, operation
+from .cri import Cri
 from .net import Endpoint, pod_netns_command
 
 if TYPE_CHECKING:
@@ -436,6 +437,7 @@ class Node(Endpoint):
         self.address: str = spec.address
         self.user: str | None = spec.user or None
         self.in_cluster: bool = spec.in_cluster
+        self.cri = Cri(self)  # the container runtime of the node, through crictl (ktest_api.cri)
         self._inventory = inventory
         self._platform = platform
 

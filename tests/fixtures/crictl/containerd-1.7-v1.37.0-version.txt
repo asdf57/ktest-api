@@ -1,0 +1,5 @@
+crictl version 1.37.0
+Version:  0.1.0
+RuntimeName:  containerd
+RuntimeVersion:  v1.7.18
+RuntimeApiVersion:  v1

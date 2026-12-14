@@ -1,0 +1,196 @@
+{
+  "items": [
+    {
+      "id": "0174796fd4cb859127babd5b99561a2d1a4346ba2c13d0827748198f07caaa03",
+      "metadata": {
+        "name": "kube-proxy-cmg6l",
+        "uid": "ed04391f-0a02-4e5c-84cf-55927c398e5d",
+        "namespace": "kube-system",
+        "attempt": 1
+      },
+      "state": "SANDBOX_READY",
+      "createdAt": "1797196491945740978",
+      "labels": {
+        "controller-revision-hash": "6f6bf99bf5",
+        "io.kubernetes.pod.name": "kube-proxy-cmg6l",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "ed04391f-0a02-4e5c-84cf-55927c398e5d",
+        "k8s-app": "kube-proxy",
+        "pod-template-generation": "1"
+      },
+      "annotations": {
+        "kubernetes.io/config.seen": "2026-12-13T21:14:51.518089588Z",
+        "kubernetes.io/config.source": "api"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "da3843258e1f349d95c3756f75a254ba2a371be824ddffd129a8fd172f642bc6",
+      "metadata": {
+        "name": "kindnet-qhdrd",
+        "uid": "84ea253a-3d96-47ec-a4af-3b47796259ea",
+        "namespace": "kube-system",
+        "attempt": 1
+      },
+      "state": "SANDBOX_READY",
+      "createdAt": "1797196491904078991",
+      "labels": {
+        "app": "kindnet",
+        "controller-revision-hash": "7d75b99d96",
+        "io.kubernetes.pod.name": "kindnet-qhdrd",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "84ea253a-3d96-47ec-a4af-3b47796259ea",
+        "k8s-app": "kindnet",
+        "pod-template-generation": "1",
+        "tier": "node"
+      },
+      "annotations": {
+        "kubernetes.io/config.seen": "2026-12-13T21:14:51.518087508Z",
+        "kubernetes.io/config.source": "api"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "ab129d393d8d0c0823ac993418e6e352243145dfec3f147ce1179071da711180",
+      "metadata": {
+        "name": "shield-7b47c5dbd8-wj2kh",
+        "uid": "e749abd1-1479-4a3e-b4c6-92f8d7323ddd",
+        "namespace": "shields-system",
+        "attempt": 1
+      },
+      "state": "SANDBOX_READY",
+      "createdAt": "1797196491725767483",
+      "labels": {
+        "app": "shield",
+        "io.kubernetes.pod.name": "shield-7b47c5dbd8-wj2kh",
+        "io.kubernetes.pod.namespace": "shields-system",
+        "io.kubernetes.pod.uid": "e749abd1-1479-4a3e-b4c6-92f8d7323ddd",
+        "pod-template-hash": "7b47c5dbd8"
+      },
+      "annotations": {
+        "kubernetes.io/config.seen": "2026-12-13T21:14:51.518091078Z",
+        "kubernetes.io/config.source": "api"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "bdc679ebcb58042993c9029791901a7c4f2d83a5d148ebea7fe3a0d9741e5a0a",
+      "metadata": {
+        "name": "shield-7b47c5dbd8-zfwr4",
+        "uid": "6fa85f67-f853-4dc5-9759-d96509616260",
+        "namespace": "shields-system",
+        "attempt": 1
+      },
+      "state": "SANDBOX_READY",
+      "createdAt": "1797196491713794566",
+      "labels": {
+        "app": "shield",
+        "io.kubernetes.pod.name": "shield-7b47c5dbd8-zfwr4",
+        "io.kubernetes.pod.namespace": "shields-system",
+        "io.kubernetes.pod.uid": "6fa85f67-f853-4dc5-9759-d96509616260",
+        "pod-template-hash": "7b47c5dbd8"
+      },
+      "annotations": {
+        "kubernetes.io/config.seen": "2026-12-13T21:14:51.518080958Z",
+        "kubernetes.io/config.source": "api"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "cfe489d46285e7d2b348d0f04d0041608b4a099e8f4a29430b7957f03aaa7a0a",
+      "metadata": {
+        "name": "shield-7b47c5dbd8-zfwr4",
+        "uid": "6fa85f67-f853-4dc5-9759-d96509616260",
+        "namespace": "shields-system",
+        "attempt": 0
+      },
+      "state": "SANDBOX_NOTREADY",
+      "createdAt": "1797143439264031331",
+      "labels": {
+        "app": "shield",
+        "io.kubernetes.pod.name": "shield-7b47c5dbd8-zfwr4",
+        "io.kubernetes.pod.namespace": "shields-system",
+        "io.kubernetes.pod.uid": "6fa85f67-f853-4dc5-9759-d96509616260",
+        "pod-template-hash": "7b47c5dbd8"
+      },
+      "annotations": {
+        "kubernetes.io/config.seen": "2026-12-13T06:30:38.839732875Z",
+        "kubernetes.io/config.source": "api"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "db8c416e2de6349486430d87b1922c8cb1cb00961df3a09fd879f7804f0785a8",
+      "metadata": {
+        "name": "shield-7b47c5dbd8-wj2kh",
+        "uid": "e749abd1-1479-4a3e-b4c6-92f8d7323ddd",
+        "namespace": "shields-system",
+        "attempt": 0
+      },
+      "state": "SANDBOX_NOTREADY",
+      "createdAt": "1797143439255755338",
+      "labels": {
+        "app": "shield",
+        "io.kubernetes.pod.name": "shield-7b47c5dbd8-wj2kh",
+        "io.kubernetes.pod.namespace": "shields-system",
+        "io.kubernetes.pod.uid": "e749abd1-1479-4a3e-b4c6-92f8d7323ddd",
+        "pod-template-hash": "7b47c5dbd8"
+      },
+      "annotations": {
+        "kubernetes.io/config.seen": "2026-12-13T06:30:38.839232700Z",
+        "kubernetes.io/config.source": "api"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "935e0073335a34a503ddf0a4b585c2b32db73ff3b00594d54cc70bea15c862f2",
+      "metadata": {
+        "name": "kindnet-qhdrd",
+        "uid": "84ea253a-3d96-47ec-a4af-3b47796259ea",
+        "namespace": "kube-system",
+        "attempt": 0
+      },
+      "state": "SANDBOX_NOTREADY",
+      "createdAt": "1796779034181136522",
+      "labels": {
+        "app": "kindnet",
+        "controller-revision-hash": "7d75b99d96",
+        "io.kubernetes.pod.name": "kindnet-qhdrd",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "84ea253a-3d96-47ec-a4af-3b47796259ea",
+        "k8s-app": "kindnet",
+        "pod-template-generation": "1",
+        "tier": "node"
+      },
+      "annotations": {
+        "kubernetes.io/config.seen": "2026-12-09T01:17:13.702741271Z",
+        "kubernetes.io/config.source": "api"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "1613aaf55cd9f6d9a67a83750b9cbddbbf903b635853e65ab93bb35cfdb1de76",
+      "metadata": {
+        "name": "kube-proxy-cmg6l",
+        "uid": "ed04391f-0a02-4e5c-84cf-55927c398e5d",
+        "namespace": "kube-system",
+        "attempt": 0
+      },
+      "state": "SANDBOX_NOTREADY",
+      "createdAt": "1796779034172704148",
+      "labels": {
+        "controller-revision-hash": "6f6bf99bf5",
+        "io.kubernetes.pod.name": "kube-proxy-cmg6l",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "ed04391f-0a02-4e5c-84cf-55927c398e5d",
+        "k8s-app": "kube-proxy",
+        "pod-template-generation": "1"
+      },
+      "annotations": {
+        "kubernetes.io/config.seen": "2026-12-09T01:17:13.702744851Z",
+        "kubernetes.io/config.source": "api"
+      },
+      "runtimeHandler": ""
+    }
+  ]
+}

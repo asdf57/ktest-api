@@ -1,0 +1,221 @@
+{
+  "items": [
+    {
+      "id": "0cded3c8dbd0a73e35216c0bbfd705c3acda043438b111a3890af8cadb1fa5fa",
+      "metadata": {
+        "name": "local-path-provisioner-cb7d966cd-kvcc8",
+        "uid": "8eab8c0d-8b4a-4b14-9069-33908f628575",
+        "namespace": "local-path-storage",
+        "attempt": 0
+      },
+      "state": "SANDBOX_READY",
+      "createdAt": "1797206804235968330",
+      "labels": {
+        "app": "local-path-provisioner",
+        "io.kubernetes.pod.name": "local-path-provisioner-cb7d966cd-kvcc8",
+        "io.kubernetes.pod.namespace": "local-path-storage",
+        "io.kubernetes.pod.uid": "8eab8c0d-8b4a-4b14-9069-33908f628575",
+        "pod-template-hash": "cb7d966cd"
+      },
+      "annotations": {
+        "kubernetes.io/config.seen": "2026-12-14T00:06:43.604358789Z",
+        "kubernetes.io/config.source": "api"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "e8e56a5291ad006987620fd27328a9288ef8e304ee11e9a5d058f1cb3b09ca24",
+      "metadata": {
+        "name": "coredns-565d847f94-xp9vf",
+        "uid": "1e0296c3-f04c-41f8-959d-974986a8c71a",
+        "namespace": "kube-system",
+        "attempt": 0
+      },
+      "state": "SANDBOX_READY",
+      "createdAt": "1797206803945211368",
+      "labels": {
+        "io.kubernetes.pod.name": "coredns-565d847f94-xp9vf",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "1e0296c3-f04c-41f8-959d-974986a8c71a",
+        "k8s-app": "kube-dns",
+        "pod-template-hash": "565d847f94"
+      },
+      "annotations": {
+        "kubernetes.io/config.seen": "2026-12-14T00:06:43.609385530Z",
+        "kubernetes.io/config.source": "api"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "cff22cd7bd188a789e81b082145978cbdad4112ded4a5361858b4c84c5b45303",
+      "metadata": {
+        "name": "coredns-565d847f94-5g2f7",
+        "uid": "822e89f4-ca1b-4142-a4b8-6e6eb34c2e53",
+        "namespace": "kube-system",
+        "attempt": 0
+      },
+      "state": "SANDBOX_READY",
+      "createdAt": "1797206803942359483",
+      "labels": {
+        "io.kubernetes.pod.name": "coredns-565d847f94-5g2f7",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "822e89f4-ca1b-4142-a4b8-6e6eb34c2e53",
+        "k8s-app": "kube-dns",
+        "pod-template-hash": "565d847f94"
+      },
+      "annotations": {
+        "kubernetes.io/config.seen": "2026-12-14T00:06:43.604465000Z",
+        "kubernetes.io/config.source": "api"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "374beb3be5fadcbb642266b7f4e4856d0f7591207b0bc57e6e2c709b00ec518a",
+      "metadata": {
+        "name": "kindnet-4j7zl",
+        "uid": "509e051a-9d8e-490b-be1a-7b1c8b241c3c",
+        "namespace": "kube-system",
+        "attempt": 0
+      },
+      "state": "SANDBOX_READY",
+      "createdAt": "1797206786132247902",
+      "labels": {
+        "app": "kindnet",
+        "controller-revision-hash": "554bf479b6",
+        "io.kubernetes.pod.name": "kindnet-4j7zl",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "509e051a-9d8e-490b-be1a-7b1c8b241c3c",
+        "k8s-app": "kindnet",
+        "pod-template-generation": "1",
+        "tier": "node"
+      },
+      "annotations": {
+        "kubernetes.io/config.seen": "2026-12-14T00:06:25.188821418Z",
+        "kubernetes.io/config.source": "api"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "45d60914a72e694b4a81bb6e90e57304a2902424ce0dcf418f6229344a20b2b4",
+      "metadata": {
+        "name": "kube-proxy-nbdn9",
+        "uid": "1665d8ec-b41b-4e70-b3ef-c1fef565925b",
+        "namespace": "kube-system",
+        "attempt": 0
+      },
+      "state": "SANDBOX_READY",
+      "createdAt": "1797206785527436303",
+      "labels": {
+        "controller-revision-hash": "678449d868",
+        "io.kubernetes.pod.name": "kube-proxy-nbdn9",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "1665d8ec-b41b-4e70-b3ef-c1fef565925b",
+        "k8s-app": "kube-proxy",
+        "pod-template-generation": "1"
+      },
+      "annotations": {
+        "kubernetes.io/config.seen": "2026-12-14T00:06:25.183848497Z",
+        "kubernetes.io/config.source": "api"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "1821726ba8768392cb1bca2491184c425b1e51e7cb457a2c9835bd03715f1e41",
+      "metadata": {
+        "name": "kube-controller-manager-crictl-old-control-plane",
+        "uid": "5bdd2e624b720ca91f2336e6015a8daa",
+        "namespace": "kube-system",
+        "attempt": 0
+      },
+      "state": "SANDBOX_READY",
+      "createdAt": "1797206765846099505",
+      "labels": {
+        "component": "kube-controller-manager",
+        "io.kubernetes.pod.name": "kube-controller-manager-crictl-old-control-plane",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "5bdd2e624b720ca91f2336e6015a8daa",
+        "tier": "control-plane"
+      },
+      "annotations": {
+        "kubernetes.io/config.hash": "5bdd2e624b720ca91f2336e6015a8daa",
+        "kubernetes.io/config.seen": "2026-12-14T00:06:05.243157222Z",
+        "kubernetes.io/config.source": "file"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "8bb4b83361f1c6c5302241394a3c3f43a591bddf0d1ed68d95ab5911b0b95861",
+      "metadata": {
+        "name": "kube-apiserver-crictl-old-control-plane",
+        "uid": "82a9ed26e97269e56e7105bc71fca827",
+        "namespace": "kube-system",
+        "attempt": 0
+      },
+      "state": "SANDBOX_READY",
+      "createdAt": "1797206765833539032",
+      "labels": {
+        "component": "kube-apiserver",
+        "io.kubernetes.pod.name": "kube-apiserver-crictl-old-control-plane",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "82a9ed26e97269e56e7105bc71fca827",
+        "tier": "control-plane"
+      },
+      "annotations": {
+        "kubeadm.kubernetes.io/kube-apiserver.advertise-address.endpoint": "172.22.0.4:6443",
+        "kubernetes.io/config.hash": "82a9ed26e97269e56e7105bc71fca827",
+        "kubernetes.io/config.seen": "2026-12-14T00:06:05.243156132Z",
+        "kubernetes.io/config.source": "file"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "22c290512ce83b03dbde8960464cff3888ab084a707dbc731c800b0274923a43",
+      "metadata": {
+        "name": "etcd-crictl-old-control-plane",
+        "uid": "e9cb3781eae133994074ba3a170d6fac",
+        "namespace": "kube-system",
+        "attempt": 0
+      },
+      "state": "SANDBOX_READY",
+      "createdAt": "1797206765816757666",
+      "labels": {
+        "component": "etcd",
+        "io.kubernetes.pod.name": "etcd-crictl-old-control-plane",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "e9cb3781eae133994074ba3a170d6fac",
+        "tier": "control-plane"
+      },
+      "annotations": {
+        "kubeadm.kubernetes.io/etcd.advertise-client-urls": "https://172.22.0.4:2379",
+        "kubernetes.io/config.hash": "e9cb3781eae133994074ba3a170d6fac",
+        "kubernetes.io/config.seen": "2026-12-14T00:06:05.243153652Z",
+        "kubernetes.io/config.source": "file"
+      },
+      "runtimeHandler": ""
+    },
+    {
+      "id": "bb9b10e7fd3c9835af30335f476a6cfdea9ba8fc730165e727de67edd41bf90c",
+      "metadata": {
+        "name": "kube-scheduler-crictl-old-control-plane",
+        "uid": "7c3e16be7ccb9599a2a685a433b2fb1b",
+        "namespace": "kube-system",
+        "attempt": 0
+      },
+      "state": "SANDBOX_READY",
+      "createdAt": "1797206765780680025",
+      "labels": {
+        "component": "kube-scheduler",
+        "io.kubernetes.pod.name": "kube-scheduler-crictl-old-control-plane",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "7c3e16be7ccb9599a2a685a433b2fb1b",
+        "tier": "control-plane"
+      },
+      "annotations": {
+        "kubernetes.io/config.hash": "7c3e16be7ccb9599a2a685a433b2fb1b",
+        "kubernetes.io/config.seen": "2026-12-14T00:06:05.243158092Z",
+        "kubernetes.io/config.source": "file"
+      },
+      "runtimeHandler": ""
+    }
+  ]
+}

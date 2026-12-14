@@ -1,0 +1,249 @@
+{
+  "containers": [
+    {
+      "id": "88d3a71a35877e04ea90faeb4f6e294c5427fec48ef1e06a369658579fee8420",
+      "podSandboxId": "0cded3c8dbd0a73e35216c0bbfd705c3acda043438b111a3890af8cadb1fa5fa",
+      "metadata": {
+        "name": "local-path-provisioner",
+        "attempt": 0
+      },
+      "image": {
+        "image": "sha256:3a195b56ff1540463285c7f6287ef0d4ec18754013f68a3666b363b7893a62ad"
+      },
+      "imageRef": "sha256:3a195b56ff1540463285c7f6287ef0d4ec18754013f68a3666b363b7893a62ad",
+      "state": "CONTAINER_RUNNING",
+      "createdAt": "1797206805084786164",
+      "labels": {
+        "io.kubernetes.container.name": "local-path-provisioner",
+        "io.kubernetes.pod.name": "local-path-provisioner-cb7d966cd-kvcc8",
+        "io.kubernetes.pod.namespace": "local-path-storage",
+        "io.kubernetes.pod.uid": "8eab8c0d-8b4a-4b14-9069-33908f628575"
+      },
+      "annotations": {
+        "io.kubernetes.container.hash": "aeb68efd",
+        "io.kubernetes.container.restartCount": "0",
+        "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+        "io.kubernetes.container.terminationMessagePolicy": "File",
+        "io.kubernetes.pod.terminationGracePeriod": "30"
+      }
+    },
+    {
+      "id": "79ba8984046f5c7f3a0a0216f510f75a9e195238a28ce706da43b46ae18196d6",
+      "podSandboxId": "cff22cd7bd188a789e81b082145978cbdad4112ded4a5361858b4c84c5b45303",
+      "metadata": {
+        "name": "coredns",
+        "attempt": 0
+      },
+      "image": {
+        "image": "sha256:5185b96f0becf59032b8e3646e99f84d9655dff3ac9e2605e0dc77f9c441ae4a"
+      },
+      "imageRef": "sha256:5185b96f0becf59032b8e3646e99f84d9655dff3ac9e2605e0dc77f9c441ae4a",
+      "state": "CONTAINER_RUNNING",
+      "createdAt": "1797206804318968763",
+      "labels": {
+        "io.kubernetes.container.name": "coredns",
+        "io.kubernetes.pod.name": "coredns-565d847f94-5g2f7",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "822e89f4-ca1b-4142-a4b8-6e6eb34c2e53"
+      },
+      "annotations": {
+        "io.kubernetes.container.hash": "785fcbee",
+        "io.kubernetes.container.ports": "[{\"name\":\"dns\",\"containerPort\":53,\"protocol\":\"UDP\"},{\"name\":\"dns-tcp\",\"containerPort\":53,\"protocol\":\"TCP\"},{\"name\":\"metrics\",\"containerPort\":9153,\"protocol\":\"TCP\"}]",
+        "io.kubernetes.container.restartCount": "0",
+        "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+        "io.kubernetes.container.terminationMessagePolicy": "File",
+        "io.kubernetes.pod.terminationGracePeriod": "30"
+      }
+    },
+    {
+      "id": "d8b2dda9c2865284146c2a876db5304a49101560dc248b30df9e7440ebf2f04b",
+      "podSandboxId": "e8e56a5291ad006987620fd27328a9288ef8e304ee11e9a5d058f1cb3b09ca24",
+      "metadata": {
+        "name": "coredns",
+        "attempt": 0
+      },
+      "image": {
+        "image": "sha256:5185b96f0becf59032b8e3646e99f84d9655dff3ac9e2605e0dc77f9c441ae4a"
+      },
+      "imageRef": "sha256:5185b96f0becf59032b8e3646e99f84d9655dff3ac9e2605e0dc77f9c441ae4a",
+      "state": "CONTAINER_RUNNING",
+      "createdAt": "1797206804314667921",
+      "labels": {
+        "io.kubernetes.container.name": "coredns",
+        "io.kubernetes.pod.name": "coredns-565d847f94-xp9vf",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "1e0296c3-f04c-41f8-959d-974986a8c71a"
+      },
+      "annotations": {
+        "io.kubernetes.container.hash": "620bf7ed",
+        "io.kubernetes.container.ports": "[{\"name\":\"dns\",\"containerPort\":53,\"protocol\":\"UDP\"},{\"name\":\"dns-tcp\",\"containerPort\":53,\"protocol\":\"TCP\"},{\"name\":\"metrics\",\"containerPort\":9153,\"protocol\":\"TCP\"}]",
+        "io.kubernetes.container.restartCount": "0",
+        "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+        "io.kubernetes.container.terminationMessagePolicy": "File",
+        "io.kubernetes.pod.terminationGracePeriod": "30"
+      }
+    },
+    {
+      "id": "ca59caeb389631ebb50da6645cdbee602b2bdbff40e5fc6b275fc9391da1135d",
+      "podSandboxId": "374beb3be5fadcbb642266b7f4e4856d0f7591207b0bc57e6e2c709b00ec518a",
+      "metadata": {
+        "name": "kindnet-cni",
+        "attempt": 0
+      },
+      "image": {
+        "image": "sha256:12968670680f4561ef6818782391eb120d6e3365cf3f967aad58749f95381a4f"
+      },
+      "imageRef": "sha256:12968670680f4561ef6818782391eb120d6e3365cf3f967aad58749f95381a4f",
+      "state": "CONTAINER_RUNNING",
+      "createdAt": "1797206786930250776",
+      "labels": {
+        "io.kubernetes.container.name": "kindnet-cni",
+        "io.kubernetes.pod.name": "kindnet-4j7zl",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "509e051a-9d8e-490b-be1a-7b1c8b241c3c"
+      },
+      "annotations": {
+        "io.kubernetes.container.hash": "aa96f241",
+        "io.kubernetes.container.restartCount": "0",
+        "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+        "io.kubernetes.container.terminationMessagePolicy": "File",
+        "io.kubernetes.pod.terminationGracePeriod": "30"
+      }
+    },
+    {
+      "id": "34f31e0cd0f5d03696c729cd8e4a07a1aa30832c3bade3cad82ef7f5719d5040",
+      "podSandboxId": "45d60914a72e694b4a81bb6e90e57304a2902424ce0dcf418f6229344a20b2b4",
+      "metadata": {
+        "name": "kube-proxy",
+        "attempt": 0
+      },
+      "image": {
+        "image": "sha256:381378a3651a4348f2ae60425ba36b42627987dfb18dcdbe88530bd473e3821b"
+      },
+      "imageRef": "sha256:381378a3651a4348f2ae60425ba36b42627987dfb18dcdbe88530bd473e3821b",
+      "state": "CONTAINER_RUNNING",
+      "createdAt": "1797206785915605310",
+      "labels": {
+        "io.kubernetes.container.name": "kube-proxy",
+        "io.kubernetes.pod.name": "kube-proxy-nbdn9",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "1665d8ec-b41b-4e70-b3ef-c1fef565925b"
+      },
+      "annotations": {
+        "io.kubernetes.container.hash": "e3c4cef3",
+        "io.kubernetes.container.restartCount": "0",
+        "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+        "io.kubernetes.container.terminationMessagePolicy": "File",
+        "io.kubernetes.pod.terminationGracePeriod": "30"
+      }
+    },
+    {
+      "id": "3a83c721cece9919225373637c564a7c0aea00a2cfd8b46fc221423b8d413e4f",
+      "podSandboxId": "22c290512ce83b03dbde8960464cff3888ab084a707dbc731c800b0274923a43",
+      "metadata": {
+        "name": "etcd",
+        "attempt": 0
+      },
+      "image": {
+        "image": "sha256:73deb9a3f702532592a4167455f8bf2e5f5d900bcc959ba2fd2d35c321de1af9"
+      },
+      "imageRef": "sha256:73deb9a3f702532592a4167455f8bf2e5f5d900bcc959ba2fd2d35c321de1af9",
+      "state": "CONTAINER_RUNNING",
+      "createdAt": "1797206767487517639",
+      "labels": {
+        "io.kubernetes.container.name": "etcd",
+        "io.kubernetes.pod.name": "etcd-crictl-old-control-plane",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "e9cb3781eae133994074ba3a170d6fac"
+      },
+      "annotations": {
+        "io.kubernetes.container.hash": "441b364d",
+        "io.kubernetes.container.restartCount": "0",
+        "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+        "io.kubernetes.container.terminationMessagePolicy": "File",
+        "io.kubernetes.pod.terminationGracePeriod": "30"
+      }
+    },
+    {
+      "id": "ef5eb047132f1fc247d1717eba0a02533641210204098fe706837be203441057",
+      "podSandboxId": "1821726ba8768392cb1bca2491184c425b1e51e7cb457a2c9835bd03715f1e41",
+      "metadata": {
+        "name": "kube-controller-manager",
+        "attempt": 0
+      },
+      "image": {
+        "image": "sha256:b939a2ac381fd84b0ad83b48b1b49198ec30934dd8eeb9cb7e18290accfe2bb8"
+      },
+      "imageRef": "sha256:b939a2ac381fd84b0ad83b48b1b49198ec30934dd8eeb9cb7e18290accfe2bb8",
+      "state": "CONTAINER_RUNNING",
+      "createdAt": "1797206766837690177",
+      "labels": {
+        "io.kubernetes.container.name": "kube-controller-manager",
+        "io.kubernetes.pod.name": "kube-controller-manager-crictl-old-control-plane",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "5bdd2e624b720ca91f2336e6015a8daa"
+      },
+      "annotations": {
+        "io.kubernetes.container.hash": "b2bd4095",
+        "io.kubernetes.container.restartCount": "0",
+        "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+        "io.kubernetes.container.terminationMessagePolicy": "File",
+        "io.kubernetes.pod.terminationGracePeriod": "30"
+      }
+    },
+    {
+      "id": "b7f9dca9232e08e106b2ea3b157a1f140f3ca14ae5e50748367815aab541152d",
+      "podSandboxId": "8bb4b83361f1c6c5302241394a3c3f43a591bddf0d1ed68d95ab5911b0b95861",
+      "metadata": {
+        "name": "kube-apiserver",
+        "attempt": 0
+      },
+      "image": {
+        "image": "sha256:26d62a640ae17413ae3a7fa7b04c1c2d53b5ca4a6c5f5ed16e0cc9603567c062"
+      },
+      "imageRef": "sha256:26d62a640ae17413ae3a7fa7b04c1c2d53b5ca4a6c5f5ed16e0cc9603567c062",
+      "state": "CONTAINER_RUNNING",
+      "createdAt": "1797206766823290201",
+      "labels": {
+        "io.kubernetes.container.name": "kube-apiserver",
+        "io.kubernetes.pod.name": "kube-apiserver-crictl-old-control-plane",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "82a9ed26e97269e56e7105bc71fca827"
+      },
+      "annotations": {
+        "io.kubernetes.container.hash": "1db0addf",
+        "io.kubernetes.container.restartCount": "0",
+        "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+        "io.kubernetes.container.terminationMessagePolicy": "File",
+        "io.kubernetes.pod.terminationGracePeriod": "30"
+      }
+    },
+    {
+      "id": "473fce504ba62861df502fd570207747c218ce9eb569f93a84e6436d56dddc4c",
+      "podSandboxId": "bb9b10e7fd3c9835af30335f476a6cfdea9ba8fc730165e727de67edd41bf90c",
+      "metadata": {
+        "name": "kube-scheduler",
+        "attempt": 0
+      },
+      "image": {
+        "image": "sha256:6f3c5b16cb06f04aafabb53924fcc8ad5aabb2db7c907655aeff262c9f47319d"
+      },
+      "imageRef": "sha256:6f3c5b16cb06f04aafabb53924fcc8ad5aabb2db7c907655aeff262c9f47319d",
+      "state": "CONTAINER_RUNNING",
+      "createdAt": "1797206766790883725",
+      "labels": {
+        "io.kubernetes.container.name": "kube-scheduler",
+        "io.kubernetes.pod.name": "kube-scheduler-crictl-old-control-plane",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "7c3e16be7ccb9599a2a685a433b2fb1b"
+      },
+      "annotations": {
+        "io.kubernetes.container.hash": "637c39f4",
+        "io.kubernetes.container.restartCount": "0",
+        "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+        "io.kubernetes.container.terminationMessagePolicy": "File",
+        "io.kubernetes.pod.terminationGracePeriod": "30"
+      }
+    }
+  ]
+}
