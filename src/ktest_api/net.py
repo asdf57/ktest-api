@@ -96,6 +96,10 @@ class Endpoint:
             )
         return found
 
+    def interface(self, name: str) -> Interface | None:
+        """The interface `name` (ip -j -d addr), or None if the namespace has no interface with that name."""
+        return next((i for i in self.interfaces() if i.name == name), None)
+
     def address_of(self, ifname: str | None = None) -> str:
         """The first IPv4 address of interface `ifname`, or by default of the first interface that has one
         (eth0 for a pod)."""

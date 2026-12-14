@@ -7,6 +7,8 @@ nodes and watches them with tcpdump. It does not change them.
     python3 demos/network_check.py
 """
 
+import sys
+
 from lab import NODE, config
 
 from ktest_api import Json, connect
@@ -31,7 +33,9 @@ with connect(config()) as api:
     pod = api.wait.until(lambda: next(iter(api.k8s.running_pods(NAMESPACE)), None), timeout="3m", what="pod running")
     assert pod is not None  # until() returns the first true value
 
-    eth0 = next(i for i in pod.interfaces() if i.name == "eth0")
+    eth0 = pod.interface("eth0")
+    if eth0 is None:
+        sys.exit(f"{pod.label}: no eth0")
     print(f"{pod.label} on {NODE}: eth0 {', '.join(eth0.addresses)}, MTU {eth0.mtu}")
 
     api_server = api.k8s.get("v1", "Endpoints", "kubernetes", namespace="default") or Json()
