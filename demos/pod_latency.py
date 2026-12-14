@@ -39,7 +39,14 @@ with connect(config()) as api:
     try:
         for name in ("a", "b"):
             api.k8s.apply(pause_pod(NAMESPACE, name, NODE))
-        api.wait.until(lambda: len(api.k8s.running_pods(NAMESPACE)) == 2, timeout="3m", what="both pods running")
+        # status= and report_every= show the state of the pods each 5 seconds while the wait continues.
+        api.wait.until(
+            lambda: len(api.k8s.running_pods(NAMESPACE)) == 2,
+            timeout="3m",
+            what="both pods running",
+            status=lambda: ", ".join(f"{p.name} {p.state}" for p in api.k8s.pods(NAMESPACE)) or "no pod",
+            report_every="5s",
+        )
         a, b = sorted(api.k8s.pods(NAMESPACE), key=lambda p: p.name)
 
         before = ping(a, b)

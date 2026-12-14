@@ -130,7 +130,9 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
     `pull(image)`.
 - `api.k8s`: `apply`, `get`, `list`, `pods`, `namespace`, `label`, `patch`,
   `delete`, `scale`.
-- `api.wait`: `node_ready`, `pods_settled`, `new_boot`, `until`.
+- `api.wait`: `node_ready`, `pods_settled`, `new_boot`, `until`. A long wait writes a "still waiting"
+  line each 60 seconds. `until(..., status=fn)` adds the return value of `fn()` to the line.
+  `report_every="5s"` writes the line more often.
 - `api.ansible.play(...)`: an Ansible play.
 - `ktest_api.net`: network probes. `ktest_api.registry`: files from container images
   (no session). `ktest_api.osb` and `ktest_api.shields`: clients for other systems.

@@ -1180,6 +1180,7 @@ class Wait:
         on_timeout: Literal["raise"] = "raise",
         stopping: None = None,
         status: Callable[[], object] | None = None,
+        report_every: Duration = PROGRESS_EVERY,
     ) -> T: ...
 
     @overload
@@ -1192,6 +1193,7 @@ class Wait:
         on_timeout: OnTimeout = "raise",
         stopping: threading.Event | None = None,
         status: Callable[[], object] | None = None,
+        report_every: Duration = PROGRESS_EVERY,
     ) -> T | None: ...
 
     def until(
@@ -1203,11 +1205,13 @@ class Wait:
         on_timeout: OnTimeout = "raise",
         stopping: threading.Event | None = None,
         status: Callable[[], object] | None = None,
+        report_every: Duration = PROGRESS_EVERY,
     ) -> T | None:
         """Call fn() each `interval` until it returns a true value, and return that value. If
-        `stopping` is set first, return None. Each PROGRESS_EVERY seconds, the log shows that the wait
-        continues, with status() if it is given (for example "40 of 99 pods run"). A wait with
-        `stopping` runs in a background task and does not write these lines.
+        `stopping` is set first, return None. Each `report_every` seconds (default 60), the log shows
+        that the wait continues, with status() if it is given (for example "40 of 99 pods run"). The
+        wait checks this after each call of fn(), so the lines come at most once in each `interval`.
+        A wait with `stopping` runs in a background task and does not write these lines.
 
         Raises WaitTimeout after `timeout`. With on_timeout="return", returns None."""
         started = time.monotonic()
@@ -1218,7 +1222,7 @@ class Wait:
             if value:
                 return value
             elapsed = time.monotonic() - started
-            if stopping is None and time.monotonic() - reported >= PROGRESS_EVERY:
+            if stopping is None and time.monotonic() - reported >= seconds(report_every):
                 reported = time.monotonic()
                 self._t.log(progress_line(what, elapsed, seconds(timeout), status() if status else None))
             if elapsed > seconds(timeout):
