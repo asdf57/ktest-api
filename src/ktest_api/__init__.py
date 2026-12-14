@@ -42,7 +42,7 @@ from ._api import (
 from ._current import Cancelled, KtestError, cancel, in_call, interrupt
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
 from .engine.site import SiteError
-from .net import Expectation
+from .net import Expectation, ProbeResult
 from .session import Config, Session, connect
 
 __all__ = [
@@ -66,6 +66,7 @@ __all__ = [
     "NodeGroup",
     "Platform",
     "Pod",
+    "ProbeResult",
     "Process",
     "Result",
     "Session",
