@@ -1,10 +1,19 @@
-"""node.cri: the parsing of crictl output, recorded from crictl v1.11 to v1.37 on containerd 1.7 and 2.3."""
+"""Tests for node.cri. The tests read recorded crictl output of v1.11 to v1.37, on containerd 1.7 and 2.3."""
 
 import pathlib
 import unittest
 
-from ktest_api import KtestError
-from ktest_api.cri import parse_containers, parse_sandboxes, parse_version
+from ktest_api import KtestError, Pod
+from ktest_api._json import Json
+from ktest_api.cri import (
+    exec_status,
+    parse_containers,
+    parse_images,
+    parse_sandboxes,
+    parse_stats,
+    parse_status,
+    parse_version,
+)
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "crictl"
 # The runtime, the crictl version and the CRI API version of each recording.
@@ -69,6 +78,36 @@ class TestRecordedVersions(unittest.TestCase):
                 ]
                 self.assertTrue(all(s == seen[0] for s in seen), versions)
 
+    def test_status(self) -> None:
+        for runtime, version, _ in RECORDED:
+            with self.subTest(runtime=runtime, crictl=version):
+                st = parse_status(_read(runtime, version, "inspect"), boot=0.0)
+                self.assertEqual((st.state, st.exit_code, st.finished), ("running", 0, None))
+                assert st.created is not None and st.started is not None
+                self.assertGreater(st.started, st.created)
+                self.assertGreater(st.created, 1.5e9)
+                self.assertIn("info", st.raw)
+
+    def test_images(self) -> None:
+        for runtime, version, _ in RECORDED:
+            with self.subTest(runtime=runtime, crictl=version):
+                found = parse_images(_read(runtime, version, "images"))
+                self.assertTrue(found)
+                self.assertTrue(all(i.id.startswith("sha256:") and i.size > 0 for i in found))
+                self.assertTrue(any(t.startswith("registry.k8s.io/") for i in found for t in i.tags))
+
+    def test_stats(self) -> None:
+        for runtime, version, _ in RECORDED:
+            with self.subTest(runtime=runtime, crictl=version):
+                found = parse_stats(_read(runtime, version, "stats"))
+                self.assertTrue(found and all(s.container_id for s in found))
+                self.assertTrue(all(s.writable_layer_bytes is not None for s in found))
+                # A null CPU value of the runtime gives None, not 0; a value gives the number.
+                for st in found:
+                    cpu = st.raw.get("cpu")
+                    self.assertEqual(st.cpu_ns is None, not isinstance(cpu, dict))
+                self.assertTrue(any(st.cpu_ns for st in found))
+
     def test_a_newer_field_is_none_in_an_older_version(self) -> None:
         old = parse_sandboxes(_read("containerd-1.7", "v1.11.0", "pods"), 0.0)
         new = parse_sandboxes(_read("containerd-1.7", "v1.37.0", "pods"), 0.0)
@@ -89,6 +128,22 @@ class TestEncodings(unittest.TestCase):
             [(c.id, c.state, c.created) for c in found],
             [("a", "exited", 1.0), ("b", "running", 2.0), ("c", "exited", 3.0)],
         )
+
+    def test_exec_status(self) -> None:
+        old = 'oops\nlevel=fatal msg="execing command in container failed: command terminated with exit code 3"\n'
+        new = 'oops\nlevel=error msg="execing command in container 286a: command terminated with exit code 3"\n'
+        self.assertEqual(exec_status(old), (3, "oops\n"))
+        self.assertEqual(exec_status(new), (3, "oops\n"))
+        self.assertEqual(exec_status('level=error msg="...: command terminated with exit code 1"'), (1, ""))
+        missing = 'level=fatal msg="execing command in container: rpc error: code = NotFound desc = not found"\n'
+        self.assertEqual(exec_status(missing), (None, missing))
+
+    def test_runtime_uid_of_a_static_pod(self) -> None:
+        mirror = Pod.from_raw(
+            Json({"metadata": {"uid": "1c8b", "annotations": {"kubernetes.io/config.mirror": "43c5"}}})
+        )
+        plain = Pod.from_raw(Json({"metadata": {"uid": "9f00"}}))
+        self.assertEqual((mirror.runtime_uid, plain.runtime_uid), ("43c5", "9f00"))
 
     def test_an_empty_list(self) -> None:
         self.assertEqual(parse_sandboxes("{}", 0.0), [])

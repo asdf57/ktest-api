@@ -1,0 +1,3876 @@
+{
+  "info": {
+    "config": {
+      "annotations": {
+        "io.kubernetes.container.hash": "7091c023",
+        "io.kubernetes.container.restartCount": "1",
+        "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+        "io.kubernetes.container.terminationMessagePolicy": "File",
+        "io.kubernetes.pod.terminationGracePeriod": "30"
+      },
+      "command": [
+        "/usr/local/bin/kube-proxy",
+        "--config=/var/lib/kube-proxy/config.conf",
+        "--hostname-override=ktest-worker"
+      ],
+      "envs": [
+        {
+          "key": "NODE_NAME",
+          "value": "ktest-worker"
+        },
+        {
+          "key": "KUBE_DNS_PORT_9153_TCP",
+          "value": "tcp://10.96.0.10:9153"
+        },
+        {
+          "key": "KUBE_DNS_PORT_9153_TCP_PROTO",
+          "value": "tcp"
+        },
+        {
+          "key": "KUBE_DNS_PORT_9153_TCP_PORT",
+          "value": "9153"
+        },
+        {
+          "key": "KUBERNETES_SERVICE_HOST",
+          "value": "10.96.0.1"
+        },
+        {
+          "key": "KUBERNETES_PORT_443_TCP_ADDR",
+          "value": "10.96.0.1"
+        },
+        {
+          "key": "KUBE_DNS_SERVICE_PORT_DNS",
+          "value": "53"
+        },
+        {
+          "key": "KUBE_DNS_SERVICE_PORT_DNS_TCP",
+          "value": "53"
+        },
+        {
+          "key": "KUBE_DNS_PORT",
+          "value": "udp://10.96.0.10:53"
+        },
+        {
+          "key": "KUBE_DNS_PORT_53_UDP_PROTO",
+          "value": "udp"
+        },
+        {
+          "key": "KUBE_DNS_PORT_53_TCP",
+          "value": "tcp://10.96.0.10:53"
+        },
+        {
+          "key": "KUBERNETES_SERVICE_PORT_HTTPS",
+          "value": "443"
+        },
+        {
+          "key": "KUBERNETES_PORT",
+          "value": "tcp://10.96.0.1:443"
+        },
+        {
+          "key": "KUBE_DNS_SERVICE_PORT",
+          "value": "53"
+        },
+        {
+          "key": "KUBE_DNS_PORT_53_UDP",
+          "value": "udp://10.96.0.10:53"
+        },
+        {
+          "key": "KUBE_DNS_PORT_53_UDP_PORT",
+          "value": "53"
+        },
+        {
+          "key": "KUBE_DNS_PORT_53_TCP_PORT",
+          "value": "53"
+        },
+        {
+          "key": "KUBE_DNS_PORT_9153_TCP_ADDR",
+          "value": "10.96.0.10"
+        },
+        {
+          "key": "KUBERNETES_SERVICE_PORT",
+          "value": "443"
+        },
+        {
+          "key": "KUBERNETES_PORT_443_TCP_PORT",
+          "value": "443"
+        },
+        {
+          "key": "KUBE_DNS_SERVICE_HOST",
+          "value": "10.96.0.10"
+        },
+        {
+          "key": "KUBE_DNS_PORT_53_TCP_ADDR",
+          "value": "10.96.0.10"
+        },
+        {
+          "key": "KUBERNETES_PORT_443_TCP",
+          "value": "tcp://10.96.0.1:443"
+        },
+        {
+          "key": "KUBERNETES_PORT_443_TCP_PROTO",
+          "value": "tcp"
+        },
+        {
+          "key": "KUBE_DNS_SERVICE_PORT_METRICS",
+          "value": "9153"
+        },
+        {
+          "key": "KUBE_DNS_PORT_53_UDP_ADDR",
+          "value": "10.96.0.10"
+        },
+        {
+          "key": "KUBE_DNS_PORT_53_TCP_PROTO",
+          "value": "tcp"
+        }
+      ],
+      "image": {
+        "image": "sha256:d6a28daf3e6b0ac88d2c74d715a4a156a33c1acef57fe89bcd334c47532949e7",
+        "user_specified_image": "registry.k8s.io/kube-proxy:v1.37.0"
+      },
+      "labels": {
+        "io.kubernetes.container.name": "kube-proxy",
+        "io.kubernetes.pod.name": "kube-proxy-cmg6l",
+        "io.kubernetes.pod.namespace": "kube-system",
+        "io.kubernetes.pod.uid": "ed04391f-0a02-4e5c-84cf-55927c398e5d"
+      },
+      "linux": {
+        "resources": {
+          "cpu_period": 100000,
+          "cpu_shares": 2,
+          "hugepage_limits": [
+            {
+              "page_size": "2MB"
+            },
+            {
+              "page_size": "1GB"
+            }
+          ],
+          "oom_score_adj": -997,
+          "unified": {
+            "memory.low": "0",
+            "memory.min": "0",
+            "memory.oom.group": "1",
+            "memory.swap.max": "0"
+          }
+        },
+        "security_context": {
+          "masked_paths": [
+            "/proc/asound",
+            "/proc/acpi",
+            "/proc/interrupts",
+            "/proc/kcore",
+            "/proc/keys",
+            "/proc/latency_stats",
+            "/proc/timer_list",
+            "/proc/timer_stats",
+            "/proc/sched_debug",
+            "/proc/scsi",
+            "/sys/firmware",
+            "/sys/devices/virtual/powercap"
+          ],
+          "namespace_options": {
+            "network": 2,
+            "pid": 1,
+            "userns_options": {
+              "mode": 2
+            }
+          },
+          "privileged": true,
+          "readonly_paths": [
+            "/proc/bus",
+            "/proc/fs",
+            "/proc/irq",
+            "/proc/sys",
+            "/proc/sysrq-trigger"
+          ],
+          "run_as_user": {},
+          "seccomp": {
+            "profile_type": 1
+          }
+        }
+      },
+      "log_path": "kube-proxy/1.log",
+      "metadata": {
+        "attempt": 1,
+        "name": "kube-proxy"
+      },
+      "mounts": [
+        {
+          "container_path": "/var/lib/kube-proxy",
+          "host_path": "/var/lib/kubelet/pods/ed04391f-0a02-4e5c-84cf-55927c398e5d/volumes/kubernetes.io~configmap/kube-proxy",
+          "readonly": true
+        },
+        {
+          "container_path": "/run/xtables.lock",
+          "host_path": "/run/xtables.lock"
+        },
+        {
+          "container_path": "/lib/modules",
+          "host_path": "/lib/modules",
+          "readonly": true
+        },
+        {
+          "container_path": "/var/run/secrets/kubernetes.io/serviceaccount",
+          "host_path": "/var/lib/kubelet/pods/ed04391f-0a02-4e5c-84cf-55927c398e5d/volumes/kubernetes.io~projected/kube-api-access-d2qdx",
+          "readonly": true
+        },
+        {
+          "container_path": "/etc/hosts",
+          "host_path": "/var/lib/kubelet/pods/ed04391f-0a02-4e5c-84cf-55927c398e5d/etc-hosts"
+        },
+        {
+          "container_path": "/dev/termination-log",
+          "host_path": "/var/lib/kubelet/pods/ed04391f-0a02-4e5c-84cf-55927c398e5d/containers/kube-proxy/ae295d3f"
+        }
+      ]
+    },
+    "pid": 665,
+    "removing": false,
+    "runtimeOptions": {
+      "systemd_cgroup": true
+    },
+    "runtimeSpec": {
+      "annotations": {
+        "io.kubernetes.cri.container-name": "kube-proxy",
+        "io.kubernetes.cri.container-type": "container",
+        "io.kubernetes.cri.image-name": "registry.k8s.io/kube-proxy:v1.37.0",
+        "io.kubernetes.cri.sandbox-id": "0174796fd4cb859127babd5b99561a2d1a4346ba2c13d0827748198f07caaa03",
+        "io.kubernetes.cri.sandbox-name": "kube-proxy-cmg6l",
+        "io.kubernetes.cri.sandbox-namespace": "kube-system",
+        "io.kubernetes.cri.sandbox-uid": "ed04391f-0a02-4e5c-84cf-55927c398e5d"
+      },
+      "hooks": {
+        "createContainer": [
+          {
+            "path": "/kind/bin/mount-product-files.sh"
+          }
+        ]
+      },
+      "linux": {
+        "cgroupsPath": "kubelet-kubepods-besteffort-poded04391f_0a02_4e5c_84cf_55927c398e5d.slice:cri-containerd:d952eb008a2b4adf237ca1cc2c0a06db354012073fd47a557c3e476a43cebc49",
+        "devices": [
+          {
+            "fileMode": 420,
+            "gid": 0,
+            "major": 10,
+            "minor": 235,
+            "path": "/dev/autofs",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 995,
+            "major": 10,
+            "minor": 234,
+            "path": "/dev/btrfs-control",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 0,
+            "path": "/dev/bus/usb/001/001",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 1,
+            "path": "/dev/bus/usb/001/002",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 2,
+            "path": "/dev/bus/usb/001/003",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 3,
+            "path": "/dev/bus/usb/001/004",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 4,
+            "path": "/dev/bus/usb/001/005",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 5,
+            "path": "/dev/bus/usb/001/006",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 6,
+            "path": "/dev/bus/usb/001/007",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 7,
+            "path": "/dev/bus/usb/001/008",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 8,
+            "path": "/dev/bus/usb/001/009",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 9,
+            "path": "/dev/bus/usb/001/010",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 10,
+            "path": "/dev/bus/usb/001/011",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 11,
+            "path": "/dev/bus/usb/001/012",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 128,
+            "path": "/dev/bus/usb/002/001",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 129,
+            "path": "/dev/bus/usb/002/002",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 130,
+            "path": "/dev/bus/usb/002/003",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 131,
+            "path": "/dev/bus/usb/002/004",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 256,
+            "path": "/dev/bus/usb/003/001",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 0,
+            "major": 189,
+            "minor": 384,
+            "path": "/dev/bus/usb/004/001",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 0,
+            "path": "/dev/cpu/0/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 0,
+            "path": "/dev/cpu/0/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 1,
+            "path": "/dev/cpu/1/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 1,
+            "path": "/dev/cpu/1/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 10,
+            "path": "/dev/cpu/10/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 10,
+            "path": "/dev/cpu/10/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 11,
+            "path": "/dev/cpu/11/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 11,
+            "path": "/dev/cpu/11/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 12,
+            "path": "/dev/cpu/12/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 12,
+            "path": "/dev/cpu/12/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 13,
+            "path": "/dev/cpu/13/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 13,
+            "path": "/dev/cpu/13/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 14,
+            "path": "/dev/cpu/14/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 14,
+            "path": "/dev/cpu/14/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 15,
+            "path": "/dev/cpu/15/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 15,
+            "path": "/dev/cpu/15/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 2,
+            "path": "/dev/cpu/2/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 2,
+            "path": "/dev/cpu/2/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 3,
+            "path": "/dev/cpu/3/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 3,
+            "path": "/dev/cpu/3/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 4,
+            "path": "/dev/cpu/4/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 4,
+            "path": "/dev/cpu/4/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 5,
+            "path": "/dev/cpu/5/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 5,
+            "path": "/dev/cpu/5/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 6,
+            "path": "/dev/cpu/6/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 6,
+            "path": "/dev/cpu/6/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 7,
+            "path": "/dev/cpu/7/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 7,
+            "path": "/dev/cpu/7/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 8,
+            "path": "/dev/cpu/8/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 8,
+            "path": "/dev/cpu/8/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 203,
+            "minor": 9,
+            "path": "/dev/cpu/9/cpuid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 202,
+            "minor": 9,
+            "path": "/dev/cpu/9/msr",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 259,
+            "path": "/dev/cpu_dma_latency",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 260,
+            "path": "/dev/cpu_wakeup_latency",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 203,
+            "path": "/dev/cuse",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 250,
+            "minor": 0,
+            "path": "/dev/dma_heap/system",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 985,
+            "major": 226,
+            "minor": 1,
+            "path": "/dev/dri/card1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 989,
+            "major": 226,
+            "minor": 128,
+            "path": "/dev/dri/renderD128",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 238,
+            "minor": 0,
+            "path": "/dev/drm_dp_aux0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 238,
+            "minor": 1,
+            "path": "/dev/drm_dp_aux1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 238,
+            "minor": 2,
+            "path": "/dev/drm_dp_aux2",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 985,
+            "major": 29,
+            "minor": 0,
+            "path": "/dev/fb0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 0,
+            "major": 1,
+            "minor": 7,
+            "path": "/dev/full",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 0,
+            "major": 10,
+            "minor": 229,
+            "path": "/dev/fuse",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 234,
+            "minor": 0,
+            "path": "/dev/fwctl/fwctl0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 234,
+            "minor": 1,
+            "path": "/dev/fwctl/fwctl1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 254,
+            "minor": 0,
+            "path": "/dev/gpiochip0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 254,
+            "minor": 1,
+            "path": "/dev/gpiochip1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 243,
+            "minor": 0,
+            "path": "/dev/hidraw0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 243,
+            "minor": 1,
+            "path": "/dev/hidraw1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 243,
+            "minor": 10,
+            "path": "/dev/hidraw10",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 243,
+            "minor": 11,
+            "path": "/dev/hidraw11",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 243,
+            "minor": 12,
+            "path": "/dev/hidraw12",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 243,
+            "minor": 13,
+            "path": "/dev/hidraw13",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 243,
+            "minor": 2,
+            "path": "/dev/hidraw2",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 243,
+            "minor": 3,
+            "path": "/dev/hidraw3",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 243,
+            "minor": 4,
+            "path": "/dev/hidraw4",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 243,
+            "minor": 5,
+            "path": "/dev/hidraw5",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 243,
+            "minor": 6,
+            "path": "/dev/hidraw6",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 243,
+            "minor": 7,
+            "path": "/dev/hidraw7",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 243,
+            "minor": 8,
+            "path": "/dev/hidraw8",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 243,
+            "minor": 9,
+            "path": "/dev/hidraw9",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 228,
+            "path": "/dev/hpet",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 183,
+            "path": "/dev/hwrng",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 962,
+            "major": 89,
+            "minor": 0,
+            "path": "/dev/i2c-0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 962,
+            "major": 89,
+            "minor": 1,
+            "path": "/dev/i2c-1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 962,
+            "major": 89,
+            "minor": 10,
+            "path": "/dev/i2c-10",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 962,
+            "major": 89,
+            "minor": 11,
+            "path": "/dev/i2c-11",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 962,
+            "major": 89,
+            "minor": 12,
+            "path": "/dev/i2c-12",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 962,
+            "major": 89,
+            "minor": 2,
+            "path": "/dev/i2c-2",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 962,
+            "major": 89,
+            "minor": 3,
+            "path": "/dev/i2c-3",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 962,
+            "major": 89,
+            "minor": 4,
+            "path": "/dev/i2c-4",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 962,
+            "major": 89,
+            "minor": 5,
+            "path": "/dev/i2c-5",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 962,
+            "major": 89,
+            "minor": 6,
+            "path": "/dev/i2c-6",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 962,
+            "major": 89,
+            "minor": 7,
+            "path": "/dev/i2c-7",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 962,
+            "major": 89,
+            "minor": 8,
+            "path": "/dev/i2c-8",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 962,
+            "major": 89,
+            "minor": 9,
+            "path": "/dev/i2c-9",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 0,
+            "major": 10,
+            "minor": 267,
+            "path": "/dev/infiniband/rdma_cm",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 231,
+            "minor": 0,
+            "path": "/dev/infiniband/umad0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 231,
+            "minor": 1,
+            "path": "/dev/infiniband/umad1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 0,
+            "major": 231,
+            "minor": 192,
+            "path": "/dev/infiniband/uverbs0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 0,
+            "major": 231,
+            "minor": 193,
+            "path": "/dev/infiniband/uverbs1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 64,
+            "path": "/dev/input/event0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 65,
+            "path": "/dev/input/event1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 74,
+            "path": "/dev/input/event10",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 75,
+            "path": "/dev/input/event11",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 76,
+            "path": "/dev/input/event12",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 77,
+            "path": "/dev/input/event13",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 78,
+            "path": "/dev/input/event14",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 79,
+            "path": "/dev/input/event15",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 80,
+            "path": "/dev/input/event16",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 81,
+            "path": "/dev/input/event17",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 82,
+            "path": "/dev/input/event18",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 83,
+            "path": "/dev/input/event19",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 66,
+            "path": "/dev/input/event2",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 84,
+            "path": "/dev/input/event20",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 85,
+            "path": "/dev/input/event21",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 86,
+            "path": "/dev/input/event22",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 87,
+            "path": "/dev/input/event23",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 88,
+            "path": "/dev/input/event24",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 89,
+            "path": "/dev/input/event25",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 256,
+            "path": "/dev/input/event256",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 257,
+            "path": "/dev/input/event257",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 90,
+            "path": "/dev/input/event26",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 91,
+            "path": "/dev/input/event27",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 92,
+            "path": "/dev/input/event28",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 93,
+            "path": "/dev/input/event29",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 67,
+            "path": "/dev/input/event3",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 94,
+            "path": "/dev/input/event30",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 95,
+            "path": "/dev/input/event31",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 68,
+            "path": "/dev/input/event4",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 69,
+            "path": "/dev/input/event5",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 70,
+            "path": "/dev/input/event6",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 71,
+            "path": "/dev/input/event7",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 72,
+            "path": "/dev/input/event8",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 73,
+            "path": "/dev/input/event9",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 63,
+            "path": "/dev/input/mice",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 32,
+            "path": "/dev/input/mouse0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 33,
+            "path": "/dev/input/mouse1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 34,
+            "path": "/dev/input/mouse2",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 35,
+            "path": "/dev/input/mouse3",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 13,
+            "minor": 36,
+            "path": "/dev/input/mouse4",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 989,
+            "major": 237,
+            "minor": 0,
+            "path": "/dev/kfd",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 420,
+            "gid": 0,
+            "major": 1,
+            "minor": 11,
+            "path": "/dev/kmsg",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 10,
+            "minor": 232,
+            "path": "/dev/kvm",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 6,
+            "major": 10,
+            "minor": 237,
+            "path": "/dev/loop-control",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 236,
+            "path": "/dev/mapper/control",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 416,
+            "gid": 993,
+            "major": 1,
+            "minor": 1,
+            "path": "/dev/mem",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 0,
+            "major": 10,
+            "minor": 200,
+            "path": "/dev/net/tun",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 239,
+            "minor": 0,
+            "path": "/dev/ng0n1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 239,
+            "minor": 1,
+            "path": "/dev/ng1n1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 0,
+            "major": 10,
+            "minor": 261,
+            "path": "/dev/ntsync",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 0,
+            "major": 1,
+            "minor": 3,
+            "path": "/dev/null",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 240,
+            "minor": 0,
+            "path": "/dev/nvme0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 995,
+            "major": 259,
+            "minor": 0,
+            "path": "/dev/nvme0n1",
+            "type": "b",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 995,
+            "major": 259,
+            "minor": 1,
+            "path": "/dev/nvme0n1p1",
+            "type": "b",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 995,
+            "major": 259,
+            "minor": 2,
+            "path": "/dev/nvme0n1p2",
+            "type": "b",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 995,
+            "major": 259,
+            "minor": 3,
+            "path": "/dev/nvme0n1p3",
+            "type": "b",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 240,
+            "minor": 1,
+            "path": "/dev/nvme1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 995,
+            "major": 259,
+            "minor": 4,
+            "path": "/dev/nvme1n1",
+            "type": "b",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 995,
+            "major": 259,
+            "minor": 5,
+            "path": "/dev/nvme1n1p1",
+            "type": "b",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 995,
+            "major": 259,
+            "minor": 6,
+            "path": "/dev/nvme1n1p2",
+            "type": "b",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 995,
+            "major": 259,
+            "minor": 7,
+            "path": "/dev/nvme1n1p3",
+            "type": "b",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 144,
+            "path": "/dev/nvram",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 416,
+            "gid": 993,
+            "major": 1,
+            "minor": 4,
+            "path": "/dev/port",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 108,
+            "minor": 0,
+            "path": "/dev/ppp",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 236,
+            "minor": 0,
+            "path": "/dev/pps0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 1,
+            "path": "/dev/psaux",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 940,
+            "major": 235,
+            "minor": 0,
+            "path": "/dev/ptp0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 940,
+            "major": 235,
+            "minor": 1,
+            "path": "/dev/ptp1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 436,
+            "gid": 940,
+            "major": 235,
+            "minor": 2,
+            "path": "/dev/ptp2",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 0,
+            "major": 1,
+            "minor": 8,
+            "path": "/dev/random",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 982,
+            "major": 10,
+            "minor": 242,
+            "path": "/dev/rfkill",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 940,
+            "major": 249,
+            "minor": 0,
+            "path": "/dev/rtc0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 231,
+            "path": "/dev/snapshot",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 996,
+            "major": 116,
+            "minor": 8,
+            "path": "/dev/snd/controlC0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 996,
+            "major": 116,
+            "minor": 14,
+            "path": "/dev/snd/controlC1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 996,
+            "major": 116,
+            "minor": 7,
+            "path": "/dev/snd/hwC0D0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 996,
+            "major": 116,
+            "minor": 13,
+            "path": "/dev/snd/hwC1D0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 996,
+            "major": 116,
+            "minor": 6,
+            "path": "/dev/snd/pcmC0D10p",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 996,
+            "major": 116,
+            "minor": 2,
+            "path": "/dev/snd/pcmC0D3p",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 996,
+            "major": 116,
+            "minor": 3,
+            "path": "/dev/snd/pcmC0D7p",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 996,
+            "major": 116,
+            "minor": 4,
+            "path": "/dev/snd/pcmC0D8p",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 996,
+            "major": 116,
+            "minor": 5,
+            "path": "/dev/snd/pcmC0D9p",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 996,
+            "major": 116,
+            "minor": 10,
+            "path": "/dev/snd/pcmC1D0c",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 996,
+            "major": 116,
+            "minor": 9,
+            "path": "/dev/snd/pcmC1D0p",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 996,
+            "major": 116,
+            "minor": 11,
+            "path": "/dev/snd/pcmC1D1p",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 996,
+            "major": 116,
+            "minor": 12,
+            "path": "/dev/snd/pcmC1D2c",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 29,
+            "major": 116,
+            "minor": 1,
+            "path": "/dev/snd/seq",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 29,
+            "major": 116,
+            "minor": 33,
+            "path": "/dev/snd/timer",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 509,
+            "minor": 1,
+            "path": "/dev/tap7",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 0,
+            "major": 10,
+            "minor": 224,
+            "path": "/dev/tpm0",
+            "type": "c",
+            "uid": 975
+          },
+          {
+            "fileMode": 432,
+            "gid": 975,
+            "major": 252,
+            "minor": 65536,
+            "path": "/dev/tpmrm0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 5,
+            "major": 5,
+            "minor": 0,
+            "path": "/dev/tty",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 4,
+            "minor": 0,
+            "path": "/dev/tty0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 1,
+            "path": "/dev/tty1",
+            "type": "c",
+            "uid": 1000
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 10,
+            "path": "/dev/tty10",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 11,
+            "path": "/dev/tty11",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 12,
+            "path": "/dev/tty12",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 13,
+            "path": "/dev/tty13",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 14,
+            "path": "/dev/tty14",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 15,
+            "path": "/dev/tty15",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 16,
+            "path": "/dev/tty16",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 17,
+            "path": "/dev/tty17",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 18,
+            "path": "/dev/tty18",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 19,
+            "path": "/dev/tty19",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 2,
+            "path": "/dev/tty2",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 20,
+            "path": "/dev/tty20",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 21,
+            "path": "/dev/tty21",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 22,
+            "path": "/dev/tty22",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 23,
+            "path": "/dev/tty23",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 24,
+            "path": "/dev/tty24",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 25,
+            "path": "/dev/tty25",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 26,
+            "path": "/dev/tty26",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 27,
+            "path": "/dev/tty27",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 28,
+            "path": "/dev/tty28",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 29,
+            "path": "/dev/tty29",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 3,
+            "path": "/dev/tty3",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 30,
+            "path": "/dev/tty30",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 31,
+            "path": "/dev/tty31",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 32,
+            "path": "/dev/tty32",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 33,
+            "path": "/dev/tty33",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 34,
+            "path": "/dev/tty34",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 35,
+            "path": "/dev/tty35",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 36,
+            "path": "/dev/tty36",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 37,
+            "path": "/dev/tty37",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 38,
+            "path": "/dev/tty38",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 39,
+            "path": "/dev/tty39",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 4,
+            "path": "/dev/tty4",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 40,
+            "path": "/dev/tty40",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 41,
+            "path": "/dev/tty41",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 42,
+            "path": "/dev/tty42",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 43,
+            "path": "/dev/tty43",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 44,
+            "path": "/dev/tty44",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 45,
+            "path": "/dev/tty45",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 46,
+            "path": "/dev/tty46",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 47,
+            "path": "/dev/tty47",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 48,
+            "path": "/dev/tty48",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 49,
+            "path": "/dev/tty49",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 5,
+            "path": "/dev/tty5",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 50,
+            "path": "/dev/tty50",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 51,
+            "path": "/dev/tty51",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 52,
+            "path": "/dev/tty52",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 53,
+            "path": "/dev/tty53",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 54,
+            "path": "/dev/tty54",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 55,
+            "path": "/dev/tty55",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 56,
+            "path": "/dev/tty56",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 57,
+            "path": "/dev/tty57",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 58,
+            "path": "/dev/tty58",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 59,
+            "path": "/dev/tty59",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 6,
+            "path": "/dev/tty6",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 60,
+            "path": "/dev/tty60",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 61,
+            "path": "/dev/tty61",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 62,
+            "path": "/dev/tty62",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 63,
+            "path": "/dev/tty63",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 7,
+            "path": "/dev/tty7",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 8,
+            "path": "/dev/tty8",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 5,
+            "major": 4,
+            "minor": 9,
+            "path": "/dev/tty9",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 64,
+            "path": "/dev/ttyS0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 65,
+            "path": "/dev/ttyS1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 74,
+            "path": "/dev/ttyS10",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 75,
+            "path": "/dev/ttyS11",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 76,
+            "path": "/dev/ttyS12",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 77,
+            "path": "/dev/ttyS13",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 78,
+            "path": "/dev/ttyS14",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 79,
+            "path": "/dev/ttyS15",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 80,
+            "path": "/dev/ttyS16",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 81,
+            "path": "/dev/ttyS17",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 82,
+            "path": "/dev/ttyS18",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 83,
+            "path": "/dev/ttyS19",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 66,
+            "path": "/dev/ttyS2",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 84,
+            "path": "/dev/ttyS20",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 85,
+            "path": "/dev/ttyS21",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 86,
+            "path": "/dev/ttyS22",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 87,
+            "path": "/dev/ttyS23",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 88,
+            "path": "/dev/ttyS24",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 89,
+            "path": "/dev/ttyS25",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 90,
+            "path": "/dev/ttyS26",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 91,
+            "path": "/dev/ttyS27",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 92,
+            "path": "/dev/ttyS28",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 93,
+            "path": "/dev/ttyS29",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 67,
+            "path": "/dev/ttyS3",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 94,
+            "path": "/dev/ttyS30",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 95,
+            "path": "/dev/ttyS31",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 68,
+            "path": "/dev/ttyS4",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 69,
+            "path": "/dev/ttyS5",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 70,
+            "path": "/dev/ttyS6",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 71,
+            "path": "/dev/ttyS7",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 72,
+            "path": "/dev/ttyS8",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 986,
+            "major": 4,
+            "minor": 73,
+            "path": "/dev/ttyS9",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 992,
+            "major": 10,
+            "minor": 258,
+            "path": "/dev/udmabuf",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 994,
+            "major": 10,
+            "minor": 239,
+            "path": "/dev/uhid",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 994,
+            "major": 10,
+            "minor": 223,
+            "path": "/dev/uinput",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 0,
+            "major": 1,
+            "minor": 9,
+            "path": "/dev/urandom",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 180,
+            "minor": 96,
+            "path": "/dev/usb/hiddev0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 180,
+            "minor": 97,
+            "path": "/dev/usb/hiddev1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 180,
+            "minor": 98,
+            "path": "/dev/usb/hiddev2",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 180,
+            "minor": 99,
+            "path": "/dev/usb/hiddev3",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 180,
+            "minor": 100,
+            "path": "/dev/usb/hiddev4",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 180,
+            "minor": 101,
+            "path": "/dev/usb/hiddev5",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 257,
+            "path": "/dev/userfaultfd",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 240,
+            "path": "/dev/userio",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 264,
+            "path": "/dev/vboxdrv",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 0,
+            "major": 10,
+            "minor": 265,
+            "path": "/dev/vboxdrvu",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 266,
+            "path": "/dev/vboxnetctl",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 108,
+            "major": 189,
+            "minor": 2,
+            "path": "/dev/vboxusb/001/003",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 108,
+            "major": 189,
+            "minor": 3,
+            "path": "/dev/vboxusb/001/004",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 108,
+            "major": 189,
+            "minor": 4,
+            "path": "/dev/vboxusb/001/005",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 108,
+            "major": 189,
+            "minor": 5,
+            "path": "/dev/vboxusb/001/006",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 108,
+            "major": 189,
+            "minor": 7,
+            "path": "/dev/vboxusb/001/008",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 108,
+            "major": 189,
+            "minor": 10,
+            "path": "/dev/vboxusb/001/011",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 108,
+            "major": 189,
+            "minor": 11,
+            "path": "/dev/vboxusb/001/012",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 108,
+            "major": 189,
+            "minor": 131,
+            "path": "/dev/vboxusb/002/004",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 0,
+            "path": "/dev/vcs",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 1,
+            "path": "/dev/vcs1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 2,
+            "path": "/dev/vcs2",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 3,
+            "path": "/dev/vcs3",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 4,
+            "path": "/dev/vcs4",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 5,
+            "path": "/dev/vcs5",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 6,
+            "path": "/dev/vcs6",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 128,
+            "path": "/dev/vcsa",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 129,
+            "path": "/dev/vcsa1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 130,
+            "path": "/dev/vcsa2",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 131,
+            "path": "/dev/vcsa3",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 132,
+            "path": "/dev/vcsa4",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 133,
+            "path": "/dev/vcsa5",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 134,
+            "path": "/dev/vcsa6",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 64,
+            "path": "/dev/vcsu",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 65,
+            "path": "/dev/vcsu1",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 66,
+            "path": "/dev/vcsu2",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 67,
+            "path": "/dev/vcsu3",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 68,
+            "path": "/dev/vcsu4",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 69,
+            "path": "/dev/vcsu5",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 5,
+            "major": 7,
+            "minor": 70,
+            "path": "/dev/vcsu6",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 0,
+            "major": 10,
+            "minor": 196,
+            "path": "/dev/vfio/vfio",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 256,
+            "path": "/dev/vga_arbiter",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 137,
+            "path": "/dev/vhci",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 10,
+            "minor": 238,
+            "path": "/dev/vhost-net",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 432,
+            "gid": 994,
+            "major": 10,
+            "minor": 241,
+            "path": "/dev/vhost-vsock",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 262,
+            "path": "/dev/vmci",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 263,
+            "path": "/dev/vmmon",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 10,
+            "minor": 130,
+            "path": "/dev/watchdog",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 384,
+            "gid": 0,
+            "major": 246,
+            "minor": 0,
+            "path": "/dev/watchdog0",
+            "type": "c",
+            "uid": 0
+          },
+          {
+            "fileMode": 438,
+            "gid": 0,
+            "major": 1,
+            "minor": 5,
+            "path": "/dev/zero",
+            "type": "c",
+            "uid": 0
+          }
+        ],
+        "namespaces": [
+          {
+            "type": "pid"
+          },
+          {
+            "path": "/proc/608/ns/ipc",
+            "type": "ipc"
+          },
+          {
+            "path": "/proc/608/ns/uts",
+            "type": "uts"
+          },
+          {
+            "type": "mount"
+          },
+          {
+            "path": "/proc/608/ns/net",
+            "type": "network"
+          }
+        ],
+        "resources": {
+          "cpu": {
+            "period": 100000,
+            "shares": 2
+          },
+          "devices": [
+            {
+              "access": "rwm",
+              "allow": true
+            }
+          ],
+          "memory": {},
+          "unified": {
+            "memory.low": "0",
+            "memory.min": "0",
+            "memory.oom.group": "1",
+            "memory.swap.max": "0"
+          }
+        }
+      },
+      "mounts": [
+        {
+          "destination": "/proc",
+          "options": [
+            "nosuid",
+            "noexec",
+            "nodev"
+          ],
+          "source": "proc",
+          "type": "proc"
+        },
+        {
+          "destination": "/dev",
+          "options": [
+            "nosuid",
+            "strictatime",
+            "mode=755",
+            "size=65536k"
+          ],
+          "source": "tmpfs",
+          "type": "tmpfs"
+        },
+        {
+          "destination": "/dev/pts",
+          "options": [
+            "nosuid",
+            "noexec",
+            "newinstance",
+            "ptmxmode=0666",
+            "mode=0620",
+            "gid=5"
+          ],
+          "source": "devpts",
+          "type": "devpts"
+        },
+        {
+          "destination": "/dev/mqueue",
+          "options": [
+            "nosuid",
+            "noexec",
+            "nodev"
+          ],
+          "source": "mqueue",
+          "type": "mqueue"
+        },
+        {
+          "destination": "/sys",
+          "options": [
+            "nosuid",
+            "noexec",
+            "nodev",
+            "rw"
+          ],
+          "source": "sysfs",
+          "type": "sysfs"
+        },
+        {
+          "destination": "/sys/fs/cgroup",
+          "options": [
+            "nosuid",
+            "noexec",
+            "nodev",
+            "relatime",
+            "rw"
+          ],
+          "source": "cgroup",
+          "type": "cgroup"
+        },
+        {
+          "destination": "/run/xtables.lock",
+          "options": [
+            "rbind",
+            "rprivate",
+            "rw"
+          ],
+          "source": "/run/xtables.lock",
+          "type": "bind"
+        },
+        {
+          "destination": "/lib/modules",
+          "options": [
+            "rbind",
+            "rprivate",
+            "ro"
+          ],
+          "source": "/lib/modules",
+          "type": "bind"
+        },
+        {
+          "destination": "/etc/hosts",
+          "options": [
+            "rbind",
+            "rprivate",
+            "rw"
+          ],
+          "source": "/var/lib/kubelet/pods/ed04391f-0a02-4e5c-84cf-55927c398e5d/etc-hosts",
+          "type": "bind"
+        },
+        {
+          "destination": "/dev/termination-log",
+          "options": [
+            "rbind",
+            "rprivate",
+            "rw"
+          ],
+          "source": "/var/lib/kubelet/pods/ed04391f-0a02-4e5c-84cf-55927c398e5d/containers/kube-proxy/ae295d3f",
+          "type": "bind"
+        },
+        {
+          "destination": "/etc/hostname",
+          "options": [
+            "rbind",
+            "rprivate",
+            "rw"
+          ],
+          "source": "/var/lib/containerd/io.containerd.grpc.v1.cri/sandboxes/0174796fd4cb859127babd5b99561a2d1a4346ba2c13d0827748198f07caaa03/hostname",
+          "type": "bind"
+        },
+        {
+          "destination": "/etc/resolv.conf",
+          "options": [
+            "rbind",
+            "rprivate",
+            "rw"
+          ],
+          "source": "/var/lib/containerd/io.containerd.grpc.v1.cri/sandboxes/0174796fd4cb859127babd5b99561a2d1a4346ba2c13d0827748198f07caaa03/resolv.conf",
+          "type": "bind"
+        },
+        {
+          "destination": "/dev/shm",
+          "options": [
+            "rbind",
+            "rprivate",
+            "rw"
+          ],
+          "source": "/run/containerd/io.containerd.grpc.v1.cri/sandboxes/0174796fd4cb859127babd5b99561a2d1a4346ba2c13d0827748198f07caaa03/shm",
+          "type": "bind"
+        },
+        {
+          "destination": "/var/lib/kube-proxy",
+          "options": [
+            "rbind",
+            "rprivate",
+            "ro"
+          ],
+          "source": "/var/lib/kubelet/pods/ed04391f-0a02-4e5c-84cf-55927c398e5d/volumes/kubernetes.io~configmap/kube-proxy",
+          "type": "bind"
+        },
+        {
+          "destination": "/var/run/secrets/kubernetes.io/serviceaccount",
+          "options": [
+            "rbind",
+            "rprivate",
+            "ro"
+          ],
+          "source": "/var/lib/kubelet/pods/ed04391f-0a02-4e5c-84cf-55927c398e5d/volumes/kubernetes.io~projected/kube-api-access-d2qdx",
+          "type": "bind"
+        }
+      ],
+      "ociVersion": "1.3.0",
+      "process": {
+        "args": [
+          "/usr/local/bin/kube-proxy",
+          "--config=/var/lib/kube-proxy/config.conf",
+          "--hostname-override=ktest-worker"
+        ],
+        "capabilities": {
+          "bounding": [
+            "CAP_CHOWN",
+            "CAP_DAC_OVERRIDE",
+            "CAP_DAC_READ_SEARCH",
+            "CAP_FOWNER",
+            "CAP_FSETID",
+            "CAP_KILL",
+            "CAP_SETGID",
+            "CAP_SETUID",
+            "CAP_SETPCAP",
+            "CAP_LINUX_IMMUTABLE",
+            "CAP_NET_BIND_SERVICE",
+            "CAP_NET_BROADCAST",
+            "CAP_NET_ADMIN",
+            "CAP_NET_RAW",
+            "CAP_IPC_LOCK",
+            "CAP_IPC_OWNER",
+            "CAP_SYS_MODULE",
+            "CAP_SYS_RAWIO",
+            "CAP_SYS_CHROOT",
+            "CAP_SYS_PTRACE",
+            "CAP_SYS_PACCT",
+            "CAP_SYS_ADMIN",
+            "CAP_SYS_BOOT",
+            "CAP_SYS_NICE",
+            "CAP_SYS_RESOURCE",
+            "CAP_SYS_TIME",
+            "CAP_SYS_TTY_CONFIG",
+            "CAP_MKNOD",
+            "CAP_LEASE",
+            "CAP_AUDIT_WRITE",
+            "CAP_AUDIT_CONTROL",
+            "CAP_SETFCAP",
+            "CAP_MAC_OVERRIDE",
+            "CAP_MAC_ADMIN",
+            "CAP_SYSLOG",
+            "CAP_WAKE_ALARM",
+            "CAP_BLOCK_SUSPEND",
+            "CAP_AUDIT_READ",
+            "CAP_PERFMON",
+            "CAP_BPF",
+            "CAP_CHECKPOINT_RESTORE"
+          ],
+          "effective": [
+            "CAP_CHOWN",
+            "CAP_DAC_OVERRIDE",
+            "CAP_DAC_READ_SEARCH",
+            "CAP_FOWNER",
+            "CAP_FSETID",
+            "CAP_KILL",
+            "CAP_SETGID",
+            "CAP_SETUID",
+            "CAP_SETPCAP",
+            "CAP_LINUX_IMMUTABLE",
+            "CAP_NET_BIND_SERVICE",
+            "CAP_NET_BROADCAST",
+            "CAP_NET_ADMIN",
+            "CAP_NET_RAW",
+            "CAP_IPC_LOCK",
+            "CAP_IPC_OWNER",
+            "CAP_SYS_MODULE",
+            "CAP_SYS_RAWIO",
+            "CAP_SYS_CHROOT",
+            "CAP_SYS_PTRACE",
+            "CAP_SYS_PACCT",
+            "CAP_SYS_ADMIN",
+            "CAP_SYS_BOOT",
+            "CAP_SYS_NICE",
+            "CAP_SYS_RESOURCE",
+            "CAP_SYS_TIME",
+            "CAP_SYS_TTY_CONFIG",
+            "CAP_MKNOD",
+            "CAP_LEASE",
+            "CAP_AUDIT_WRITE",
+            "CAP_AUDIT_CONTROL",
+            "CAP_SETFCAP",
+            "CAP_MAC_OVERRIDE",
+            "CAP_MAC_ADMIN",
+            "CAP_SYSLOG",
+            "CAP_WAKE_ALARM",
+            "CAP_BLOCK_SUSPEND",
+            "CAP_AUDIT_READ",
+            "CAP_PERFMON",
+            "CAP_BPF",
+            "CAP_CHECKPOINT_RESTORE"
+          ],
+          "permitted": [
+            "CAP_CHOWN",
+            "CAP_DAC_OVERRIDE",
+            "CAP_DAC_READ_SEARCH",
+            "CAP_FOWNER",
+            "CAP_FSETID",
+            "CAP_KILL",
+            "CAP_SETGID",
+            "CAP_SETUID",
+            "CAP_SETPCAP",
+            "CAP_LINUX_IMMUTABLE",
+            "CAP_NET_BIND_SERVICE",
+            "CAP_NET_BROADCAST",
+            "CAP_NET_ADMIN",
+            "CAP_NET_RAW",
+            "CAP_IPC_LOCK",
+            "CAP_IPC_OWNER",
+            "CAP_SYS_MODULE",
+            "CAP_SYS_RAWIO",
+            "CAP_SYS_CHROOT",
+            "CAP_SYS_PTRACE",
+            "CAP_SYS_PACCT",
+            "CAP_SYS_ADMIN",
+            "CAP_SYS_BOOT",
+            "CAP_SYS_NICE",
+            "CAP_SYS_RESOURCE",
+            "CAP_SYS_TIME",
+            "CAP_SYS_TTY_CONFIG",
+            "CAP_MKNOD",
+            "CAP_LEASE",
+            "CAP_AUDIT_WRITE",
+            "CAP_AUDIT_CONTROL",
+            "CAP_SETFCAP",
+            "CAP_MAC_OVERRIDE",
+            "CAP_MAC_ADMIN",
+            "CAP_SYSLOG",
+            "CAP_WAKE_ALARM",
+            "CAP_BLOCK_SUSPEND",
+            "CAP_AUDIT_READ",
+            "CAP_PERFMON",
+            "CAP_BPF",
+            "CAP_CHECKPOINT_RESTORE"
+          ]
+        },
+        "cwd": "/",
+        "env": [
+          "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          "HOSTNAME=ktest-worker",
+          "NODE_NAME=ktest-worker",
+          "KUBE_DNS_PORT_9153_TCP=tcp://10.96.0.10:9153",
+          "KUBE_DNS_PORT_9153_TCP_PROTO=tcp",
+          "KUBE_DNS_PORT_9153_TCP_PORT=9153",
+          "KUBERNETES_SERVICE_HOST=10.96.0.1",
+          "KUBERNETES_PORT_443_TCP_ADDR=10.96.0.1",
+          "KUBE_DNS_SERVICE_PORT_DNS=53",
+          "KUBE_DNS_SERVICE_PORT_DNS_TCP=53",
+          "KUBE_DNS_PORT=udp://10.96.0.10:53",
+          "KUBE_DNS_PORT_53_UDP_PROTO=udp",
+          "KUBE_DNS_PORT_53_TCP=tcp://10.96.0.10:53",
+          "KUBERNETES_SERVICE_PORT_HTTPS=443",
+          "KUBERNETES_PORT=tcp://10.96.0.1:443",
+          "KUBE_DNS_SERVICE_PORT=53",
+          "KUBE_DNS_PORT_53_UDP=udp://10.96.0.10:53",
+          "KUBE_DNS_PORT_53_UDP_PORT=53",
+          "KUBE_DNS_PORT_53_TCP_PORT=53",
+          "KUBE_DNS_PORT_9153_TCP_ADDR=10.96.0.10",
+          "KUBERNETES_SERVICE_PORT=443",
+          "KUBERNETES_PORT_443_TCP_PORT=443",
+          "KUBE_DNS_SERVICE_HOST=10.96.0.10",
+          "KUBE_DNS_PORT_53_TCP_ADDR=10.96.0.10",
+          "KUBERNETES_PORT_443_TCP=tcp://10.96.0.1:443",
+          "KUBERNETES_PORT_443_TCP_PROTO=tcp",
+          "KUBE_DNS_SERVICE_PORT_METRICS=9153",
+          "KUBE_DNS_PORT_53_UDP_ADDR=10.96.0.10",
+          "KUBE_DNS_PORT_53_TCP_PROTO=tcp"
+        ],
+        "oomScoreAdj": -997,
+        "user": {
+          "additionalGids": [
+            0
+          ],
+          "gid": 0,
+          "uid": 0
+        }
+      },
+      "root": {
+        "path": "rootfs"
+      }
+    },
+    "runtimeType": "io.containerd.runc.v2",
+    "sandboxID": "0174796fd4cb859127babd5b99561a2d1a4346ba2c13d0827748198f07caaa03",
+    "snapshotKey": "d952eb008a2b4adf237ca1cc2c0a06db354012073fd47a557c3e476a43cebc49",
+    "snapshotter": "overlayfs"
+  },
+  "status": {
+    "annotations": {
+      "io.kubernetes.container.hash": "7091c023",
+      "io.kubernetes.container.restartCount": "1",
+      "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+      "io.kubernetes.container.terminationMessagePolicy": "File",
+      "io.kubernetes.pod.terminationGracePeriod": "30"
+    },
+    "createdAt": "2026-12-13T21:14:52.070975829Z",
+    "exitCode": 0,
+    "finishedAt": "0001-01-01T00:00:00Z",
+    "id": "d952eb008a2b4adf237ca1cc2c0a06db354012073fd47a557c3e476a43cebc49",
+    "image": {
+      "annotations": {},
+      "image": "registry.k8s.io/kube-proxy-amd64:v1.37.0",
+      "imageRef": "",
+      "runtimeHandler": "",
+      "userSpecifiedImage": ""
+    },
+    "imageId": "sha256:d6a28daf3e6b0ac88d2c74d715a4a156a33c1acef57fe89bcd334c47532949e7",
+    "imageRef": "docker.io/library/import-2026-08-26@sha256:1aa5cce2a7d436c309f705cf2a32a50f8378a2b6f2e5dd4bb26f81c714dd0b86",
+    "labels": {
+      "io.kubernetes.container.name": "kube-proxy",
+      "io.kubernetes.pod.name": "kube-proxy-cmg6l",
+      "io.kubernetes.pod.namespace": "kube-system",
+      "io.kubernetes.pod.uid": "ed04391f-0a02-4e5c-84cf-55927c398e5d"
+    },
+    "logPath": "/var/log/pods/kube-system_kube-proxy-cmg6l_ed04391f-0a02-4e5c-84cf-55927c398e5d/kube-proxy/1.log",
+    "message": "",
+    "metadata": {
+      "attempt": 1,
+      "name": "kube-proxy"
+    },
+    "mounts": [
+      {
+        "containerPath": "/var/lib/kube-proxy",
+        "gidMappings": [],
+        "hostPath": "/var/lib/kubelet/pods/ed04391f-0a02-4e5c-84cf-55927c398e5d/volumes/kubernetes.io~configmap/kube-proxy",
+        "imageSubPath": "",
+        "mountOptions": [],
+        "propagation": "PROPAGATION_PRIVATE",
+        "readonly": true,
+        "recursiveReadOnly": false,
+        "selinuxRelabel": false,
+        "uidMappings": []
+      },
+      {
+        "containerPath": "/run/xtables.lock",
+        "gidMappings": [],
+        "hostPath": "/run/xtables.lock",
+        "imageSubPath": "",
+        "mountOptions": [],
+        "propagation": "PROPAGATION_PRIVATE",
+        "readonly": false,
+        "recursiveReadOnly": false,
+        "selinuxRelabel": false,
+        "uidMappings": []
+      },
+      {
+        "containerPath": "/lib/modules",
+        "gidMappings": [],
+        "hostPath": "/lib/modules",
+        "imageSubPath": "",
+        "mountOptions": [],
+        "propagation": "PROPAGATION_PRIVATE",
+        "readonly": true,
+        "recursiveReadOnly": false,
+        "selinuxRelabel": false,
+        "uidMappings": []
+      },
+      {
+        "containerPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+        "gidMappings": [],
+        "hostPath": "/var/lib/kubelet/pods/ed04391f-0a02-4e5c-84cf-55927c398e5d/volumes/kubernetes.io~projected/kube-api-access-d2qdx",
+        "imageSubPath": "",
+        "mountOptions": [],
+        "propagation": "PROPAGATION_PRIVATE",
+        "readonly": true,
+        "recursiveReadOnly": false,
+        "selinuxRelabel": false,
+        "uidMappings": []
+      },
+      {
+        "containerPath": "/etc/hosts",
+        "gidMappings": [],
+        "hostPath": "/var/lib/kubelet/pods/ed04391f-0a02-4e5c-84cf-55927c398e5d/etc-hosts",
+        "imageSubPath": "",
+        "mountOptions": [],
+        "propagation": "PROPAGATION_PRIVATE",
+        "readonly": false,
+        "recursiveReadOnly": false,
+        "selinuxRelabel": false,
+        "uidMappings": []
+      },
+      {
+        "containerPath": "/dev/termination-log",
+        "gidMappings": [],
+        "hostPath": "/var/lib/kubelet/pods/ed04391f-0a02-4e5c-84cf-55927c398e5d/containers/kube-proxy/ae295d3f",
+        "imageSubPath": "",
+        "mountOptions": [],
+        "propagation": "PROPAGATION_PRIVATE",
+        "readonly": false,
+        "recursiveReadOnly": false,
+        "selinuxRelabel": false,
+        "uidMappings": []
+      }
+    ],
+    "reason": "",
+    "resources": {
+      "linux": {
+        "cpuPeriod": "100000",
+        "cpuQuota": "0",
+        "cpuShares": "2",
+        "cpusetCpus": "",
+        "cpusetMems": "",
+        "hugepageLimits": [],
+        "memoryLimitInBytes": "0",
+        "memorySwapLimitInBytes": "0",
+        "oomScoreAdj": "-997",
+        "unified": {
+          "memory.low": "0",
+          "memory.min": "0",
+          "memory.oom.group": "1",
+          "memory.swap.max": "0"
+        }
+      }
+    },
+    "startedAt": "2026-12-13T21:14:52.163948685Z",
+    "state": "CONTAINER_RUNNING",
+    "stopSignal": "SIGNAL_SIGTERM",
+    "user": {
+      "linux": {
+        "gid": "0",
+        "supplementalGroups": [
+          "0"
+        ],
+        "uid": "0"
+      }
+    }
+  }
+}

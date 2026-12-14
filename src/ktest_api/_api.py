@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar, overload, override
 
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_list, loads, plain
-from ._current import KtestError, call, checkpoint, engine, marked, operation
+from ._current import CommandFailed, KtestError, call, checkpoint, engine, marked, operation
 from .cri import Cri
 from .net import Endpoint, pod_netns_command
 
@@ -92,14 +92,6 @@ def _restore_patched(
         type="merge",
         patch=inverse_merge(old, body),
     )
-
-
-class CommandFailed(KtestError):
-    """A node command exits with a code other than 0, and check=True."""
-
-    def __init__(self, node: str, cmd: str, result: "Result") -> None:
-        super().__init__(f"{node}: `{cmd}` exited {result.rc}: {result.stderr.strip()[:500]}")
-        self.result = result
 
 
 class WaitTimeout(KtestError, TimeoutError):
@@ -380,6 +372,14 @@ class Pod(Endpoint):
     @property
     def label(self) -> str:
         return f"{self.namespace}/{self.name}"
+
+    @property
+    def runtime_uid(self) -> str:
+        """The UID of the pod in the container runtime (node.cri).
+
+        For a static pod, the API shows a mirror pod with a different UID. The runtime UID is in the
+        annotation kubernetes.io/config.mirror of the mirror pod. For other pods, the two UIDs are equal."""
+        return self.raw.str("metadata", "annotations", "kubernetes.io/config.mirror", default=self.uid)
 
     @override
     def run(

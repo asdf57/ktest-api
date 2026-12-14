@@ -1,32 +1,39 @@
-"""The container runtime of a node, as crictl shows it: node.cri.
+"""The container runtime of a node, through crictl: node.cri.
 
-It works with each crictl version from v1.11 to v1.37 (tested), on CRI v1alpha2 and v1. Each method
-runs `crictl <command> -o json` with no filter flags (the flags differ between versions) and filters in
-Python. It reads only the core fields of the CRI messages: each version prints them. A newer field is
-None when the version does not print it. Each object keeps all the output of crictl in `raw`.
+node.cri works with each crictl version from v1.11 to v1.37. The tests used CRI v1alpha2 and CRI v1. Each method
+runs `crictl <command> -o json` with no filter flags. The flags differ between versions. Thus the methods filter the
+data in Python.
 
-A crictl that does not match the runtime (for example crictl v1.23, which speaks only CRI v1alpha2,
-with containerd 2, which speaks only v1) fails: the method raises CommandFailed with the message of
-crictl. crictl needs root: each method uses sudo.
+The methods read only the core fields of the CRI messages. Each crictl version prints these fields. A newer field is
+None when a version does not print it. Each object keeps all the crictl output in `raw`.
 
-The times are seconds since the boot of the node, as in node.unit_timeline(). A negative time is
-before the boot: for example an exited container of the earlier boot.
+Some crictl versions cannot speak to some runtimes. For example, crictl v1.23 speaks only CRI v1alpha2, and
+containerd 2 speaks only CRI v1. Then the method raises CommandFailed with the crictl message.
+
+crictl needs root. Thus each method uses sudo.
+
+The times are seconds since the boot of the node, as in node.unit_timeline(). A negative time is before the boot.
+For example, an exited container of the last boot has a negative time.
 """
 
+import dataclasses
+import datetime
 import json
+import re
+import shlex
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from ._current import KtestError
+from ._current import CommandFailed, KtestError
 from ._json import Json, JSONValue
 
 if TYPE_CHECKING:
-    from ._api import Node, Pod
+    from ._api import Node, Pod, Result
 
 _SANDBOX_STATES = {0: "ready", 1: "notready"}
 _CONTAINER_STATES = {0: "created", 1: "running", 2: "exited", 3: "unknown"}
 
-# The first line of the output: the time now and the uptime, to give the times since the boot.
+# This command writes the time now and the uptime on the first line. The methods use them to get the boot time.
 _CLOCK = "printf '%s %s\\n' \"$(date +%s.%N)\" \"$(cut -d' ' -f1 /proc/uptime)\"; "
 
 
@@ -73,49 +80,211 @@ class Container:
     raw: Json
 
 
+@dataclass
+class ContainerStatus:
+    """The status of one container, from crictl inspect. The times are seconds since the boot. None means "not yet"."""
+
+    id: str
+    state: str  # "created", "running", "exited" or "unknown"
+    exit_code: int  # 0 while the container runs
+    reason: str  # for example "Completed", "Error", "OOMKilled"
+    message: str
+    created: float | None
+    started: float | None
+    finished: float | None
+    raw: Json  # all the output of crictl inspect, with the "info" of the runtime
+
+
+@dataclass
+class Image:
+    id: str
+    tags: list[str]
+    digests: list[str]
+    size: int  # bytes
+    pinned: bool | None  # None: this crictl version does not show it
+    raw: Json
+
+
+@dataclass
+class ContainerStats:
+    """The resource use of one container. A value is None when the runtime does not give it."""
+
+    container_id: str
+    cpu_ns: int | None  # the CPU time of the container, in nanoseconds
+    memory_bytes: int | None  # the working set
+    writable_layer_bytes: int | None
+    raw: Json
+
+
 class Cri:
-    """The container runtime of the node, through crictl. Make it with node.cri."""
+    """The container runtime of the node, through crictl. Use node.cri to get it."""
 
     def __init__(self, node: "Node") -> None:
         self.node = node
 
     def version(self) -> RuntimeVersion:
-        """The versions of crictl, of the runtime and of the CRI API. Raises CommandFailed if crictl
-        cannot reach the runtime."""
+        """Returns the versions of crictl, of the runtime and of the CRI API. Raises CommandFailed if crictl cannot
+        reach the runtime.
+        """
         out = self.node.run("crictl --version && crictl version", check=True, sudo=True).stdout
         return parse_version(out)
 
     def sandboxes(self, namespace: str | None = None, state: str | None = None) -> list[Sandbox]:
-        """The pod sandboxes on the node, oldest first. namespace and state ("ready", "notready") filter
-        them. Raises CommandFailed if crictl fails."""
+        """Returns the pod sandboxes on the node, oldest first.
+
+        namespace and state ("ready", "notready") select the sandboxes. Raises CommandFailed if crictl fails.
+        """
         boot, out = self._crictl("pods -o json")
-        found = parse_sandboxes(out, boot)
+        found = parse_sandboxes(out or "{}", boot)
         return [s for s in found if namespace in (None, s.namespace) and state in (None, s.state)]
 
     def sandbox(self, pod: "Pod") -> Sandbox | None:
-        """The sandbox of the Kubernetes pod: the ready one, else the newest. None: the runtime has no
-        sandbox for the pod."""
-        mine = [s for s in self.sandboxes() if s.pod_uid == pod.uid]
+        """Returns the sandbox of the Kubernetes pod.
+
+        The method finds the sandbox by pod.runtime_uid. Thus it also finds the sandbox of a static pod. It returns
+        the ready sandbox. If no sandbox is ready, it returns the newest one. Returns None if the runtime has no
+        sandbox for the pod.
+        """
+        mine = [s for s in self.sandboxes() if s.pod_uid == pod.runtime_uid]
         ready = [s for s in mine if s.state == "ready"]
         return (ready or mine)[-1] if mine else None
 
     def containers(self, pod: "Pod | None" = None, state: str | None = None) -> list[Container]:
-        """The containers on the node, also the exited ones, oldest first. pod and state ("created",
-        "running", "exited", "unknown") filter them. Raises CommandFailed if crictl fails."""
-        boot, out = self._crictl("ps -a -o json")
-        found = parse_containers(out, boot)
-        return [c for c in found if (pod is None or c.pod_uid == pod.uid) and state in (None, c.state)]
+        """Returns the containers on the node, oldest first. The list includes the exited containers.
 
-    def _crictl(self, args: str) -> tuple[float, str]:
-        """Run crictl with the clock line first. Returns the boot time (seconds since 1970) and the output."""
-        out = self.node.run(_CLOCK + "crictl " + args, check=True, sudo=True).stdout
-        clock, _, rest = out.partition("\n")
+        pod and state ("created", "running", "exited", "unknown") select the containers. Raises CommandFailed if
+        crictl fails.
+        """
+        boot, out = self._crictl("ps -a -o json")
+        found = parse_containers(out or "{}", boot)
+        return [c for c in found if (pod is None or c.pod_uid == pod.runtime_uid) and state in (None, c.state)]
+
+    def status(self, container: "Container | str") -> ContainerStatus | None:
+        """Returns the status of a container: the exit code, the reason and the times.
+
+        The method runs crictl one time for each container. Returns None if the runtime has no container with that
+        ID. Raises CommandFailed if crictl fails.
+        """
+        cid = _cid(container)
+        boot, out = self._crictl(f"inspect -o json {shlex.quote(cid)}", missing_ok=True)
+        return parse_status(out, boot) if out is not None else None
+
+    def inspect(self, item: "Container | Sandbox | str", sandbox: bool = False) -> Json | None:
+        """Returns all the output of crictl inspect.
+
+        The method uses crictl inspectp for a Sandbox, or when sandbox=True. The output includes the "info" of the
+        runtime, for example the pid, the cgroup and the mounts. The "info" differs between runtimes. Returns None
+        if the ID does not exist. Raises CommandFailed if crictl fails.
+        """
+        command = "inspectp" if sandbox or isinstance(item, Sandbox) else "inspect"
+        _, out = self._crictl(f"{command} -o json {shlex.quote(_cid(item))}", missing_ok=True)
+        return Json(json.loads(out)) if out is not None else None
+
+    def logs(self, container: "Container | str", tail: int | None = None) -> str | None:
+        """Returns the log of a container.
+
+        The method also works for an exited container and when the API server is down. The text includes the stdout
+        and the stderr of the container. tail gives only the last lines. Returns None if the ID does not exist.
+        Raises KtestError if crictl fails.
+        """
+        flags = f"--tail {int(tail)} " if tail is not None else ""
+        cmd = f"crictl logs {flags}{shlex.quote(_cid(container))} 2>&1"
+        res = self.node.run(cmd, check=False, sudo=True)
+        if res.rc == 0:
+            return res.stdout
+        if _not_found(res.stdout):
+            return None
+        raise KtestError(f"{self.node.name}: `{cmd}` exited {res.rc}: {res.stdout.strip()[-500:]}")
+
+    def images(self) -> list[Image]:
+        """Returns the images on the node. Raises CommandFailed if crictl fails."""
+        _, out = self._crictl("images -o json")
+        return parse_images(out or "{}")
+
+    def stats(self) -> list[ContainerStats]:
+        """Returns the resource use of the running containers.
+
+        A value is None when the runtime does not give it. For example, containerd 2 gives no CPU and memory values
+        for some containers. Raises CommandFailed if crictl fails.
+        """
+        _, out = self._crictl("stats -o json")
+        return parse_stats(out or "{}")
+
+    def stop(self, container: "Container | str", timeout: int = 10) -> None:
+        """Stop a container.
+
+        The runtime sends the stop signal. After `timeout` seconds, the runtime kills the container. The kubelet can
+        start the container again. Raises CommandFailed if crictl fails.
+        """
+        self.node.run(f"crictl stop --timeout {int(timeout)} {shlex.quote(_cid(container))}", check=True, sudo=True)
+
+    def remove(self, container: "Container | str", timeout: int = 10) -> None:
+        """Stop a container, then remove it. The method runs crictl stop, then crictl rm. Raises CommandFailed if
+        crictl fails.
+        """
+        cid = shlex.quote(_cid(container))
+        self.node.run(f"crictl stop --timeout {int(timeout)} {cid} && crictl rm {cid}", check=True, sudo=True)
+
+    def stop_sandbox(self, sandbox: "Sandbox | str") -> None:
+        """Stop a pod sandbox and its containers. Raises CommandFailed if crictl fails."""
+        self.node.run(f"crictl stopp {shlex.quote(_cid(sandbox))}", check=True, sudo=True)
+
+    def remove_sandbox(self, sandbox: "Sandbox | str") -> None:
+        """Stop a pod sandbox, then remove it with its containers.
+
+        The method runs crictl stopp, then crictl rmp. Raises CommandFailed if crictl fails.
+        """
+        sid = shlex.quote(_cid(sandbox))
+        self.node.run(f"crictl stopp {sid} && crictl rmp {sid}", check=True, sudo=True)
+
+    def exec(self, container: "Container | str", argv: list[str], timeout: int = 60, check: bool = True) -> "Result":
+        """Run argv in a running container, with no shell.
+
+        Returns the Result: the exit code, the stdout and the stderr of the command. Raises CommandFailed if crictl
+        cannot run the command. Also raises CommandFailed if check=True and the exit code is not 0.
+
+        The method runs crictl exec without --sync. This form gives the same result in each crictl version.
+        The --sync form differs between versions:
+        - crictl v1.11 to v1.13 exit 0.
+        - crictl v1.14 to v1.23 put the stderr into the stdout.
+        - From crictl v1.24, the stdout of a failed command is lost.
+        """
+        cmd = f"crictl exec {shlex.quote(_cid(container))} {shlex.join(argv)}"
+        res = self.node.run(cmd, check=False, sudo=True, timeout=timeout)
+        if res.rc == 0:
+            return res
+        code, stderr = exec_status(res.stderr)
+        if code is None:
+            raise CommandFailed(self.node.name, cmd, res)
+        res = dataclasses.replace(res, rc=code, stderr=stderr)
+        if check:
+            raise CommandFailed(self.node.name, cmd, res)
+        return res
+
+    def pull(self, image: str) -> str:
+        """Pull an image from its registry. Returns the image ID. Raises CommandFailed if crictl fails."""
+        out = self.node.run(f"crictl pull {shlex.quote(image)}", check=True, sudo=True).stdout
+        return out.split()[-1] if out.split() else ""
+
+    def _crictl(self, args: str, missing_ok: bool = False) -> tuple[float, str | None]:
+        """Run crictl, with the clock line first.
+
+        Returns the boot time, in seconds since 1970, and the output. If missing_ok is True and the ID does not
+        exist, the output is None.
+        """
+        cmd = _CLOCK + "crictl " + args
+        res = self.node.run(cmd, check=False, sudo=True)
+        if res.rc != 0:
+            if missing_ok and _not_found(res.stderr):
+                return 0.0, None
+            raise CommandFailed(self.node.name, cmd, res)
+        clock, _, rest = res.stdout.partition("\n")
         now, uptime = (float(v) for v in clock.split())
         return now - uptime, rest
 
 
 def parse_version(out: str) -> RuntimeVersion:
-    """The output of `crictl --version && crictl version`."""
+    """Read the output of `crictl --version && crictl version`."""
     lines = out.splitlines()
     fields = dict(line.split(":", 1) for line in lines[1:] if ":" in line)
     fields = {k.strip(): v.strip() for k, v in fields.items()}
@@ -129,7 +298,7 @@ def parse_version(out: str) -> RuntimeVersion:
 
 
 def parse_sandboxes(out: str, boot: float) -> list[Sandbox]:
-    """The output of `crictl pods -o json`. boot: the boot time of the node, in seconds since 1970."""
+    """Read the output of `crictl pods -o json`. boot is the boot time of the node, in seconds since 1970."""
     found = []
     for raw in _items(out, "items", "pods"):
         meta = raw.obj("metadata")
@@ -152,7 +321,7 @@ def parse_sandboxes(out: str, boot: float) -> list[Sandbox]:
 
 
 def parse_containers(out: str, boot: float) -> list[Container]:
-    """The output of `crictl ps -a -o json`. boot: the boot time of the node, in seconds since 1970."""
+    """Read the output of `crictl ps -a -o json`. boot is the boot time of the node, in seconds since 1970."""
     found = []
     for raw in _items(out, "containers", "ps"):
         labels = _strings(raw.get("labels"))
@@ -177,6 +346,102 @@ def parse_containers(out: str, boot: float) -> list[Container]:
     return sorted(found, key=lambda c: c.created)
 
 
+def parse_status(out: str, boot: float) -> ContainerStatus:
+    """Read the output of `crictl inspect -o json <id>`. boot is the boot time of the node, in seconds since 1970."""
+    try:
+        raw = Json(json.loads(out))
+    except ValueError as e:
+        raise KtestError(f"crictl inspect: the output is not JSON: {out[:200]!r}") from e
+    st = raw.obj("status")
+    return ContainerStatus(
+        id=_id(st, "inspect"),
+        state=_state(st.get("state"), "CONTAINER_", _CONTAINER_STATES),
+        exit_code=_int(st.get("exitCode")),
+        reason=st.str("reason", default=""),
+        message=st.str("message", default=""),
+        created=_since_or_none(st.get("createdAt"), boot),
+        started=_since_or_none(st.get("startedAt"), boot),
+        finished=_since_or_none(st.get("finishedAt"), boot),
+        raw=raw,
+    )
+
+
+def parse_images(out: str) -> list[Image]:
+    """Read the output of `crictl images -o json`."""
+    return [
+        Image(
+            id=_id(raw, "images"),
+            tags=raw.strs("repoTags"),
+            digests=raw.strs("repoDigests"),
+            size=_int(raw.get("size")),
+            pinned=_bool_or_none(raw.get("pinned")),
+            raw=raw,
+        )
+        for raw in _items(out, "images", "images")
+    ]
+
+
+def parse_stats(out: str) -> list[ContainerStats]:
+    """Read the output of `crictl stats -o json`."""
+    return [
+        ContainerStats(
+            container_id=_id(raw.obj("attributes"), "stats"),
+            cpu_ns=_value(raw.get("cpu"), "usageCoreNanoSeconds"),
+            memory_bytes=_value(raw.get("memory"), "workingSetBytes"),
+            writable_layer_bytes=_value(raw.get("writableLayer"), "usedBytes"),
+            raw=raw,
+        )
+        for raw in _items(out, "stats", "stats")
+    ]
+
+
+_EXEC_EXIT = re.compile(r"command terminated with exit code (\d+)")
+
+
+def exec_status(stderr: str) -> tuple[int | None, str]:
+    """Read the stderr of a failed `crictl exec` without --sync.
+
+    Returns the exit code of the command and the stderr of the command. crictl writes its message on the last line.
+    Each version from v1.11 does this. The exit code is None when crictl itself failed, for example when the
+    container does not exist.
+    """
+    lines = stderr.rstrip("\n").split("\n")
+    match = _EXEC_EXIT.search(lines[-1])
+    if match is None:
+        return None, stderr
+    rest = "\n".join(lines[:-1])
+    return int(match.group(1)), rest + "\n" if rest else ""
+
+
+def _bool_or_none(value: JSONValue) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def _cid(item: "Container | Sandbox | str") -> str:
+    return item if isinstance(item, str) else item.id
+
+
+def _not_found(text: str) -> bool:
+    """Find the gRPC code NotFound in a crictl message. Each version from v1.11 uses it for a missing ID."""
+    return "code = NotFound" in text
+
+
+def _since_or_none(value: JSONValue, boot: float) -> float | None:
+    """Change a CRI time to seconds since the boot. Returns None if the time is not set."""
+    seconds = _epoch(value)
+    return round(seconds - boot, 3) if seconds is not None else None
+
+
+def _value(stats: JSONValue, key: str) -> int | None:
+    """Read a UInt64Value of the CRI stats, for example {"key": {"value": "123"}}. Returns None if the runtime does not
+    give it.
+    """
+    if not isinstance(stats, dict) or not isinstance(stats.get(key), dict):
+        return None
+    inner = stats[key]
+    return _int(inner.get("value")) if isinstance(inner, dict) and "value" in inner else None
+
+
 def _items(out: str, key: str, command: str) -> list[Json]:
     try:
         data = json.loads(out)
@@ -195,23 +460,39 @@ def _id(raw: Json, command: str) -> str:
 
 
 def _state(value: JSONValue, prefix: str, numbers: dict[int, str]) -> str:
-    """ "CONTAINER_RUNNING", "RUNNING" or 1 → "running"."""
+    """Change a CRI state to a short name. "CONTAINER_RUNNING", "RUNNING" and 1 all give "running"."""
     if isinstance(value, int):
         return numbers.get(value, "unknown")
     return str(value or "unknown").removeprefix(prefix).lower()
 
 
 def _int(value: JSONValue) -> int:
-    """An int64 of the CRI: a string or a number in the JSON."""
+    """Read an int64 of the CRI. The JSON has a string or a number."""
     try:
         return int(value) if isinstance(value, (int, str)) else 0
     except ValueError:
         return 0
 
 
+def _epoch(value: JSONValue) -> float | None:
+    """Change a CRI time to seconds since 1970.
+
+    The lists give nanoseconds since 1970, as a string or a number. inspect gives RFC 3339 text. Returns None if the
+    time is not set. A time that is not set is 0, 1970-01-01 or 0001-01-01.
+    """
+    if isinstance(value, str) and not value.isdigit():
+        try:
+            seconds = datetime.datetime.fromisoformat(value).timestamp()
+        except ValueError:
+            return None
+    else:
+        seconds = _int(value) / 1e9
+    return seconds if seconds > 0 else None
+
+
 def _since(value: JSONValue, boot: float) -> float:
-    """Nanoseconds since 1970 → seconds since the boot."""
-    return round(_int(value) / 1e9 - boot, 3)
+    """Change a CRI time to seconds since the boot. A time that is not set gives -boot."""
+    return round((_epoch(value) or 0.0) - boot, 3)
 
 
 def _strings(value: JSONValue) -> dict[str, str]:

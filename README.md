@@ -117,9 +117,13 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
 - `api.nodes`, `api.node(name)`: the nodes. `node.run()`, `node.reboot(via=...)`,
   `node.journal()`, `node.boot_timeline()`, `node.unit_timeline()` (every unit that started in
   this boot, in order, as `systemd-analyze plot`), the network methods (`ktest_api.net`).
-- `node.cri`: the container runtime, through crictl (`ktest_api.cri`). `version()`,
-  `sandboxes()`, `sandbox(pod)`, `containers(pod=...)` return typed objects. Each crictl version
-  from v1.11 to v1.37 works. The runtime view works also when the API server is down.
+- `node.cri`: the container runtime, through crictl (`ktest_api.cri`). It works with each crictl
+  version from v1.11 to v1.37. It also works when the API server is down.
+  - Questions: `version()`, `sandboxes()`, `sandbox(pod)`, `containers(pod=...)`, `status(c)`,
+    `inspect(c)`, `logs(c, tail=...)`, `images()`, `stats()`. `status()` gives the exit code, the
+    reason and the times. `inspect()` gives the raw output.
+  - Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c, argv)`,
+    `pull(image)`.
 - `api.k8s`: `apply`, `get`, `list`, `pods`, `namespace`, `label`, `patch`,
   `delete`, `scale`.
 - `api.wait`: `node_ready`, `pods_settled`, `new_boot`, `until`.
@@ -284,8 +288,8 @@ Each exception of ktest-api is a subclass of `KtestError`:
 
 ## Try it
 
-Use IPython (a dev dependency) to try the API with a live session. It completes
-the method names, and `node.cri.status?` shows the docstring.
+Use IPython to try the API with a live session. IPython is a dev dependency.
+It completes the method names. `node.cri.status?` shows the docstring.
 
 ```sh
 uv run ipython

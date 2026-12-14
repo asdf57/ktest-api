@@ -1,4 +1,4 @@
-"""Endpoint.interface(): one interface by name, from the output of ip -j -d addr."""
+"""Tests for Endpoint.interface(). The method finds one interface by its name in the output of ip -j -d addr."""
 
 import json
 import unittest

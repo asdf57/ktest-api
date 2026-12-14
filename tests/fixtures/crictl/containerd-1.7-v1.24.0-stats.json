@@ -1,0 +1,582 @@
+{
+  "stats": [
+    {
+      "attributes": {
+        "id": "34f31e0cd0f5d03696c729cd8e4a07a1aa30832c3bade3cad82ef7f5719d5040",
+        "metadata": {
+          "name": "kube-proxy",
+          "attempt": 0
+        },
+        "labels": {
+          "io.kubernetes.container.name": "kube-proxy",
+          "io.kubernetes.pod.name": "kube-proxy-nbdn9",
+          "io.kubernetes.pod.namespace": "kube-system",
+          "io.kubernetes.pod.uid": "1665d8ec-b41b-4e70-b3ef-c1fef565925b"
+        },
+        "annotations": {
+          "io.kubernetes.container.hash": "e3c4cef3",
+          "io.kubernetes.container.restartCount": "0",
+          "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+          "io.kubernetes.container.terminationMessagePolicy": "File",
+          "io.kubernetes.pod.terminationGracePeriod": "30"
+        }
+      },
+      "cpu": {
+        "timestamp": "1797206819194854348",
+        "usageCoreNanoSeconds": {
+          "value": "290849000"
+        },
+        "usageNanoCores": {
+          "value": "0"
+        }
+      },
+      "memory": {
+        "timestamp": "1797206819194854348",
+        "workingSetBytes": {
+          "value": "13373440"
+        },
+        "availableBytes": {
+          "value": "0"
+        },
+        "usageBytes": {
+          "value": "13381632"
+        },
+        "rssBytes": {
+          "value": "12111872"
+        },
+        "pageFaults": {
+          "value": "26336"
+        },
+        "majorPageFaults": {
+          "value": "0"
+        }
+      },
+      "writableLayer": {
+        "timestamp": "1797206811637497395",
+        "fsId": {
+          "mountpoint": "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs"
+        },
+        "usedBytes": {
+          "value": "73728"
+        },
+        "inodesUsed": {
+          "value": "26"
+        }
+      }
+    },
+    {
+      "attributes": {
+        "id": "3a83c721cece9919225373637c564a7c0aea00a2cfd8b46fc221423b8d413e4f",
+        "metadata": {
+          "name": "etcd",
+          "attempt": 0
+        },
+        "labels": {
+          "io.kubernetes.container.name": "etcd",
+          "io.kubernetes.pod.name": "etcd-crictl-old-control-plane",
+          "io.kubernetes.pod.namespace": "kube-system",
+          "io.kubernetes.pod.uid": "e9cb3781eae133994074ba3a170d6fac"
+        },
+        "annotations": {
+          "io.kubernetes.container.hash": "441b364d",
+          "io.kubernetes.container.restartCount": "0",
+          "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+          "io.kubernetes.container.terminationMessagePolicy": "File",
+          "io.kubernetes.pod.terminationGracePeriod": "30"
+        }
+      },
+      "cpu": {
+        "timestamp": "1797206819192051445",
+        "usageCoreNanoSeconds": {
+          "value": "1183677000"
+        },
+        "usageNanoCores": {
+          "value": "6138328"
+        }
+      },
+      "memory": {
+        "timestamp": "1797206819192051445",
+        "workingSetBytes": {
+          "value": "38252544"
+        },
+        "availableBytes": {
+          "value": "0"
+        },
+        "usageBytes": {
+          "value": "40116224"
+        },
+        "rssBytes": {
+          "value": "36270080"
+        },
+        "pageFaults": {
+          "value": "3960"
+        },
+        "majorPageFaults": {
+          "value": "3"
+        }
+      },
+      "writableLayer": {
+        "timestamp": "1797206811637757098",
+        "fsId": {
+          "mountpoint": "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs"
+        },
+        "usedBytes": {
+          "value": "45056"
+        },
+        "inodesUsed": {
+          "value": "13"
+        }
+      }
+    },
+    {
+      "attributes": {
+        "id": "473fce504ba62861df502fd570207747c218ce9eb569f93a84e6436d56dddc4c",
+        "metadata": {
+          "name": "kube-scheduler",
+          "attempt": 0
+        },
+        "labels": {
+          "io.kubernetes.container.name": "kube-scheduler",
+          "io.kubernetes.pod.name": "kube-scheduler-crictl-old-control-plane",
+          "io.kubernetes.pod.namespace": "kube-system",
+          "io.kubernetes.pod.uid": "7c3e16be7ccb9599a2a685a433b2fb1b"
+        },
+        "annotations": {
+          "io.kubernetes.container.hash": "637c39f4",
+          "io.kubernetes.container.restartCount": "0",
+          "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+          "io.kubernetes.container.terminationMessagePolicy": "File",
+          "io.kubernetes.pod.terminationGracePeriod": "30"
+        }
+      },
+      "cpu": {
+        "timestamp": "1797206819191426517",
+        "usageCoreNanoSeconds": {
+          "value": "414054000"
+        },
+        "usageNanoCores": {
+          "value": "334807"
+        }
+      },
+      "memory": {
+        "timestamp": "1797206819191426517",
+        "workingSetBytes": {
+          "value": "25911296"
+        },
+        "availableBytes": {
+          "value": "0"
+        },
+        "usageBytes": {
+          "value": "25911296"
+        },
+        "rssBytes": {
+          "value": "25010176"
+        },
+        "pageFaults": {
+          "value": "3739"
+        },
+        "majorPageFaults": {
+          "value": "0"
+        }
+      },
+      "writableLayer": {
+        "timestamp": "1797206811637931351",
+        "fsId": {
+          "mountpoint": "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs"
+        },
+        "usedBytes": {
+          "value": "20480"
+        },
+        "inodesUsed": {
+          "value": "9"
+        }
+      }
+    },
+    {
+      "attributes": {
+        "id": "79ba8984046f5c7f3a0a0216f510f75a9e195238a28ce706da43b46ae18196d6",
+        "metadata": {
+          "name": "coredns",
+          "attempt": 0
+        },
+        "labels": {
+          "io.kubernetes.container.name": "coredns",
+          "io.kubernetes.pod.name": "coredns-565d847f94-5g2f7",
+          "io.kubernetes.pod.namespace": "kube-system",
+          "io.kubernetes.pod.uid": "822e89f4-ca1b-4142-a4b8-6e6eb34c2e53"
+        },
+        "annotations": {
+          "io.kubernetes.container.hash": "785fcbee",
+          "io.kubernetes.container.ports": "[{\"name\":\"dns\",\"containerPort\":53,\"protocol\":\"UDP\"},{\"name\":\"dns-tcp\",\"containerPort\":53,\"protocol\":\"TCP\"},{\"name\":\"metrics\",\"containerPort\":9153,\"protocol\":\"TCP\"}]",
+          "io.kubernetes.container.restartCount": "0",
+          "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+          "io.kubernetes.container.terminationMessagePolicy": "File",
+          "io.kubernetes.pod.terminationGracePeriod": "30"
+        }
+      },
+      "cpu": {
+        "timestamp": "1797206819192993856",
+        "usageCoreNanoSeconds": {
+          "value": "59893000"
+        },
+        "usageNanoCores": {
+          "value": "0"
+        }
+      },
+      "memory": {
+        "timestamp": "1797206819192993856",
+        "workingSetBytes": {
+          "value": "20140032"
+        },
+        "availableBytes": {
+          "value": "158117888"
+        },
+        "usageBytes": {
+          "value": "20148224"
+        },
+        "rssBytes": {
+          "value": "19304448"
+        },
+        "pageFaults": {
+          "value": "2877"
+        },
+        "majorPageFaults": {
+          "value": "0"
+        }
+      },
+      "writableLayer": {
+        "timestamp": "1797206811637985961",
+        "fsId": {
+          "mountpoint": "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs"
+        },
+        "usedBytes": {
+          "value": "53248"
+        },
+        "inodesUsed": {
+          "value": "16"
+        }
+      }
+    },
+    {
+      "attributes": {
+        "id": "88d3a71a35877e04ea90faeb4f6e294c5427fec48ef1e06a369658579fee8420",
+        "metadata": {
+          "name": "local-path-provisioner",
+          "attempt": 0
+        },
+        "labels": {
+          "io.kubernetes.container.name": "local-path-provisioner",
+          "io.kubernetes.pod.name": "local-path-provisioner-cb7d966cd-kvcc8",
+          "io.kubernetes.pod.namespace": "local-path-storage",
+          "io.kubernetes.pod.uid": "8eab8c0d-8b4a-4b14-9069-33908f628575"
+        },
+        "annotations": {
+          "io.kubernetes.container.hash": "aeb68efd",
+          "io.kubernetes.container.restartCount": "0",
+          "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+          "io.kubernetes.container.terminationMessagePolicy": "File",
+          "io.kubernetes.pod.terminationGracePeriod": "30"
+        }
+      },
+      "cpu": {
+        "timestamp": "1797206819193392541",
+        "usageCoreNanoSeconds": {
+          "value": "53095000"
+        },
+        "usageNanoCores": {
+          "value": "158258"
+        }
+      },
+      "memory": {
+        "timestamp": "1797206819193392541",
+        "workingSetBytes": {
+          "value": "13189120"
+        },
+        "availableBytes": {
+          "value": "0"
+        },
+        "usageBytes": {
+          "value": "13213696"
+        },
+        "rssBytes": {
+          "value": "12431360"
+        },
+        "pageFaults": {
+          "value": "2579"
+        },
+        "majorPageFaults": {
+          "value": "0"
+        }
+      },
+      "writableLayer": {
+        "timestamp": "1797206811638148723",
+        "fsId": {
+          "mountpoint": "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs"
+        },
+        "usedBytes": {
+          "value": "45056"
+        },
+        "inodesUsed": {
+          "value": "13"
+        }
+      }
+    },
+    {
+      "attributes": {
+        "id": "b7f9dca9232e08e106b2ea3b157a1f140f3ca14ae5e50748367815aab541152d",
+        "metadata": {
+          "name": "kube-apiserver",
+          "attempt": 0
+        },
+        "labels": {
+          "io.kubernetes.container.name": "kube-apiserver",
+          "io.kubernetes.pod.name": "kube-apiserver-crictl-old-control-plane",
+          "io.kubernetes.pod.namespace": "kube-system",
+          "io.kubernetes.pod.uid": "82a9ed26e97269e56e7105bc71fca827"
+        },
+        "annotations": {
+          "io.kubernetes.container.hash": "1db0addf",
+          "io.kubernetes.container.restartCount": "0",
+          "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+          "io.kubernetes.container.terminationMessagePolicy": "File",
+          "io.kubernetes.pod.terminationGracePeriod": "30"
+        }
+      },
+      "cpu": {
+        "timestamp": "1797206819194140500",
+        "usageCoreNanoSeconds": {
+          "value": "5548075000"
+        },
+        "usageNanoCores": {
+          "value": "6012791"
+        }
+      },
+      "memory": {
+        "timestamp": "1797206819194140500",
+        "workingSetBytes": {
+          "value": "306929664"
+        },
+        "availableBytes": {
+          "value": "0"
+        },
+        "usageBytes": {
+          "value": "306929664"
+        },
+        "rssBytes": {
+          "value": "284766208"
+        },
+        "pageFaults": {
+          "value": "36996"
+        },
+        "majorPageFaults": {
+          "value": "0"
+        }
+      },
+      "writableLayer": {
+        "timestamp": "1797206811638340325",
+        "fsId": {
+          "mountpoint": "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs"
+        },
+        "usedBytes": {
+          "value": "57344"
+        },
+        "inodesUsed": {
+          "value": "16"
+        }
+      }
+    },
+    {
+      "attributes": {
+        "id": "ca59caeb389631ebb50da6645cdbee602b2bdbff40e5fc6b275fc9391da1135d",
+        "metadata": {
+          "name": "kindnet-cni",
+          "attempt": 0
+        },
+        "labels": {
+          "io.kubernetes.container.name": "kindnet-cni",
+          "io.kubernetes.pod.name": "kindnet-4j7zl",
+          "io.kubernetes.pod.namespace": "kube-system",
+          "io.kubernetes.pod.uid": "509e051a-9d8e-490b-be1a-7b1c8b241c3c"
+        },
+        "annotations": {
+          "io.kubernetes.container.hash": "aa96f241",
+          "io.kubernetes.container.restartCount": "0",
+          "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+          "io.kubernetes.container.terminationMessagePolicy": "File",
+          "io.kubernetes.pod.terminationGracePeriod": "30"
+        }
+      },
+      "cpu": {
+        "timestamp": "1797206819193758535",
+        "usageCoreNanoSeconds": {
+          "value": "110381000"
+        },
+        "usageNanoCores": {
+          "value": "0"
+        }
+      },
+      "memory": {
+        "timestamp": "1797206819193758535",
+        "workingSetBytes": {
+          "value": "11399168"
+        },
+        "availableBytes": {
+          "value": "41029632"
+        },
+        "usageBytes": {
+          "value": "11460608"
+        },
+        "rssBytes": {
+          "value": "10600448"
+        },
+        "pageFaults": {
+          "value": "9203"
+        },
+        "majorPageFaults": {
+          "value": "0"
+        }
+      },
+      "writableLayer": {
+        "timestamp": "1797206811638553178",
+        "fsId": {
+          "mountpoint": "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs"
+        },
+        "usedBytes": {
+          "value": "73728"
+        },
+        "inodesUsed": {
+          "value": "26"
+        }
+      }
+    },
+    {
+      "attributes": {
+        "id": "d8b2dda9c2865284146c2a876db5304a49101560dc248b30df9e7440ebf2f04b",
+        "metadata": {
+          "name": "coredns",
+          "attempt": 0
+        },
+        "labels": {
+          "io.kubernetes.container.name": "coredns",
+          "io.kubernetes.pod.name": "coredns-565d847f94-xp9vf",
+          "io.kubernetes.pod.namespace": "kube-system",
+          "io.kubernetes.pod.uid": "1e0296c3-f04c-41f8-959d-974986a8c71a"
+        },
+        "annotations": {
+          "io.kubernetes.container.hash": "620bf7ed",
+          "io.kubernetes.container.ports": "[{\"name\":\"dns\",\"containerPort\":53,\"protocol\":\"UDP\"},{\"name\":\"dns-tcp\",\"containerPort\":53,\"protocol\":\"TCP\"},{\"name\":\"metrics\",\"containerPort\":9153,\"protocol\":\"TCP\"}]",
+          "io.kubernetes.container.restartCount": "0",
+          "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+          "io.kubernetes.container.terminationMessagePolicy": "File",
+          "io.kubernetes.pod.terminationGracePeriod": "30"
+        }
+      },
+      "cpu": {
+        "timestamp": "1797206819192548030",
+        "usageCoreNanoSeconds": {
+          "value": "62608000"
+        },
+        "usageNanoCores": {
+          "value": "0"
+        }
+      },
+      "memory": {
+        "timestamp": "1797206819192548030",
+        "workingSetBytes": {
+          "value": "20152320"
+        },
+        "availableBytes": {
+          "value": "158105600"
+        },
+        "usageBytes": {
+          "value": "20160512"
+        },
+        "rssBytes": {
+          "value": "19288064"
+        },
+        "pageFaults": {
+          "value": "3012"
+        },
+        "majorPageFaults": {
+          "value": "0"
+        }
+      },
+      "writableLayer": {
+        "timestamp": "1797206811638818381",
+        "fsId": {
+          "mountpoint": "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs"
+        },
+        "usedBytes": {
+          "value": "53248"
+        },
+        "inodesUsed": {
+          "value": "16"
+        }
+      }
+    },
+    {
+      "attributes": {
+        "id": "ef5eb047132f1fc247d1717eba0a02533641210204098fe706837be203441057",
+        "metadata": {
+          "name": "kube-controller-manager",
+          "attempt": 0
+        },
+        "labels": {
+          "io.kubernetes.container.name": "kube-controller-manager",
+          "io.kubernetes.pod.name": "kube-controller-manager-crictl-old-control-plane",
+          "io.kubernetes.pod.namespace": "kube-system",
+          "io.kubernetes.pod.uid": "5bdd2e624b720ca91f2336e6015a8daa"
+        },
+        "annotations": {
+          "io.kubernetes.container.hash": "b2bd4095",
+          "io.kubernetes.container.restartCount": "0",
+          "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+          "io.kubernetes.container.terminationMessagePolicy": "File",
+          "io.kubernetes.pod.terminationGracePeriod": "30"
+        }
+      },
+      "cpu": {
+        "timestamp": "1797206819194471394",
+        "usageCoreNanoSeconds": {
+          "value": "969361000"
+        },
+        "usageNanoCores": {
+          "value": "4206851"
+        }
+      },
+      "memory": {
+        "timestamp": "1797206819194471394",
+        "workingSetBytes": {
+          "value": "46841856"
+        },
+        "availableBytes": {
+          "value": "0"
+        },
+        "usageBytes": {
+          "value": "46841856"
+        },
+        "rssBytes": {
+          "value": "45797376"
+        },
+        "pageFaults": {
+          "value": "5074"
+        },
+        "majorPageFaults": {
+          "value": "0"
+        }
+      },
+      "writableLayer": {
+        "timestamp": "1797206811639046384",
+        "fsId": {
+          "mountpoint": "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs"
+        },
+        "usedBytes": {
+          "value": "77824"
+        },
+        "inodesUsed": {
+          "value": "22"
+        }
+      }
+    }
+  ]
+}

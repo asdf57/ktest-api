@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, ParamSpec, TypeVar
 
 if TYPE_CHECKING:
+    from ._api import Result
     from .engine.engine import Engine
 
 P = ParamSpec("P")
@@ -21,6 +22,14 @@ R = TypeVar("R")
 
 class KtestError(Exception):
     """An engine call failed."""
+
+
+class CommandFailed(KtestError):
+    """A node command exits with a code other than 0, and check=True."""
+
+    def __init__(self, node: str, cmd: str, result: "Result") -> None:
+        super().__init__(f"{node}: `{cmd}` exited {result.rc}: {result.stderr.strip()[:500]}")
+        self.result = result
 
 
 class Cancelled(BaseException):

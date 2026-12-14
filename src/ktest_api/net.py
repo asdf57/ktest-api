@@ -97,7 +97,7 @@ class Endpoint:
         return found
 
     def interface(self, name: str) -> Interface | None:
-        """The interface `name` (ip -j -d addr), or None if the namespace has no interface with that name."""
+        """Returns the interface `name`, from ip -j -d addr. Returns None if the interface does not exist."""
         return next((i for i in self.interfaces() if i.name == name), None)
 
     def address_of(self, ifname: str | None = None) -> str:

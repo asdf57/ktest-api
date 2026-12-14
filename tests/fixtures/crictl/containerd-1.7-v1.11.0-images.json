@@ -1,0 +1,136 @@
+{
+  "images": [
+    {
+      "id": "sha256:12968670680f4561ef6818782391eb120d6e3365cf3f967aad58749f95381a4f",
+      "repoTags": [
+        "docker.io/kindest/kindnetd:v20240813-c6f155d6"
+      ],
+      "repoDigests": [
+      ],
+      "size": "36793393",
+      "uid": null,
+      "username": ""
+    },
+    {
+      "id": "sha256:be300acfc86223548b4949398f964389b7309dfcfdcfc89125286359abb86956",
+      "repoTags": [
+        "docker.io/kindest/local-path-helper:v20230510-486859a6"
+      ],
+      "repoDigests": [
+      ],
+      "size": "3052318",
+      "uid": {
+        "value": "0"
+      },
+      "username": ""
+    },
+    {
+      "id": "sha256:3a195b56ff1540463285c7f6287ef0d4ec18754013f68a3666b363b7893a62ad",
+      "repoTags": [
+        "docker.io/kindest/local-path-provisioner:v20240813-c6f155d6"
+      ],
+      "repoDigests": [
+      ],
+      "size": "19430244",
+      "uid": {
+        "value": "0"
+      },
+      "username": ""
+    },
+    {
+      "id": "sha256:5185b96f0becf59032b8e3646e99f84d9655dff3ac9e2605e0dc77f9c441ae4a",
+      "repoTags": [
+        "registry.k8s.io/coredns/coredns:v1.9.3"
+      ],
+      "repoDigests": [
+      ],
+      "size": "14837849",
+      "uid": null,
+      "username": ""
+    },
+    {
+      "id": "sha256:73deb9a3f702532592a4167455f8bf2e5f5d900bcc959ba2fd2d35c321de1af9",
+      "repoTags": [
+        "registry.k8s.io/etcd:3.5.9-0"
+      ],
+      "repoDigests": [
+      ],
+      "size": "102894559",
+      "uid": {
+        "value": "0"
+      },
+      "username": ""
+    },
+    {
+      "id": "sha256:26d62a640ae17413ae3a7fa7b04c1c2d53b5ca4a6c5f5ed16e0cc9603567c062",
+      "repoTags": [
+        "registry.k8s.io/kube-apiserver-amd64:v1.25.16",
+        "registry.k8s.io/kube-apiserver:v1.25.16"
+      ],
+      "repoDigests": [
+        "docker.io/library/import-2024-08-14@sha256:c682332d98d86e40afe4aa473ea42df469fb0364b2f4254f873dbde78e40970b"
+      ],
+      "size": "78159843",
+      "uid": {
+        "value": "0"
+      },
+      "username": ""
+    },
+    {
+      "id": "sha256:b939a2ac381fd84b0ad83b48b1b49198ec30934dd8eeb9cb7e18290accfe2bb8",
+      "repoTags": [
+        "registry.k8s.io/kube-controller-manager-amd64:v1.25.16",
+        "registry.k8s.io/kube-controller-manager:v1.25.16"
+      ],
+      "repoDigests": [
+        "docker.io/library/import-2024-08-14@sha256:c6d2d4ded7a1df6527a500ea8f263e74a16c72a351cf1ff828f716c6e7a9ae5d"
+      ],
+      "size": "65670968",
+      "uid": {
+        "value": "0"
+      },
+      "username": ""
+    },
+    {
+      "id": "sha256:381378a3651a4348f2ae60425ba36b42627987dfb18dcdbe88530bd473e3821b",
+      "repoTags": [
+        "registry.k8s.io/kube-proxy-amd64:v1.25.16",
+        "registry.k8s.io/kube-proxy:v1.25.16"
+      ],
+      "repoDigests": [
+        "docker.io/library/import-2024-08-14@sha256:a8a50830d90cc234d16760a34e59bc8b30874178d653654b4b4538724610fa73"
+      ],
+      "size": "64031930",
+      "uid": null,
+      "username": ""
+    },
+    {
+      "id": "sha256:6f3c5b16cb06f04aafabb53924fcc8ad5aabb2db7c907655aeff262c9f47319d",
+      "repoTags": [
+        "registry.k8s.io/kube-scheduler-amd64:v1.25.16",
+        "registry.k8s.io/kube-scheduler:v1.25.16"
+      ],
+      "repoDigests": [
+        "docker.io/library/import-2024-08-14@sha256:59e5594f83d71057b109b4c67146c16acbff93990c41b859e4bbe597810e3628"
+      ],
+      "size": "53002040",
+      "uid": {
+        "value": "0"
+      },
+      "username": ""
+    },
+    {
+      "id": "sha256:873ed75102791e5b0b8a7fcd41606c92fcec98d56d05ead4ac5131650004c136",
+      "repoTags": [
+        "registry.k8s.io/pause:3.10"
+      ],
+      "repoDigests": [
+      ],
+      "size": "320368",
+      "uid": {
+        "value": "65535"
+      },
+      "username": ""
+    }
+  ]
+}

@@ -1,0 +1,170 @@
+{
+  "images": [
+    {
+      "id": "sha256:4626fe10df5b930638e6e1662143ee1c7a698de6174fdb61a8ce658e688be2cd",
+      "repoTags": [
+        "docker.io/kindest/kindnetd:v20260820-69b56db7"
+      ],
+      "repoDigests": [
+      ],
+      "size": "39744255",
+      "uid": null,
+      "username": "",
+      "spec": null,
+      "pinned": false
+    },
+    {
+      "id": "sha256:19aa6a21b42cb57f6f76e0f3584d7dfec241a3f3568cd6590a2967c28d9cdce3",
+      "repoTags": [
+        "docker.io/kindest/local-path-helper:v20260131-7181c60a"
+      ],
+      "repoDigests": [
+      ],
+      "size": "2872608",
+      "uid": {
+        "value": "0"
+      },
+      "username": "",
+      "spec": null,
+      "pinned": false
+    },
+    {
+      "id": "sha256:c82008e2cd0186ef96bfd05d6b49d3286768fae5bd7a961f70bd485a3785c006",
+      "repoTags": [
+        "docker.io/kindest/local-path-provisioner:v20260820-69b56db7"
+      ],
+      "repoDigests": [
+      ],
+      "size": "15868133",
+      "uid": {
+        "value": "0"
+      },
+      "username": "",
+      "spec": null,
+      "pinned": false
+    },
+    {
+      "id": "sha256:a474cc5c9c00fb7c2f01477ea411af348cab18ee8d54135f3f18010e39d9d777",
+      "repoTags": [
+        "docker.io/library/python:3.13-alpine"
+      ],
+      "repoDigests": [
+        "docker.io/library/python@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d"
+      ],
+      "size": "16987736",
+      "uid": null,
+      "username": "",
+      "spec": null,
+      "pinned": false
+    },
+    {
+      "id": "sha256:520212b8b0fcd9309d7362d592f513b72880fa5a4e9e8b91442e7ee3b622c6a9",
+      "repoTags": [
+        "registry.k8s.io/coredns/coredns:v1.14.6"
+      ],
+      "repoDigests": [
+      ],
+      "size": "23758055",
+      "uid": null,
+      "username": "nonroot",
+      "spec": null,
+      "pinned": false
+    },
+    {
+      "id": "sha256:270fbeb69717150d82de2f31e6d6a93a6a60f8843d63df68cebe33c4b59c5f78",
+      "repoTags": [
+        "registry.k8s.io/etcd:3.7.0-0"
+      ],
+      "repoDigests": [
+      ],
+      "size": "22342384",
+      "uid": {
+        "value": "0"
+      },
+      "username": "",
+      "spec": null,
+      "pinned": false
+    },
+    {
+      "id": "sha256:bec5f0e1e2eeb613b139d1f11f4d3d651ace46da25fd6c578e415fb9e911b9cf",
+      "repoTags": [
+        "registry.k8s.io/kube-apiserver-amd64:v1.37.0",
+        "registry.k8s.io/kube-apiserver:v1.37.0"
+      ],
+      "repoDigests": [
+        "docker.io/library/import-2026-08-26@sha256:eff360f86083f21c9ceaa64cbaa2e4d439d9e7e1d6834c21d25daac35e58015b"
+      ],
+      "size": "104328054",
+      "uid": {
+        "value": "0"
+      },
+      "username": "",
+      "spec": null,
+      "pinned": true
+    },
+    {
+      "id": "sha256:364b3c3d9ec198179631af61ca9ff18efa5316ba19ce79f301fbeaee7b060989",
+      "repoTags": [
+        "registry.k8s.io/kube-controller-manager-amd64:v1.37.0",
+        "registry.k8s.io/kube-controller-manager:v1.37.0"
+      ],
+      "repoDigests": [
+        "docker.io/library/import-2026-08-26@sha256:79bd77de40aa3294690796f94cdc8a08c4cf6a51a6a3500425c56c9e13622cc7"
+      ],
+      "size": "91037405",
+      "uid": {
+        "value": "0"
+      },
+      "username": "",
+      "spec": null,
+      "pinned": true
+    },
+    {
+      "id": "sha256:d6a28daf3e6b0ac88d2c74d715a4a156a33c1acef57fe89bcd334c47532949e7",
+      "repoTags": [
+        "registry.k8s.io/kube-proxy-amd64:v1.37.0",
+        "registry.k8s.io/kube-proxy:v1.37.0"
+      ],
+      "repoDigests": [
+        "docker.io/library/import-2026-08-26@sha256:1aa5cce2a7d436c309f705cf2a32a50f8378a2b6f2e5dd4bb26f81c714dd0b86"
+      ],
+      "size": "82822887",
+      "uid": null,
+      "username": "",
+      "spec": null,
+      "pinned": true
+    },
+    {
+      "id": "sha256:1fabf80a1273af13d05ef7528d2e48302da8b2c82c6e40eee9133debd484c428",
+      "repoTags": [
+        "registry.k8s.io/kube-scheduler-amd64:v1.37.0",
+        "registry.k8s.io/kube-scheduler:v1.37.0"
+      ],
+      "repoDigests": [
+        "docker.io/library/import-2026-08-26@sha256:213e68034d4be2f89076d1d446501434d1bfdff862916392708f095f5fecb6e1"
+      ],
+      "size": "62689371",
+      "uid": {
+        "value": "0"
+      },
+      "username": "",
+      "spec": null,
+      "pinned": true
+    },
+    {
+      "id": "sha256:873ed75102791e5b0b8a7fcd41606c92fcec98d56d05ead4ac5131650004c136",
+      "repoTags": [
+        "registry.k8s.io/pause:3.10"
+      ],
+      "repoDigests": [
+      ],
+      "size": "320368",
+      "uid": {
+        "value": "65535"
+      },
+      "username": "",
+      "spec": null,
+      "pinned": true
+    }
+  ]
+}

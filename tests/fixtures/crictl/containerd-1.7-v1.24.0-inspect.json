@@ -1,0 +1,511 @@
+{
+  "status": {
+    "id": "88d3a71a35877e04ea90faeb4f6e294c5427fec48ef1e06a369658579fee8420",
+    "metadata": {
+      "attempt": 0,
+      "name": "local-path-provisioner"
+    },
+    "state": "CONTAINER_RUNNING",
+    "createdAt": "2026-12-14T00:06:45.084786164Z",
+    "startedAt": "2026-12-14T00:06:45.153671946Z",
+    "finishedAt": "0001-01-01T00:00:00Z",
+    "exitCode": 0,
+    "image": {
+      "annotations": {},
+      "image": "docker.io/kindest/local-path-provisioner:v20240813-c6f155d6"
+    },
+    "imageRef": "sha256:3a195b56ff1540463285c7f6287ef0d4ec18754013f68a3666b363b7893a62ad",
+    "reason": "",
+    "message": "",
+    "labels": {
+      "io.kubernetes.container.name": "local-path-provisioner",
+      "io.kubernetes.pod.name": "local-path-provisioner-cb7d966cd-kvcc8",
+      "io.kubernetes.pod.namespace": "local-path-storage",
+      "io.kubernetes.pod.uid": "8eab8c0d-8b4a-4b14-9069-33908f628575"
+    },
+    "annotations": {
+      "io.kubernetes.container.hash": "aeb68efd",
+      "io.kubernetes.container.restartCount": "0",
+      "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+      "io.kubernetes.container.terminationMessagePolicy": "File",
+      "io.kubernetes.pod.terminationGracePeriod": "30"
+    },
+    "mounts": [
+      {
+        "containerPath": "/etc/config/",
+        "hostPath": "/var/lib/kubelet/pods/8eab8c0d-8b4a-4b14-9069-33908f628575/volumes/kubernetes.io~configmap/config-volume",
+        "propagation": "PROPAGATION_PRIVATE",
+        "readonly": true,
+        "selinuxRelabel": false
+      },
+      {
+        "containerPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+        "hostPath": "/var/lib/kubelet/pods/8eab8c0d-8b4a-4b14-9069-33908f628575/volumes/kubernetes.io~projected/kube-api-access-656ts",
+        "propagation": "PROPAGATION_PRIVATE",
+        "readonly": true,
+        "selinuxRelabel": false
+      },
+      {
+        "containerPath": "/etc/hosts",
+        "hostPath": "/var/lib/kubelet/pods/8eab8c0d-8b4a-4b14-9069-33908f628575/etc-hosts",
+        "propagation": "PROPAGATION_PRIVATE",
+        "readonly": false,
+        "selinuxRelabel": false
+      },
+      {
+        "containerPath": "/dev/termination-log",
+        "hostPath": "/var/lib/kubelet/pods/8eab8c0d-8b4a-4b14-9069-33908f628575/containers/local-path-provisioner/8af32608",
+        "propagation": "PROPAGATION_PRIVATE",
+        "readonly": false,
+        "selinuxRelabel": false
+      }
+    ],
+    "logPath": "/var/log/pods/local-path-storage_local-path-provisioner-cb7d966cd-kvcc8_8eab8c0d-8b4a-4b14-9069-33908f628575/local-path-provisioner/0.log"
+  },
+  "info": {
+    "sandboxID": "0cded3c8dbd0a73e35216c0bbfd705c3acda043438b111a3890af8cadb1fa5fa",
+    "pid": 8553,
+    "removing": false,
+    "snapshotKey": "88d3a71a35877e04ea90faeb4f6e294c5427fec48ef1e06a369658579fee8420",
+    "snapshotter": "overlayfs",
+    "runtimeType": "io.containerd.runc.v2",
+    "runtimeOptions": {
+      "systemd_cgroup": true
+    },
+    "config": {
+      "metadata": {
+        "name": "local-path-provisioner"
+      },
+      "image": {
+        "image": "sha256:3a195b56ff1540463285c7f6287ef0d4ec18754013f68a3666b363b7893a62ad"
+      },
+      "command": [
+        "local-path-provisioner",
+        "--debug",
+        "start",
+        "--helper-image",
+        "docker.io/kindest/local-path-helper:v20230510-486859a6",
+        "--config",
+        "/etc/config/config.json"
+      ],
+      "envs": [
+        {
+          "key": "POD_NAMESPACE",
+          "value": "local-path-storage"
+        },
+        {
+          "key": "KUBERNETES_PORT_443_TCP",
+          "value": "tcp://10.96.0.1:443"
+        },
+        {
+          "key": "KUBERNETES_PORT_443_TCP_PROTO",
+          "value": "tcp"
+        },
+        {
+          "key": "KUBERNETES_PORT_443_TCP_PORT",
+          "value": "443"
+        },
+        {
+          "key": "KUBERNETES_PORT_443_TCP_ADDR",
+          "value": "10.96.0.1"
+        },
+        {
+          "key": "KUBERNETES_SERVICE_HOST",
+          "value": "10.96.0.1"
+        },
+        {
+          "key": "KUBERNETES_SERVICE_PORT",
+          "value": "443"
+        },
+        {
+          "key": "KUBERNETES_SERVICE_PORT_HTTPS",
+          "value": "443"
+        },
+        {
+          "key": "KUBERNETES_PORT",
+          "value": "tcp://10.96.0.1:443"
+        }
+      ],
+      "mounts": [
+        {
+          "container_path": "/etc/config/",
+          "host_path": "/var/lib/kubelet/pods/8eab8c0d-8b4a-4b14-9069-33908f628575/volumes/kubernetes.io~configmap/config-volume",
+          "readonly": true
+        },
+        {
+          "container_path": "/var/run/secrets/kubernetes.io/serviceaccount",
+          "host_path": "/var/lib/kubelet/pods/8eab8c0d-8b4a-4b14-9069-33908f628575/volumes/kubernetes.io~projected/kube-api-access-656ts",
+          "readonly": true
+        },
+        {
+          "container_path": "/etc/hosts",
+          "host_path": "/var/lib/kubelet/pods/8eab8c0d-8b4a-4b14-9069-33908f628575/etc-hosts"
+        },
+        {
+          "container_path": "/dev/termination-log",
+          "host_path": "/var/lib/kubelet/pods/8eab8c0d-8b4a-4b14-9069-33908f628575/containers/local-path-provisioner/8af32608"
+        }
+      ],
+      "labels": {
+        "io.kubernetes.container.name": "local-path-provisioner",
+        "io.kubernetes.pod.name": "local-path-provisioner-cb7d966cd-kvcc8",
+        "io.kubernetes.pod.namespace": "local-path-storage",
+        "io.kubernetes.pod.uid": "8eab8c0d-8b4a-4b14-9069-33908f628575"
+      },
+      "annotations": {
+        "io.kubernetes.container.hash": "aeb68efd",
+        "io.kubernetes.container.restartCount": "0",
+        "io.kubernetes.container.terminationMessagePath": "/dev/termination-log",
+        "io.kubernetes.container.terminationMessagePolicy": "File",
+        "io.kubernetes.pod.terminationGracePeriod": "30"
+      },
+      "log_path": "local-path-provisioner/0.log",
+      "linux": {
+        "resources": {
+          "cpu_period": 100000,
+          "cpu_shares": 2,
+          "oom_score_adj": 1000,
+          "hugepage_limits": [
+            {
+              "page_size": "2MB"
+            },
+            {
+              "page_size": "1GB"
+            }
+          ]
+        },
+        "security_context": {
+          "namespace_options": {
+            "pid": 1
+          },
+          "run_as_user": {},
+          "masked_paths": [
+            "/proc/acpi",
+            "/proc/kcore",
+            "/proc/keys",
+            "/proc/latency_stats",
+            "/proc/timer_list",
+            "/proc/timer_stats",
+            "/proc/sched_debug",
+            "/proc/scsi",
+            "/sys/firmware"
+          ],
+          "readonly_paths": [
+            "/proc/asound",
+            "/proc/bus",
+            "/proc/fs",
+            "/proc/irq",
+            "/proc/sys",
+            "/proc/sysrq-trigger"
+          ],
+          "seccomp": {
+            "profile_type": 1
+          }
+        }
+      }
+    },
+    "runtimeSpec": {
+      "ociVersion": "1.1.0",
+      "process": {
+        "user": {
+          "uid": 0,
+          "gid": 0,
+          "additionalGids": [
+            0
+          ]
+        },
+        "args": [
+          "local-path-provisioner",
+          "--debug",
+          "start",
+          "--helper-image",
+          "docker.io/kindest/local-path-helper:v20230510-486859a6",
+          "--config",
+          "/etc/config/config.json"
+        ],
+        "env": [
+          "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          "HOSTNAME=local-path-provisioner-cb7d966cd-kvcc8",
+          "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+          "POD_NAMESPACE=local-path-storage",
+          "KUBERNETES_PORT_443_TCP=tcp://10.96.0.1:443",
+          "KUBERNETES_PORT_443_TCP_PROTO=tcp",
+          "KUBERNETES_PORT_443_TCP_PORT=443",
+          "KUBERNETES_PORT_443_TCP_ADDR=10.96.0.1",
+          "KUBERNETES_SERVICE_HOST=10.96.0.1",
+          "KUBERNETES_SERVICE_PORT=443",
+          "KUBERNETES_SERVICE_PORT_HTTPS=443",
+          "KUBERNETES_PORT=tcp://10.96.0.1:443"
+        ],
+        "cwd": "/",
+        "capabilities": {
+          "bounding": [
+            "CAP_CHOWN",
+            "CAP_DAC_OVERRIDE",
+            "CAP_FSETID",
+            "CAP_FOWNER",
+            "CAP_MKNOD",
+            "CAP_NET_RAW",
+            "CAP_SETGID",
+            "CAP_SETUID",
+            "CAP_SETFCAP",
+            "CAP_SETPCAP",
+            "CAP_NET_BIND_SERVICE",
+            "CAP_SYS_CHROOT",
+            "CAP_KILL",
+            "CAP_AUDIT_WRITE"
+          ],
+          "effective": [
+            "CAP_CHOWN",
+            "CAP_DAC_OVERRIDE",
+            "CAP_FSETID",
+            "CAP_FOWNER",
+            "CAP_MKNOD",
+            "CAP_NET_RAW",
+            "CAP_SETGID",
+            "CAP_SETUID",
+            "CAP_SETFCAP",
+            "CAP_SETPCAP",
+            "CAP_NET_BIND_SERVICE",
+            "CAP_SYS_CHROOT",
+            "CAP_KILL",
+            "CAP_AUDIT_WRITE"
+          ],
+          "permitted": [
+            "CAP_CHOWN",
+            "CAP_DAC_OVERRIDE",
+            "CAP_FSETID",
+            "CAP_FOWNER",
+            "CAP_MKNOD",
+            "CAP_NET_RAW",
+            "CAP_SETGID",
+            "CAP_SETUID",
+            "CAP_SETFCAP",
+            "CAP_SETPCAP",
+            "CAP_NET_BIND_SERVICE",
+            "CAP_SYS_CHROOT",
+            "CAP_KILL",
+            "CAP_AUDIT_WRITE"
+          ]
+        },
+        "oomScoreAdj": 1000
+      },
+      "root": {
+        "path": "rootfs"
+      },
+      "mounts": [
+        {
+          "destination": "/proc",
+          "type": "proc",
+          "source": "proc",
+          "options": [
+            "nosuid",
+            "noexec",
+            "nodev"
+          ]
+        },
+        {
+          "destination": "/dev",
+          "type": "tmpfs",
+          "source": "tmpfs",
+          "options": [
+            "nosuid",
+            "strictatime",
+            "mode=755",
+            "size=65536k"
+          ]
+        },
+        {
+          "destination": "/dev/pts",
+          "type": "devpts",
+          "source": "devpts",
+          "options": [
+            "nosuid",
+            "noexec",
+            "newinstance",
+            "ptmxmode=0666",
+            "mode=0620",
+            "gid=5"
+          ]
+        },
+        {
+          "destination": "/dev/mqueue",
+          "type": "mqueue",
+          "source": "mqueue",
+          "options": [
+            "nosuid",
+            "noexec",
+            "nodev"
+          ]
+        },
+        {
+          "destination": "/sys",
+          "type": "sysfs",
+          "source": "sysfs",
+          "options": [
+            "nosuid",
+            "noexec",
+            "nodev",
+            "ro"
+          ]
+        },
+        {
+          "destination": "/sys/fs/cgroup",
+          "type": "cgroup",
+          "source": "cgroup",
+          "options": [
+            "nosuid",
+            "noexec",
+            "nodev",
+            "relatime",
+            "ro"
+          ]
+        },
+        {
+          "destination": "/etc/config/",
+          "type": "bind",
+          "source": "/var/lib/kubelet/pods/8eab8c0d-8b4a-4b14-9069-33908f628575/volumes/kubernetes.io~configmap/config-volume",
+          "options": [
+            "rbind",
+            "rprivate",
+            "ro"
+          ]
+        },
+        {
+          "destination": "/etc/hosts",
+          "type": "bind",
+          "source": "/var/lib/kubelet/pods/8eab8c0d-8b4a-4b14-9069-33908f628575/etc-hosts",
+          "options": [
+            "rbind",
+            "rprivate",
+            "rw"
+          ]
+        },
+        {
+          "destination": "/dev/termination-log",
+          "type": "bind",
+          "source": "/var/lib/kubelet/pods/8eab8c0d-8b4a-4b14-9069-33908f628575/containers/local-path-provisioner/8af32608",
+          "options": [
+            "rbind",
+            "rprivate",
+            "rw"
+          ]
+        },
+        {
+          "destination": "/etc/hostname",
+          "type": "bind",
+          "source": "/var/lib/containerd/io.containerd.grpc.v1.cri/sandboxes/0cded3c8dbd0a73e35216c0bbfd705c3acda043438b111a3890af8cadb1fa5fa/hostname",
+          "options": [
+            "rbind",
+            "rprivate",
+            "rw"
+          ]
+        },
+        {
+          "destination": "/etc/resolv.conf",
+          "type": "bind",
+          "source": "/var/lib/containerd/io.containerd.grpc.v1.cri/sandboxes/0cded3c8dbd0a73e35216c0bbfd705c3acda043438b111a3890af8cadb1fa5fa/resolv.conf",
+          "options": [
+            "rbind",
+            "rprivate",
+            "rw"
+          ]
+        },
+        {
+          "destination": "/dev/shm",
+          "type": "bind",
+          "source": "/run/containerd/io.containerd.grpc.v1.cri/sandboxes/0cded3c8dbd0a73e35216c0bbfd705c3acda043438b111a3890af8cadb1fa5fa/shm",
+          "options": [
+            "rbind",
+            "rprivate",
+            "rw"
+          ]
+        },
+        {
+          "destination": "/var/run/secrets/kubernetes.io/serviceaccount",
+          "type": "bind",
+          "source": "/var/lib/kubelet/pods/8eab8c0d-8b4a-4b14-9069-33908f628575/volumes/kubernetes.io~projected/kube-api-access-656ts",
+          "options": [
+            "rbind",
+            "rprivate",
+            "ro"
+          ]
+        }
+      ],
+      "hooks": {
+        "createContainer": [
+          {
+            "path": "/kind/bin/mount-product-files.sh"
+          }
+        ]
+      },
+      "annotations": {
+        "io.kubernetes.cri.container-name": "local-path-provisioner",
+        "io.kubernetes.cri.container-type": "container",
+        "io.kubernetes.cri.image-name": "docker.io/kindest/local-path-provisioner:v20240813-c6f155d6",
+        "io.kubernetes.cri.sandbox-id": "0cded3c8dbd0a73e35216c0bbfd705c3acda043438b111a3890af8cadb1fa5fa",
+        "io.kubernetes.cri.sandbox-name": "local-path-provisioner-cb7d966cd-kvcc8",
+        "io.kubernetes.cri.sandbox-namespace": "local-path-storage",
+        "io.kubernetes.cri.sandbox-uid": "8eab8c0d-8b4a-4b14-9069-33908f628575"
+      },
+      "linux": {
+        "resources": {
+          "devices": [
+            {
+              "allow": false,
+              "access": "rwm"
+            }
+          ],
+          "memory": {},
+          "cpu": {
+            "shares": 2,
+            "period": 100000
+          }
+        },
+        "cgroupsPath": "kubelet-kubepods-besteffort-pod8eab8c0d_8b4a_4b14_9069_33908f628575.slice:cri-containerd:88d3a71a35877e04ea90faeb4f6e294c5427fec48ef1e06a369658579fee8420",
+        "namespaces": [
+          {
+            "type": "pid"
+          },
+          {
+            "type": "ipc",
+            "path": "/proc/8305/ns/ipc"
+          },
+          {
+            "type": "uts",
+            "path": "/proc/8305/ns/uts"
+          },
+          {
+            "type": "mount"
+          },
+          {
+            "type": "network",
+            "path": "/proc/8305/ns/net"
+          },
+          {
+            "type": "cgroup"
+          }
+        ],
+        "maskedPaths": [
+          "/proc/acpi",
+          "/proc/kcore",
+          "/proc/keys",
+          "/proc/latency_stats",
+          "/proc/timer_list",
+          "/proc/timer_stats",
+          "/proc/sched_debug",
+          "/proc/scsi",
+          "/sys/firmware"
+        ],
+        "readonlyPaths": [
+          "/proc/asound",
+          "/proc/bus",
+          "/proc/fs",
+          "/proc/irq",
+          "/proc/sys",
+          "/proc/sysrq-trigger"
+        ]
+      }
+    }
+  }
+}
