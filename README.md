@@ -122,7 +122,7 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
 
 ## The objects
 
-- `api.nodes`, `api.node(name)`: the nodes. `node.run()`, `node.reboot(via=...)`,
+- `api.nodes`, `api.node(name)`: the nodes. `node.run(cmd, sudo=..., cwd=...)`, `node.reboot(via=...)`,
   `node.journal()`, `node.boot_timeline()`, `node.unit_timeline()` (every unit that started in
   this boot, in order, as `systemd-analyze plot`), the network methods (`ktest_api.net`).
 - The inventory: `node.groups` and `node.hostvars` give the groups and the merged vars of one

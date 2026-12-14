@@ -151,6 +151,17 @@ class NodeCommandTest(SDKTestCase):
         cmd, sudo = self.calls[-1][1]["cmd"], self.calls[-1][1]["sudo"]
         self.assertTrue(cmd.startswith("systemctl show -p Id,") and "list-units --all" in cmd and sudo)
 
+    def test_run_in_a_directory(self) -> None:
+        self.assertEqual(self.node.run("cat hostname", cwd=self.dir).stdout, "w1\n")
+        self.assertEqual(self.node.run("pwd", cwd="/").stdout, "/\n")
+        with self.assertRaisesRegex(KtestError, "nope is not a directory on w1"):
+            self.node.run("true", cwd=f"{self.dir}/nope")
+        res = self.node.run("exit 1", cwd=self.dir, check=False)  # the exit code of the command itself
+        self.assertEqual(res.rc, 1)
+        with self.assertRaises(CommandFailed) as e:
+            self.node.run("false", cwd=self.dir)
+        self.assertIn("`false` exited 1", str(e.exception))  # the error shows the command of the caller
+
     def test_reachable_is_false_when_the_node_is_down(self) -> None:
         self.assertTrue(self.node.reachable())
         self.answer("exec", _down)

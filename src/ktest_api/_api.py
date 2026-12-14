@@ -506,13 +506,27 @@ class Node(Endpoint):
 
     @override
     def run(
-        self, cmd: str, sudo: bool = False, timeout: Duration = 60, stdin: str | bytes | None = None, check: bool = True
+        self,
+        cmd: str,
+        sudo: bool = False,
+        timeout: Duration = 60,
+        stdin: str | bytes | None = None,
+        check: bool = True,
+        cwd: str = "",
     ) -> Result:
         """Run a command on the node over SSH, as it is: as the SSH user, or under sudo with
-        sudo=True. With check=False, the caller examines .rc.
+        sudo=True. With cwd, the command runs in that directory of the node (a relative cwd is
+        relative to the home directory of the SSH user). With check=False, the caller examines .rc.
 
-        Raises CommandFailed if check=True and the exit code is not 0."""
-        res = call(engine().exec, node=self.name, cmd=cmd, sudo=sudo, timeout=seconds(timeout), stdin=stdin)
+        Raises KtestError if cwd is not a directory on the node. Raises CommandFailed if check=True
+        and the exit code is not 0."""
+        full = cmd
+        marker = f"ktest-api: {cwd} is not a directory on {self.name}"
+        if cwd:
+            full = f"cd -- {shlex.quote(cwd)} 2>/dev/null || {{ echo {shlex.quote(marker)} >&2; exit 1; }}\n{cmd}"
+        res = call(engine().exec, node=self.name, cmd=full, sudo=sudo, timeout=seconds(timeout), stdin=stdin)
+        if cwd and res.rc == 1 and res.stderr.strip() == marker:
+            raise KtestError(marker.removeprefix("ktest-api: "))
         if check and not res.ok:
             raise CommandFailed(self.name, cmd, res)
         return res
