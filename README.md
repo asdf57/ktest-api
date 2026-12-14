@@ -142,7 +142,11 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
   line each 60 seconds. `until(..., status=fn)` adds the return value of `fn()` to the line.
   `report_every="5s"` writes the line more often.
 - `api.ansible.play(...)`: an Ansible play.
-- `ktest_api.net`: network probes. `ktest_api.registry`: files from container images
+- `ktest_api.net`: network probes. `x.probe(target).run()` pings from a node or a pod. When the
+  target is a node or a pod, tcpdump on the target sees on which interface the pings arrive. Each
+  version of tcpdump works. If a part of the probe cannot see its data (for example, tcpdump is not
+  installed), `result.errors` and the evidence of `expect_path` tell why.
+- `ktest_api.registry`: files from container images
   (no session). `ktest_api.osb` and `ktest_api.shields`: clients for other systems.
 
 An `expect_*` method returns an `Expectation`: a name, a result, the node and

@@ -13,6 +13,7 @@ whose image has no shell.
 """
 
 import json
+import math
 import re
 import shlex
 import threading
@@ -190,7 +191,10 @@ class Probe:
         route_cmd = f"ip -j route get {shlex.quote(self.target.address)}"
         if self._via:
             route_cmd += f" oif {shlex.quote(self._via)}"
-        routes = self.source.run(route_cmd + " 2>/dev/null || echo []", timeout=30, check=False, sudo=True).json_list()
+        route = self.source.run(route_cmd, timeout=30, check=False, sudo=True)
+        routes = route.json_list() if route.ok else []
+        if not route.ok:
+            result.errors.append(f"ip route get on {self.source.host}: {_why(route)}")
         if routes:
             result.out_interface = routes[0].str("dev", default="")
             result.source_address = routes[0].str("prefsrc", default="")
@@ -206,6 +210,11 @@ class Probe:
         if watcher is not None:
             watcher.join(timeout=REPLY_WAIT + 10)
         return result
+
+
+def _why(result: "Result") -> str:
+    """The cause of a failed command: its stderr, or its exit code."""
+    return result.stderr.strip() or f"exit code {result.rc}"
 
 
 def _parse_ping(output: str) -> tuple[int, int, float | None, float | None]:
@@ -241,22 +250,34 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
     source_address: str = ""
     arrivals: list[Arrival] = field(default_factory=list)
     output: str = ""
+    errors: list[str] = field(default_factory=list)  # why a part of the probe saw nothing
 
     def _watch_arrivals(self) -> None:
         target = self.probe.target
         if target.endpoint is None:
             return
-        listen = REPLY_WAIT + self.probe._count + 3
+        # The ping sends one packet each 0.2 s and waits REPLY_WAIT for the last reply. An interface that
+        # sees no packet listens until the end, so this time sets the duration of the probe.
+        listen = REPLY_WAIT + 1 + math.ceil(self.probe._count * 0.2)
+        # One tcpdump on each interface that is up. Thus each line has its interface with each version
+        # of tcpdump (only tcpdump 4.99 and later writes the interface with -i any).
+        packets = f"icmp[icmptype] = icmp-echo and dst host {target.address}"
         cmd = (
-            f"timeout {listen} tcpdump -i any -nn -l -q -c {self.probe._count} "
-            f"'icmp[icmptype] = icmp-echo and dst host {target.address}' 2>/dev/null"
+            "command -v tcpdump > /dev/null || { echo 'tcpdump is not installed'; exit 0; }\n"
+            "for i in $(ip -o link show up | awk -F': ' '{print $2}' | cut -d@ -f1); do\n"
+            f'  timeout {listen} tcpdump -i "$i" -nn -l -q -c {self.probe._count} {shlex.quote(packets)} 2>&1'
+            ' | sed -u "s/^/$i /" &\n'
+            "done\nwait"
         )
-        out = target.endpoint.run(cmd, timeout=listen + 30, check=False, sudo=True).stdout
-        for line in out.splitlines():
-            # 16:50:01.123456 eth0  In  IP 10.244.1.2 > 10.244.0.5: ICMP echo request, ...
-            found = re.match(r"\S+ (\S+) +\S+ +IP (\S+) > ", line)
-            if found:
+        out = target.endpoint.run(cmd, timeout=listen + 30, check=False, sudo=True)
+        if not out.ok:
+            self.errors.append(f"tcpdump on {target.endpoint.host}: {_why(out)}")
+        for line in out.stdout.splitlines():
+            # eth0 16:50:01.123456 IP 10.244.1.2 > 10.244.0.5: ICMP echo request, ...
+            if found := re.match(r"(\S+) \S+ IP (\S+) > ", line):
                 self.arrivals.append(Arrival(found.group(1), found.group(2)))
+            elif not re.match(r"\S+ (\s*$|tcpdump: verbose|listening on|\d+ packets? )", line):
+                self.errors.append(f"tcpdump on {target.endpoint.host}: {line}")
 
     def _evidence(self) -> JSON:
         evidence: JSON = {
@@ -269,6 +290,8 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
             "arrived_on": [a.interface for a in self.arrivals],
             "ping": [*self.output.strip().splitlines()[-3:]],
         }
+        if self.errors:
+            evidence["errors"] = list[JSONValue](self.errors)
         return evidence
 
     def expect_reachable(self) -> Expectation:
@@ -319,7 +342,8 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
             seen = sorted({a.interface for a in self.arrivals})
             if arrives_on not in seen:
                 problems.append(f"arrived on {seen or 'nothing'}, not {arrives_on}")
-        evidence = {**self._evidence(), "problems": problems}
+                problems += self.errors  # for example: tcpdump is not installed
+        evidence = {"problems": problems, **self._evidence()}  # first: the log line shows the start
         return _expect(f"path: {self.probe.describe()}", not problems, self.probe.source.host, evidence)
 
     @operation
