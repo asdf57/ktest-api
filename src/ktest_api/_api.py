@@ -515,15 +515,17 @@ class Node(Endpoint):
         cwd: str = "",
     ) -> Result:
         """Run a command on the node over SSH, as it is: as the SSH user, or under sudo with
-        sudo=True. With cwd, the command runs in that directory of the node (a relative cwd is
-        relative to the home directory of the SSH user). With check=False, the caller examines .rc.
+        sudo=True. With cwd, the command runs in that directory of the node. A relative cwd, and
+        "~" or "~/...", is relative to the home directory of the SSH user (also with sudo=True).
+        With check=False, the caller examines .rc.
 
         Raises KtestError if cwd is not a directory on the node. Raises CommandFailed if check=True
         and the exit code is not 0."""
         full = cmd
         marker = f"ktest-api: {cwd} is not a directory on {self.name}"
         if cwd:
-            full = f"cd -- {shlex.quote(cwd)} 2>/dev/null || {{ echo {shlex.quote(marker)} >&2; exit 1; }}\n{cmd}"
+            where = "." if cwd == "~" else cwd.removeprefix("~/")  # the command starts in the home directory
+            full = f"cd -- {shlex.quote(where)} 2>/dev/null || {{ echo {shlex.quote(marker)} >&2; exit 1; }}\n{cmd}"
         res = call(engine().exec, node=self.name, cmd=full, sudo=sudo, timeout=seconds(timeout), stdin=stdin)
         if cwd and res.rc == 1 and res.stderr.strip() == marker:
             raise KtestError(marker.removeprefix("ktest-api: "))

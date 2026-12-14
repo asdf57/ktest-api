@@ -154,6 +154,8 @@ class NodeCommandTest(SDKTestCase):
     def test_run_in_a_directory(self) -> None:
         self.assertEqual(self.node.run("cat hostname", cwd=self.dir).stdout, "w1\n")
         self.assertEqual(self.node.run("pwd", cwd="/").stdout, "/\n")
+        home = self.node.run("pwd").stdout
+        self.assertEqual(self.node.run("pwd", cwd="~").stdout, home)
         with self.assertRaisesRegex(KtestError, "nope is not a directory on w1"):
             self.node.run("true", cwd=f"{self.dir}/nope")
         res = self.node.run("exit 1", cwd=self.dir, check=False)  # the exit code of the command itself
