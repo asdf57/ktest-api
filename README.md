@@ -368,9 +368,11 @@ on each node against the newest in the repository.
 An agent reads a site through the MCP server of ktest-api. The real limit is the access of the
 agent: an SSH user without sudo, and a Kubernetes context with read-only RBAC.
 
-![An agent checks the node beelink with the read-only MCP tools](docs/agent-debug.gif)
+![An agent finds why pods on beelink stay Terminating, with the read-only MCP tools](docs/agent-debug.gif)
 
-The GIF replays a real run on the lab. The agent had only the MCP tools: no shell, no web.
+The GIF replays a real run on the lab. 80 pods on beelink stayed Terminating after a scale-down. The
+agent found the cause: the CNI DEL calls wait in a queue for the xtables lock, and a large NAT table
+makes each call slow. The agent had only the MCP tools: no shell, no web.
 
 ### Make the access
 
