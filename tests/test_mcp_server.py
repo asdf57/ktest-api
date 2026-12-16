@@ -11,7 +11,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from ktest_api import KtestError
 from ktest_api import mcp_server
-from ktest_api.mcp_server import TOOLS, Tools, ask, build, check_read_only
+from ktest_api import Json
+from ktest_api.mcp_server import TOOLS, Tools, ask, build, check_read_only, event_row, node_row
 from ktest_api.scope import ROLES, Scope
 
 
@@ -65,6 +66,28 @@ class MCPServerTest(unittest.TestCase):
 
     def test_each_tool_has_a_method(self) -> None:
         self.assertEqual({fn for name, fn in TOOL_METHODS.items() if name != "nodes"}, {tool for tool, _ in TOOLS})
+
+    def test_event_and_node_rows(self) -> None:
+        event = Json(
+            {
+                "type": "Warning",
+                "reason": "BackOff",
+                "message": "restarting",
+                "lastTimestamp": "t1",
+                "involvedObject": {"kind": "Pod", "namespace": "ns", "name": "p"},
+            }
+        )
+        self.assertEqual(event_row(event)["object"], "Pod/ns/p")
+        self.assertEqual(event_row(event)["count"], 1)
+        node = Json(
+            {
+                "metadata": {"name": "n1"},
+                "spec": {"unschedulable": True},
+                "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+            }
+        )
+        row = node_row(node)
+        self.assertEqual((row["unschedulable"], row["conditions"][0]["status"], row["taints"]), (True, "True", []))
 
     def test_ktest_error_goes_to_the_agent(self) -> None:
         with self.assertRaisesRegex(ToolError, "no permission"):

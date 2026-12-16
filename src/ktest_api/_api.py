@@ -124,6 +124,65 @@ class Process:
     args: str = ""  # the command line
 
 
+@dataclass(frozen=True)
+class JournalBoot:
+    index: int  # 0 is the current boot, -1 the boot before, ...
+    id: str
+    first: str  # the time of the first journal entry of the boot, as journalctl prints it
+    last: str  # the time of the last journal entry of the boot
+
+
+@dataclass(frozen=True)
+class Filesystem:
+    source: str
+    type: str
+    size: int  # bytes
+    used: int
+    available: int
+    inodes: int
+    inodes_used: int
+    mount: str
+
+
+@dataclass(frozen=True)
+class Certificate:
+    path: str
+    subject: str
+    issuer: str
+    not_after: datetime.datetime  # UTC
+
+
+def parse_boots(text: str) -> "list[JournalBoot]":
+    """The boots in the output of `journalctl --list-boots`. Newer journalctl prints a header line."""
+    boots = []
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) >= 4 and f[0] != "IDX":
+            half = (len(f) - 2) // 2
+            boots.append(JournalBoot(int(f[0]), f[1], " ".join(f[2 : 2 + half]), " ".join(f[2 + half :])))
+    return boots
+
+
+DF_FIELDS = "source,fstype,size,used,avail,itotal,iused,target"
+
+
+def parse_df(text: str) -> "list[Filesystem]":
+    """The filesystems in the output of `df -B1 --output=<DF_FIELDS>`. The mount point is the last field."""
+    found = []
+    for line in text.splitlines()[1:]:
+        source, kind, size, used, avail, inodes, iused, mount = line.split(None, 7)
+        num = [0 if v == "-" else int(v) for v in (size, used, avail, inodes, iused)]
+        found.append(Filesystem(source, kind, *num, mount))
+    return found
+
+
+def parse_x509(path: str, text: str) -> Certificate:
+    """The certificate in the output of `openssl x509 -noout -subject -issuer -enddate`."""
+    fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+    end = datetime.datetime.strptime(fields["notAfter"].strip(), "%b %d %H:%M:%S %Y GMT")
+    return Certificate(path, fields["subject"].strip(), fields["issuer"].strip(), end.replace(tzinfo=datetime.UTC))
+
+
 class Handle:
     """A change, with the old state in memory. undo() restores the old state now. A second undo()
     does nothing. Nothing calls undo() unless the caller calls it. If the process stops, the handle
@@ -749,6 +808,35 @@ class Node(Endpoint):
         if table not in IPTABLES_TABLES:
             raise ValueError(f"table {table!r}: use one of {', '.join(IPTABLES_TABLES)}")
         return parse_iptables_save(self.run(["iptables-save", "-t", table], sudo=True).stdout)
+
+    @Scope.READ
+    def boots(self, sudo: bool = True) -> "builtins.list[JournalBoot]":
+        """The boots in the journal of the node, oldest first (`journalctl --list-boots`). A user in the
+        group systemd-journal needs no sudo.
+
+        Raises CommandFailed if journalctl fails."""
+        return parse_boots(self.run(["journalctl", "--list-boots", "--no-pager"], sudo=sudo).stdout)
+
+    @Scope.READ
+    def filesystems(self) -> "builtins.list[Filesystem]":
+        """The mounted filesystems of the node, with their size and inodes (GNU df). Needs no sudo.
+
+        Raises CommandFailed if df fails, for example if a mount does not answer."""
+        return parse_df(self.run(["df", "-B1", f"--output={DF_FIELDS}"], sudo=False).stdout)
+
+    @Scope.READ
+    def certificate(self, path: str, sudo: bool = False) -> Certificate | None:
+        """The X.509 certificate in the file at path (PEM), or None if the file does not exist. It runs
+        the exact command `openssl x509 -noout -subject -issuer -enddate -in <path>`.
+
+        Raises CommandFailed if openssl fails for another reason, for example no read access."""
+        cmd = ["openssl", "x509", "-noout", "-subject", "-issuer", "-enddate", "-in", path]
+        res = self.run(cmd, check=False, sudo=sudo)
+        if not res.ok and "No such file" in res.stderr:
+            return None
+        if not res.ok:
+            raise CommandFailed(self.name, shlex.join(cmd), res)
+        return parse_x509(path, res.stdout)
 
     @Scope.READ
     def pods(self) -> "builtins.list[Pod]":

@@ -9,7 +9,7 @@ from unittest import mock
 from _fake import SDKTestCase
 
 from ktest_api import Result
-from ktest_api._api import parse_iptables_save
+from ktest_api._api import parse_boots, parse_df, parse_iptables_save
 from ktest_api.engine import ssh
 from ktest_api.engine.proc import Completed, background
 from ktest_api.engine.site import SSH, Node as SiteNode
@@ -51,6 +51,30 @@ class ExactCommandTest(unittest.TestCase):
         self.assertEqual(chains["KUBE-SERVICES"], ["-d 10.96.0.1/32 -p tcp -j KUBE-SVC-1", "-j KUBE-NODEPORTS"])
         self.assertEqual(chains["EMPTY"], [])
 
+    def test_boots_with_and_without_a_header(self) -> None:
+        old = (
+            " -1 60b6b271 Sun 2026-12-13 21:54:54 UTC Sun 2026-12-13 23:33:10 UTC\n"
+            "  0 53d883ce Sun 2026-12-13 23:35:03 UTC Wed 2026-12-16 12:53:36 UTC\n"
+        )
+        new = "IDX BOOT ID FIRST ENTRY LAST ENTRY\n" + old
+        for text in (old, new):
+            boots = parse_boots(text)
+            self.assertEqual([(b.index, b.id) for b in boots], [(-1, "60b6b271"), (0, "53d883ce")])
+            self.assertEqual(boots[1].first, "Sun 2026-12-13 23:35:03 UTC")
+            self.assertEqual(boots[1].last, "Wed 2026-12-16 12:53:36 UTC")
+
+    def test_df_keeps_spaces_in_the_mount_point(self) -> None:
+        text = (
+            "Filesystem Type 1B-blocks Used Avail Inodes IUsed Mounted on\n"
+            "/dev/sda1 ext4 1000 400 600 50 5 /mnt/my disk\n"
+            "proc proc 0 0 0 - - /proc\n"
+        )
+        found = parse_df(text)
+        self.assertEqual(len(found), 2)
+        disk, proc = found[0], found[1]
+        self.assertEqual((disk.size, disk.used, disk.inodes_used, disk.mount), (1000, 400, 5, "/mnt/my disk"))
+        self.assertEqual((proc.inodes, proc.mount), (0, "/proc"))
+
 
 class NodeReadTest(SDKTestCase):
     @override
@@ -86,6 +110,35 @@ class NodeReadTest(SDKTestCase):
         self.answer("exec", Result(0, line, "", 0.0))
         [p] = self.t.node("w1").processes("^kube-apiserver$")
         self.assertEqual((p.state, p.age, p.args), ("Sl", 12.0, "kube-apiserver --secure-port=6443 --v=2"))
+
+    def test_certificate_is_one_exact_command(self) -> None:
+        out = "subject=CN=kube-apiserver\nissuer=CN=kubernetes\nnotAfter=Nov  6 01:18:27 2027 GMT\n"
+        self.answer("exec", Result(0, out, "", 0.0))
+        cert = self.t.node("w1").certificate("/etc/kubernetes/pki/apiserver.crt")
+        assert cert is not None
+        self.assertEqual((cert.subject, cert.issuer), ("CN=kube-apiserver", "CN=kubernetes"))
+        self.assertEqual(cert.not_after.isoformat(), "2027-11-06T01:18:27+00:00")
+        cmd = [
+            "openssl",
+            "x509",
+            "-noout",
+            "-subject",
+            "-issuer",
+            "-enddate",
+            "-in",
+            "/etc/kubernetes/pki/apiserver.crt",
+        ]
+        self.assertEqual((self.calls[-1][1]["cmd"], self.calls[-1][1]["sudo"]), (cmd, False))
+
+    def test_a_missing_certificate_is_none(self) -> None:
+        self.answer("exec", Result(1, "", "Could not open file: No such file or directory\n", 0.0))
+        self.assertIsNone(self.t.node("w1").certificate("/nothing.crt"))
+
+    def test_filesystems_is_one_exact_command(self) -> None:
+        self.answer("exec", Result(0, "header\n/dev/sda1 ext4 10 4 6 5 1 /\n", "", 0.0))
+        [fs] = self.t.node("w1").filesystems()
+        self.assertEqual(fs.mount, "/")
+        self.assertEqual(self.calls[-1][1]["cmd"][:2], ["df", "-B1"])
 
     def test_k8s_logs_asks_the_engine(self) -> None:
         self.answer("k8s_logs", "line 1\nline 2\n")

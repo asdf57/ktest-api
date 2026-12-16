@@ -12,6 +12,7 @@ goes to stderr.
 
 import argparse
 import dataclasses
+import datetime
 import json
 import re
 import sys
@@ -24,6 +25,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from ._api import K8s, Node
+from ._json import Json
 from .cri import Cri
 from ._current import KtestError, engine
 from .net import Endpoint
@@ -45,6 +47,37 @@ FORBIDDEN = [
     ("impersonate", "users", ""),
     ("impersonate", "serviceaccounts", ""),
 ]
+
+
+# Kernel messages that tell of a problem: hung tasks, OOM kills, kernel bugs, disk and network errors.
+PROBLEMS = (
+    r"blocked for more than|hung_task|Out of memory|oom-kill|Killed process|Oops|BUG:|soft lockup"
+    r"|hard LOCKUP|Call Trace|segfault|I/O error|EXT4-fs error|XFS.*error|nf_conntrack: table full"
+    r"|NETDEV WATCHDOG|Memory cgroup out of memory"
+)
+
+# The certificates of a kubeadm cluster. The files in ROOT_ONLY need root: hack/readonly-access.sh
+# gives sudo rules for the same files.
+ROOT_ONLY = "/var/lib/kubelet/pki/"
+CERTIFICATES = [
+    "/etc/kubernetes/pki/ca.crt",
+    "/etc/kubernetes/pki/apiserver.crt",
+    "/etc/kubernetes/pki/apiserver-etcd-client.crt",
+    "/etc/kubernetes/pki/apiserver-kubelet-client.crt",
+    "/etc/kubernetes/pki/front-proxy-ca.crt",
+    "/etc/kubernetes/pki/front-proxy-client.crt",
+    "/etc/kubernetes/pki/etcd/ca.crt",
+    "/etc/kubernetes/pki/etcd/server.crt",
+    "/etc/kubernetes/pki/etcd/peer.crt",
+    "/etc/kubernetes/pki/etcd/healthcheck-client.crt",
+    "/var/lib/kubelet/pki/kubelet-client-current.pem",
+    "/var/lib/kubelet/pki/kubelet.crt",
+]
+
+# Filesystems that node_filesystems leaves out unless pseudo=true: they use no disk.
+PSEUDO_FILESYSTEMS = {"tmpfs", "devtmpfs", "overlay", "squashfs", "nsfs", "efivarfs"}
+
+PRESSURE = ("cpu", "memory", "io")
 
 
 def ask(fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
@@ -126,6 +159,56 @@ class Tools:
         """The dpkg packages on a node whose names match the glob pattern, for example "kube*"."""
         return as_dicts(ask(self._node(node).packages, pattern))
 
+    def node_problems(self, node: str, boot: int | None = 0, max_entries: int = 200) -> dict[str, Any]:
+        """The kernel messages of a node that tell of a problem: hung tasks, OOM kills, kernel bugs (Oops,
+        BUG, lockups), segfaults, disk I/O errors, a full conntrack table. boot: 0 is the current boot,
+        -1 the previous, null all boots. Use node_journal with kernel=true for the messages around one."""
+        j = ask(self._node(node).journal, grep=PROBLEMS, boot=boot, kernel=True, max_entries=max_entries, sudo=False)
+        return {"matched": j.matched, "entries": as_dicts(j.entries)}
+
+    def node_boots(self, node: str) -> list[dict[str, Any]]:
+        """The boots in the journal of a node, oldest first, with the times of their first and last
+        entry. The last entry of a boot before a crash is the last sign of life."""
+        return as_dicts(ask(self._node(node).boots, sudo=False))
+
+    def node_resources(self, node: str) -> dict[str, Any]:
+        """The memory (in MiB), the load average and the pressure (PSI) of a node. The pressure is the
+        text of /proc/pressure/<x>, or null if the kernel has no PSI."""
+        n = self._node(node)
+        meminfo = ask(n.file, "/proc/meminfo", sudo=False) or ""
+        mem = {k: int(v.split()[0]) // 1024 for k, v in (line.split(":", 1) for line in meminfo.splitlines())}
+        load = (ask(n.file, "/proc/loadavg", sudo=False) or "").split()
+        keys = ("MemTotal", "MemAvailable", "Cached", "SwapTotal", "SwapFree")
+        return {
+            "memory_mib": {k: mem.get(k) for k in keys},
+            "load": {"1m": load[0], "5m": load[1], "15m": load[2], "running/total": load[3]},
+            "cpus_online": (ask(n.file, "/sys/devices/system/cpu/online", sudo=False) or "").strip(),
+            "pressure": {x: ask(n.file, f"/proc/pressure/{x}", sudo=False) for x in PRESSURE},
+        }
+
+    def node_filesystems(self, node: str, pseudo: bool = False) -> list[dict[str, Any]]:
+        """The mounted filesystems of a node with their size, use and inodes, in bytes. all=false leaves
+        out tmpfs, overlay and the other filesystems that use no disk; pseudo=true keeps them."""
+        found = ask(self._node(node).filesystems)
+        return [
+            dict(dataclasses.asdict(f), used_percent=round(100 * f.used / f.size) if f.size else 0)
+            for f in found
+            if pseudo or f.type not in PSEUDO_FILESYSTEMS
+        ]
+
+    def node_certificates(self, node: str) -> list[dict[str, Any]]:
+        """The Kubernetes certificates of a node (the kubeadm paths) with their end date and the days
+        that are left. A path that does not exist on the node is not in the list."""
+        n = self._node(node)
+        now = datetime.datetime.now(datetime.UTC)
+        found = []
+        for path in CERTIFICATES:
+            cert = ask(n.certificate, path, sudo=path.startswith(ROOT_ONLY))
+            if cert is not None:
+                left = (cert.not_after - now).total_seconds() / 86400
+                found.append(dict(dataclasses.asdict(cert), not_after=cert.not_after.isoformat(), days_left=int(left)))
+        return found
+
     def node_iptables(self, node: str, table: str = "filter", chain: str | None = None) -> dict[str, Any]:
         """The IPv4 iptables rules of a node. table: filter, nat, mangle or raw. Without chain: each chain
         and its number of rules. With chain: the rules of that chain."""
@@ -187,6 +270,30 @@ class Tools:
         the container before its last restart."""
         return ask(self.api.k8s.logs, namespace, pod, container=container, tail=tail, previous=previous)
 
+    def k8s_events(
+        self, namespace: str | None = None, object_name: str | None = None, warnings_only: bool = False
+    ) -> list[dict[str, Any]]:
+        """The Kubernetes events, oldest first: the reason why a pod does not start, is killed or
+        restarts. namespace: null for all namespaces. object_name: only the events of that object."""
+        selector = ",".join(
+            f for f in (object_name and f"involvedObject.name={object_name}", warnings_only and "type=Warning") if f
+        )
+        events = ask(
+            self.api.k8s.list,
+            "v1",
+            "Event",
+            namespace=namespace,
+            all_namespaces=namespace is None,
+            field_selector=selector or None,
+        )
+        rows = [event_row(e) for e in events]
+        return sorted(rows, key=lambda r: r["time"])
+
+    def k8s_nodes(self) -> list[dict[str, Any]]:
+        """The nodes as the API sees them: the conditions (Ready, MemoryPressure, DiskPressure, ...),
+        the taints, if they are cordoned, the allocatable resources and the versions."""
+        return [node_row(n) for n in ask(self.api.k8s.list, "v1", "Node")]
+
     def k8s_pods(
         self, namespace: str | None = None, selector: str | None = None, node: str | None = None
     ) -> list[dict[str, Any]]:
@@ -195,11 +302,45 @@ class Tools:
         return [{k: v for k, v in dataclasses.asdict(p).items() if k != "raw"} for p in pods]
 
 
+def event_row(e: Json) -> dict[str, Any]:
+    """The fields of an event that tell what happened."""
+    obj = e.obj("involvedObject")
+    return {
+        "time": e.str("lastTimestamp", default=None) or e.str("eventTime", default=None) or "",
+        "type": e.str("type", default=""),
+        "reason": e.str("reason", default=""),
+        "object": f"{obj.str('kind', default='')}/{obj.str('namespace', default='')}/{obj.str('name', default='')}",
+        "message": e.str("message", default=""),
+        "count": e.int("count", default=1),
+    }
+
+
+def node_row(n: Json) -> dict[str, Any]:
+    """The fields of a Node object that tell its health."""
+    info = n.obj("status", "nodeInfo")
+    return {
+        "name": n.str("metadata", "name"),
+        "conditions": [
+            {k: c.str(k, default="") for k in ("type", "status", "reason", "lastTransitionTime")}
+            for c in n.objs("status", "conditions")
+        ],
+        "unschedulable": n.bool("spec", "unschedulable", default=False),
+        "taints": [{k: t.str(k, default="") for k in ("key", "value", "effect")} for t in n.objs("spec", "taints")],
+        "allocatable": dict(n.obj("status", "allocatable")),
+        "kubelet": info.str("kubeletVersion", default=""),
+        "kernel": info.str("kernelVersion", default=""),
+        "os": info.str("osImage", default=""),
+        "runtime": info.str("containerRuntimeVersion", default=""),
+    }
+
+
 INSTRUCTIONS = """Read-only tools for the nodes and the Kubernetes cluster of a site. Start with nodes.
 - Services, their state and their start order: node_units (the times are seconds since the boot).
 - Processes, their state and command line: node_processes.
 - Logs: node_journal for systemd units, kernel=true for the kernel (dmesg), boot=-1 for the boot before;
   k8s_logs for a pod, previous=true for the container before a restart.
+- First checks: k8s_nodes and k8s_events for the cluster; node_problems (kernel problems), node_boots,
+  node_resources, node_filesystems and node_certificates for a node.
 - Network: node_interfaces, node_iptables. Containers without the API: node_containers.
 - Objects: k8s_pods, k8s_get, k8s_list. Files and sysctls: node_file."""
 
@@ -210,6 +351,11 @@ TOOLS: list[tuple[Callable[..., object], Callable[..., object]]] = [
     (Tools.node_file, Node.file),
     (Tools.node_processes, Node.processes),
     (Tools.node_packages, Node.packages),
+    (Tools.node_problems, Node.journal),
+    (Tools.node_boots, Node.boots),
+    (Tools.node_resources, Node.file),
+    (Tools.node_filesystems, Node.filesystems),
+    (Tools.node_certificates, Node.certificate),
     (Tools.node_iptables, Node.iptables),
     (Tools.node_containers, Cri.containers),
     (Tools.node_interfaces, Endpoint.interfaces),
@@ -217,6 +363,8 @@ TOOLS: list[tuple[Callable[..., object], Callable[..., object]]] = [
     (Tools.k8s_get, K8s.get),
     (Tools.k8s_list, K8s.list),
     (Tools.k8s_logs, K8s.logs),
+    (Tools.k8s_events, K8s.list),
+    (Tools.k8s_nodes, K8s.list),
     (Tools.k8s_pods, K8s.pods),
 ]
 

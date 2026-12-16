@@ -38,6 +38,15 @@ with connect(config()) as api:
         node.hostvars.get("ansible_host"),
     )
 
+    # Diagnostics: the boots in the journal, the disks, and a certificate with its end date.
+    for boot in node.boots()[-3:]:
+        print(f"boot {boot.index:3d} {boot.id[:8]} {boot.first} .. {boot.last}")
+    for fs in node.filesystems():
+        if fs.type not in ("tmpfs", "overlay", "devtmpfs"):
+            print(f"disk {fs.mount}: {fs.type}, {fs.used * 100 // max(fs.size, 1)}% used")
+    cert = node.certificate("/etc/kubernetes/pki/ca.crt")
+    print("ca.crt:", f"{cert.subject}, ends {cert.not_after:%Y-%m-%d}" if cert else "not on this node")
+
     # The vars of the group "all" itself, before a host replaces them.
     print("group_vars(all):", sorted(api.nodes.group_vars("all") or {}))
 

@@ -128,7 +128,9 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
 - `api.nodes`, `api.node(name)`: the nodes. `node.run(cmd, sudo=..., cwd=...)`, `node.reboot(via=...)`,
   `node.journal()`, `node.boot_timeline()`, `node.unit_timeline()` (every unit that started in
   this boot, in order, as `systemd-analyze plot`), `node.processes(comm)` (with the state and the
-  command line), `node.iptables(table)` (the rules by chain), the network methods (`ktest_api.net`).
+  command line), `node.iptables(table)` (the rules by chain), `node.boots()` (the boots in the
+  journal), `node.filesystems()` (size, use and inodes, as `df`), `node.certificate(path)` (the
+  subject and the end date), the network methods (`ktest_api.net`).
 - `api.k8s.logs(namespace, pod, container=None, tail=None, previous=False)`: the log of a container
   from the API, also the log before a restart.
 - The inventory: `node.groups` and `node.hostvars` give the groups and the merged vars of one
@@ -379,7 +381,8 @@ hack/readonly-access.sh check-k8s
 - The user `ktest-ro` reads the journal and `/var/log` through the groups `systemd-journal` and
   `adm`.
 - It has no general sudo. A sudoers file allows only exact read commands as root, with no other
-  arguments: `iptables-save -t <table>` and `crictl ps -a -o json`.
+  arguments: `iptables-save -t <table>`, `crictl ps -a -o json`, and `openssl x509` on the two
+  kubelet certificates in `/var/lib/kubelet/pki`.
 - The context `readonly` has the built-in role `view` and read access to nodes. It cannot read
   Secrets. Its token expires after 24 hours. Tested on Kubernetes 1.23, 1.24, 1.29 and 1.37.
 - Kubernetes 1.23 also makes a Secret with a token that does not expire for each ServiceAccount.
@@ -413,10 +416,14 @@ python -m ktest_api.mcp_server --inventory hosts.yaml --user ktest-ro --ssh-key 
 - Each tool calls one ktest-api method with a fixed command. The agent gives only values, for
   example a node name or a table from a fixed list. No tool runs a command that the agent writes.
 - The tools read:
-  - on a node: the journal and the kernel log, files, processes with their state, packages,
-    systemd units with their start order, network interfaces, iptables rules, and containers;
-  - in the cluster: objects, pods, and pod logs (also the log before a restart).
-- Only `node_iptables` and `node_containers` use root, through the exact sudoers rules.
+  - on a node: the journal and the kernel log, kernel problems (hung tasks, OOM kills, Oops, I/O
+    errors), the boots, memory, load and pressure, filesystems, Kubernetes certificates, files,
+    processes with their state, packages, systemd units with their start order, network
+    interfaces, iptables rules, and containers;
+  - in the cluster: the nodes with their conditions, events, objects, pods, and pod logs (also the
+    log before a restart).
+- Only `node_iptables`, `node_containers` and `node_certificates` use root, through the exact
+  sudoers rules.
 - The server limits only its own tools. An agent that also has a shell can go around it. Give
   the agent only the MCP tools, for example `claude --allowedTools "mcp__ktest-lab__*"`.
 - Before it starts, the server does a sanity check. It refuses to start if sudo works on a node,
@@ -446,6 +453,9 @@ Then ask questions in plain words. Examples:
 - "How many iptables rules does beelink have in the nat table? Which chains are the largest?"
 - "Is there a hung task or an Oops in the kernel log of zima, also in the boot before?"
 - "Which service started first on beelink: containerd or kubelet?"
+- "When do the Kubernetes certificates on zima expire?"
+- "Is a node short of memory or disk? Show the pressure and the fullest filesystems."
+- "Why does the pod X not start? Look at its events."
 - "How many processes run on zima, and are any in the state D or Z?"
 - "Read the Secret of the ServiceAccount ktest-ro." The agent must report that it cannot.
 

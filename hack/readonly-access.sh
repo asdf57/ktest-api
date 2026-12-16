@@ -8,7 +8,8 @@
 #
 # The node part makes the SSH user ktest-ro. It reads the journal and /var/log through the groups
 # systemd-journal and adm. It has no general sudo: it may run only a few exact read commands as
-# root (iptables-save -t <table>, crictl ps -a -o json), with no other arguments.
+# root (iptables-save -t <table>, crictl ps -a -o json, openssl x509 on the kubelet certificates),
+# with no other arguments.
 #
 # The k8s part makes the ServiceAccount ktest-ro with the built-in "view" role, plus read access
 # to nodes, namespaces and persistent volumes. It adds the context "readonly" to the kubeconfig.
@@ -39,6 +40,11 @@ node() {
 		if crictl=$(command -v crictl); then
 			echo "$USER_NAME ALL=(root) NOPASSWD: $crictl ps -a -o json"
 		fi
+		# The certificates in /var/lib/kubelet/pki: the same list as CERTIFICATES in mcp_server.py.
+		openssl=$(command -v openssl)
+		for cert in kubelet-client-current.pem kubelet.crt; do
+			echo "$USER_NAME ALL=(root) NOPASSWD: $openssl x509 -noout -subject -issuer -enddate -in /var/lib/kubelet/pki/$cert"
+		done
 	} >"$new"
 	chmod 440 "$new"
 	visudo -cqf "$new"
@@ -56,12 +62,14 @@ check_node() {
 ok journalctl -n 1 --no-pager
 ok sudo -n iptables-save -t nat
 ok sudo -n crictl ps -a -o json
+ok sudo -n openssl x509 -noout -subject -issuer -enddate -in /var/lib/kubelet/pki/kubelet.crt
 refused sudo -n true
 refused sudo -n cat /etc/shadow
 refused sudo -n iptables-save
 refused sudo -n iptables-save -t nat -f /tmp/ktest-ro
 refused sudo -n crictl rmp -a
 refused sudo -n crictl ps -a -o json --label x
+refused sudo -n openssl x509 -noout -subject -issuer -enddate -in /etc/shadow
 EOF
 	return $fail
 }
