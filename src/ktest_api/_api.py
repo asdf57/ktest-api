@@ -550,7 +550,7 @@ class Node(Endpoint):
         except KtestError:
             return False
 
-    @Scope.NODE_REBOOT
+    @Scope.WRITE
     @operation
     def reboot(self, via: Callable[[], object] | None = None, timeout: Duration = "15m") -> Boot:
         """Reboot the node in three steps:
@@ -574,12 +574,12 @@ class Node(Endpoint):
             raise
         return call(engine().reboot_end, node=self.name)
 
-    @Scope.READ_ROOT
+    @Scope.READ
     def pull(self, remote: str, local: str, timeout: Duration = 300) -> None:
         """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH)."""
         call(engine().pull, node=self.name, remote=remote, local=local, timeout=seconds(timeout))
 
-    @Scope.NODE_WRITE
+    @Scope.WRITE
     @operation
     def replace_file(self, path: str, content: bytes, mode: str = "0644") -> Handle:
         """Replace the file at `path` with `content`, as root. ktest-api writes the new file next to
@@ -610,7 +610,7 @@ class Node(Endpoint):
             self.run(f"rm -f {new}", sudo=True, check=False)
         return Handle(lambda: self.restore_file(path))
 
-    @Scope.NODE_WRITE
+    @Scope.WRITE
     def restore_file(self, path: str) -> None:
         """Move the original of an earlier replace_file back to `path`, as root. If there is no
         original, do nothing. Thus a cleanup can call it in each case.
@@ -637,7 +637,7 @@ class Node(Endpoint):
             raise CommandFailed(self.name, f"cat {path}", res)
         return res.stdout
 
-    @Scope.READ_ROOT
+    @Scope.READ
     def has_file(self, path: str) -> bool:
         """True if the path exists on the node (a file, a directory or a different type).
 
@@ -720,12 +720,12 @@ class Node(Endpoint):
         """The Node object of the API for this node, or None if the node is not in the cluster."""
         return self._platform.k8s.get("v1", "Node", self.name)
 
-    @Scope.K8S_WRITE
+    @Scope.WRITE
     def cordon(self) -> Handle:
         """Stop new pods on the node (spec.unschedulable). handle.undo() sets the old value again."""
         return self._platform.k8s.patch("v1", "Node", self.name, {"spec": {"unschedulable": True}})
 
-    @Scope.K8S_WRITE
+    @Scope.WRITE
     def uncordon(self) -> Handle:
         """Let new pods run on the node again. It does nothing if the node is not cordoned. Thus a
         cleanup can call it in each case. handle.undo() sets the old value again."""
@@ -845,7 +845,7 @@ class Node(Endpoint):
         e = json.loads(res.stdout.splitlines()[-1])
         return (int(e["__REALTIME_TIMESTAMP"]) - int(e["__MONOTONIC_TIMESTAMP"])) / 1e6
 
-    @Scope.READ_ROOT
+    @Scope.READ
     @operation
     def boot_timeline(
         self, units: list[str] | None = None, files: list[str] | None = None, processes: list[str] | None = None
@@ -892,15 +892,15 @@ class Node(Endpoint):
         return timeline
 
     @Scope.READ
-    def unit_timeline(self, sudo: bool = True) -> list[Unit]:
+    def unit_timeline(self) -> list[Unit]:
         """Every unit that started in the current boot, from the start of the boot to now, in the order of
         the start of its activation. These are the units of `systemd-analyze plot`, also the units that
         started after the boot finished (the plot stops there). Also the units that ran and stopped. The
         times are seconds since the boot. A unit that started more than one time shows its last start.
-        systemd forgets a stopped unit that nothing needs, so that unit is not in the list. Uses sudo.
-        systemctl show needs no root: sudo=False runs it as the SSH user."""
+        systemd forgets a stopped unit that nothing needs, so that unit is not in the list. It needs
+        no root."""
         names = "$(systemctl list-units --all --plain --no-legend --no-pager | awk '{print $1}')"
-        out = self.run(f"systemctl show -p {_UNIT_PROPS} -- {names}", check=True, sudo=sudo).stdout
+        out = self.run(f"systemctl show -p {_UNIT_PROPS} -- {names}", check=True).stdout
         started = [u for u in _units(out) if u.activating is not None or u.active is not None]
         return sorted(started, key=lambda u: (_first(u.activating, u.active), u.name))
 
@@ -1057,7 +1057,7 @@ def _plain_map(m: Mapping[str, JSONInput] | None) -> JSON | None:
 
 
 class K8s:
-    @Scope.K8S_WRITE
+    @Scope.WRITE
     def apply(self, manifest: str | Mapping[str, JSONInput] | Sequence[Mapping[str, JSONInput]]) -> Handle:
         """Server-side apply YAML or JSON text, a dict, or a list of dicts, as it is. handle.undo()
         restores each object: it applies the old object again, or deletes an object that did not
@@ -1135,7 +1135,7 @@ class K8s:
         deleted."""
         return [p for p in self.pods(namespace, selector, node, name) if p.running]
 
-    @Scope.K8S_WRITE
+    @Scope.WRITE
     def namespace(self, name: str, labels: Mapping[str, str] | None = None) -> Handle:
         """Create the namespace `name` (apply). handle.undo() deletes the namespace and all objects in
         it, if this call made it."""
@@ -1144,7 +1144,7 @@ class K8s:
             metadata["labels"] = dict(labels)
         return self.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": metadata})
 
-    @Scope.K8S_WRITE
+    @Scope.WRITE
     def label(
         self, api_version: str, kind: str, name: str, labels: Mapping[str, str | None], namespace: str | None = None
     ) -> Handle:
@@ -1152,7 +1152,7 @@ class K8s:
         example: api.k8s.label("v1", "Node", "beelink", {"lab/flannel": None})."""
         return self.patch(api_version, kind, name, {"metadata": {"labels": dict(labels)}}, namespace=namespace)
 
-    @Scope.K8S_WRITE
+    @Scope.WRITE
     def annotate(
         self,
         api_version: str,
@@ -1166,7 +1166,7 @@ class K8s:
             api_version, kind, name, {"metadata": {"annotations": dict(annotations)}}, namespace=namespace
         )
 
-    @Scope.K8S_WRITE
+    @Scope.WRITE
     def patch(
         self,
         api_version: str,
@@ -1192,19 +1192,19 @@ class K8s:
         )
         return Handle(lambda: _restore_patched(api_version, kind, name, namespace, type, old or {}, body))
 
-    @Scope.K8S_DELETE
+    @Scope.WRITE
     def delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Duration = 0) -> None:
         call(
             engine().k8s_delete, api_version=api_version, kind=kind, name=name, namespace=namespace, wait=seconds(wait)
         )
 
-    @Scope.K8S_WRITE
+    @Scope.WRITE
     def scale(self, kind: str, name: str, namespace: str, replicas: int) -> Handle:
         """Set the replicas of a Deployment, StatefulSet or ReplicaSet. handle.undo() sets the old
         count again."""
         return self.patch("apps/v1", kind, name, {"spec": {"replicas": replicas}}, namespace=namespace)
 
-    @Scope.K8S_WRITE
+    @Scope.WRITE
     def rollout_restart(self, kind: str, name: str, namespace: str) -> None:
         """Do what `kubectl rollout restart` does: put a time stamp on the pod template. Then the
         controller replaces each pod. A restart has no undo."""

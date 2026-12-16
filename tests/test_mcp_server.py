@@ -15,6 +15,9 @@ from ktest_api.mcp_server import TOOLS, Tools, ask, build, check_read_only
 from ktest_api.scope import ROLES, Scope
 
 
+TOOL_METHODS = {name: fn for name, fn in vars(Tools).items() if not name.startswith("_")}
+
+
 def tool_names(scopes: frozenset[Scope]) -> dict[str, bool | None]:
     """The tools of a server with these scopes, and their read-only hint."""
     tools = asyncio.run(build(Tools(mock.Mock()), scopes).list_tools())
@@ -54,15 +57,14 @@ def session(*nodes: FakeNode) -> mock.Mock:
 class MCPServerTest(unittest.TestCase):
     def test_readonly_role_has_each_read_tool(self) -> None:
         tools = tool_names(ROLES["readonly"])
-        self.assertEqual(set(tools), {"nodes", *TOOLS})
+        self.assertEqual(set(tools), set(TOOL_METHODS))
         self.assertTrue(all(tools.values()))
 
     def test_role_without_read_has_only_nodes(self) -> None:
         self.assertEqual(set(tool_names(frozenset({Scope.RUN}))), {"nodes"})
 
     def test_each_tool_has_a_method(self) -> None:
-        methods = {n for n in vars(Tools) if not n.startswith("_")}
-        self.assertEqual(methods, {"nodes", *TOOLS})
+        self.assertEqual({fn for name, fn in TOOL_METHODS.items() if name != "nodes"}, {tool for tool, _ in TOOLS})
 
     def test_ktest_error_goes_to_the_agent(self) -> None:
         with self.assertRaisesRegex(ToolError, "no permission"):
@@ -94,8 +96,8 @@ class MCPServerTest(unittest.TestCase):
 
     def test_kubernetes_write_stops_the_start(self) -> None:
         api = session(FakeNode("n1", up=True, sudo=False))
-        with mock.patch.object(mcp_server, "k8s_allowed", side_effect=lambda verb, res: res == "secrets"):
-            with self.assertRaisesRegex(RuntimeError, "can get secrets"):
+        with mock.patch.object(mcp_server, "k8s_allowed", side_effect=lambda verb, res, sub: res == "secrets"):
+            with self.assertRaisesRegex(RuntimeError, "context can get secrets"):
                 check_read_only(api)
 
 

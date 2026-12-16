@@ -149,7 +149,7 @@ class NodeCommandTest(SDKTestCase):
         self.assertEqual([u.name for u in units], ["-.slice", "containerd.service", "kubelet.service"])
         self.assertEqual((units[2].activating, units[2].active, units[2].restarts), (30.5, 31.0, 2))
         cmd, sudo = self.calls[-1][1]["cmd"], self.calls[-1][1]["sudo"]
-        self.assertTrue(cmd.startswith("systemctl show -p Id,") and "list-units --all" in cmd and sudo)
+        self.assertTrue(cmd.startswith("systemctl show -p Id,") and "list-units --all" in cmd and not sudo)
 
     def test_run_in_a_directory(self) -> None:
         self.assertEqual(self.node.run("cat hostname", cwd=self.dir).stdout, "w1\n")

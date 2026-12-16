@@ -1,13 +1,13 @@
-"""An MCP server that gives an agent the ktest-api methods of a role. It needs the extra
-ktest-api[mcp]. Start it with the site and the role:
+"""An MCP server that gives an agent read-only tools on a site. It needs the extra
+ktest-api[mcp]:
 
     python -m ktest_api.mcp_server --inventory hosts.yaml --user ktest-ro --context readonly
 
-The server offers a tool only if the scope of its method (ktest_api.scope) is in the role. The
-methods run without sudo. Before the server starts, it checks the access: for a role that only
-reads, it refuses to start if sudo works on a node or if the Kubernetes identity can change
-objects or read Secrets. Each call goes to stderr. hack/readonly-access.sh makes such a user and
-context.
+The server offers a tool only if the scope of its ktest-api method (ktest_api.scope) is in the role
+readonly. The tools run without sudo. The real limit is the SSH user and the Kubernetes RBAC of the
+context: hack/readonly-access.sh makes them. Before the server starts, it does a sanity check of that
+access, and refuses to start if sudo works on a node or if the context can change objects. Each call
+goes to stderr.
 """
 
 import argparse
@@ -15,6 +15,7 @@ import dataclasses
 import json
 import re
 import sys
+import types
 from collections.abc import Callable
 from typing import Any, ParamSpec, TypeVar
 
@@ -30,17 +31,26 @@ from .session import Config, Session, connect
 P = ParamSpec("P")
 R = TypeVar("R")
 
-READ_SCOPES = frozenset({Scope.READ, Scope.READ_ROOT})
-
-# The Kubernetes access that a role that only reads must not have.
-FORBIDDEN = [("create", "pods"), ("delete", "pods"), ("patch", "nodes"), ("get", "secrets")]
+# The Kubernetes access that a read-only context must not have: verb, resource, subresource.
+# The same list as hack/readonly-access.sh check-k8s.
+FORBIDDEN = [
+    ("get", "secrets", ""),
+    ("create", "pods", ""),
+    ("delete", "pods", ""),
+    ("patch", "nodes", ""),
+    ("create", "pods", "exec"),
+    ("get", "nodes", "proxy"),
+    ("impersonate", "users", ""),
+    ("impersonate", "serviceaccounts", ""),
+]
 
 
 def ask(fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
     """Call a ktest-api method for a tool, and log the call to stderr. A ktest-api error becomes a
     ToolError: the agent gets its message."""
-    node = getattr(getattr(fn, "__self__", None), "name", "")  # the node of a Node method
-    print(f"call {getattr(fn, '__qualname__', fn)} {node} {args or ''} {kwargs or ''}", file=sys.stderr, flush=True)
+    owner = getattr(fn, "__self__", None)
+    where = f" on {owner.name}" if isinstance(owner, Node) else ""
+    print(f"call {getattr(fn, '__qualname__', fn)}{where} {args} {kwargs}", file=sys.stderr, flush=True)
     try:
         return fn(*args, **kwargs)
     except (KtestError, KeyError, ValueError, re.error) as e:
@@ -53,7 +63,7 @@ def as_dicts(items: list[Any]) -> list[dict[str, Any]]:
 
 
 class Tools:
-    """The tools of the server. Each tool calls one ktest-api method. TOOLS maps them."""
+    """The tools of the server. Each tool calls one ktest-api method (see TOOLS)."""
 
     def __init__(self, api: Session) -> None:
         self.api = api
@@ -112,7 +122,7 @@ class Tools:
     def node_units(self, node: str) -> list[dict[str, Any]]:
         """The systemd units that started in the current boot of a node, in the order of their start,
         with their state, result and restarts. The times are seconds since the boot."""
-        return as_dicts(ask(self._node(node).unit_timeline, sudo=False))
+        return as_dicts(ask(self._node(node).unit_timeline))
 
     def k8s_get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> dict[str, Any] | None:
         """One Kubernetes object, or null if it does not exist."""
@@ -149,41 +159,38 @@ class Tools:
 
 
 # Each tool and the ktest-api method that it calls. The scope of the method selects the tool.
-# The tool "nodes" has no method: it reads the inventory on this machine, and each role has it.
-TOOLS: dict[str, Callable[..., object]] = {
-    "node_journal": Node.journal,
-    "node_file": Node.file,
-    "node_processes": Node.processes,
-    "node_packages": Node.packages,
-    "node_units": Node.unit_timeline,
-    "k8s_get": K8s.get,
-    "k8s_list": K8s.list,
-    "k8s_pods": K8s.pods,
-}
+# The tool "nodes" reads only the inventory, so it has no scope.
+TOOLS: list[tuple[Callable[..., object], Callable[..., object]]] = [
+    (Tools.node_journal, Node.journal),
+    (Tools.node_file, Node.file),
+    (Tools.node_processes, Node.processes),
+    (Tools.node_packages, Node.packages),
+    (Tools.node_units, Node.unit_timeline),
+    (Tools.k8s_get, K8s.get),
+    (Tools.k8s_list, K8s.list),
+    (Tools.k8s_pods, K8s.pods),
+]
 
 
 def build(tools: Tools, scopes: frozenset[Scope]) -> MCPServer:
-    """The server with the tools whose method has a scope in `scopes`.
-
-    Raises ValueError if a method of TOOLS has no scope."""
+    """The server with the tools whose method has a scope in `scopes`."""
     server = MCPServer("ktest-api", instructions="Read the nodes and the Kubernetes cluster of a site.")
     server.add_tool(tools.nodes, annotations=ToolAnnotations(read_only_hint=True))
-    for name, method in TOOLS.items():
-        scope = scope_of(method)
-        if scope is None:
-            raise ValueError(f"tool {name}: its ktest-api method has no scope")
-        if scope in scopes:
-            server.add_tool(getattr(tools, name), annotations=ToolAnnotations(read_only_hint=scope in READ_SCOPES))
+    for tool, method in TOOLS:
+        if scope_of(method) in scopes:
+            hint = ToolAnnotations(read_only_hint=scope_of(method) == Scope.READ)
+            server.add_tool(types.MethodType(tool, tools), annotations=hint)
     return server
 
 
-def k8s_allowed(verb: str, resource: str) -> bool:
+def k8s_allowed(verb: str, resource: str, subresource: str) -> bool:
     """True if the Kubernetes identity of the session may do the verb on the resource in all namespaces."""
     e = engine()
+    attributes = {"verb": verb, "resource": resource, "subresource": subresource}
     review = {
         "apiVersion": "authorization.k8s.io/v1",
         "kind": "SelfSubjectAccessReview",
-        "spec": {"resourceAttributes": {"verb": verb, "resource": resource}},
+        "spec": {"resourceAttributes": attributes},
     }
     path = "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"
     out = e.kube.request(e.ctx, "POST", path, body=json.dumps(review).encode())
@@ -198,8 +205,10 @@ def sudo_works(node: Node) -> bool | None:
 
 
 def check_read_only(api: Session) -> None:
-    """Raises RuntimeError if the session can do more than read. A node that does not answer is not
-    checked: the log tells it."""
+    """A sanity check of the access of the session. It is not the limit: the SSH user and the RBAC
+    of the context are. A node that does not answer is not checked: the log tells it.
+
+    Raises RuntimeError if sudo works on a node, or if the context has an access of FORBIDDEN."""
     for node, works in zip(api.nodes, api.nodes.run(sudo_works)):
         if works:
             raise RuntimeError(
@@ -207,9 +216,10 @@ def check_read_only(api: Session) -> None:
             )
         if works is None:
             api.log(f"{node.name}: does not answer; sudo is not checked")
-    for verb, resource in FORBIDDEN:
-        if k8s_allowed(verb, resource):
-            raise RuntimeError(f"the Kubernetes identity can {verb} {resource}; a role that only reads must not")
+    for verb, resource, subresource in FORBIDDEN:
+        if k8s_allowed(verb, resource, subresource):
+            what = f"{resource}/{subresource}" if subresource else resource
+            raise RuntimeError(f"the Kubernetes context can {verb} {what}; a read-only context must not")
 
 
 def main() -> None:
@@ -217,7 +227,6 @@ def main() -> None:
         prog="python -m ktest_api.mcp_server", description=__doc__.split("\n\n", maxsplit=1)[0]
     )
     parser.add_argument("--inventory", required=True, help="the Ansible inventory of the nodes")
-    parser.add_argument("--role", choices=sorted(ROLES), default="readonly")
     parser.add_argument("--user", help="the SSH user, for example ktest-ro")
     parser.add_argument("--ssh-key", help="the private SSH key of that user")
     parser.add_argument("--kubeconfig", help="default: $KUBECONFIG, then ~/.kube/config")
@@ -232,11 +241,9 @@ def main() -> None:
         config["kubeconfig"] = a.kubeconfig
     if a.context:
         config["context"] = a.context
-    scopes = ROLES[a.role]
     with connect(config) as api:
-        if scopes <= READ_SCOPES:
-            check_read_only(api)
-        build(Tools(api), scopes).run("stdio")
+        check_read_only(api)
+        build(Tools(api), ROLES["readonly"]).run("stdio")
 
 
 if __name__ == "__main__":

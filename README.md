@@ -355,10 +355,14 @@ pkg.version == newest                     # the installed version against the ne
 `python demos/packages.py --inventory hosts.yaml` shows the Kubernetes packages
 on each node against the newest in the repository.
 
-## Read-only access (proof of concept)
+## Read-only access for an agent
 
-`hack/readonly-access.sh` gives an agent read-only access to a site, for the MCP server (see
-below). Run each part, then its check:
+An agent reads a site through the MCP server of ktest-api. The real limit is the access of the
+agent: an SSH user without sudo, and a Kubernetes context with read-only RBAC.
+
+### Make the access
+
+`hack/readonly-access.sh` makes this access. Run each part, then its check:
 
 ```sh
 sudo hack/readonly-access.sh node ktest-ro.pub   # on each node: the SSH user ktest-ro
@@ -367,47 +371,65 @@ hack/readonly-access.sh k8s                      # with an admin KUBECONFIG: the
 hack/readonly-access.sh check-k8s
 ```
 
-- The user `ktest-ro` reads the journal through the groups `systemd-journal` and `adm`.
-- It gets root only for exact read commands of crictl and iptables-save. These rules need sudo
-  1.9.10 or later.
+- The user `ktest-ro` has no sudo. It reads the journal and `/var/log` through the groups
+  `systemd-journal` and `adm`.
 - The context `readonly` has the built-in role `view` and read access to nodes. It cannot read
   Secrets. Its token expires after 24 hours. Tested on Kubernetes 1.23, 1.24, 1.29 and 1.37.
 - Kubernetes 1.23 also makes a Secret with a token that does not expire for each ServiceAccount.
   Only an admin can read it.
+- Read-only is not secret-free. Logs, journals, files and ConfigMaps can contain passwords or
+  tokens, and the agent can read them.
 
-## Scopes and the MCP server
+### Scopes
 
-Each method that reaches the site has a scope (`ktest_api.scope`). The scope tells what the
-method can do there. A role is a set of scopes. `uv run python demos/scopes.py` prints each
-method and its scope.
+Each method that reaches the site has a scope (`ktest_api.scope`). A role is a set of scopes.
+`uv run python demos/scopes.py` prints each method and its scope.
 
 | Scope | Methods (examples) |
 |---|---|
-| `read` | `node.journal`, `node.file`, `node.processes`, `node.packages`, `k8s.get`, `k8s.pods` |
-| `read-root` | `node.cri.*` reads, `endpoint.interfaces`, `endpoint.tc` |
-| `probe` | `probe.run` |
-| `k8s-write`, `k8s-delete` | `k8s.apply`, `k8s.label`, `node.cordon`; `k8s.delete` |
-| `node-write`, `node-reboot` | `node.replace_file`, `node.cri.stop`; `node.reboot`, `Osb.cold_boot` |
+| `read` | `node.journal`, `node.file`, `node.cri.containers`, `k8s.get`, `k8s.pods`, `probe.run` |
+| `write` | `k8s.apply`, `k8s.delete`, `node.cordon`, `node.replace_file`, `node.reboot` |
 | `run` | `node.run`, `pod.run`, `shell`, `ansible.play` |
 
 The tag records the scope and changes nothing in the method. A unit test fails if a method that
-reaches the site has no tag.
+reaches the site has no tag. The role `readonly` has the scope `read`.
 
-The MCP server gives an agent the methods of one role. It needs the extra `ktest-api[mcp]`:
+### The MCP server
+
+The server needs the extra `ktest-api[mcp]`:
 
 ```sh
 python -m ktest_api.mcp_server --inventory hosts.yaml --user ktest-ro --ssh-key ktest-ro.key \
-    --context readonly --role readonly
+    --context readonly
 ```
 
-- The role `readonly` has the scope `read`. Its tools read the journal, files, processes,
-  packages and units of a node, and the objects and pods of the cluster.
-- The tools run without sudo.
-- Before the server starts, it checks the access. It refuses to start if sudo works on a node,
-  or if the Kubernetes identity can create or delete pods, patch nodes or read Secrets.
-- A node that does not answer is not checked. The log tells this.
+- Its tools read the journal, files, processes, packages and units of a node, and the objects
+  and pods of the cluster. They run without sudo.
+- Before it starts, the server does a sanity check. It refuses to start if sudo works on a node,
+  or if the context can read Secrets, change pods or nodes, exec, proxy or impersonate. A node
+  that does not answer is not checked.
 - The log of each call goes to stderr.
 
+### Try it with an agent
+
+Add the server to Claude Code from a checkout of ktest-api:
+
+```sh
+claude mcp add ktest-ro -- uv run --directory /path/to/ktest-api --extra mcp \
+    python -m ktest_api.mcp_server --inventory /path/to/hosts.yaml --user ktest-ro \
+    --ssh-key ~/.ssh/ktest-ro --context readonly
+```
+
+Then ask questions in plain words. Examples:
+
+- "List the nodes. Which pods in kube-system are not ready, and why?"
+- "The kubelet on beelink restarted. Find the cause in its journal for the last hour."
+- "Compare the kube* packages on all nodes. Which node has a different version?"
+- "Which systemd units on zima failed or restarted in this boot?"
+- "Is IP forwarding on (/proc/sys/net/ipv4/ip_forward) on each node?"
+- "The pod kube-multus restarts often. Show its restarts, its node, and the errors in the journal
+  of that node."
+- "Read the Secret of the ServiceAccount ktest-ro." The agent must report that it cannot.
 
 ## Errors
 

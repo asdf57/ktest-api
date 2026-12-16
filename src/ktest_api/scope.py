@@ -19,13 +19,8 @@ _ATTR = "_ktest_scope"
 
 
 class Scope(enum.StrEnum):
-    READ = "read"  # reads the site; with sudo=False it needs no root
-    READ_ROOT = "read-root"  # reads the site; needs root on the node
-    PROBE = "probe"  # sends test traffic between endpoints
-    K8S_WRITE = "k8s-write"  # creates or changes Kubernetes objects
-    K8S_DELETE = "k8s-delete"  # deletes Kubernetes objects
-    NODE_WRITE = "node-write"  # changes files or containers on a node
-    NODE_REBOOT = "node-reboot"  # reboots a node or changes its power
+    READ = "read"  # reads the site and changes nothing; some reads need root
+    WRITE = "write"  # changes the site: objects, files, containers, reboots
     RUN = "run"  # runs a command that the caller gives
 
     def __call__(self, fn: F) -> F:

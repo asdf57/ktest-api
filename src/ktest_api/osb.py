@@ -60,7 +60,7 @@ class Osb:
         raw = Json(found)
         return OsbEntry(lom=raw.str("lom"), raw=raw)
 
-    @Scope.NODE_REBOOT
+    @Scope.WRITE
     def cold_boot(self, node: Node, timeout: Duration = "10m") -> None:
         """Start a cold boot of the node through its LOM: ./ilo_reboot.sh <LOM address>, in the
         directory of the site file. It returns when the script ends. It does not wait for the new boot:

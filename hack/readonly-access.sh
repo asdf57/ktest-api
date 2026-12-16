@@ -6,9 +6,8 @@
 #   readonly-access.sh k8s                      with an admin kubeconfig (KUBECONFIG)
 #   readonly-access.sh check-k8s                with the same kubeconfig, after "k8s"
 #
-# The node part makes the SSH user ktest-ro. It reads the journal through its groups. It gets
-# root only for a short list of exact read commands. The sudo rules need sudo 1.9.10 or later.
-# They also need ktest-api to send exact commands to sudo (sudo -n -- crictl ...), not sh -c.
+# The node part makes the SSH user ktest-ro, without sudo. It reads the journal and /var/log
+# through the groups systemd-journal and adm.
 #
 # The k8s part makes the ServiceAccount ktest-ro with the built-in "view" role, plus read access
 # to nodes, namespaces and persistent volumes. It adds the context "readonly" to the kubeconfig.
@@ -22,29 +21,9 @@ node() {
 	id "$USER_NAME" >/dev/null 2>&1 || useradd --create-home --shell /bin/sh "$USER_NAME"
 	usermod --append --groups systemd-journal,adm "$USER_NAME"
 	install -d -m 700 -o "$USER_NAME" -g "$USER_NAME" "/home/$USER_NAME/.ssh"
-	install -m 600 -o "$USER_NAME" -g "$USER_NAME" "$1" "/home/$USER_NAME/.ssh/authorized_keys"
-
-	need=1.9.10
-	have=$(sudo -V | sed -n '1s/^Sudo version //p')
-	if [ "$(printf '%s\n%s\n' "$need" "$have" | sort -V | head -1)" != "$need" ]; then
-		echo "sudo $have is older than $need: no sudo rules for $USER_NAME" >&2
-		return
-	fi
-	# Each rule is an exact command. A regular expression (^...$) matches all the arguments.
-	# noexec: an allowed command cannot start another program.
-	crictl=$(command -v crictl)
-	rules=$(mktemp)
-	cat >"$rules" <<EOF
-Defaults:$USER_NAME noexec
-$USER_NAME ALL=(root) NOPASSWD: \\
-  $crictl ^(ps -a|pods|images) -o json$, \\
-  $crictl ^inspectp? [0-9a-f]+$, \\
-  $crictl ^logs --tail [0-9]+ [0-9a-f]+$, \\
-  $(command -v iptables-save) ^-t (nat|filter|mangle)$
-EOF
-	visudo -cf "$rules"
-	install -m 440 "$rules" "/etc/sudoers.d/$USER_NAME"
-	rm "$rules"
+	keys="/home/$USER_NAME/.ssh/authorized_keys"
+	[ ! -e "$keys" ] || echo "replace $keys" >&2
+	install -m 600 -o "$USER_NAME" -g "$USER_NAME" "$1" "$keys"
 }
 
 # Each line is: the expected result (ok or refused), then the command as ktest-ro.
@@ -56,13 +35,9 @@ check_node() {
 		echo "$got (want $want): $cmd"
 	done <<EOF
 ok journalctl -n 1 --no-pager
-ok sudo -n crictl pods -o json
-ok sudo -n iptables-save -t nat
 refused sudo -n true
 refused sudo -n cat /etc/shadow
-refused sudo -n crictl rmp -a
-refused sudo -n crictl pods -o json --label x
-refused sudo -n iptables-save -t nat -f /tmp/x
+refused sudo -n crictl pods -o json
 EOF
 	return $fail
 }
@@ -119,6 +94,8 @@ no create pods exec
 no delete pods
 no patch nodes
 no get nodes proxy
+no impersonate users
+no impersonate serviceaccounts
 EOF
 	return $fail
 }
