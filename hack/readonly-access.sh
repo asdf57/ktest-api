@@ -1,0 +1,132 @@
+#!/bin/sh
+# Give an agent read-only access to a site. Proof of concept for the MCP server of ktest-api.
+#
+#   readonly-access.sh node <public-key-file>   as root on each node
+#   readonly-access.sh check-node               as root on each node, after "node"
+#   readonly-access.sh k8s                      with an admin kubeconfig (KUBECONFIG)
+#   readonly-access.sh check-k8s                with the same kubeconfig, after "k8s"
+#
+# The node part makes the SSH user ktest-ro. It reads the journal through its groups. It gets
+# root only for a short list of exact read commands. The sudo rules need sudo 1.9.10 or later.
+# They also need ktest-api to send exact commands to sudo (sudo -n -- crictl ...), not sh -c.
+#
+# The k8s part makes the ServiceAccount ktest-ro with the built-in "view" role, plus read access
+# to nodes, namespaces and persistent volumes. It adds the context "readonly" to the kubeconfig.
+# "view" does not include Secrets. The token expires after 24 hours: run "k8s" again for a new one.
+set -eu
+
+USER_NAME=ktest-ro
+CONTEXT=readonly
+
+node() {
+	id "$USER_NAME" >/dev/null 2>&1 || useradd --create-home --shell /bin/sh "$USER_NAME"
+	usermod --append --groups systemd-journal,adm "$USER_NAME"
+	install -d -m 700 -o "$USER_NAME" -g "$USER_NAME" "/home/$USER_NAME/.ssh"
+	install -m 600 -o "$USER_NAME" -g "$USER_NAME" "$1" "/home/$USER_NAME/.ssh/authorized_keys"
+
+	need=1.9.10
+	have=$(sudo -V | sed -n '1s/^Sudo version //p')
+	if [ "$(printf '%s\n%s\n' "$need" "$have" | sort -V | head -1)" != "$need" ]; then
+		echo "sudo $have is older than $need: no sudo rules for $USER_NAME" >&2
+		return
+	fi
+	# Each rule is an exact command. A regular expression (^...$) matches all the arguments.
+	# noexec: an allowed command cannot start another program.
+	crictl=$(command -v crictl)
+	rules=$(mktemp)
+	cat >"$rules" <<EOF
+Defaults:$USER_NAME noexec
+$USER_NAME ALL=(root) NOPASSWD: \\
+  $crictl ^(ps -a|pods|images) -o json$, \\
+  $crictl ^inspectp? [0-9a-f]+$, \\
+  $crictl ^logs --tail [0-9]+ [0-9a-f]+$, \\
+  $(command -v iptables-save) ^-t (nat|filter|mangle)$
+EOF
+	visudo -cf "$rules"
+	install -m 440 "$rules" "/etc/sudoers.d/$USER_NAME"
+	rm "$rules"
+}
+
+# Each line is: the expected result (ok or refused), then the command as ktest-ro.
+check_node() {
+	fail=0
+	while read -r want cmd; do
+		if su "$USER_NAME" -c "$cmd" >/dev/null 2>&1; then got=ok; else got=refused; fi
+		[ "$got" = "$want" ] || fail=1
+		echo "$got (want $want): $cmd"
+	done <<EOF
+ok journalctl -n 1 --no-pager
+ok sudo -n crictl pods -o json
+ok sudo -n iptables-save -t nat
+refused sudo -n true
+refused sudo -n cat /etc/shadow
+refused sudo -n crictl rmp -a
+refused sudo -n crictl pods -o json --label x
+refused sudo -n iptables-save -t nat -f /tmp/x
+EOF
+	return $fail
+}
+
+k8s() {
+	kubectl apply -f - <<EOF
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: $USER_NAME, namespace: kube-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: $USER_NAME-cluster}
+rules:
+  - apiGroups: [""]
+    resources: [nodes, namespaces, persistentvolumes]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: $USER_NAME-view}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}
+subjects: [{kind: ServiceAccount, name: $USER_NAME, namespace: kube-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: $USER_NAME-cluster}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: $USER_NAME-cluster}
+subjects: [{kind: ServiceAccount, name: $USER_NAME, namespace: kube-system}]
+EOF
+	cluster=$(kubectl config view --minify -o jsonpath='{.contexts[0].context.cluster}')
+	kubectl config set-credentials "$USER_NAME" \
+		--token="$(kubectl -n kube-system create token "$USER_NAME" --duration=24h)" >/dev/null
+	kubectl config set-context "$CONTEXT" --cluster="$cluster" --user="$USER_NAME"
+}
+
+# Each line is: the expected answer, the verb, the resource and the subresource (optional).
+check_k8s() {
+	fail=0
+	while read -r want verb resource sub; do
+		got=$(kubectl --context "$CONTEXT" auth can-i "$verb" "$resource" --subresource="$sub" -A 2>/dev/null || true)
+		[ "$got" = "$want" ] || fail=1
+		echo "$got (want $want): $verb $resource $sub"
+	done <<EOF
+yes list pods
+yes list nodes
+yes get pods log
+no get secrets
+no create pods
+no create pods exec
+no delete pods
+no patch nodes
+no get nodes proxy
+EOF
+	return $fail
+}
+
+case "${1:-}" in
+node) node "$2" ;;
+check-node) check_node ;;
+k8s) k8s ;;
+check-k8s) check_k8s ;;
+*)
+	sed -n '4,7p' "$0" >&2
+	exit 2
+	;;
+esac

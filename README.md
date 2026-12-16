@@ -353,6 +353,24 @@ pkg.version == newest                     # the installed version against the ne
 `python demos/packages.py --inventory hosts.yaml` shows the Kubernetes packages
 on each node against the newest in the repository.
 
+## Read-only access (proof of concept)
+
+`hack/readonly-access.sh` gives an agent read-only access to a site. It is a proof of concept
+for a read-only MCP server. Run each part, then its check:
+
+```sh
+sudo hack/readonly-access.sh node ktest-ro.pub   # on each node: the SSH user ktest-ro
+sudo hack/readonly-access.sh check-node
+hack/readonly-access.sh k8s                      # with an admin KUBECONFIG: the context "readonly"
+hack/readonly-access.sh check-k8s
+```
+
+- The user `ktest-ro` reads the journal through the groups `systemd-journal` and `adm`.
+- It gets root only for exact read commands of crictl and iptables-save. These rules need sudo
+  1.9.10 or later.
+- The context `readonly` has the built-in role `view` and read access to nodes. It cannot read
+  Secrets. Its token expires after 24 hours.
+
 ## Errors
 
 A method is a question or an action:
