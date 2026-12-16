@@ -373,6 +373,7 @@ agent: an SSH user without sudo, and a Kubernetes context with read-only RBAC.
 The GIF replays a real run on the lab. 80 pods on beelink stayed Terminating after a scale-down. The
 agent found the cause: the CNI DEL calls wait in a queue for the xtables lock, and a large NAT table
 makes each call slow. The agent had only the MCP tools: no shell, no web.
+To pause and rewind, open the video: [docs/agent-debug.mp4](docs/agent-debug.mp4).
 
 ### Make the access
 
