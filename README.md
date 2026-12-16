@@ -128,9 +128,10 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
 - `api.nodes`, `api.node(name)`: the nodes. `node.run(cmd, sudo=..., cwd=...)`, `node.reboot(via=...)`,
   `node.journal()`, `node.boot_timeline()`, `node.unit_timeline()` (every unit that started in
   this boot, in order, as `systemd-analyze plot`), `node.processes(comm)` (with the state and the
-  command line), `node.iptables(table)` (the rules by chain), `node.boots()` (the boots in the
-  journal), `node.filesystems()` (size, use and inodes, as `df`), `node.certificate(path)` (the
-  subject and the end date), the network methods (`ktest_api.net`).
+  command line), `node.iptables(table)` (the rules by chain), `node.journal_boots()` (the boots
+  in the journal, for `journal(boot=...)`), `node.kernel_problems(boot)` (a short form of `journal()`
+  for common kernel problems: hung tasks, OOM kills, Oops), `node.filesystems()` (size, use and inodes, as `df`),
+  `node.certificate(path)` (the subject and the end date), the network methods (`ktest_api.net`).
 - `api.k8s.logs(namespace, pod, container=None, tail=None, previous=False)`: the log of a container
   from the API, also the log before a restart.
 - The inventory: `node.groups` and `node.hostvars` give the groups and the merged vars of one
@@ -416,8 +417,8 @@ python -m ktest_api.mcp_server --inventory hosts.yaml --user ktest-ro --ssh-key 
 - Each tool calls one ktest-api method with a fixed command. The agent gives only values, for
   example a node name or a table from a fixed list. No tool runs a command that the agent writes.
 - The tools read:
-  - on a node: the journal and the kernel log, kernel problems (hung tasks, OOM kills, Oops, I/O
-    errors), the boots, memory, load and pressure, filesystems, Kubernetes certificates, files,
+  - on a node: the journal and the kernel log (as dmesg) by time range or pattern, a short form for
+    common kernel problems, the boots, memory, load and pressure, filesystems, Kubernetes certificates, files,
     processes with their state, packages, systemd units with their start order, network
     interfaces, iptables rules, and containers;
   - in the cluster: the nodes with their conditions, events, objects, pods, and pod logs (also the

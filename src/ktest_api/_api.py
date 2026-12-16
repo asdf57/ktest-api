@@ -126,22 +126,22 @@ class Process:
 
 @dataclass(frozen=True)
 class JournalBoot:
-    index: int  # 0 is the current boot, -1 the boot before, ...
-    id: str
-    first: str  # the time of the first journal entry of the boot, as journalctl prints it
-    last: str  # the time of the last journal entry of the boot
+    index: int  # the value for journal(boot=...): 0 is the current boot, -1 the boot before, ...
+    boot_id: str
+    first_entry: float  # the Unix time in seconds of the first journal entry of the boot
+    last_entry: float  # the Unix time in seconds of the last journal entry of the boot
 
 
 @dataclass(frozen=True)
 class Filesystem:
-    source: str
-    type: str
+    source: str  # the device, for example /dev/sda1
+    kind: str  # the filesystem type, for example ext4
     size: int  # bytes
-    used: int
-    available: int
+    used: int  # bytes
+    available: int  # bytes
     inodes: int
     inodes_used: int
-    mount: str
+    mount: str  # the mount point
 
 
 @dataclass(frozen=True)
@@ -149,17 +149,25 @@ class Certificate:
     path: str
     subject: str
     issuer: str
-    not_after: datetime.datetime  # UTC
+    not_after: float  # the Unix time in seconds when the certificate ends
 
 
-def parse_boots(text: str) -> "list[JournalBoot]":
-    """The boots in the output of `journalctl --list-boots`. Newer journalctl prints a header line."""
+def utc_seconds(text: str, fmt: str) -> float:
+    """The Unix time of a UTC time in the format fmt."""
+    return datetime.datetime.strptime(text, fmt).replace(tzinfo=datetime.UTC).timestamp()
+
+
+def parse_journal_boots(text: str) -> "list[JournalBoot]":
+    """The boots in the output of `TZ=UTC journalctl --list-boots`, for example
+    `-1 60b6b271... Sun 2026-12-13 21:54:54 UTC Sun 2026-12-13 23:33:10 UTC`. A newer journalctl
+    prints a header line first."""
     boots = []
     for line in text.splitlines():
         f = line.split()
-        if len(f) >= 4 and f[0] != "IDX":
-            half = (len(f) - 2) // 2
-            boots.append(JournalBoot(int(f[0]), f[1], " ".join(f[2 : 2 + half]), " ".join(f[2 + half :])))
+        if len(f) == 10 and f[0] != "IDX":
+            first, last = " ".join(f[2:6]), " ".join(f[6:10])
+            fmt = "%a %Y-%m-%d %H:%M:%S UTC"
+            boots.append(JournalBoot(int(f[0]), f[1], utc_seconds(first, fmt), utc_seconds(last, fmt)))
     return boots
 
 
@@ -179,8 +187,8 @@ def parse_df(text: str) -> "list[Filesystem]":
 def parse_x509(path: str, text: str) -> Certificate:
     """The certificate in the output of `openssl x509 -noout -subject -issuer -enddate`."""
     fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
-    end = datetime.datetime.strptime(fields["notAfter"].strip(), "%b %d %H:%M:%S %Y GMT")
-    return Certificate(path, fields["subject"].strip(), fields["issuer"].strip(), end.replace(tzinfo=datetime.UTC))
+    end = utc_seconds(" ".join(fields["notAfter"].split()), "%b %d %H:%M:%S %Y GMT")
+    return Certificate(path, fields["subject"].strip(), fields["issuer"].strip(), end)
 
 
 class Handle:
@@ -507,6 +515,14 @@ def _start_name(fn: Callable[[], object]) -> str:
     return str(getattr(fn, "__qualname__", None) or repr(fn))
 
 
+# Kernel messages that tell of a common problem: hung tasks, OOM kills, kernel bugs, lockups, segfaults,
+# disk errors and a full conntrack table. A regular expression for journal(kernel=True, grep=...).
+KERNEL_PROBLEMS = (
+    r"blocked for more than|hung_task|Out of memory|oom-kill|Killed process|Oops|BUG:|soft lockup"
+    r"|hard LOCKUP|Call Trace|segfault|I/O error|EXT4-fs error|XFS.*error|nf_conntrack: table full"
+    r"|NETDEV WATCHDOG"
+)
+
 IPTABLES_TABLES = ("filter", "nat", "mangle", "raw")
 
 
@@ -810,12 +826,23 @@ class Node(Endpoint):
         return parse_iptables_save(self.run(["iptables-save", "-t", table], sudo=True).stdout)
 
     @Scope.READ
-    def boots(self, sudo: bool = True) -> "builtins.list[JournalBoot]":
-        """The boots in the journal of the node, oldest first (`journalctl --list-boots`). A user in the
-        group systemd-journal needs no sudo.
+    def kernel_problems(self, boot: int | None = 0, max_entries: int = 500, sudo: bool = True) -> "Journal":
+        """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
+        journal(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, ...). Use journal() for other messages
+        or for a time range around a problem.
 
         Raises CommandFailed if journalctl fails."""
-        return parse_boots(self.run(["journalctl", "--list-boots", "--no-pager"], sudo=sudo).stdout)
+        return self.journal(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, max_entries=max_entries, sudo=sudo)
+
+    @Scope.READ
+    def journal_boots(self, sudo: bool = True) -> "builtins.list[JournalBoot]":
+        """The boots in the journal of the node, oldest first, as `journalctl --list-boots`. The index
+        of a boot is the value for journal(boot=...). It reads under sudo, as journal(). With
+        sudo=False, a user in the group systemd-journal can read it.
+
+        Raises CommandFailed if journalctl fails."""
+        cmd = ["env", "TZ=UTC", "journalctl", "--list-boots", "--no-pager"]
+        return parse_journal_boots(self.run(cmd, sudo=sudo).stdout)
 
     @Scope.READ
     def filesystems(self) -> "builtins.list[Filesystem]":
@@ -825,9 +852,10 @@ class Node(Endpoint):
         return parse_df(self.run(["df", "-B1", f"--output={DF_FIELDS}"], sudo=False).stdout)
 
     @Scope.READ
-    def certificate(self, path: str, sudo: bool = False) -> Certificate | None:
+    def certificate(self, path: str, sudo: bool = True) -> Certificate | None:
         """The X.509 certificate in the file at path (PEM), or None if the file does not exist. It runs
-        the exact command `openssl x509 -noout -subject -issuer -enddate -in <path>`.
+        the exact command `openssl x509 -noout -subject -issuer -enddate -in <path>`. It reads under
+        sudo, as file(). With sudo=False, it reads as the SSH user.
 
         Raises CommandFailed if openssl fails for another reason, for example no read access."""
         cmd = ["openssl", "x509", "-noout", "-subject", "-issuer", "-enddate", "-in", path]

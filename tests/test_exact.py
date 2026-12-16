@@ -8,8 +8,9 @@ from unittest import mock
 
 from _fake import SDKTestCase
 
+import ktest_api
 from ktest_api import Result
-from ktest_api._api import parse_boots, parse_df, parse_iptables_save
+from ktest_api._api import parse_df, parse_iptables_save, parse_journal_boots
 from ktest_api.engine import ssh
 from ktest_api.engine.proc import Completed, background
 from ktest_api.engine.site import SSH, Node as SiteNode
@@ -58,10 +59,10 @@ class ExactCommandTest(unittest.TestCase):
         )
         new = "IDX BOOT ID FIRST ENTRY LAST ENTRY\n" + old
         for text in (old, new):
-            boots = parse_boots(text)
-            self.assertEqual([(b.index, b.id) for b in boots], [(-1, "60b6b271"), (0, "53d883ce")])
-            self.assertEqual(boots[1].first, "Sun 2026-12-13 23:35:03 UTC")
-            self.assertEqual(boots[1].last, "Wed 2026-12-16 12:53:36 UTC")
+            boots = parse_journal_boots(text)
+            self.assertEqual([(b.index, b.boot_id) for b in boots], [(-1, "60b6b271"), (0, "53d883ce")])
+            self.assertEqual(boots[1].first_entry, 1797204903.0)  # 2026-12-13 23:35:03 UTC
+            self.assertEqual(boots[1].last_entry - boots[1].first_entry, 2 * 86400 + 13 * 3600 + 18 * 60 + 33)
 
     def test_df_keeps_spaces_in_the_mount_point(self) -> None:
         text = (
@@ -117,7 +118,7 @@ class NodeReadTest(SDKTestCase):
         cert = self.t.node("w1").certificate("/etc/kubernetes/pki/apiserver.crt")
         assert cert is not None
         self.assertEqual((cert.subject, cert.issuer), ("CN=kube-apiserver", "CN=kubernetes"))
-        self.assertEqual(cert.not_after.isoformat(), "2027-11-06T01:18:27+00:00")
+        self.assertEqual(cert.not_after, 1825463907.0)  # 2027-11-06 01:18:27 UTC
         cmd = [
             "openssl",
             "x509",
@@ -128,7 +129,7 @@ class NodeReadTest(SDKTestCase):
             "-in",
             "/etc/kubernetes/pki/apiserver.crt",
         ]
-        self.assertEqual((self.calls[-1][1]["cmd"], self.calls[-1][1]["sudo"]), (cmd, False))
+        self.assertEqual((self.calls[-1][1]["cmd"], self.calls[-1][1]["sudo"]), (cmd, True))
 
     def test_a_missing_certificate_is_none(self) -> None:
         self.answer("exec", Result(1, "", "Could not open file: No such file or directory\n", 0.0))
@@ -139,6 +140,13 @@ class NodeReadTest(SDKTestCase):
         [fs] = self.t.node("w1").filesystems()
         self.assertEqual(fs.mount, "/")
         self.assertEqual(self.calls[-1][1]["cmd"][:2], ["df", "-B1"])
+
+    def test_kernel_problems_is_a_journal_query(self) -> None:
+        with mock.patch.object(ktest_api.Node, "journal") as journal:
+            self.t.node("w1").kernel_problems(boot=-1)
+        journal.assert_called_once_with(
+            grep=ktest_api.KERNEL_PROBLEMS, boot=-1, kernel=True, max_entries=500, sudo=True
+        )
 
     def test_k8s_logs_asks_the_engine(self) -> None:
         self.answer("k8s_logs", "line 1\nline 2\n")

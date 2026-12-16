@@ -12,10 +12,10 @@ goes to stderr.
 
 import argparse
 import dataclasses
-import datetime
 import json
 import re
 import sys
+import time
 import types
 from collections.abc import Callable
 from typing import Any, ParamSpec, TypeVar
@@ -48,13 +48,6 @@ FORBIDDEN = [
     ("impersonate", "serviceaccounts", ""),
 ]
 
-
-# Kernel messages that tell of a problem: hung tasks, OOM kills, kernel bugs, disk and network errors.
-PROBLEMS = (
-    r"blocked for more than|hung_task|Out of memory|oom-kill|Killed process|Oops|BUG:|soft lockup"
-    r"|hard LOCKUP|Call Trace|segfault|I/O error|EXT4-fs error|XFS.*error|nf_conntrack: table full"
-    r"|NETDEV WATCHDOG|Memory cgroup out of memory"
-)
 
 # The certificates of a kubeadm cluster. The files in ROOT_ONLY need root: hack/readonly-access.sh
 # gives sudo rules for the same files.
@@ -159,17 +152,19 @@ class Tools:
         """The dpkg packages on a node whose names match the glob pattern, for example "kube*"."""
         return as_dicts(ask(self._node(node).packages, pattern))
 
-    def node_problems(self, node: str, boot: int | None = 0, max_entries: int = 200) -> dict[str, Any]:
-        """The kernel messages of a node that tell of a problem: hung tasks, OOM kills, kernel bugs (Oops,
-        BUG, lockups), segfaults, disk I/O errors, a full conntrack table. boot: 0 is the current boot,
-        -1 the previous, null all boots. Use node_journal with kernel=true for the messages around one."""
-        j = ask(self._node(node).journal, grep=PROBLEMS, boot=boot, kernel=True, max_entries=max_entries, sudo=False)
+    def node_kernel_problems(self, node: str, boot: int | None = 0, max_entries: int = 200) -> dict[str, Any]:
+        """A short form for common kernel problems: hung tasks, OOM kills, Oops and BUG, lockups,
+        segfaults, disk I/O errors, a full conntrack table. boot: 0 is the current boot, -1 the previous,
+        null all boots. For other messages, or the messages around one, use node_journal with kernel=true
+        and since/until."""
+        j = ask(self._node(node).kernel_problems, boot=boot, max_entries=max_entries, sudo=False)
         return {"matched": j.matched, "entries": as_dicts(j.entries)}
 
-    def node_boots(self, node: str) -> list[dict[str, Any]]:
-        """The boots in the journal of a node, oldest first, with the times of their first and last
-        entry. The last entry of a boot before a crash is the last sign of life."""
-        return as_dicts(ask(self._node(node).boots, sudo=False))
+    def node_journal_boots(self, node: str) -> list[dict[str, Any]]:
+        """The boots in the journal of a node, oldest first. index is the boot for node_journal. The
+        times of the first and last entry are Unix seconds; the last entry before a crash is the last
+        sign of life."""
+        return as_dicts(ask(self._node(node).journal_boots, sudo=False))
 
     def node_resources(self, node: str) -> dict[str, Any]:
         """The memory (in MiB), the load average and the pressure (PSI) of a node. The pressure is the
@@ -193,20 +188,19 @@ class Tools:
         return [
             dict(dataclasses.asdict(f), used_percent=round(100 * f.used / f.size) if f.size else 0)
             for f in found
-            if pseudo or f.type not in PSEUDO_FILESYSTEMS
+            if pseudo or f.kind not in PSEUDO_FILESYSTEMS
         ]
 
     def node_certificates(self, node: str) -> list[dict[str, Any]]:
         """The Kubernetes certificates of a node (the kubeadm paths) with their end date and the days
         that are left. A path that does not exist on the node is not in the list."""
         n = self._node(node)
-        now = datetime.datetime.now(datetime.UTC)
+        now = time.time()
         found = []
         for path in CERTIFICATES:
             cert = ask(n.certificate, path, sudo=path.startswith(ROOT_ONLY))
             if cert is not None:
-                left = (cert.not_after - now).total_seconds() / 86400
-                found.append(dict(dataclasses.asdict(cert), not_after=cert.not_after.isoformat(), days_left=int(left)))
+                found.append(dict(dataclasses.asdict(cert), days_left=int((cert.not_after - now) / 86400)))
         return found
 
     def node_iptables(self, node: str, table: str = "filter", chain: str | None = None) -> dict[str, Any]:
@@ -339,8 +333,8 @@ INSTRUCTIONS = """Read-only tools for the nodes and the Kubernetes cluster of a 
 - Processes, their state and command line: node_processes.
 - Logs: node_journal for systemd units, kernel=true for the kernel (dmesg), boot=-1 for the boot before;
   k8s_logs for a pod, previous=true for the container before a restart.
-- First checks: k8s_nodes and k8s_events for the cluster; node_problems (kernel problems), node_boots,
-  node_resources, node_filesystems and node_certificates for a node.
+- First checks: k8s_nodes and k8s_events for the cluster; node_kernel_problems, node_journal_boots, node_resources,
+  node_filesystems and node_certificates for a node. Times are Unix seconds unless a tool tells else.
 - Network: node_interfaces, node_iptables. Containers without the API: node_containers.
 - Objects: k8s_pods, k8s_get, k8s_list. Files and sysctls: node_file."""
 
@@ -351,8 +345,8 @@ TOOLS: list[tuple[Callable[..., object], Callable[..., object]]] = [
     (Tools.node_file, Node.file),
     (Tools.node_processes, Node.processes),
     (Tools.node_packages, Node.packages),
-    (Tools.node_problems, Node.journal),
-    (Tools.node_boots, Node.boots),
+    (Tools.node_kernel_problems, Node.kernel_problems),
+    (Tools.node_journal_boots, Node.journal_boots),
     (Tools.node_resources, Node.file),
     (Tools.node_filesystems, Node.filesystems),
     (Tools.node_certificates, Node.certificate),
