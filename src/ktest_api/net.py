@@ -82,10 +82,11 @@ class Endpoint:
         raise NotImplementedError
 
     @Scope.READ
-    def interfaces(self) -> list[Interface]:
-        """The namespace's interfaces (ip -j -d addr)."""
+    def interfaces(self, sudo: bool = True) -> list[Interface]:
+        """The namespace's interfaces (ip -j -d addr). A pod needs sudo to enter its namespace. A node
+        needs none: sudo=False runs ip as the SSH user."""
         found: list[Interface] = []
-        for link in self.run("ip -j -d addr show", timeout=30, check=False, sudo=True).json_list():
+        for link in self.run("ip -j -d addr show", timeout=30, check=False, sudo=sudo).json_list():
             kind = link.str("linkinfo", "info_kind", default="")
             vlan_id = link.int("linkinfo", "info_data", "id", default=None) if kind == "vlan" else None
             found.append(

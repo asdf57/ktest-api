@@ -8,6 +8,7 @@ import os
 import tarfile
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TextIO
@@ -16,7 +17,7 @@ from .._api import PROGRESS_EVERY, Boot, Result, WaitResult, progress_line
 from .._current import KtestError
 from .ansible import AnsibleError, Runner
 from .kube import Client as KubeClient
-from .kube import KubeError, ListOptions, Ref, applyable, count_states, decode, format_counts
+from .kube import KubeError, ListOptions, Ref, StatusError, applyable, count_states, decode, format_counts, is_not_found
 from .proc import Context, background, run_command
 from .proc import timestamp
 from .site import Node, Site, resolve
@@ -149,9 +150,9 @@ class Engine:
         return copy.deepcopy(value)
 
     def exec(
-        self, node: str, cmd: str, sudo: bool = False, timeout: float = 60, stdin: str | bytes | None = None
+        self, node: str, cmd: str | list[str], sudo: bool = False, timeout: float = 60, stdin: str | bytes | None = None
     ) -> Result:
-        """Run cmd on the node, as the SSH user or under sudo."""
+        """Run cmd on the node, as the SSH user or under sudo. A list is an exact command (no shell)."""
         n = self.node(node)
         res = self.ssh.run(self.ctx.with_timeout(timeout), n, cmd, sudo, stdin or "")
         return Result(res.rc, res.stdout, res.stderr, res.duration)
@@ -268,6 +269,20 @@ class Engine:
             api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector or ""
         )
         return self.kube.list(self.ctx, opts)
+
+    def k8s_logs(self, namespace: str, pod: str, container: str | None, tail: int | None, previous: bool) -> str | None:
+        """The log of a container of a pod, from the API. None if the pod does not exist."""
+        query = {"container": container or "", "tailLines": str(tail) if tail is not None else ""}
+        if previous:
+            query["previous"] = "true"
+        path = f"/api/v1/namespaces/{urllib.parse.quote(namespace)}/pods/{urllib.parse.quote(pod)}/log"
+        try:
+            data = self.kube.request_bytes(self.ctx, "GET", path, {k: v for k, v in query.items() if v})
+        except StatusError as e:
+            if is_not_found(e) and self.k8s_get("v1", "Pod", pod, namespace) is None:
+                return None
+            raise
+        return data.decode(errors="replace")
 
     def k8s_patch(
         self, api_version: str, kind: str, name: str, patch: Any, namespace: str | None = None, type: str = "merge"

@@ -307,6 +307,21 @@ class Client:
         """Do one API call, with JSON in and out.
 
         Raises StatusError if the API returns an error. Raises KubeError if the API does not answer."""
+        data = self.request_bytes(ctx, method, path, query, body, content_type)
+        return json.loads(data) if data else None
+
+    def request_bytes(
+        self,
+        ctx: Context,
+        method: str,
+        path: str,
+        query: dict[str, str] | None = None,
+        body: bytes | None = None,
+        content_type: str = "application/json",
+    ) -> bytes:
+        """Do one API call, and return the body of the response as it is (for example a pod log).
+
+        Raises StatusError if the API returns an error. Raises KubeError if the API does not answer."""
         ctx.raise_if_done()
         url = self._prefix + path
         if query:
@@ -321,9 +336,7 @@ class Client:
         status, data = self._send(method, url, body, headers, timeout if timeout is not None else 60.0, ctx)
         if status >= 400:
             raise _status_error(status, data)
-        if not data:
-            return None
-        return json.loads(data)
+        return data
 
     def _send(
         self, method: str, url: str, body: bytes | None, headers: dict[str, str], timeout: float, ctx: Context

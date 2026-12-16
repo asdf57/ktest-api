@@ -3,6 +3,7 @@ certificates and the jump hosts of the user apply."""
 
 import os
 import re
+import shlex
 import subprocess
 import threading
 from dataclasses import dataclass
@@ -52,14 +53,16 @@ class Client:
         for n in nodes:
             threading.Thread(target=self._ensure_master, args=(background(), n), daemon=True).start()
 
-    def run(self, ctx: Context, n: Node, cmd: str, sudo: bool, stdin: str | bytes = "") -> Result:
-        """Run cmd on the node with sh -c, under sudo when become is set and sudo is true. A node
-        with the user root needs no sudo.
+    def run(self, ctx: Context, n: Node, cmd: str | list[str], sudo: bool, stdin: str | bytes = "") -> Result:
+        """Run cmd on the node, under sudo when become is set and sudo is true. A node with the user
+        root needs no sudo. A str runs with sh -c. A list is an exact command: the program and its
+        arguments, with no shell, so that a sudoers rule can allow exactly that command.
 
         Raises KtestError if ssh does not reach the node, or if ctx ends."""
-        remote = "sh -c " + quote(cmd)
+        exact = isinstance(cmd, list)
+        remote = shlex.join(cmd) if isinstance(cmd, list) else "sh -c " + quote(cmd)
         if sudo and self.cfg.become == "sudo" and n.user != "root":
-            remote = "sudo -n " + remote
+            remote = ("sudo -n -- " if exact else "sudo -n ") + remote
         self._ensure_master(ctx, n)
         args = ["ssh", *self._args(n), "--", remote]
         data = stdin.encode() if isinstance(stdin, str) else stdin

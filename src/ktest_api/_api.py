@@ -120,6 +120,8 @@ class Process:
     ppid: int
     age: float  # the seconds since the process started
     comm: str
+    state: str = ""  # as the STAT column of ps: R running, S sleeping, D uninterruptible, Z zombie, ...
+    args: str = ""  # the command line
 
 
 class Handle:
@@ -446,6 +448,21 @@ def _start_name(fn: Callable[[], object]) -> str:
     return str(getattr(fn, "__qualname__", None) or repr(fn))
 
 
+IPTABLES_TABLES = ("filter", "nat", "mangle", "raw")
+
+
+def parse_iptables_save(text: str) -> dict[str, list[str]]:
+    """The rules of iptables-save output for one table, by chain."""
+    chains: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        if line.startswith(":"):
+            chains.setdefault(line[1:].split(" ", 1)[0], [])
+        elif line.startswith("-A "):
+            chain, _, rule = line[3:].partition(" ")
+            chains.setdefault(chain, []).append(rule)
+    return chains
+
+
 class Node(Endpoint):
     """A node of the site. It is also a network endpoint: its host network namespace (see ktest_api.net)."""
 
@@ -512,7 +529,7 @@ class Node(Endpoint):
     @override
     def run(
         self,
-        cmd: str,
+        cmd: str | list[str],
         sudo: bool = False,
         timeout: Duration = 60,
         stdin: str | bytes | None = None,
@@ -520,12 +537,21 @@ class Node(Endpoint):
         cwd: str = "",
     ) -> Result:
         """Run a command on the node over SSH, as it is: as the SSH user, or under sudo with
-        sudo=True. With cwd, the command runs in that directory of the node. A relative cwd, and
-        "~" or "~/...", is relative to the home directory of the SSH user (also with sudo=True).
+        sudo=True. A str runs in sh. A list is an exact command with no shell, for example
+        ["iptables-save", "-t", "nat"]: under sudo, a sudoers rule can allow exactly that command.
+        With cwd, the command runs in that directory of the node. A relative cwd, and "~" or
+        "~/...", is relative to the home directory of the SSH user (also with sudo=True).
         With check=False, the caller examines .rc.
 
-        Raises KtestError if cwd is not a directory on the node. Raises CommandFailed if check=True
-        and the exit code is not 0."""
+        Raises ValueError for a list with cwd. Raises KtestError if cwd is not a directory on the
+        node. Raises CommandFailed if check=True and the exit code is not 0."""
+        if isinstance(cmd, list):
+            if cwd:
+                raise ValueError("an exact command (a list) has no cwd: it runs with no shell")
+            res = call(engine().exec, node=self.name, cmd=cmd, sudo=sudo, timeout=seconds(timeout), stdin=stdin)
+            if check and not res.ok:
+                raise CommandFailed(self.name, shlex.join(cmd), res)
+            return res
         full = cmd
         marker = f"ktest-api: {cwd} is not a directory on {self.name}"
         if cwd:
@@ -704,11 +730,25 @@ class Node(Endpoint):
         For example: node.processes(r"^(iptables|ip6tables|portmap)$")."""
         pattern = re.compile(comm)
         found: builtins.list[Process] = []
-        for line in self.run("ps -eo pid=,ppid=,etimes=,comm=", sudo=False).lines():
-            pid, ppid, age, name = line.split(None, 3)
+        # comm has at most 15 characters, but it can contain spaces: ps pads it to 15.
+        for line in self.run("ps -eo pid=,ppid=,etimes=,stat=,comm:15=,args=", sudo=False).lines():
+            pid, ppid, age, state, rest = line.split(None, 4)
+            name, cmdline = rest[:15].rstrip(), rest[15:].strip()
             if pattern.search(name):
-                found.append(Process(int(pid), int(ppid), float(age), name))
+                found.append(Process(int(pid), int(ppid), float(age), name, state, cmdline))
         return found
+
+    @Scope.READ
+    def iptables(self, table: str = "filter") -> dict[str, "builtins.list[str]"]:
+        """The IPv4 iptables rules of one table, by chain, in the order of iptables-save. A chain
+        without rules has an empty list. A rule is the text after "-A <chain> ". It runs the exact
+        command `iptables-save -t <table>` under sudo.
+
+        Raises ValueError if table is not filter, nat, mangle or raw. Raises CommandFailed if
+        iptables-save fails."""
+        if table not in IPTABLES_TABLES:
+            raise ValueError(f"table {table!r}: use one of {', '.join(IPTABLES_TABLES)}")
+        return parse_iptables_save(self.run(["iptables-save", "-t", table], sudo=True).stdout)
 
     @Scope.READ
     def pods(self) -> "builtins.list[Pod]":
@@ -1075,6 +1115,18 @@ class K8s:
     def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> Json | None:
         found = call(engine().k8s_get, api_version=api_version, kind=kind, name=name, namespace=namespace)
         return Json(found) if found is not None else None
+
+    @Scope.READ
+    def logs(
+        self, namespace: str, pod: str, container: str | None = None, tail: int | None = None, previous: bool = False
+    ) -> str | None:
+        """The log of a container of a pod, from the API: the stdout and the stderr in order. container
+        is needed for a pod with more than one container. tail gives only the last lines. previous=True
+        gives the log of the last container that ended, for example before a restart. None if the pod
+        does not exist.
+
+        Raises KtestError if the API refuses, for example when there is no earlier container."""
+        return call(engine().k8s_logs, namespace=namespace, pod=pod, container=container, tail=tail, previous=previous)
 
     @Scope.READ
     def list(

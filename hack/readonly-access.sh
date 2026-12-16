@@ -6,8 +6,9 @@
 #   readonly-access.sh k8s                      with an admin kubeconfig (KUBECONFIG)
 #   readonly-access.sh check-k8s                with the same kubeconfig, after "k8s"
 #
-# The node part makes the SSH user ktest-ro, without sudo. It reads the journal and /var/log
-# through the groups systemd-journal and adm.
+# The node part makes the SSH user ktest-ro. It reads the journal and /var/log through the groups
+# systemd-journal and adm. It has no general sudo: it may run only a few exact read commands as
+# root (iptables-save -t <table>, crictl ps -a -o json), with no other arguments.
 #
 # The k8s part makes the ServiceAccount ktest-ro with the built-in "view" role, plus read access
 # to nodes, namespaces and persistent volumes. It adds the context "readonly" to the kubeconfig.
@@ -24,6 +25,24 @@ node() {
 	keys="/home/$USER_NAME/.ssh/authorized_keys"
 	[ ! -e "$keys" ] || echo "replace $keys" >&2
 	install -m 600 -o "$USER_NAME" -g "$USER_NAME" "$1" "$keys"
+
+	# Each rule is one exact command: sudo refuses other arguments. noexec: the command cannot
+	# start another program. sudo ignores a file name with a dot, so the new file has no effect
+	# until visudo accepts it and mv gives it its name.
+	ipt=$(command -v iptables-save)
+	new="/etc/sudoers.d/.$USER_NAME.new"
+	{
+		echo "Defaults:$USER_NAME noexec"
+		for table in filter nat mangle raw; do
+			echo "$USER_NAME ALL=(root) NOPASSWD: $ipt -t $table"
+		done
+		if crictl=$(command -v crictl); then
+			echo "$USER_NAME ALL=(root) NOPASSWD: $crictl ps -a -o json"
+		fi
+	} >"$new"
+	chmod 440 "$new"
+	visudo -cqf "$new"
+	mv "$new" "/etc/sudoers.d/$USER_NAME"
 }
 
 # Each line is: the expected result (ok or refused), then the command as ktest-ro.
@@ -35,9 +54,14 @@ check_node() {
 		echo "$got (want $want): $cmd"
 	done <<EOF
 ok journalctl -n 1 --no-pager
+ok sudo -n iptables-save -t nat
+ok sudo -n crictl ps -a -o json
 refused sudo -n true
 refused sudo -n cat /etc/shadow
-refused sudo -n crictl pods -o json
+refused sudo -n iptables-save
+refused sudo -n iptables-save -t nat -f /tmp/ktest-ro
+refused sudo -n crictl rmp -a
+refused sudo -n crictl ps -a -o json --label x
 EOF
 	return $fail
 }

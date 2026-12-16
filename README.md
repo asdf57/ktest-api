@@ -72,7 +72,9 @@ One keyword is not about the site:
 - `out`: where the log goes, for example `sys.stderr`. By default, a session prints nothing.
 
 `node.run(cmd)` runs `cmd` as the SSH user. `node.run(cmd, sudo=True)` runs it
-under sudo. A method that needs root for its own work uses sudo, and its
+under sudo. A str runs in `sh`. A list is an exact command with no shell:
+`node.run(["iptables-save", "-t", "nat"], sudo=True)` sends
+`sudo -n -- iptables-save -t nat`, so a sudoers rule can allow exactly that command. A method that needs root for its own work uses sudo, and its
 docstring tells this: for example `node.journal()`, `node.replace_file()`,
 `pod.run()` and the network probes. ktest-api does not check the SSH host keys
 and does not record them.
@@ -125,7 +127,10 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
 
 - `api.nodes`, `api.node(name)`: the nodes. `node.run(cmd, sudo=..., cwd=...)`, `node.reboot(via=...)`,
   `node.journal()`, `node.boot_timeline()`, `node.unit_timeline()` (every unit that started in
-  this boot, in order, as `systemd-analyze plot`), the network methods (`ktest_api.net`).
+  this boot, in order, as `systemd-analyze plot`), `node.processes(comm)` (with the state and the
+  command line), `node.iptables(table)` (the rules by chain), the network methods (`ktest_api.net`).
+- `api.k8s.logs(namespace, pod, container=None, tail=None, previous=False)`: the log of a container
+  from the API, also the log before a restart.
 - The inventory: `node.groups` and `node.hostvars` give the groups and the merged vars of one
   node, as a play sees them. `api.nodes.group(name)` gives the nodes of a group.
   `api.nodes.group_vars(name)` gives the vars of the group itself, as `group_vars/<name>.yml` and the
@@ -371,8 +376,10 @@ hack/readonly-access.sh k8s                      # with an admin KUBECONFIG: the
 hack/readonly-access.sh check-k8s
 ```
 
-- The user `ktest-ro` has no sudo. It reads the journal and `/var/log` through the groups
-  `systemd-journal` and `adm`.
+- The user `ktest-ro` reads the journal and `/var/log` through the groups `systemd-journal` and
+  `adm`.
+- It has no general sudo. A sudoers file allows only exact read commands as root, with no other
+  arguments: `iptables-save -t <table>` and `crictl ps -a -o json`.
 - The context `readonly` has the built-in role `view` and read access to nodes. It cannot read
   Secrets. Its token expires after 24 hours. Tested on Kubernetes 1.23, 1.24, 1.29 and 1.37.
 - Kubernetes 1.23 also makes a Secret with a token that does not expire for each ServiceAccount.
@@ -403,8 +410,15 @@ python -m ktest_api.mcp_server --inventory hosts.yaml --user ktest-ro --ssh-key 
     --context readonly
 ```
 
-- Its tools read the journal, files, processes, packages and units of a node, and the objects
-  and pods of the cluster. They run without sudo.
+- Each tool calls one ktest-api method with a fixed command. The agent gives only values, for
+  example a node name or a table from a fixed list. No tool runs a command that the agent writes.
+- The tools read:
+  - on a node: the journal and the kernel log, files, processes with their state, packages,
+    systemd units with their start order, network interfaces, iptables rules, and containers;
+  - in the cluster: objects, pods, and pod logs (also the log before a restart).
+- Only `node_iptables` and `node_containers` use root, through the exact sudoers rules.
+- The server limits only its own tools. An agent that also has a shell can go around it. Give
+  the agent only the MCP tools, for example `claude --allowedTools "mcp__ktest-lab__*"`.
 - Before it starts, the server does a sanity check. It refuses to start if sudo works on a node,
   or if the context can read Secrets, change pods or nodes, exec, proxy or impersonate. A node
   that does not answer is not checked.
@@ -429,6 +443,10 @@ Then ask questions in plain words. Examples:
 - "Is IP forwarding on (/proc/sys/net/ipv4/ip_forward) on each node?"
 - "The pod kube-multus restarts often. Show its restarts, its node, and the errors in the journal
   of that node."
+- "How many iptables rules does beelink have in the nat table? Which chains are the largest?"
+- "Is there a hung task or an Oops in the kernel log of zima, also in the boot before?"
+- "Which service started first on beelink: containerd or kubelet?"
+- "How many processes run on zima, and are any in the state D or Z?"
 - "Read the Secret of the ServiceAccount ktest-ro." The agent must report that it cannot.
 
 ## Errors

@@ -35,7 +35,7 @@ _SANDBOX_STATES = {0: "ready", 1: "notready"}
 _CONTAINER_STATES = {0: "created", 1: "running", 2: "exited", 3: "unknown"}
 
 # This command writes the time now and the uptime on the first line. The methods use them to get the boot time.
-_CLOCK = "printf '%s %s\\n' \"$(date +%s.%N)\" \"$(cut -d' ' -f1 /proc/uptime)\"; "
+_CLOCK = "printf '%s %s\\n' \"$(date +%s.%N)\" \"$(cut -d' ' -f1 /proc/uptime)\""
 
 
 @dataclass
@@ -137,7 +137,7 @@ class Cri:
 
         namespace and state ("ready", "notready") select the sandboxes. Raises CommandFailed if crictl fails.
         """
-        boot, out = self._crictl("pods -o json")
+        boot, out = self._crictl(["pods", "-o", "json"])
         found = parse_sandboxes(out or "{}", boot)
         return [s for s in found if namespace in (None, s.namespace) and state in (None, s.state)]
 
@@ -160,7 +160,7 @@ class Cri:
         pod and state ("created", "running", "exited", "unknown") select the containers. Raises CommandFailed if
         crictl fails.
         """
-        boot, out = self._crictl("ps -a -o json")
+        boot, out = self._crictl(["ps", "-a", "-o", "json"])
         found = parse_containers(out or "{}", boot)
         return [c for c in found if (pod is None or c.pod_uid == pod.runtime_uid) and state in (None, c.state)]
 
@@ -172,7 +172,7 @@ class Cri:
         ID. Raises CommandFailed if crictl fails.
         """
         cid = _cid(container)
-        boot, out = self._crictl(f"inspect -o json {shlex.quote(cid)}", missing_ok=True)
+        boot, out = self._crictl(["inspect", "-o", "json", cid], missing_ok=True)
         return parse_status(out, boot) if out is not None else None
 
     @Scope.READ
@@ -184,7 +184,7 @@ class Cri:
         if the ID does not exist. Raises CommandFailed if crictl fails.
         """
         command = "inspectp" if sandbox or isinstance(item, Sandbox) else "inspect"
-        _, out = self._crictl(f"{command} -o json {shlex.quote(_cid(item))}", missing_ok=True)
+        _, out = self._crictl([command, "-o", "json", _cid(item)], missing_ok=True)
         return Json(json.loads(out)) if out is not None else None
 
     @Scope.READ
@@ -207,7 +207,7 @@ class Cri:
     @Scope.READ
     def images(self) -> list[Image]:
         """Returns the images on the node. Raises CommandFailed if crictl fails."""
-        _, out = self._crictl("images -o json")
+        _, out = self._crictl(["images", "-o", "json"])
         return parse_images(out or "{}")
 
     @Scope.READ
@@ -217,7 +217,7 @@ class Cri:
         A value is None when the runtime does not give it. For example, containerd 2 gives no CPU and memory values
         for some containers. Raises CommandFailed if crictl fails.
         """
-        _, out = self._crictl("stats -o json")
+        _, out = self._crictl(["stats", "-o", "json"])
         return parse_stats(out or "{}")
 
     @Scope.WRITE
@@ -282,21 +282,20 @@ class Cri:
         out = self.node.run(f"crictl pull {shlex.quote(image)}", check=True, sudo=True).stdout
         return out.split()[-1] if out.split() else ""
 
-    def _crictl(self, args: str, missing_ok: bool = False) -> tuple[float, str | None]:
-        """Run crictl, with the clock line first.
+    def _crictl(self, args: list[str], missing_ok: bool = False) -> tuple[float, str | None]:
+        """Run the exact command crictl <args> under sudo, so that a sudoers rule can allow exactly
+        that command. The boot time comes from the clock of the node, read with no sudo.
 
         Returns the boot time, in seconds since 1970, and the output. If missing_ok is True and the ID does not
         exist, the output is None.
         """
-        cmd = _CLOCK + "crictl " + args
-        res = self.node.run(cmd, check=False, sudo=True)
+        res = self.node.run(["crictl", *args], check=False, sudo=True)
         if res.rc != 0:
             if missing_ok and _not_found(res.stderr):
                 return 0.0, None
-            raise CommandFailed(self.node.name, cmd, res)
-        clock, _, rest = res.stdout.partition("\n")
-        now, uptime = (float(v) for v in clock.split())
-        return now - uptime, rest
+            raise CommandFailed(self.node.name, shlex.join(["crictl", *args]), res)
+        now, uptime = (float(v) for v in self.node.run(_CLOCK).stdout.split())
+        return now - uptime, res.stdout
 
 
 def parse_version(out: str) -> RuntimeVersion:

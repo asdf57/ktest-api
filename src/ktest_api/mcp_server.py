@@ -24,7 +24,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from ._api import K8s, Node
+from .cri import Cri
 from ._current import KtestError, engine
+from .net import Endpoint
 from .scope import ROLES, Scope, scope_of
 from .session import Config, Session, connect
 
@@ -89,11 +91,13 @@ class Tools:
         since: str | None = None,
         until: str | None = None,
         priority: str | None = None,
+        kernel: bool = False,
         max_entries: int = 200,
     ) -> dict[str, Any]:
         """The journal entries of a node. boot: 0 is the current boot, -1 the previous, null all boots.
         since/until: a journalctl time ("-10m", "2026-12-15 10:00:00"). grep: a regular expression.
-        priority: for example "err" or "0..3". t is the seconds since the boot."""
+        priority: for example "err" or "0..3". kernel=true gives the kernel messages (as dmesg), for
+        example grep "blocked for more than|hung_task|Oops|BUG:". t is the seconds since the boot."""
         j = ask(
             self._node(node).journal,
             units=units,
@@ -102,6 +106,7 @@ class Tools:
             since=since,
             until=until,
             priority=priority,
+            kernel=kernel,
             max_entries=max_entries,
             sudo=False,
         )
@@ -111,13 +116,38 @@ class Tools:
         """The content of a file on a node, or null if it does not exist. A sysctl is also a file."""
         return ask(self._node(node).file, path, sudo=False)
 
-    def node_processes(self, node: str, comm: str) -> list[dict[str, Any]]:
-        """The processes on a node whose command name matches the regular expression comm."""
+    def node_processes(self, node: str, comm: str = ".") -> list[dict[str, Any]]:
+        """The processes on a node whose command name matches the regular expression comm (default:
+        all). Each has its state as the STAT column of ps (R, S, D, Z, ...), its age in seconds and its
+        command line."""
         return as_dicts(ask(self._node(node).processes, comm))
 
     def node_packages(self, node: str, pattern: str = "*") -> list[dict[str, Any]]:
         """The dpkg packages on a node whose names match the glob pattern, for example "kube*"."""
         return as_dicts(ask(self._node(node).packages, pattern))
+
+    def node_iptables(self, node: str, table: str = "filter", chain: str | None = None) -> dict[str, Any]:
+        """The IPv4 iptables rules of a node. table: filter, nat, mangle or raw. Without chain: each chain
+        and its number of rules. With chain: the rules of that chain."""
+        chains = ask(self._node(node).iptables, table)
+        if chain is None:
+            return {
+                "table": table,
+                "rules": sum(map(len, chains.values())),
+                "chains": {c: len(r) for c, r in chains.items()},
+            }
+        if chain not in chains:
+            raise ToolError(f"{node}: table {table} has no chain {chain}")
+        return {"table": table, "chain": chain, "rules": chains[chain]}
+
+    def node_containers(self, node: str, state: str | None = None) -> list[dict[str, Any]]:
+        """The containers of the container runtime on a node, also the exited ones, oldest first.
+        state: created, running, exited or unknown. It works also when the API server is down."""
+        return as_dicts(ask(self._node(node).cri.containers, state=state))
+
+    def node_interfaces(self, node: str) -> list[dict[str, Any]]:
+        """The network interfaces of a node: the name, the kind, the MTU, up or down, the addresses."""
+        return as_dicts(ask(self._node(node).interfaces, sudo=False))
 
     def node_units(self, node: str) -> list[dict[str, Any]]:
         """The systemd units that started in the current boot of a node, in the order of their start,
@@ -150,6 +180,13 @@ class Tools:
             )
         )
 
+    def k8s_logs(
+        self, namespace: str, pod: str, container: str | None = None, tail: int = 200, previous: bool = False
+    ) -> str | None:
+        """The log of a container of a pod (null if the pod does not exist). previous=true gives the log of
+        the container before its last restart."""
+        return ask(self.api.k8s.logs, namespace, pod, container=container, tail=tail, previous=previous)
+
     def k8s_pods(
         self, namespace: str | None = None, selector: str | None = None, node: str | None = None
     ) -> list[dict[str, Any]]:
@@ -158,6 +195,14 @@ class Tools:
         return [{k: v for k, v in dataclasses.asdict(p).items() if k != "raw"} for p in pods]
 
 
+INSTRUCTIONS = """Read-only tools for the nodes and the Kubernetes cluster of a site. Start with nodes.
+- Services, their state and their start order: node_units (the times are seconds since the boot).
+- Processes, their state and command line: node_processes.
+- Logs: node_journal for systemd units, kernel=true for the kernel (dmesg), boot=-1 for the boot before;
+  k8s_logs for a pod, previous=true for the container before a restart.
+- Network: node_interfaces, node_iptables. Containers without the API: node_containers.
+- Objects: k8s_pods, k8s_get, k8s_list. Files and sysctls: node_file."""
+
 # Each tool and the ktest-api method that it calls. The scope of the method selects the tool.
 # The tool "nodes" reads only the inventory, so it has no scope.
 TOOLS: list[tuple[Callable[..., object], Callable[..., object]]] = [
@@ -165,16 +210,20 @@ TOOLS: list[tuple[Callable[..., object], Callable[..., object]]] = [
     (Tools.node_file, Node.file),
     (Tools.node_processes, Node.processes),
     (Tools.node_packages, Node.packages),
+    (Tools.node_iptables, Node.iptables),
+    (Tools.node_containers, Cri.containers),
+    (Tools.node_interfaces, Endpoint.interfaces),
     (Tools.node_units, Node.unit_timeline),
     (Tools.k8s_get, K8s.get),
     (Tools.k8s_list, K8s.list),
+    (Tools.k8s_logs, K8s.logs),
     (Tools.k8s_pods, K8s.pods),
 ]
 
 
 def build(tools: Tools, scopes: frozenset[Scope]) -> MCPServer:
     """The server with the tools whose method has a scope in `scopes`."""
-    server = MCPServer("ktest-api", instructions="Read the nodes and the Kubernetes cluster of a site.")
+    server = MCPServer("ktest-api", instructions=INSTRUCTIONS)
     server.add_tool(tools.nodes, annotations=ToolAnnotations(read_only_hint=True))
     for tool, method in TOOLS:
         if scope_of(method) in scopes:
