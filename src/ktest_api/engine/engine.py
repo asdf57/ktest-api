@@ -275,7 +275,9 @@ class Engine:
         query = {"container": container or "", "tailLines": str(tail) if tail is not None else ""}
         if previous:
             query["previous"] = "true"
-        path = f"/api/v1/namespaces/{urllib.parse.quote(namespace)}/pods/{urllib.parse.quote(pod)}/log"
+        path = (
+            f"/api/v1/namespaces/{urllib.parse.quote(namespace, safe='')}/pods/{urllib.parse.quote(pod, safe='')}/log"
+        )
         try:
             data = self.kube.request_bytes(self.ctx, "GET", path, {k: v for k, v in query.items() if v})
         except StatusError as e:

@@ -11,7 +11,7 @@ from _fake import SDKTestCase
 import ktest_api
 from ktest_api import Result
 from ktest_api._api import parse_df, parse_iptables_save, parse_journal_boots
-from ktest_api.engine import ssh
+from ktest_api.engine import kube, ssh
 from ktest_api.engine.proc import Completed, background
 from ktest_api.engine.site import SSH, Node as SiteNode
 
@@ -51,6 +51,11 @@ class ExactCommandTest(unittest.TestCase):
         self.assertEqual(list(chains), ["PREROUTING", "KUBE-SERVICES", "EMPTY"])
         self.assertEqual(chains["KUBE-SERVICES"], ["-d 10.96.0.1/32 -p tcp -j KUBE-SVC-1", "-j KUBE-NODEPORTS"])
         self.assertEqual(chains["EMPTY"], [])
+
+    def test_a_name_cannot_change_the_url(self) -> None:
+        # pylint: disable-next=protected-access
+        url = kube.Client._url(mock.Mock(), kube._Mapping("/api/v1", "pods", True), "a/../secrets", "b/c")
+        self.assertEqual(url, "/api/v1/namespaces/a%2F..%2Fsecrets/pods/b%2Fc")
 
     def test_boots_with_and_without_a_header(self) -> None:
         old = (
@@ -147,6 +152,11 @@ class NodeReadTest(SDKTestCase):
         journal.assert_called_once_with(
             grep=ktest_api.KERNEL_PROBLEMS, boot=-1, kernel=True, max_entries=500, sudo=True
         )
+
+    def test_a_package_pattern_is_not_an_option(self) -> None:
+        self.answer("exec", Result(1, "", "", 0.0))
+        self.t.node("w1").packages("--admindir=/tmp")
+        self.assertTrue(self.calls[-1][1]["cmd"].endswith(" -- --admindir=/tmp"))
 
     def test_k8s_logs_asks_the_engine(self) -> None:
         self.answer("k8s_logs", "line 1\nline 2\n")

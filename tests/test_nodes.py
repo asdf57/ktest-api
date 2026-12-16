@@ -172,6 +172,8 @@ class NodeCommandTest(SDKTestCase):
 
 # A fake dpkg-query with the exit codes of the real one: 1 for "no match" and "not installed".
 FAKE_DPKG = r"""#!/bin/sh
+# Remove the "--" that ends the options. The pattern or the path can start with "-".
+for a in "$@"; do shift; [ "$a" = "--" ] || set -- "$@" "$a"; done
 case "$1 $2" in
   "-W -f") case "$4" in
       kube*) printf 'kubelet\t1.31.4-1.1\tamd64\thi \nkubernetes-cni\t1.5.1-1.1\tamd64\tii \n' ;;

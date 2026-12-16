@@ -754,7 +754,7 @@ class Node(Endpoint):
         dpkg-query -W takes it, for example "kube*"). Empty if none match. Needs no sudo.
 
         Raises CommandFailed if dpkg-query fails, for example if the node has no dpkg."""
-        cmd = f"dpkg-query -W -f {shlex.quote(DPKG_FORMAT)} {shlex.quote(pattern)}"
+        cmd = f"dpkg-query -W -f {shlex.quote(DPKG_FORMAT)} -- {shlex.quote(pattern)}"
         res = self.run(cmd, check=False)
         if res.rc not in (0, 1):  # 1: no package matches the pattern
             raise CommandFailed(self.name, cmd, res)
@@ -775,7 +775,7 @@ class Node(Endpoint):
         /bin/x.
 
         Raises CommandFailed if dpkg-query fails for another reason than "no package"."""
-        cmd = f"dpkg-query -S {shlex.quote(path)}"
+        cmd = f"dpkg-query -S -- {shlex.quote(path)}"
         res = self.run(cmd, check=False)
         if res.rc not in (0, 1):
             raise CommandFailed(self.name, cmd, res)
@@ -791,7 +791,7 @@ class Node(Endpoint):
         None if the package is not installed.
 
         Raises CommandFailed if dpkg-query fails for another reason than "not installed"."""
-        cmd = f"dpkg-query -L {shlex.quote(name)}"
+        cmd = f"dpkg-query -L -- {shlex.quote(name)}"
         res = self.run(cmd, check=False)
         if res.rc == 1:
             return None

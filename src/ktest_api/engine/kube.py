@@ -400,7 +400,7 @@ class Client:
     def _url(self, m: _Mapping, namespace: str | None, name: str = "", sub: str = "") -> str:
         url = m.path
         if m.namespaced and namespace is not None:
-            url += f"/namespaces/{namespace or 'default'}"
+            url += "/namespaces/" + urllib.parse.quote(namespace or "default", safe="")
         url += f"/{m.resource}"
         if name:
             url += "/" + urllib.parse.quote(name, safe="")
