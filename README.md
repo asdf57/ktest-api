@@ -369,7 +369,7 @@ hack/readonly-access.sh check-k8s
 - It gets root only for exact read commands of crictl and iptables-save. These rules need sudo
   1.9.10 or later.
 - The context `readonly` has the built-in role `view` and read access to nodes. It cannot read
-  Secrets. Its token expires after 24 hours.
+  Secrets. Its token expires after 24 hours. It works with kubectl 1.23.
 
 ## Errors
 

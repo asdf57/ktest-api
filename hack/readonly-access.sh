@@ -94,8 +94,11 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: $USER_NA
 subjects: [{kind: ServiceAccount, name: $USER_NAME, namespace: kube-system}]
 EOF
 	cluster=$(kubectl config view --minify -o jsonpath='{.contexts[0].context.cluster}')
-	kubectl config set-credentials "$USER_NAME" \
-		--token="$(kubectl -n kube-system create token "$USER_NAME" --duration=24h)" >/dev/null
+	# A TokenRequest gives a token that expires. "kubectl create token" does the same, but only from 1.24.
+	token=$(echo '{"apiVersion":"authentication.k8s.io/v1","kind":"TokenRequest","spec":{"expirationSeconds":86400}}' |
+		kubectl create --raw "/api/v1/namespaces/kube-system/serviceaccounts/$USER_NAME/token" -f - |
+		sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+	kubectl config set-credentials "$USER_NAME" --token="$token" >/dev/null
 	kubectl config set-context "$CONTEXT" --cluster="$cluster" --user="$USER_NAME"
 }
 
