@@ -1,6 +1,7 @@
 """The MCP server: the tools of a role, the errors of a tool, and the check of a role that only reads."""
 
 import asyncio
+import re
 import unittest
 from dataclasses import dataclass
 from typing import Any
@@ -66,6 +67,18 @@ class MCPServerTest(unittest.TestCase):
     def test_ktest_error_goes_to_the_agent(self) -> None:
         with self.assertRaisesRegex(ToolError, "no permission"):
             ask(fail)
+
+    def test_a_wrong_node_name_goes_to_the_agent(self) -> None:
+        api = mock.Mock()
+        api.node.side_effect = KeyError("no node 'x'")
+        with self.assertRaisesRegex(ToolError, "no node 'x'"):
+            Tools(api).node_file("x", "/etc/hostname")
+
+    def test_a_bad_regexp_goes_to_the_agent(self) -> None:
+        api = mock.Mock()
+        api.node.return_value.processes.side_effect = re.compile
+        with self.assertRaisesRegex(ToolError, "missing \\)"):
+            Tools(api).node_processes("n1", "(kubelet")
 
     def test_read_only_session_passes(self) -> None:
         api = session(FakeNode("n1", up=True, sudo=False), FakeNode("n2", up=False, sudo=True))

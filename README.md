@@ -409,6 +409,8 @@ python -m ktest_api.mcp_server --inventory hosts.yaml --user ktest-ro --ssh-key 
 - The log of each call goes to stderr.
 
 
+## Errors
+
 A method is a question or an action:
 
 - A question returns the answer. It does not raise for "no" or "not there".

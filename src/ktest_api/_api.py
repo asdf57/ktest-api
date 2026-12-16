@@ -574,7 +574,7 @@ class Node(Endpoint):
             raise
         return call(engine().reboot_end, node=self.name)
 
-    @Scope.READ
+    @Scope.READ_ROOT
     def pull(self, remote: str, local: str, timeout: Duration = 300) -> None:
         """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH)."""
         call(engine().pull, node=self.name, remote=remote, local=local, timeout=seconds(timeout))

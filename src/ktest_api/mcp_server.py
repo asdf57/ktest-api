@@ -13,6 +13,7 @@ context.
 import argparse
 import dataclasses
 import json
+import re
 import sys
 from collections.abc import Callable
 from typing import Any, ParamSpec, TypeVar
@@ -42,7 +43,7 @@ def ask(fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
     print(f"call {getattr(fn, '__qualname__', fn)} {node} {args or ''} {kwargs or ''}", file=sys.stderr, flush=True)
     try:
         return fn(*args, **kwargs)
-    except (KtestError, KeyError, ValueError) as e:
+    except (KtestError, KeyError, ValueError, re.error) as e:
         raise ToolError(str(e)) from e
 
 
@@ -56,6 +57,10 @@ class Tools:
 
     def __init__(self, api: Session) -> None:
         self.api = api
+
+    def _node(self, name: str) -> Node:
+        """The node with this name. A wrong name goes to the agent as a ToolError."""
+        return ask(self.api.node, name)
 
     def nodes(self) -> list[dict[str, Any]]:
         """The nodes of the site: the name to give the other tools, the address, the inventory groups,
@@ -80,7 +85,7 @@ class Tools:
         since/until: a journalctl time ("-10m", "2026-12-15 10:00:00"). grep: a regular expression.
         priority: for example "err" or "0..3". t is the seconds since the boot."""
         j = ask(
-            self.api.node(node).journal,
+            self._node(node).journal,
             units=units,
             grep=grep,
             boot=boot,
@@ -94,20 +99,20 @@ class Tools:
 
     def node_file(self, node: str, path: str) -> str | None:
         """The content of a file on a node, or null if it does not exist. A sysctl is also a file."""
-        return ask(self.api.node(node).file, path, sudo=False)
+        return ask(self._node(node).file, path, sudo=False)
 
     def node_processes(self, node: str, comm: str) -> list[dict[str, Any]]:
         """The processes on a node whose command name matches the regular expression comm."""
-        return as_dicts(ask(self.api.node(node).processes, comm))
+        return as_dicts(ask(self._node(node).processes, comm))
 
     def node_packages(self, node: str, pattern: str = "*") -> list[dict[str, Any]]:
         """The dpkg packages on a node whose names match the glob pattern, for example "kube*"."""
-        return as_dicts(ask(self.api.node(node).packages, pattern))
+        return as_dicts(ask(self._node(node).packages, pattern))
 
     def node_units(self, node: str) -> list[dict[str, Any]]:
         """The systemd units that started in the current boot of a node, in the order of their start,
         with their state, result and restarts. The times are seconds since the boot."""
-        return as_dicts(ask(self.api.node(node).unit_timeline, sudo=False))
+        return as_dicts(ask(self._node(node).unit_timeline, sudo=False))
 
     def k8s_get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> dict[str, Any] | None:
         """One Kubernetes object, or null if it does not exist."""

@@ -1,5 +1,5 @@
 """The scope of each method that reaches the site: what the method can do there. A role is a set of
-scopes. The MCP server (ktest_api.mcp) offers a method only if its scope is in the role.
+scopes. The MCP server (ktest_api.mcp_server) offers a method only if its scope is in the role.
 
 A tag only records the scope. It changes nothing in the method:
 
