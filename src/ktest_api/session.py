@@ -35,6 +35,7 @@ class Config(TypedDict, total=False):
     and an optional SSH user.
 
     kubeconfig: the cluster. Default: $KUBECONFIG, then ~/.kube/config.
+    context: the context of the kubeconfig to use. Default: its current-context.
     inventory: an Ansible inventory file, INI or YAML (required). Its hosts are the nodes, with
         ansible_host (default: the host name), ansible_port, ansible_user, ansible_ssh_common_args
         and ansible_ssh_private_key_file. ansible-inventory reads it, so group_vars and host_vars
@@ -52,6 +53,7 @@ class Config(TypedDict, total=False):
     """
 
     kubeconfig: str
+    context: str
     inventory: str
     ssh_key: str
     user: str
@@ -185,5 +187,7 @@ def _site_data(cfg: Config) -> dict[str, JSONValue]:
             node["port"] = n.port
         nodes.append(node)
     data: dict[str, JSONValue] = {"kubeconfig": _path(kubeconfig), "ssh": ssh, "discover": False, "nodes": nodes}
+    if cfg.get("context"):
+        data["kube_context"] = cfg["context"]
     data["ansible"] = {"project_dir": os.path.dirname(_path(inventory)), "inventory": _path(inventory)}
     return data

@@ -116,7 +116,8 @@ def _data(section: JSON, key: str) -> bytes:
     return base64.b64decode(str(section.get(key) or ""))
 
 
-def _load_kubeconfig(path: str) -> _Auth:
+def _load_kubeconfig(path: str, context_name: str = "") -> _Auth:
+    """The server and the credentials of a context. Default: the current-context."""
     try:
         with open(path, encoding="utf-8") as f:
             cfg = yaml.safe_load(f) or {}
@@ -125,7 +126,7 @@ def _load_kubeconfig(path: str) -> _Auth:
     except yaml.YAMLError as e:
         raise KubeError(f"kubeconfig {path}: {e}") from None
     base = os.path.dirname(os.path.abspath(path))
-    current = cfg.get("current-context") or ""
+    current = context_name or cfg.get("current-context") or ""
     if not current:
         raise KubeError(f"kubeconfig {path}: no current-context")
     context = _named(cfg, "contexts", current)
@@ -193,8 +194,8 @@ class PodState:
 
 
 class Client:
-    def __init__(self, kubeconfig: str) -> None:
-        self._auth = _load_kubeconfig(kubeconfig)
+    def __init__(self, kubeconfig: str, context: str = "") -> None:
+        self._auth = _load_kubeconfig(kubeconfig, context)
         self.host = self._auth.server
         url = urllib.parse.urlsplit(self._auth.server)
         self._https = url.scheme == "https"

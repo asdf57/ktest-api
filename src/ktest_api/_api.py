@@ -25,6 +25,7 @@ from ._current import CommandFailed, KtestError, call, checkpoint, engine, marke
 from .cri import Cri
 from .deb import DPKG_FORMAT, InstalledPackage, parse_installed
 from .net import Endpoint, pod_netns_command
+from .scope import Scope
 
 if TYPE_CHECKING:
     from .engine.site import Node as SiteNode
@@ -384,6 +385,7 @@ class Pod(Endpoint):
         annotation kubernetes.io/config.mirror of the mirror pod. For other pods, the two UIDs are equal."""
         return self.raw.str("metadata", "annotations", "kubernetes.io/config.mirror", default=self.uid)
 
+    @Scope.RUN
     @override
     def run(
         self, cmd: str, sudo: bool = True, timeout: Duration = 60, stdin: str | None = None, check: bool = True
@@ -506,6 +508,7 @@ class Node(Endpoint):
     def label(self) -> str:
         return self.name
 
+    @Scope.RUN
     @override
     def run(
         self,
@@ -535,9 +538,11 @@ class Node(Endpoint):
             raise CommandFailed(self.name, cmd, res)
         return res
 
+    @Scope.READ
     def boot_id(self) -> str:
         return call(engine().boot_id, node=self.name)
 
+    @Scope.READ
     def reachable(self, timeout: Duration = 30) -> bool:
         """True if the node answers over SSH now. False while the node is down or reboots."""
         try:
@@ -545,6 +550,7 @@ class Node(Endpoint):
         except KtestError:
             return False
 
+    @Scope.NODE_REBOOT
     @operation
     def reboot(self, via: Callable[[], object] | None = None, timeout: Duration = "15m") -> Boot:
         """Reboot the node in three steps:
@@ -568,10 +574,12 @@ class Node(Endpoint):
             raise
         return call(engine().reboot_end, node=self.name)
 
+    @Scope.READ
     def pull(self, remote: str, local: str, timeout: Duration = 300) -> None:
         """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH)."""
         call(engine().pull, node=self.name, remote=remote, local=local, timeout=seconds(timeout))
 
+    @Scope.NODE_WRITE
     @operation
     def replace_file(self, path: str, content: bytes, mode: str = "0644") -> Handle:
         """Replace the file at `path` with `content`, as root. ktest-api writes the new file next to
@@ -602,6 +610,7 @@ class Node(Endpoint):
             self.run(f"rm -f {new}", sudo=True, check=False)
         return Handle(lambda: self.restore_file(path))
 
+    @Scope.NODE_WRITE
     def restore_file(self, path: str) -> None:
         """Move the original of an earlier replace_file back to `path`, as root. If there is no
         original, do nothing. Thus a cleanup can call it in each case.
@@ -610,15 +619,17 @@ class Node(Endpoint):
         new, orig = _replace_paths(path)
         self.run(f"rm -f {new}\nif [ -e {orig} ]; then mv -f {orig} {shlex.quote(path)}; fi", sudo=True)
 
-    def file(self, path: str) -> str | None:
+    @Scope.READ
+    def file(self, path: str, sudo: bool = True) -> str | None:
         """The content of the file, or None if the file does not exist. It changes nothing. A sysctl
-        is also a file: node.file("/proc/sys/net/ipv4/ip_forward").
+        is also a file: node.file("/proc/sys/net/ipv4/ip_forward"). It reads under sudo. With
+        sudo=False, it reads as the SSH user.
 
         Raises CommandFailed if the file exists but ktest-api cannot read it."""
         res = self.run(
             f"cat -- {shlex.quote(path)} 2>/dev/null || {{ test -e {shlex.quote(path)} && exit 2; exit 3; }}",
             check=False,
-            sudo=True,
+            sudo=sudo,
         )
         if res.rc == 3:
             return None
@@ -626,6 +637,7 @@ class Node(Endpoint):
             raise CommandFailed(self.name, f"cat {path}", res)
         return res.stdout
 
+    @Scope.READ_ROOT
     def has_file(self, path: str) -> bool:
         """True if the path exists on the node (a file, a directory or a different type).
 
@@ -635,6 +647,7 @@ class Node(Endpoint):
             raise CommandFailed(self.name, f"test -e {path}", res)
         return res.ok
 
+    @Scope.READ
     def packages(self, pattern: str = "*") -> "builtins.list[InstalledPackage]":
         """The packages that dpkg has installed on the node, whose names match the glob pattern (as
         dpkg-query -W takes it, for example "kube*"). Empty if none match. Needs no sudo.
@@ -646,6 +659,7 @@ class Node(Endpoint):
             raise CommandFailed(self.name, cmd, res)
         return parse_installed(res.stdout)
 
+    @Scope.READ
     def package(self, name: str) -> "InstalledPackage | None":
         """The installed package with this name (or name:arch), or None if it is not installed.
 
@@ -653,6 +667,7 @@ class Node(Endpoint):
         found = self.packages(name)
         return next((p for p in found if name in (p.name, f"{p.name}:{p.arch}")), None)
 
+    @Scope.READ
     def package_of(self, path: str) -> str | None:
         """The name of the installed package that has the file at path, or None if no package has
         it. dpkg knows the path as the package lists it: with a merged /usr, ask for /usr/bin/x, not
@@ -669,6 +684,7 @@ class Node(Endpoint):
                 return names.split(", ")[0]
         return None
 
+    @Scope.READ
     def package_files(self, name: str) -> "builtins.list[str] | None":
         """The paths that the installed package has, as dpkg lists them (directories included), or
         None if the package is not installed.
@@ -682,6 +698,7 @@ class Node(Endpoint):
             raise CommandFailed(self.name, cmd, res)
         return [line for line in res.lines() if line not in ("", "/.")]
 
+    @Scope.READ
     def processes(self, comm: str) -> "builtins.list[Process]":
         """The processes whose command name (comm, at most 15 characters) matches the regexp `comm`.
         For example: node.processes(r"^(iptables|ip6tables|portmap)$")."""
@@ -693,23 +710,28 @@ class Node(Endpoint):
                 found.append(Process(int(pid), int(ppid), float(age), name))
         return found
 
+    @Scope.READ
     def pods(self) -> "builtins.list[Pod]":
         """The pods that the API schedules on this node, in all namespaces."""
         return self._platform.k8s.pods(node=self)
 
+    @Scope.READ
     def k8s_object(self) -> Json | None:
         """The Node object of the API for this node, or None if the node is not in the cluster."""
         return self._platform.k8s.get("v1", "Node", self.name)
 
+    @Scope.K8S_WRITE
     def cordon(self) -> Handle:
         """Stop new pods on the node (spec.unschedulable). handle.undo() sets the old value again."""
         return self._platform.k8s.patch("v1", "Node", self.name, {"spec": {"unschedulable": True}})
 
+    @Scope.K8S_WRITE
     def uncordon(self) -> Handle:
         """Let new pods run on the node again. It does nothing if the node is not cordoned. Thus a
         cleanup can call it in each case. handle.undo() sets the old value again."""
         return self._platform.k8s.patch("v1", "Node", self.name, {"spec": {"unschedulable": False}})
 
+    @Scope.READ
     @operation
     def journal(
         self,
@@ -724,9 +746,11 @@ class Node(Endpoint):
         identifiers: list[str] | None = None,
         fields: dict[str, str] | None = None,
         max_entries: int = 500,
+        sudo: bool = True,
     ) -> Journal:
         """The journal entries of a boot (0: the current boot, -1: the previous boot, None: all boots).
-        The times are in seconds since that boot.
+        The times are in seconds since that boot. journalctl runs under sudo. With sudo=False, it runs
+        as the SSH user: that user sees the whole journal only in the group systemd-journal or adm.
 
         journalctl applies the filters on the node, so only the matching entries come back:
         - units (-u), kernel (-k), identifiers (-t).
@@ -747,7 +771,7 @@ class Node(Endpoint):
         if isinstance(since, (int, float)) or isinstance(until, (int, float)):
             if boot is None:
                 raise ValueError("since/until in seconds since boot need a boot (boot=None is all boots)")
-            base = self._boot_wall(boot)
+            base = self._boot_wall(boot, sudo)
         cmd = journalctl_args(
             boot=boot,
             units=units,
@@ -760,13 +784,13 @@ class Node(Endpoint):
             fields=fields,
             boot_wall=base,
         )
-        res = self.run(shlex.join(cmd), timeout=300, check=False, sudo=True)
+        res = self.run(shlex.join(cmd), timeout=300, check=False, sudo=sudo)
         if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # a journalctl without PCRE2
             res = self.run(
                 shlex.join([a for a in cmd if a not in ("-g", grep, "--case-sensitive=true")]),
                 timeout=300,
                 check=False,
-                sudo=True,
+                sudo=sudo,
             )
         pattern = re.compile(grep) if grep else None
         grouping = re.compile(group) if group else None
@@ -811,16 +835,17 @@ class Node(Endpoint):
                 )
         return out
 
-    def _boot_wall(self, boot: int) -> float:
+    def _boot_wall(self, boot: int, sudo: bool) -> float:
         """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries."""
         res = self.run(
             shlex.join(["journalctl", "-b", str(boot), "-n", "1", "-o", "json", "--output-fields=_BOOT_ID"]),
             timeout=60,
-            sudo=True,
+            sudo=sudo,
         )
         e = json.loads(res.stdout.splitlines()[-1])
         return (int(e["__REALTIME_TIMESTAMP"]) - int(e["__MONOTONIC_TIMESTAMP"])) / 1e6
 
+    @Scope.READ_ROOT
     @operation
     def boot_timeline(
         self, units: list[str] | None = None, files: list[str] | None = None, processes: list[str] | None = None
@@ -866,14 +891,16 @@ class Node(Endpoint):
                 timeline.processes[name] = int(res.stdout) / 100  # from clock ticks (USER_HZ 100) to seconds
         return timeline
 
-    def unit_timeline(self) -> list[Unit]:
+    @Scope.READ
+    def unit_timeline(self, sudo: bool = True) -> list[Unit]:
         """Every unit that started in the current boot, from the start of the boot to now, in the order of
         the start of its activation. These are the units of `systemd-analyze plot`, also the units that
         started after the boot finished (the plot stops there). Also the units that ran and stopped. The
         times are seconds since the boot. A unit that started more than one time shows its last start.
-        systemd forgets a stopped unit that nothing needs, so that unit is not in the list. Uses sudo."""
+        systemd forgets a stopped unit that nothing needs, so that unit is not in the list. Uses sudo.
+        systemctl show needs no root: sudo=False runs it as the SSH user."""
         names = "$(systemctl list-units --all --plain --no-legend --no-pager | awk '{print $1}')"
-        out = self.run(f"systemctl show -p {_UNIT_PROPS} -- {names}", check=True, sudo=True).stdout
+        out = self.run(f"systemctl show -p {_UNIT_PROPS} -- {names}", check=True, sudo=sudo).stdout
         started = [u for u in _units(out) if u.activating is not None or u.active is not None]
         return sorted(started, key=lambda u: (_first(u.activating, u.active), u.name))
 
@@ -1030,6 +1057,7 @@ def _plain_map(m: Mapping[str, JSONInput] | None) -> JSON | None:
 
 
 class K8s:
+    @Scope.K8S_WRITE
     def apply(self, manifest: str | Mapping[str, JSONInput] | Sequence[Mapping[str, JSONInput]]) -> Handle:
         """Server-side apply YAML or JSON text, a dict, or a list of dicts, as it is. handle.undo()
         restores each object: it applies the old object again, or deletes an object that did not
@@ -1043,10 +1071,12 @@ class K8s:
         changes = call(engine().k8s_apply, manifest=text)
         return Handle(lambda: _restore_applied(changes))
 
+    @Scope.READ
     def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> Json | None:
         found = call(engine().k8s_get, api_version=api_version, kind=kind, name=name, namespace=namespace)
         return Json(found) if found is not None else None
 
+    @Scope.READ
     def list(
         self,
         api_version: str,
@@ -1067,6 +1097,7 @@ class K8s:
         )
         return [Json(get_dict(i)) for i in items]
 
+    @Scope.READ
     def pods(
         self,
         namespace: str | None = None,
@@ -1092,6 +1123,7 @@ class K8s:
             pods = [p for p in pods if pattern.search(p.name)]
         return pods
 
+    @Scope.READ
     def running_pods(
         self,
         namespace: str | None = None,
@@ -1103,6 +1135,7 @@ class K8s:
         deleted."""
         return [p for p in self.pods(namespace, selector, node, name) if p.running]
 
+    @Scope.K8S_WRITE
     def namespace(self, name: str, labels: Mapping[str, str] | None = None) -> Handle:
         """Create the namespace `name` (apply). handle.undo() deletes the namespace and all objects in
         it, if this call made it."""
@@ -1111,6 +1144,7 @@ class K8s:
             metadata["labels"] = dict(labels)
         return self.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": metadata})
 
+    @Scope.K8S_WRITE
     def label(
         self, api_version: str, kind: str, name: str, labels: Mapping[str, str | None], namespace: str | None = None
     ) -> Handle:
@@ -1118,6 +1152,7 @@ class K8s:
         example: api.k8s.label("v1", "Node", "beelink", {"lab/flannel": None})."""
         return self.patch(api_version, kind, name, {"metadata": {"labels": dict(labels)}}, namespace=namespace)
 
+    @Scope.K8S_WRITE
     def annotate(
         self,
         api_version: str,
@@ -1131,6 +1166,7 @@ class K8s:
             api_version, kind, name, {"metadata": {"annotations": dict(annotations)}}, namespace=namespace
         )
 
+    @Scope.K8S_WRITE
     def patch(
         self,
         api_version: str,
@@ -1156,16 +1192,19 @@ class K8s:
         )
         return Handle(lambda: _restore_patched(api_version, kind, name, namespace, type, old or {}, body))
 
+    @Scope.K8S_DELETE
     def delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Duration = 0) -> None:
         call(
             engine().k8s_delete, api_version=api_version, kind=kind, name=name, namespace=namespace, wait=seconds(wait)
         )
 
+    @Scope.K8S_WRITE
     def scale(self, kind: str, name: str, namespace: str, replicas: int) -> Handle:
         """Set the replicas of a Deployment, StatefulSet or ReplicaSet. handle.undo() sets the old
         count again."""
         return self.patch("apps/v1", kind, name, {"spec": {"replicas": replicas}}, namespace=namespace)
 
+    @Scope.K8S_WRITE
     def rollout_restart(self, kind: str, name: str, namespace: str) -> None:
         """Do what `kubectl rollout restart` does: put a time stamp on the pod template. Then the
         controller replaces each pod. A restart has no undo."""
@@ -1173,6 +1212,7 @@ class K8s:
         patch = {"spec": {"template": {"metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": stamp}}}}}
         self.patch("apps/v1", kind, name, patch, namespace=namespace, type="strategic")
 
+    @Scope.READ
     def boot_id(self, node: "Node | str") -> str:
         """The boot ID that the API reports for the node (status.nodeInfo.bootID)."""
         obj = self.get("v1", "Node", _name(node)) or Json()
@@ -1180,6 +1220,7 @@ class K8s:
 
 
 class Ansible:
+    @Scope.RUN
     def play(
         self,
         play: str,
@@ -1206,6 +1247,7 @@ class Wait:
             raise WaitTimeout(what, result)
         return result
 
+    @Scope.READ
     def node_ready(
         self, node: "Node | str", boot_id: str | None = None, timeout: Duration = "10m", on_timeout: OnTimeout = "raise"
     ) -> WaitResult:
@@ -1215,6 +1257,7 @@ class Wait:
         result = call(engine().wait_node_ready, node=_name(node), boot_id=boot_id, timeout=seconds(timeout))
         return self._finish(f"{_name(node)} Ready", result, on_timeout)
 
+    @Scope.READ
     def pods_settled(
         self,
         node: "Node | str",
@@ -1235,6 +1278,7 @@ class Wait:
         )
         return self._finish(f"pods settled on {_name(node)}", result, on_timeout)
 
+    @Scope.READ
     def new_boot(
         self,
         node: "Node | str",
@@ -1347,6 +1391,7 @@ class Platform:
         """Write a line to the log of the engine."""
         call(engine().log, str(message))
 
+    @Scope.RUN
     def shell(
         self,
         cmd: str,

@@ -81,6 +81,10 @@ class SessionTest(unittest.TestCase):
         site = make_site({**self.cluster.config(), "user": "admin"})
         self.assertEqual([n.user for n in site.nodes], ["admin", "admin"])
 
+    def test_the_context_selects_a_kubeconfig_context(self) -> None:
+        self.assertEqual(make_site(self.cluster.config()).kube_context, "")
+        self.assertEqual(make_site({**self.cluster.config(), "context": "readonly"}).kube_context, "readonly")
+
     def test_a_site_object(self) -> None:
         site = Site(
             kubeconfig=str(self.cluster.root / "kubeconfig"),

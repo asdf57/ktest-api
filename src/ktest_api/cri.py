@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 
 from ._current import CommandFailed, KtestError
 from ._json import Json, JSONValue
+from .scope import Scope
 
 if TYPE_CHECKING:
     from ._api import Node, Pod, Result
@@ -122,6 +123,7 @@ class Cri:
     def __init__(self, node: "Node") -> None:
         self.node = node
 
+    @Scope.READ_ROOT
     def version(self) -> RuntimeVersion:
         """Returns the versions of crictl, of the runtime and of the CRI API. Raises CommandFailed if crictl cannot
         reach the runtime.
@@ -129,6 +131,7 @@ class Cri:
         out = self.node.run("crictl --version && crictl version", check=True, sudo=True).stdout
         return parse_version(out)
 
+    @Scope.READ_ROOT
     def sandboxes(self, namespace: str | None = None, state: str | None = None) -> list[Sandbox]:
         """Returns the pod sandboxes on the node, oldest first.
 
@@ -138,6 +141,7 @@ class Cri:
         found = parse_sandboxes(out or "{}", boot)
         return [s for s in found if namespace in (None, s.namespace) and state in (None, s.state)]
 
+    @Scope.READ_ROOT
     def sandbox(self, pod: "Pod") -> Sandbox | None:
         """Returns the sandbox of the Kubernetes pod.
 
@@ -149,6 +153,7 @@ class Cri:
         ready = [s for s in mine if s.state == "ready"]
         return (ready or mine)[-1] if mine else None
 
+    @Scope.READ_ROOT
     def containers(self, pod: "Pod | None" = None, state: str | None = None) -> list[Container]:
         """Returns the containers on the node, oldest first. The list includes the exited containers.
 
@@ -159,6 +164,7 @@ class Cri:
         found = parse_containers(out or "{}", boot)
         return [c for c in found if (pod is None or c.pod_uid == pod.runtime_uid) and state in (None, c.state)]
 
+    @Scope.READ_ROOT
     def status(self, container: "Container | str") -> ContainerStatus | None:
         """Returns the status of a container: the exit code, the reason and the times.
 
@@ -169,6 +175,7 @@ class Cri:
         boot, out = self._crictl(f"inspect -o json {shlex.quote(cid)}", missing_ok=True)
         return parse_status(out, boot) if out is not None else None
 
+    @Scope.READ_ROOT
     def inspect(self, item: "Container | Sandbox | str", sandbox: bool = False) -> Json | None:
         """Returns all the output of crictl inspect.
 
@@ -180,6 +187,7 @@ class Cri:
         _, out = self._crictl(f"{command} -o json {shlex.quote(_cid(item))}", missing_ok=True)
         return Json(json.loads(out)) if out is not None else None
 
+    @Scope.READ_ROOT
     def logs(self, container: "Container | str", tail: int | None = None) -> str | None:
         """Returns the log of a container.
 
@@ -196,11 +204,13 @@ class Cri:
             return None
         raise KtestError(f"{self.node.name}: `{cmd}` exited {res.rc}: {res.stdout.strip()[-500:]}")
 
+    @Scope.READ_ROOT
     def images(self) -> list[Image]:
         """Returns the images on the node. Raises CommandFailed if crictl fails."""
         _, out = self._crictl("images -o json")
         return parse_images(out or "{}")
 
+    @Scope.READ_ROOT
     def stats(self) -> list[ContainerStats]:
         """Returns the resource use of the running containers.
 
@@ -210,6 +220,7 @@ class Cri:
         _, out = self._crictl("stats -o json")
         return parse_stats(out or "{}")
 
+    @Scope.NODE_WRITE
     def stop(self, container: "Container | str", timeout: int = 10) -> None:
         """Stop a container.
 
@@ -218,6 +229,7 @@ class Cri:
         """
         self.node.run(f"crictl stop --timeout {int(timeout)} {shlex.quote(_cid(container))}", check=True, sudo=True)
 
+    @Scope.NODE_WRITE
     def remove(self, container: "Container | str", timeout: int = 10) -> None:
         """Stop a container, then remove it. The method runs crictl stop, then crictl rm. Raises CommandFailed if
         crictl fails.
@@ -225,10 +237,12 @@ class Cri:
         cid = shlex.quote(_cid(container))
         self.node.run(f"crictl stop --timeout {int(timeout)} {cid} && crictl rm {cid}", check=True, sudo=True)
 
+    @Scope.NODE_WRITE
     def stop_sandbox(self, sandbox: "Sandbox | str") -> None:
         """Stop a pod sandbox and its containers. Raises CommandFailed if crictl fails."""
         self.node.run(f"crictl stopp {shlex.quote(_cid(sandbox))}", check=True, sudo=True)
 
+    @Scope.NODE_WRITE
     def remove_sandbox(self, sandbox: "Sandbox | str") -> None:
         """Stop a pod sandbox, then remove it with its containers.
 
@@ -237,6 +251,7 @@ class Cri:
         sid = shlex.quote(_cid(sandbox))
         self.node.run(f"crictl stopp {sid} && crictl rmp {sid}", check=True, sudo=True)
 
+    @Scope.RUN
     def exec(self, container: "Container | str", argv: list[str], timeout: int = 60, check: bool = True) -> "Result":
         """Run argv in a running container, with no shell.
 
@@ -261,6 +276,7 @@ class Cri:
             raise CommandFailed(self.node.name, cmd, res)
         return res
 
+    @Scope.NODE_WRITE
     def pull(self, image: str) -> str:
         """Pull an image from its registry. Returns the image ID. Raises CommandFailed if crictl fails."""
         out = self.node.run(f"crictl pull {shlex.quote(image)}", check=True, sudo=True).stdout

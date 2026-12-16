@@ -46,6 +46,7 @@ ktest-api reads no configuration file. A site has three items and an optional SS
 `connect()` takes them as keywords:
 
 - `kubeconfig`: the cluster. The default is `$KUBECONFIG`, then `~/.kube/config`.
+- `context`: the context of the kubeconfig. The default is its `current-context`.
 - `inventory` (required): an Ansible inventory file, INI or YAML. Its hosts are
   the nodes, with `ansible_host`, `ansible_port`, `ansible_user`,
   `ansible_ssh_common_args` and `ansible_ssh_private_key_file`. ktest-api reads
@@ -253,6 +254,7 @@ Each is a plain program that acts on a site.
 | `reboot_timeline.py` | a reboot and the recovery times |
 | `unit_timeline.py` | every unit that started in this boot, in the order of its start |
 | `extension.py` | a small client for a system on the node |
+| `scopes.py` | the scope of each method, and the roles (no session) |
 | `crd_extension.py` | a client for a product on the cluster: Shields (it must be installed) |
 | `k8s_objects.py` | a namespace, labels, annotations and scale, with `handle.undo()` |
 | `image_file.py` | a file from a container image (no session) |
@@ -355,8 +357,8 @@ on each node against the newest in the repository.
 
 ## Read-only access (proof of concept)
 
-`hack/readonly-access.sh` gives an agent read-only access to a site. It is a proof of concept
-for a read-only MCP server. Run each part, then its check:
+`hack/readonly-access.sh` gives an agent read-only access to a site, for the MCP server (see
+below). Run each part, then its check:
 
 ```sh
 sudo hack/readonly-access.sh node ktest-ro.pub   # on each node: the SSH user ktest-ro
@@ -373,7 +375,39 @@ hack/readonly-access.sh check-k8s
 - Kubernetes 1.23 also makes a Secret with a token that does not expire for each ServiceAccount.
   Only an admin can read it.
 
-## Errors
+## Scopes and the MCP server
+
+Each method that reaches the site has a scope (`ktest_api.scope`). The scope tells what the
+method can do there. A role is a set of scopes. `uv run python demos/scopes.py` prints each
+method and its scope.
+
+| Scope | Methods (examples) |
+|---|---|
+| `read` | `node.journal`, `node.file`, `node.processes`, `node.packages`, `k8s.get`, `k8s.pods` |
+| `read-root` | `node.cri.*` reads, `endpoint.interfaces`, `endpoint.tc` |
+| `probe` | `probe.run` |
+| `k8s-write`, `k8s-delete` | `k8s.apply`, `k8s.label`, `node.cordon`; `k8s.delete` |
+| `node-write`, `node-reboot` | `node.replace_file`, `node.cri.stop`; `node.reboot`, `Osb.cold_boot` |
+| `run` | `node.run`, `pod.run`, `shell`, `ansible.play` |
+
+The tag records the scope and changes nothing in the method. A unit test fails if a method that
+reaches the site has no tag.
+
+The MCP server gives an agent the methods of one role. It needs the extra `ktest-api[mcp]`:
+
+```sh
+python -m ktest_api.mcp_server --inventory hosts.yaml --user ktest-ro --ssh-key ktest-ro.key \
+    --context readonly --role readonly
+```
+
+- The role `readonly` has the scope `read`. Its tools read the journal, files, processes,
+  packages and units of a node, and the objects and pods of the cluster.
+- The tools run without sudo.
+- Before the server starts, it checks the access. It refuses to start if sudo works on a node,
+  or if the Kubernetes identity can create or delete pods, patch nodes or read Secrets.
+- A node that does not answer is not checked. The log tells this.
+- The log of each call goes to stderr.
+
 
 A method is a question or an action:
 

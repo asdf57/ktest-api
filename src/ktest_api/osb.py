@@ -18,6 +18,7 @@ import urllib.request
 from dataclasses import dataclass
 
 from ktest_api import Duration, Json, KtestError, Node, shell
+from ktest_api.scope import Scope
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,7 @@ class Osb:
         self.url = url.rstrip("/")
         self.cert, self.key, self.ca = cert, key, ca
 
+    @Scope.READ
     def entry(self, node: Node, timeout: float = 30) -> OsbEntry:
         """The entry of the node: GET <url>/nodes/<node name>.
 
@@ -58,6 +60,7 @@ class Osb:
         raw = Json(found)
         return OsbEntry(lom=raw.str("lom"), raw=raw)
 
+    @Scope.NODE_REBOOT
     def cold_boot(self, node: Node, timeout: Duration = "10m") -> None:
         """Start a cold boot of the node through its LOM: ./ilo_reboot.sh <LOM address>, in the
         directory of the site file. It returns when the script ends. It does not wait for the new boot:

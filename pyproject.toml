@@ -10,6 +10,11 @@ dependencies = [
     "pyyaml>=6",
 ]
 
+[project.optional-dependencies]
+mcp = [
+    "mcp>=2.3.0",
+]
+
 [build-system]
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
@@ -26,6 +31,7 @@ dev = [
     "ty==0.0.104",
     "types-pyyaml",
     "ruff>=0.15",
+    "mcp>=2.3.0",
 ]
 
 [tool.ruff]

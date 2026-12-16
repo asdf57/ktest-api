@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 
 from ._current import operation
 from ._json import JSON, Json, JSONInput, JSONValue, plain
+from .scope import Scope
 
 if TYPE_CHECKING:
     from ._api import Duration, Result
@@ -64,6 +65,7 @@ class Endpoint:
     """What Node and Pod share: a network namespace you can run commands in. Subclasses provide
     run(cmd) (runs in the namespace) and the two names below."""
 
+    @Scope.RUN
     def run(
         self, cmd: str, sudo: bool = False, timeout: "Duration" = 60, stdin: str | None = None, check: bool = True
     ) -> "Result":
@@ -79,6 +81,7 @@ class Endpoint:
         """How the endpoint is named in check names and logs."""
         raise NotImplementedError
 
+    @Scope.READ_ROOT
     def interfaces(self) -> list[Interface]:
         """The namespace's interfaces (ip -j -d addr)."""
         found: list[Interface] = []
@@ -97,10 +100,12 @@ class Endpoint:
             )
         return found
 
+    @Scope.READ_ROOT
     def interface(self, name: str) -> Interface | None:
         """Returns the interface `name`, from ip -j -d addr. Returns None if the interface does not exist."""
         return next((i for i in self.interfaces() if i.name == name), None)
 
+    @Scope.READ_ROOT
     def address_of(self, ifname: str | None = None) -> str:
         """The first IPv4 address of interface `ifname`, or by default of the first interface that has one
         (eth0 for a pod)."""
@@ -120,6 +125,7 @@ class Endpoint:
         """Start building a probe from this endpoint; .run() sends it."""
         return Probe(self, _target(destination))
 
+    @Scope.READ_ROOT
     @operation
     def tc(self, dev: str) -> "TcState":
         """The tc qdiscs and filters on one device in this namespace (tc -j -s -d)."""
@@ -185,6 +191,7 @@ class Probe:
             cmd += f" -M do -s {size - 28}"  # 20 bytes IP header + 8 bytes ICMP header
         return cmd + f" {shlex.quote(self.target.address)} 2>&1"
 
+    @Scope.PROBE
     @operation
     def run(self) -> "ProbeResult":
         result = ProbeResult(self)

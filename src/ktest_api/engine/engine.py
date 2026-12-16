@@ -64,7 +64,7 @@ class Env:
 
 def load_env(ctx: Context, s: Site, warn: TextIO) -> Env:
     """Connect to the cluster of the site and resolve the nodes."""
-    k = KubeClient(s.kubeconfig)
+    k = KubeClient(s.kubeconfig, s.kube_context)
     discovered = k.discover_nodes(ctx)
     nodes, warnings = [], []
     try:

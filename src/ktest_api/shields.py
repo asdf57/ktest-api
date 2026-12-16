@@ -15,6 +15,7 @@ The product is not a part of ktest-api. In ktest, make kind installs it on the k
 """
 
 from ktest_api import Expectation, Json, JSONValue, Platform, Pod
+from ktest_api.scope import Scope
 
 API_VERSION = "shields.ktest.io/v1"
 KIND = "Shield"
@@ -29,14 +30,17 @@ class Shields:
     def __init__(self, api: Platform) -> None:
         self.api = api
 
+    @Scope.READ
     def objects(self, namespace: str | None = None) -> list[Json]:
         """The Shield objects of the namespace (None: all namespaces)."""
         return self.api.k8s.list(API_VERSION, KIND, namespace=namespace, all_namespaces=namespace is None)
 
+    @Scope.READ
     def pods(self) -> list[Pod]:
         """The controller pods."""
         return self.api.k8s.pods(namespace=NAMESPACE, selector=POD_SELECTOR)
 
+    @Scope.READ
     def installed(self) -> bool:
         """True if the CRD exists."""
         return (
@@ -44,6 +48,7 @@ class Shields:
             is not None
         )
 
+    @Scope.READ
     def expect_controller_running(self) -> Expectation:
         """At least one controller pod runs."""
         pods = self.pods()
@@ -51,6 +56,7 @@ class Shields:
         running: list[JSONValue] = [p.name for p in pods if p.running]
         return Expectation("the shield controller runs", bool(running), evidence={"pods": names, "running": running})
 
+    @Scope.READ
     def expect_all_protected(self, namespace: str | None = None) -> Expectation:
         """Each Shield is protected, and there is at least one Shield."""
         objs = self.objects(namespace)

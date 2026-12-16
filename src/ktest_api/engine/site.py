@@ -57,6 +57,7 @@ class AnsibleCfg:
 @dataclass
 class Site:
     kubeconfig: str = ""
+    kube_context: str = ""  # a context of the kubeconfig; default: its current-context
     ssh: SSH = field(default_factory=SSH)
     discover: bool | None = None
     nodes: list[NodeSpec] = field(default_factory=list)

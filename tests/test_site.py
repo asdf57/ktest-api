@@ -7,6 +7,7 @@ from typing import override
 import yaml
 
 from ktest_api.engine.ansible import parse_group_vars, parse_inventory
+from ktest_api.engine.kube import KubeError, _load_kubeconfig
 from ktest_api.engine.site import (
     Discovered,
     Site,
@@ -35,6 +36,21 @@ class SiteFileTest(unittest.TestCase):
         self.assertEqual(s.kubeconfig, os.path.join(self.dir, "kube.yaml"))
         self.assertFalse(s.ssh.identity.startswith("~"))
         self.assertFalse(s.ssh.strict_host_keys)
+
+    def test_a_context_replaces_the_current_context(self) -> None:
+        path = os.path.join(self.dir, "kubeconfig")
+        pathlib.Path(path).write_text(
+            "current-context: admin\n"
+            "contexts: [{name: admin, context: {cluster: c, user: admin}},"
+            " {name: readonly, context: {cluster: c, user: ro}}]\n"
+            "clusters: [{name: c, cluster: {server: https://c:6443}}]\n"
+            "users: [{name: admin, user: {token: a}}, {name: ro, user: {token: r}}]\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(_load_kubeconfig(path).token, "a")
+        self.assertEqual(_load_kubeconfig(path, "readonly").token, "r")
+        with self.assertRaisesRegex(KubeError, 'no context "other"'):
+            _load_kubeconfig(path, "other")
 
     def test_a_mapping_without_a_file_is_relative_to_the_current_directory(self) -> None:
         s = parse({"kubeconfig": "k"})
