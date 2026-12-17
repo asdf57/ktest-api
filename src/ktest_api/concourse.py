@@ -1,0 +1,119 @@
+"""Concourse: the logs of a build. A proof of concept with one question.
+
+    from ktest_api.concourse import Concourse
+
+    ci = Concourse("https://ci.example", username="ktest", password="...")
+    print(ci.build_log("deploy", "unit", build=12))              # build 12
+    print(ci.build_log("deploy", "unit", build=12, attempt=2))   # the second rerun of build 12: 12.2
+
+The client logs in as a local user (the password grant of the Concourse token endpoint), and sends
+the token only to this Concourse. It reads the events of the build and joins the log lines of all
+steps in their order. A build that still runs has no end event: the call waits until the build ends
+or the timeout of one read expires.
+"""
+
+import base64
+import http.client
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from ktest_api import Json, KtestError
+from ktest_api.scope import Scope
+
+# The client ID and secret of fly. Concourse accepts them for the password grant. They are public.
+_FLY_CLIENT = "Basic " + base64.b64encode(b"fly:Zmx5").decode()
+_SCOPE = "openid profile email federated:id groups"
+
+
+class Concourse:
+    """A client for one Concourse team. The constructor logs in at the first call."""
+
+    def __init__(self, url: str, username: str, password: str, team: str = "main", timeout: float = 60) -> None:
+        self.url = url.rstrip("/")
+        self.username = username
+        self.password = password
+        self.team = team
+        self.timeout = timeout
+        self._token = ""
+
+    @Scope.READ
+    def build_log(self, pipeline: str, job: str, build: int, attempt: int = 0) -> str | None:
+        """The log text of a build of a job, or None if the build does not exist. attempt 0 is the
+        build itself. attempt N is its Nth rerun (Concourse names it build.N).
+
+        Raises KtestError if the login fails or Concourse does not answer."""
+        name = str(build) if attempt == 0 else f"{build}.{attempt}"
+        team, pipeline, job, name = (urllib.parse.quote(p, safe="") for p in (self.team, pipeline, job, name))
+        path = f"/api/v1/teams/{team}/pipelines/{pipeline}/jobs/{job}/builds/{name}"
+        res = self._get(path)
+        if res is None:
+            return None
+        with res:
+            build_id = Json(json.load(res)).int("id")
+        events = self._get(f"/api/v1/builds/{build_id}/events", accept="text/event-stream")
+        if events is None:
+            return None
+        with events:
+            return "".join(_log_payloads(events))
+
+    def _get(self, path: str, accept: str = "application/json") -> http.client.HTTPResponse | None:
+        """GET a path with the token. None for 404."""
+        req = urllib.request.Request(self.url + path, headers={"Accept": accept})
+        req.add_unredirected_header("Authorization", "Bearer " + self._login())
+        try:
+            res = urllib.request.urlopen(req, timeout=self.timeout)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            body = e.read(300).decode(errors="replace").strip()
+            raise KtestError(f"concourse {self.url}: GET {path}: {e.code} {e.reason}: {body or 'no message'}") from e
+        except (urllib.error.URLError, OSError) as e:
+            raise KtestError(f"concourse {self.url}: GET {path}: {e}") from e
+        assert isinstance(res, http.client.HTTPResponse)
+        return res
+
+    def _login(self) -> str:
+        if self._token:
+            return self._token
+        form = urllib.parse.urlencode(
+            {"grant_type": "password", "username": self.username, "password": self.password, "scope": _SCOPE}
+        ).encode()
+        req = urllib.request.Request(
+            self.url + "/sky/issuer/token",
+            data=form,
+            headers={"Authorization": _FLY_CLIENT, "Content-Type": "application/x-www-form-urlencoded"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as res:
+                answer = Json(json.load(res))
+        except urllib.error.HTTPError as e:
+            body = e.read(300).decode(errors="replace").strip()
+            raise KtestError(
+                f"concourse {self.url}: login as {self.username}: {e.code} {e.reason}: {body or 'no message'}"
+            ) from e
+        except (urllib.error.URLError, OSError) as e:
+            raise KtestError(f"concourse {self.url}: login as {self.username}: {e}") from e
+        self._token = answer.str("access_token")  # the API refuses the ID token (Concourse 7.11)
+        return self._token
+
+
+def _log_payloads(stream: http.client.HTTPResponse) -> list[str]:
+    """The payloads of the log events of a server-sent event stream, up to the end event."""
+    out: list[str] = []
+    event = ""
+    for raw in stream:
+        line = raw.decode(errors="replace").rstrip("\r\n")
+        if line.startswith("event:"):
+            event = line[6:].strip()
+            if event == "end":
+                break
+        elif line.startswith("data:") and event == "event":
+            data = Json(json.loads(line[5:]))
+            if data.str("event", default="") == "log":
+                out.append(data.str("data", "payload"))
+    return out
+
+
+__all__ = ["Concourse"]

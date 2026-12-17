@@ -165,7 +165,8 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
   version of tcpdump works. If a part of the probe cannot see its data (for example, tcpdump is not
   installed), `result.errors` and the evidence of `expect_path` tell why.
 - `ktest_api.registry`: files from container images. `ktest_api.deb`: files from Debian packages
-  (both with no session). `ktest_api.osb` and `ktest_api.shields`: clients for other systems.
+  (both with no session). `ktest_api.osb`, `ktest_api.shields` and `ktest_api.concourse`: clients for
+  other systems.
 
 An `expect_*` method returns an `Expectation`: a name, a result, the node and
 the evidence. It records nothing. The program decides what to do with it.
@@ -267,11 +268,29 @@ Each is a plain program that acts on a site.
 | `k8s_objects.py` | a namespace, labels, annotations and scale, with `handle.undo()` |
 | `image_file.py` | a file from a container image (no session) |
 | `deb_file.py` | a file from a Debian package in an apt repository (no session) |
+| `concourse_log.py` | the log of a Concourse build or of one of its reruns (no session) |
 | `packages.py` | the Kubernetes packages on each node against the newest in the repository (read-only) |
 | `node_facts.py` | reads only: SSH, the API and the journal of each node; commands run as the SSH user |
 | `deploy_and_probe.py` | a change and its cleanup in the script's own `try/finally`, with `handle.undo()`; the script's own labels |
 | `label_nodes.py` | a change that stays: ktest-api does not undo it |
 | `rolling_reboot.py` | a reboot policy in the script (the other nodes are Ready); the script's own signal handler with `interrupt()` and `cancel()` |
+
+## Concourse build logs
+
+`ktest_api.concourse` is a proof of concept with one question: the log of a build. It needs no
+session. It logs in as a local Concourse user, and sends the token only to that Concourse.
+
+```python
+from ktest_api.concourse import Concourse
+
+ci = Concourse("https://ci.example", username="ktest", password=password, team="main")
+ci.build_log("deploy", "unit", build=12)              # the log text of build 12, or None
+ci.build_log("deploy", "unit", build=12, attempt=2)   # its second rerun: build 12.2
+```
+
+The text is the log of all steps in their order, as Concourse gives it, with its color codes. A
+build that still runs has no end: the call waits until the build ends, or until one read takes
+longer than `timeout`.
 
 ## Files from container images
 

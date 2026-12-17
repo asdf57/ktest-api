@@ -49,7 +49,7 @@ max-line-length = 120
 [tool.pylint.basic]
 # Module-level state (a registry, the open session) is not a constant.
 const-naming-style = "any"
-good-names = ["JSON", "do_GET"]
+good-names = ["JSON", "do_GET", "do_POST"]
 
 [tool.pylint.variables]
 # Signal handlers have a fixed signature.

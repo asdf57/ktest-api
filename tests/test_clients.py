@@ -1,4 +1,4 @@
-"""The clients of other systems: OSB against a local HTTP server, Shields against the fake engine."""
+"""The clients of other systems: OSB and Concourse against a local HTTP server, Shields against the fake engine."""
 
 import http.server
 import json
@@ -10,6 +10,7 @@ from _fake import SDKTestCase
 
 from ktest_api.engine.site import Node as SiteNode
 from ktest_api import KtestError
+from ktest_api.concourse import Concourse
 from ktest_api.osb import Osb
 from ktest_api.shields import API_VERSION, KIND, NAMESPACE, POD_SELECTOR, Shields
 
@@ -48,6 +49,82 @@ class OsbTest(SDKTestCase):
     def test_an_unreachable_api_raises_a_ktest_error(self) -> None:
         with self.assertRaisesRegex(KtestError, "OSB entry of w1: GET http://127.0.0.1:1/nodes/w1"):
             Osb("http://127.0.0.1:1").entry(self.t.node("w1"))
+
+
+TOKEN = "access-1"
+BUILD = "/api/v1/teams/main/pipelines/deploy/jobs/unit/builds/"
+EVENTS = [
+    {"event": "status", "data": {"status": "started"}},
+    {"event": "log", "data": {"origin": {"source": "stdout"}, "payload": "first line\n"}},
+    {"event": "log", "data": {"origin": {"source": "stderr"}, "payload": "to stderr\n"}},
+]
+
+
+class _Concourse(http.server.BaseHTTPRequestHandler):
+    logins: list[str] = []
+    paths: list[str] = []
+
+    def do_POST(self) -> None:
+        form = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        _Concourse.logins.append(form)
+        if "password=good" not in form or not self.headers["Authorization"].startswith("Basic "):
+            self.reply(401, b'{"error":"access_denied"}')
+            return
+        self.reply(200, json.dumps({"access_token": TOKEN, "id_token": "id-1", "token_type": "bearer"}).encode())
+
+    def do_GET(self) -> None:
+        _Concourse.paths.append(self.path)
+        if self.headers["Authorization"] != "Bearer " + TOKEN:
+            self.reply(401, b"not authorized")
+        elif self.path in (BUILD + "12", BUILD + "12.2"):
+            self.reply(200, json.dumps({"id": 40 if self.path.endswith("12") else 42}).encode())
+        elif self.path == "/api/v1/builds/42/events":
+            lines = [f"id: {i}\nevent: event\ndata: {json.dumps(e)}\n\n" for i, e in enumerate(EVENTS)]
+            self.reply(200, ("".join(lines) + "event: end\ndata\n\n").encode())
+        else:
+            self.reply(404, b"not found")
+
+    def reply(self, code: int, body: bytes) -> None:
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:  # pylint: disable=redefined-builtin
+        pass
+
+
+class ConcourseTest(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        _Concourse.logins, _Concourse.paths = [], []
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Concourse)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_address[1]}/"
+
+    def test_the_log_of_a_rerun(self) -> None:
+        ci = Concourse(self.url, username="ktest", password="good")
+        self.assertEqual(ci.build_log("deploy", "unit", build=12, attempt=2), "first line\nto stderr\n")
+        self.assertEqual(_Concourse.paths, [BUILD + "12.2", "/api/v1/builds/42/events"])
+
+    def test_one_login_for_many_calls(self) -> None:
+        ci = Concourse(self.url, username="ktest", password="good")
+        ci.build_log("deploy", "unit", build=12, attempt=2)
+        ci.build_log("deploy", "unit", build=12, attempt=2)
+        self.assertEqual(len(_Concourse.logins), 1)
+        self.assertIn("grant_type=password", _Concourse.logins[0])
+
+    def test_a_build_that_does_not_exist_is_none(self) -> None:
+        ci = Concourse(self.url, username="ktest", password="good")
+        self.assertIsNone(ci.build_log("deploy", "unit", build=99))
+        self.assertIsNone(ci.build_log("deploy", "unit", build=12))  # build 12 has no events
+
+    def test_a_wrong_password_raises_a_ktest_error(self) -> None:
+        with self.assertRaisesRegex(KtestError, "login as ktest: 401"):
+            Concourse(self.url, username="ktest", password="bad").build_log("deploy", "unit", build=12)
 
 
 def _shield(name: str, protect: bool, protected: bool | None) -> dict[str, object]:
