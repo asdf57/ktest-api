@@ -394,7 +394,8 @@ on each node against the newest in the repository.
 ## Read-only access for an agent
 
 An agent reads a site through the MCP server of ktest-api. The server is the limit: the agent gets
-only its tools, and each tool is hardened.
+only its tools, and each tool is hardened. The server is read-only by default. A write tool exists
+only if you name it when the server starts.
 
 ![An agent finds why pods on beelink stay Terminating, with the read-only MCP tools](docs/agent-debug.gif)
 
@@ -408,10 +409,11 @@ To pause and rewind, open the video: [docs/agent-debug.mp4](docs/agent-debug.mp4
 The server needs the extra `ktest-api[mcp]`:
 
 ```sh
-python -m ktest_api.mcp_server --inventory hosts.yaml
+python -m ktest_api.mcp_server --inventory hosts.yaml                                     # read-only
+python -m ktest_api.mcp_server --inventory hosts.yaml --allow-write k8s_rollout_restart   # one write tool
 ```
 
-The tools read:
+The read tools (`ReadTools`) read:
 - on a node: the journal and the kernel log (as dmesg) by time range or text, a short form for common
   kernel problems, the boots, memory, load and pressure, filesystems, Kubernetes certificates, files,
   processes with their state, packages, systemd units with their start order, network interfaces,
@@ -421,6 +423,17 @@ The tools read:
 - in CI: the log of a Concourse build or rerun (`ci_build_log`). This tool exists only if the server
   starts with `--concourse-url` and `--concourse-user`. The password comes from
   `$CONCOURSE_PASSWORD`, so the agent and the process list do not see it.
+
+The write tools (`WriteTools`) change the site. Each does one narrow change:
+
+- `k8s_rollout_restart`: restart the pods of a Deployment, StatefulSet or DaemonSet, as
+  `kubectl rollout restart` does.
+
+The server offers a write tool only if `--allow-write <tool>` names it. Give the option once for each
+tool. An unknown name stops the server at start. A write tool has `read_only_hint=false` and
+`destructive_hint=true`, so the client asks you before each call unless you allow the tool. A
+profile for an agent is its launch command: one `claude mcp add` entry with the options of that
+agent.
 
 The log of each call goes to stderr.
 
@@ -433,7 +446,11 @@ the tools:
   list). A test gives each tool a value with shell code and options in it, and fails if the value
   reaches a shell.
 - **Literal values.** The tools take names and literal text, not regular expressions. ktest-api
-  checks the form of units, times, priorities, package names and iptables tables (see "Errors").
+  checks the form of each value before it sends it (see "Errors").
+- **Read tools only read.** A test runs each read tool, also with hostile values. It fails if a read
+  tool uses an engine call other than the reads (`exec`, `k8s_get`, `k8s_list`, `k8s_logs`), or a
+  command that is not on a fixed list of read commands (`cat`, `journalctl`, `iptables-save`,
+  `systemctl show`, ...).
 - **No secrets.** `node_file` reads only under `/etc`, `/proc`, `/sys` and `/var/log`, after it
   follows the symlinks. It refuses files that can hold a secret: keys, kubeconfigs, `/etc/shadow`,
   `/etc/sudoers*`, `/proc/<pid>/environ` and others (`SECRET_FILES`). `k8s_get` and `k8s_list`
@@ -510,7 +527,10 @@ A method checks the form of each value that it sends to a node, before it runs a
 - systemd unit names, also globs (`journal(units=...)`, `boot_timeline(units=...)`);
 - journal priorities (`"err"`, `"0..3"`) and journalctl time strings (`"-10m"`, `"2026-12-15 10:00:00"`);
 - dpkg package names (`package`, `package_files`) and globs (`packages`);
-- iptables tables (`Table`: filter, nat, mangle, raw, security).
+- iptables tables (`Table`: filter, nat, mangle, raw, security);
+- Kubernetes apiVersions, kinds, object names, namespaces and container names (`k8s.get`, `list`,
+  `logs`, `patch`, `delete`), patch types, and the kinds of `scale` (`ScaleKind`) and
+  `rollout_restart` (`RestartKind`).
 
 A value of a wrong form raises `InvalidValue`, and the node gets nothing. A value goes to the node
 as one argument of an exact command, never through a shell.

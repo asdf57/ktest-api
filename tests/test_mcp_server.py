@@ -13,9 +13,32 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ktest_api import Json, KtestError, Result
 from ktest_api._api import Journal
 from ktest_api.engine.site import Node as SiteNode
-from ktest_api.mcp_server import Tools, ask, build, event_row, file_refusal, node_row
+from ktest_api.mcp_server import ReadTools, WriteTools, ask, build, event_row, file_refusal, node_row, tool_names
 
-TOOL_NAMES = {name for name in vars(Tools) if not name.startswith("_")}
+TOOL_NAMES = set(tool_names(ReadTools))
+
+# What the read tools may use: the engine methods, and the commands by their first words. Each
+# reads only. HostileInputTest fails if a read tool uses something else.
+READ_ENGINE_METHODS = {"node_list", "inventory", "exec", "k8s_get", "k8s_list", "k8s_logs"}
+READ_COMMANDS = [
+    ["cat", "--"],
+    ["test", "-e"],
+    ["realpath", "-e", "--"],
+    ["journalctl"],
+    ["env", "TZ=UTC", "journalctl", "--list-boots"],
+    ["ps", "-eo"],
+    ["dpkg-query", "-W"],
+    ["iptables-save", "-t"],
+    ["crictl", "ps"],
+    ["df", "-B1"],
+    ["openssl", "x509"],
+    ["systemctl", "list-units"],
+    ["systemctl", "show"],
+    ["ip", "-j", "-d", "addr", "show"],
+]
+CLOCK = "printf '%s %s\\n' \"$(date +%s.%N)\" \"$(cut -d' ' -f1 /proc/uptime)\""  # the clock of crictl reads
+# Options that make journalctl change files.
+JOURNAL_WRITES = ("--vacuum", "--rotate", "--flush", "--sync", "--relinquish", "--setup-keys", "--update-catalog")
 
 # A value that does harm if a shell runs it, or if a program takes it as an option.
 HOSTILE = "x'; touch /tmp/pwned #$(id)`id`\n--output=/tmp/pwned"
@@ -52,22 +75,41 @@ def hostile_arguments(fn: Any) -> dict[str, Any]:
 
 class ServerTest(unittest.TestCase):
     def test_each_tool_is_offered_and_only_reads(self) -> None:
-        tools = asyncio.run(build(Tools(mock.Mock(), ci=mock.Mock())).list_tools())
+        tools = asyncio.run(build(ReadTools(mock.Mock(), ci=mock.Mock()), WriteTools(mock.Mock())).list_tools())
         self.assertEqual({t.name for t in tools}, TOOL_NAMES)
         self.assertTrue(all(t.annotations and t.annotations.read_only_hint for t in tools))
 
+    def test_a_write_tool_only_if_allowed(self) -> None:
+        server = build(ReadTools(mock.Mock()), WriteTools(mock.Mock()), ["k8s_rollout_restart"])
+        tools = {t.name: t for t in asyncio.run(server.list_tools())}
+        hint = tools["k8s_rollout_restart"].annotations
+        self.assertTrue(hint and hint.read_only_hint is False and hint.destructive_hint)
+        self.assertEqual(set(tools) - TOOL_NAMES - {"ci_build_log"}, {"k8s_rollout_restart"})
+
+    def test_an_unknown_write_tool_stops_the_start(self) -> None:
+        with self.assertRaisesRegex(ValueError, "no write tool k8s_delete; the write tools: k8s_rollout_restart"):
+            build(ReadTools(mock.Mock()), WriteTools(mock.Mock()), ["k8s_delete"])
+
+    def test_the_restart_tool(self) -> None:
+        api = mock.Mock()
+        out = WriteTools(api).k8s_rollout_restart("Deployment", "web", "shop")
+        api.k8s.rollout_restart.assert_called_once_with("Deployment", "web", "shop")
+        self.assertEqual(out, {"restarted": "Deployment/shop/web"})
+
     def test_no_ci_tool_without_a_concourse(self) -> None:
-        tools = asyncio.run(build(Tools(mock.Mock())).list_tools())
+        tools = asyncio.run(build(ReadTools(mock.Mock()), WriteTools(mock.Mock())).list_tools())
         self.assertEqual({t.name for t in tools}, TOOL_NAMES - {"ci_build_log"})
 
     def test_ci_log_without_color_codes_and_only_the_tail(self) -> None:
         ci = mock.Mock()
         ci.build_log.return_value = "\x1b[32mfetching\x1b[0m\r\none\r\ntwo\r\n"
-        out = Tools(mock.Mock(), ci=ci).ci_build_log("deploy", "rollout", build_number=3, attempt=1, tail_lines=2)
+        out = ReadTools(mock.Mock(), ci=ci).ci_build_log("deploy", "rollout", build_number=3, attempt=1, tail_lines=2)
         self.assertEqual(out, {"found": True, "lines": 3, "log": "one\ntwo"})
         ci.build_log.assert_called_once_with("deploy", "rollout", build=3, attempt=1)
         ci.build_log.return_value = None
-        self.assertEqual(Tools(mock.Mock(), ci=ci).ci_build_log("deploy", "rollout", build_number=9), {"found": False})
+        self.assertEqual(
+            ReadTools(mock.Mock(), ci=ci).ci_build_log("deploy", "rollout", build_number=9), {"found": False}
+        )
 
     def test_event_and_node_rows(self) -> None:
         event = Json(
@@ -99,7 +141,7 @@ class ServerTest(unittest.TestCase):
         api = mock.Mock()
         api.node.side_effect = KeyError("no node 'x'")
         with self.assertRaisesRegex(ToolError, "no node 'x'"):
-            Tools(api).node_file("x", "/etc/hostname")
+            ReadTools(api).node_file("x", "/etc/hostname")
 
 
 class RefusalTest(unittest.TestCase):
@@ -129,33 +171,33 @@ class RefusalTest(unittest.TestCase):
         api = mock.Mock()
         api.node.return_value.real_path.return_value = "/etc/kubernetes/admin.conf"
         with self.assertRaisesRegex(ToolError, "is /etc/kubernetes/admin.conf: the file can hold a secret"):
-            Tools(api).node_file("n1", "/etc/link")
+            ReadTools(api).node_file("n1", "/etc/link")
         api.node.return_value.file.assert_not_called()
 
     def test_a_long_file_is_cut(self) -> None:
         api = mock.Mock()
         api.node.return_value.real_path.return_value = "/var/log/big"
         api.node.return_value.file.return_value = "x" * 70000
-        out = Tools(api).node_file("n1", "/var/log/big")
+        out = ReadTools(api).node_file("n1", "/var/log/big")
         self.assertEqual((out["truncated"], len(out["content"])), (True, 65536))
 
     def test_no_secrets_from_kubernetes(self) -> None:
         api = mock.Mock()
         with self.assertRaisesRegex(ToolError, "do not read the kind"):
-            Tools(api).k8s_get("v1", "Secret", "x", "ns")
+            ReadTools(api).k8s_get("v1", "Secret", "x", "ns")
         with self.assertRaisesRegex(ToolError, "do not read the kind"):
-            Tools(api).k8s_list("v1", "secret")
+            ReadTools(api).k8s_list("v1", "secret")
         api.k8s.get.assert_not_called()
         api.k8s.list.assert_not_called()
 
     def test_journal_text_is_literal(self) -> None:
         api = mock.Mock()
         api.node.return_value.journal.return_value = Journal()
-        Tools(api).node_journal("n1", text="a.b (c)")
+        ReadTools(api).node_journal("n1", text="a.b (c)")
         self.assertEqual(api.node.return_value.journal.call_args.kwargs["grep"], r"a\.b\ \(c\)")
 
     def test_limits_of_the_tools(self) -> None:
-        tools = Tools(mock.Mock())
+        tools = ReadTools(mock.Mock())
         wrong: list[tuple[str, dict[str, Any]]] = [
             ("node_journal", {"node": "n1", "text": "x" * 201}),
             ("node_journal", {"node": "n1", "max_entries": 100000}),
@@ -176,12 +218,30 @@ class HostileInputTest(SDKTestCase):
         self.answer("node_list", [SiteNode("w1", "10.0.0.1", in_cluster=True)])
         self.answer("exec", answer_exec)
 
-    def test_no_value_of_the_agent_reaches_a_shell(self) -> None:
-        tools = Tools(self.t, ci=mock.Mock())
+    def run_each_tool(self) -> None:
+        """Call each read tool with hostile values, and with only the node."""
+        tools = ReadTools(self.t, ci=mock.Mock())
         for name in sorted(TOOL_NAMES):
             fn = getattr(tools, name)
-            with contextlib.suppress(Exception):
-                fn(**hostile_arguments(fn))
+            args = hostile_arguments(fn)
+            for kwargs in (args, {k: v for k, v in args.items() if k == "node"}):
+                with contextlib.suppress(Exception):
+                    fn(**kwargs)
+
+    def test_read_tools_only_read(self) -> None:
+        self.run_each_tool()
+        self.assertLessEqual(set(self.methods()), READ_ENGINE_METHODS)
+        for cmd in (p["cmd"] for m, p in self.calls if m == "exec"):
+            if cmd == CLOCK:
+                continue
+            words = cmd if isinstance(cmd, list) else cmd.split()
+            self.assertTrue(any(words[: len(c)] == c for c in READ_COMMANDS), cmd)
+            self.assertFalse(any(w.startswith(JOURNAL_WRITES) for w in words), cmd)
+            if isinstance(cmd, str):  # a shell command: one program, no other command after it
+                self.assertFalse(set(cmd) & set(";|&`$<>()"), cmd)
+
+    def test_no_value_of_the_agent_reaches_a_shell(self) -> None:
+        self.run_each_tool()
         commands = [p["cmd"] for m, p in self.calls if m == "exec"]
         self.assertTrue(any("pwned" in " ".join(c) for c in commands if isinstance(c, list)))
         for cmd in commands:
@@ -190,7 +250,7 @@ class HostileInputTest(SDKTestCase):
 
     def test_a_value_of_a_wrong_form_goes_to_the_agent(self) -> None:
         with self.assertRaisesRegex(ToolError, "not a systemd unit name"):
-            Tools(self.t).node_journal("w1", units=["kubelet; id"])
+            ReadTools(self.t).node_journal("w1", units=["kubelet; id"])
         self.assertNotIn("exec", self.methods())
 
 

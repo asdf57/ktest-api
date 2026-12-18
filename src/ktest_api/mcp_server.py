@@ -1,8 +1,10 @@
-"""An MCP server that gives an agent read-only tools on a site. It needs the extra ktest-api[mcp]:
+"""An MCP server that gives an agent tools on a site. It needs the extra ktest-api[mcp]:
 
-    python -m ktest_api.mcp_server --inventory hosts.yaml
+    python -m ktest_api.mcp_server --inventory hosts.yaml [--allow-write k8s_rollout_restart]
 
-The server is the limit. Give the agent only these tools: no shell, no file tools, no web.
+The server is read-only by default: it offers each tool of ReadTools. It offers a tool of WriteTools
+only if --allow-write names it. The server is the limit. Give the agent only these tools: no shell,
+no file tools, no web.
 - Each tool runs fixed commands. A value of the agent goes to a node only as one argument of an exact
   command (a list), never through a shell.
 - The tools take names and literal text, not regular expressions. ktest-api checks the form of each
@@ -28,7 +30,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from ._api import Node, Platform
-from ._values import Table
+from ._values import RestartKind, Table
 from .concourse import Concourse
 from ._json import Json
 from ._current import KtestError
@@ -139,8 +141,8 @@ def not_secret(kind: str) -> str:
     return kind
 
 
-class Tools:
-    """The tools of the server: each public method is a tool. Each tool only reads."""
+class ReadTools:
+    """The tools that only read. Each public method is a tool, and the server always offers it."""
 
     def __init__(self, api: Platform, ci: Concourse | None = None) -> None:
         self.api = api
@@ -432,16 +434,54 @@ INSTRUCTIONS = """Read-only tools for the nodes and the Kubernetes cluster of a 
   node_filesystems and node_certificates for a node. Times are Unix seconds unless a tool tells else.
 - Network: node_interfaces, node_iptables. Containers without the API: node_containers.
 - Objects: k8s_pods, k8s_get, k8s_list (no Secrets). Files and sysctls: node_file (under /etc, /proc, /sys, /var/log).
-- CI: ci_build_log gives the log of a Concourse build, if the server has a Concourse."""
+- CI: ci_build_log gives the log of a Concourse build, if the server has a Concourse.
+- A tool that changes the site exists only if the operator allowed it, for example k8s_rollout_restart.
+  Use it only when the user asks for that change."""
 
 
-def build(tools: Tools) -> MCPServer:
-    """The server with each public method of Tools as a tool. Without a Concourse: no ci_build_log."""
+class WriteTools:
+    """The tools that change the site. Each public method is a tool. The server offers it only if
+    --allow-write names it. A write tool does one narrow change."""
+
+    def __init__(self, api: Platform) -> None:
+        self.api = api
+
+    def k8s_rollout_restart(self, kind: RestartKind, name: str, namespace: str) -> dict[str, str]:
+        """Restart the pods of a Deployment, StatefulSet or DaemonSet, as `kubectl rollout restart`
+        does: the controller replaces each pod in turn. A restart has no undo."""
+        ask(self.api.k8s.rollout_restart, kind, name, namespace)
+        return {"restarted": f"{kind}/{namespace}/{name}"}
+
+
+def tool_names(cls: type) -> list[str]:
+    """The names of the tools of a tool class: its public methods."""
+    return [name for name in vars(cls) if not name.startswith("_")]
+
+
+READ_HINT = ToolAnnotations(read_only_hint=True)
+WRITE_HINT = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False)
+
+
+def check_write_tools(names: list[str]) -> None:
+    """Raises ValueError if a name is not a tool of WriteTools."""
+    unknown = sorted(set(names) - set(tool_names(WriteTools)))
+    if unknown:
+        raise ValueError(f"no write tool {', '.join(unknown)}; the write tools: {', '.join(tool_names(WriteTools))}")
+
+
+def build(read: ReadTools, write: WriteTools, allow_write: list[str] | None = None) -> MCPServer:
+    """The server with each tool of ReadTools, and the tools of WriteTools in allow_write. Without a
+    Concourse: no ci_build_log.
+
+    Raises ValueError if allow_write has a name that is not a write tool."""
+    allowed = allow_write or []
+    check_write_tools(allowed)
     server = MCPServer("ktest-api", instructions=INSTRUCTIONS)
-    for name in vars(Tools):
-        if name.startswith("_") or (name == "ci_build_log" and tools.ci is None):
-            continue
-        server.add_tool(getattr(tools, name), annotations=ToolAnnotations(read_only_hint=True))
+    for name in tool_names(ReadTools):
+        if name != "ci_build_log" or read.ci is not None:
+            server.add_tool(getattr(read, name), annotations=READ_HINT)
+    for name in allowed:
+        server.add_tool(getattr(write, name), annotations=WRITE_HINT)
     return server
 
 
@@ -457,7 +497,19 @@ def main() -> None:
     parser.add_argument("--concourse-url", help="a Concourse for the tool ci_build_log (password: $CONCOURSE_PASSWORD)")
     parser.add_argument("--concourse-user", default="ktest", help="a local Concourse user that can only read")
     parser.add_argument("--concourse-team", default="main")
+    parser.add_argument(
+        "--allow-write",
+        action="append",
+        default=[],
+        metavar="TOOL",
+        help="offer this write tool; give it once for each tool (default: none). The write tools: "
+        + ", ".join(tool_names(WriteTools)),
+    )
     a = parser.parse_args()
+    try:
+        check_write_tools(a.allow_write)
+    except ValueError as e:
+        parser.error(str(e))
     ci = None
     if a.concourse_url:
         ci = Concourse(a.concourse_url, a.concourse_user, os.environ["CONCOURSE_PASSWORD"], team=a.concourse_team)
@@ -471,7 +523,7 @@ def main() -> None:
     if a.context:
         config["context"] = a.context
     with connect(config) as api:
-        build(Tools(api, ci)).run("stdio")
+        build(ReadTools(api, ci), WriteTools(api), a.allow_write).run("stdio")
 
 
 if __name__ == "__main__":

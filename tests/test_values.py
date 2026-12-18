@@ -24,6 +24,12 @@ class CheckTest(unittest.TestCase):
         for pattern in ("kube*", "kube?et", "lib[ab]*"):
             self.assertEqual(_values.package_pattern(pattern), pattern)
         self.assertEqual(_values.table("nat"), "nat")
+        for ns in ("default", "kube-system", "a1"):
+            self.assertEqual(_values.namespace(ns), ns)
+        for name in ("web", "system:node:w1", "kube-proxy-x2b9c", "a.b"):
+            self.assertEqual(_values.object_name(name), name)
+        for version in ("v1", "apps/v1", "rbac.authorization.k8s.io/v1", "flowcontrol.apiserver.k8s.io/v1beta3"):
+            self.assertEqual(_values.api_version(version), version)
 
     def test_bad_values(self) -> None:
         bad: list[tuple[Any, str]] = [
@@ -39,6 +45,16 @@ class CheckTest(unittest.TestCase):
             (_values.package_pattern, "--admindir=/tmp"),
             (_values.package_pattern, "Kube"),
             (_values.table, "nat; reboot"),
+            (_values.namespace, "Kube-System"),
+            (_values.namespace, "a/../secrets"),
+            (_values.container, "app_1"),
+            (_values.object_name, "a/b"),
+            (_values.object_name, ".."),
+            (_values.object_name, "a%2Fb"),
+            (_values.api_version, "apps/v1/../.."),
+            (_values.api_version, "1"),
+            (_values.kind, "pods"),
+            (_values.kind, "Pod/exec"),
         ]
         for check, value in bad:
             with self.assertRaises(InvalidValue, msg=f"{check.__name__}({value!r})"):
@@ -54,6 +70,7 @@ class MethodTest(SDKTestCase):
         self.node = self.t.node("w1")
 
     def test_a_bad_value_sends_nothing(self) -> None:
+        bad_kind: Any = "Pod"  # a value from outside: ty does not see it
         calls: list[Any] = [
             lambda: self.node.journal(units=["kubelet; id"]),
             lambda: self.node.journal(priority="high"),
@@ -62,11 +79,19 @@ class MethodTest(SDKTestCase):
             lambda: self.node.package("kube*"),
             lambda: self.node.package_files("--admindir=/tmp"),
             lambda: self.node.boot_timeline(units=["kubelet; id"]),
+            lambda: self.t.k8s.get("v1", "Pod", "a/b", "ns"),
+            lambda: self.t.k8s.list("v1", "Pod", namespace="a/../secrets"),
+            lambda: self.t.k8s.logs("ns", "p", container="a b"),
+            lambda: self.t.k8s.delete("v1", "pods", "x"),
+            lambda: self.t.k8s.patch("v1", "Node", "w1", {}, type="apply"),
+            lambda: self.t.k8s.scale(bad_kind, "web", "ns", 1),
+            lambda: self.t.k8s.scale("Deployment", "web", "ns", -1),
+            lambda: self.t.k8s.rollout_restart(bad_kind, "web", "ns"),
         ]
         for call in calls:
             with self.assertRaises(InvalidValue):
                 call()
-        self.assertEqual([m for m in self.methods() if m == "exec"], [])
+        self.assertEqual([m for m in self.methods() if m != "node_list"], [])
 
     def test_a_good_value_goes_as_one_argument(self) -> None:
         self.node.journal(units=["kubelet.service"], priority="0..3", since="-10m")

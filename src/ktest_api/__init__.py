@@ -46,7 +46,7 @@ from ._api import (
 from ._current import Cancelled, InvalidValue, KtestError, cancel, in_call, interrupt
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
 from .engine.site import SiteError
-from ._values import Table
+from ._values import RestartKind, ScaleKind, Table
 from .net import Expectation, ProbeResult
 from .session import Config, Session, connect
 
@@ -78,7 +78,9 @@ __all__ = [
     "JournalBoot",
     "KERNEL_PROBLEMS",
     "Process",
+    "RestartKind",
     "Result",
+    "ScaleKind",
     "Session",
     "SiteError",
     "Table",

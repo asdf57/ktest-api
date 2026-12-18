@@ -144,12 +144,15 @@ class NodeCommandTest(SDKTestCase):
                 "InactiveExitTimestampMonotonic=20000000\nActiveEnterTimestampMonotonic=21500000",
             ]
         )
-        self.answer("exec", lambda cmd, **_: Result(0, show, "", 0.0))
+        listed = "kubelet.service loaded active running kubelet\n-.slice loaded active active Root Slice\n"
+        self.answer("exec", lambda cmd, **_: Result(0, listed if cmd[1] == "list-units" else show, "", 0.0))
         units = self.node.unit_timeline()
         self.assertEqual([u.name for u in units], ["-.slice", "containerd.service", "kubelet.service"])
         self.assertEqual((units[2].activating, units[2].active, units[2].restarts), (30.5, 31.0, 2))
         cmd, sudo = self.calls[-1][1]["cmd"], self.calls[-1][1]["sudo"]
-        self.assertTrue(cmd.startswith("systemctl show -p Id,") and "list-units --all" in cmd and not sudo)
+        self.assertEqual(
+            (cmd[:2], cmd[-3:], sudo), (["systemctl", "show"], ["--", "kubelet.service", "-.slice"], False)
+        )
 
     def test_run_in_a_directory(self) -> None:
         self.assertEqual(self.node.run("cat hostname", cwd=self.dir).stdout, "w1\n")

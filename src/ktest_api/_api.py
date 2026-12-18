@@ -18,12 +18,12 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar, overload, override
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar, overload, get_args, override
 
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_list, loads, plain
-from ._current import CommandFailed, KtestError, call, checkpoint, engine, marked, operation
+from ._current import CommandFailed, InvalidValue, KtestError, call, checkpoint, engine, marked, operation
 from . import _values
-from ._values import Table
+from ._values import RestartKind, ScaleKind, Table
 from .cri import Cri
 from .deb import DPKG_FORMAT, InstalledPackage, parse_installed
 from .net import Endpoint, pod_netns_command
@@ -1039,8 +1039,9 @@ class Node(Endpoint):
         times are seconds since the boot. A unit that started more than one time shows its last start.
         systemd forgets a stopped unit that nothing needs, so that unit is not in the list. It needs
         no root."""
-        names = "$(systemctl list-units --all --plain --no-legend --no-pager | awk '{print $1}')"
-        out = self.run(f"systemctl show -p {_UNIT_PROPS} -- {names}", check=True).stdout
+        listed = self.run(["systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager"]).lines()
+        names = [line.split()[0] for line in listed if line.strip()]
+        out = self.run(["systemctl", "show", "-p", _UNIT_PROPS, "--", *names]).stdout
         started = [u for u in _units(out) if u.activating is not None or u.active is not None]
         return sorted(started, key=lambda u: (_first(u.activating, u.active), u.name))
 
@@ -1211,6 +1212,10 @@ class K8s:
         return Handle(lambda: _restore_applied(changes))
 
     def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> Json | None:
+        """The object, or None if it does not exist.
+
+        Raises InvalidValue for an apiVersion, a kind, a name or a namespace of a wrong form."""
+        _values.object_ref(api_version, kind, name, namespace)
         found = call(engine().k8s_get, api_version=api_version, kind=kind, name=name, namespace=namespace)
         return Json(found) if found is not None else None
 
@@ -1222,7 +1227,11 @@ class K8s:
         gives the log of the last container that ended, for example before a restart. None if the pod
         does not exist.
 
-        Raises KtestError if the API refuses, for example when there is no earlier container."""
+        Raises InvalidValue for a namespace, a pod or a container name of a wrong form. Raises KtestError
+        if the API refuses, for example when there is no earlier container."""
+        _values.object_ref("v1", "Pod", pod, namespace)
+        if container is not None:
+            _values.container(container)
         return call(engine().k8s_logs, namespace=namespace, pod=pod, container=container, tail=tail, previous=previous)
 
     def list(
@@ -1234,6 +1243,10 @@ class K8s:
         label_selector: str | None = None,
         field_selector: str | None = None,
     ) -> builtins.list[Json]:
+        """The objects of a kind, in one namespace or in all namespaces.
+
+        Raises InvalidValue for an apiVersion, a kind or a namespace of a wrong form."""
+        _values.object_ref(api_version, kind, None, namespace)
         items = call(
             engine().k8s_list,
             api_version=api_version,
@@ -1321,7 +1334,10 @@ class K8s:
         """Patch an object (type "merge", "strategic" or "json"). For a merge or a strategic patch,
         handle.undo() sets the old values of the changed keys again, with a merge patch.
 
-        Raises KtestError from handle.undo() for a json patch: it has no undo."""
+        Raises InvalidValue for a reference or a type of a wrong form. Raises KtestError from
+        handle.undo() for a json patch: it has no undo."""
+        _values.object_ref(api_version, kind, name, namespace)
+        _values.one_of(type, ("merge", "strategic", "json"), "patch type")
         body = plain(patch)
         old = call(
             engine().k8s_patch,
@@ -1335,18 +1351,30 @@ class K8s:
         return Handle(lambda: _restore_patched(api_version, kind, name, namespace, type, old or {}, body))
 
     def delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Duration = 0) -> None:
+        """Delete the object. With wait, wait until it is gone.
+
+        Raises InvalidValue for an apiVersion, a kind, a name or a namespace of a wrong form."""
+        _values.object_ref(api_version, kind, name, namespace)
         call(
             engine().k8s_delete, api_version=api_version, kind=kind, name=name, namespace=namespace, wait=seconds(wait)
         )
 
-    def scale(self, kind: str, name: str, namespace: str, replicas: int) -> Handle:
+    def scale(self, kind: ScaleKind, name: str, namespace: str, replicas: int) -> Handle:
         """Set the replicas of a Deployment, StatefulSet or ReplicaSet. handle.undo() sets the old
-        count again."""
+        count again.
+
+        Raises InvalidValue for another kind or a negative count."""
+        _values.one_of(kind, get_args(ScaleKind), "kind that scale() changes")
+        if replicas < 0:
+            raise InvalidValue(f"replicas {replicas}: give 0 or more")
         return self.patch("apps/v1", kind, name, {"spec": {"replicas": replicas}}, namespace=namespace)
 
-    def rollout_restart(self, kind: str, name: str, namespace: str) -> None:
+    def rollout_restart(self, kind: RestartKind, name: str, namespace: str) -> None:
         """Do what `kubectl rollout restart` does: put a time stamp on the pod template. Then the
-        controller replaces each pod. A restart has no undo."""
+        controller replaces each pod. A restart has no undo.
+
+        Raises InvalidValue for another kind."""
+        _values.one_of(kind, get_args(RestartKind), "kind that rollout_restart() restarts")
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         patch = {"spec": {"template": {"metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": stamp}}}}}
         self.patch("apps/v1", kind, name, patch, namespace=namespace, type="strategic")

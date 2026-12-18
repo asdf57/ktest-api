@@ -7,12 +7,17 @@ from typing import Literal, cast, get_args
 from ._current import InvalidValue
 
 Table = Literal["filter", "nat", "mangle", "raw", "security"]  # the tables of iptables
+ScaleKind = Literal["Deployment", "StatefulSet", "ReplicaSet"]  # the kinds that k8s.scale() changes
+RestartKind = Literal["Deployment", "StatefulSet", "DaemonSet"]  # the kinds that k8s.rollout_restart() restarts
 TABLES = tuple(str(t) for t in get_args(Table))
 
 UNIT = re.compile(r"[A-Za-z0-9:_.\\@*?\[\]-]{1,255}")  # a systemd unit name, or a glob of names
 PRIORITY = ("emerg", "alert", "crit", "err", "warning", "notice", "info", "debug", *"01234567")
 JOURNAL_TIME = re.compile(r"[\w :+.@-]{1,40}")  # "-10m", "2026-12-15 10:00:00", "today", "@1765000000"
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9.+-]*(:[a-z0-9-]+)?")  # a dpkg name, also name:arch
+DNS_LABEL = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")  # a namespace or a container name
+API_VERSION = re.compile(r"([a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?/)?v[0-9]+((alpha|beta)[0-9]+)?")  # "v1", "apps/v1"
+KIND = re.compile(r"[A-Z][A-Za-z0-9]{0,62}")  # "Pod", "Deployment"
 PACKAGE_PATTERN = re.compile(r"[a-z0-9.+*?\[\]:-]{1,128}")  # a dpkg name with glob characters
 
 
@@ -59,3 +64,57 @@ def table(name: str) -> Table:
     if name in TABLES:
         return cast(Table, name)
     raise InvalidValue(f"{name!r} is not an iptables table: give one of {', '.join(TABLES)}")
+
+
+def namespace(name: str) -> str:
+    """The name, if it is a Kubernetes namespace name (a DNS label). Raises InvalidValue if not."""
+    if not DNS_LABEL.fullmatch(name):
+        raise InvalidValue(f"{name!r} is not a Kubernetes namespace name")
+    return name
+
+
+def container(name: str) -> str:
+    """The name, if it is a container name (a DNS label). Raises InvalidValue if not."""
+    if not DNS_LABEL.fullmatch(name):
+        raise InvalidValue(f"{name!r} is not a container name")
+    return name
+
+
+def object_name(name: str) -> str:
+    """The name, if it can be the name of a Kubernetes object: 1 to 253 characters, no "/" or "%", and
+    not "." or "..". The API checks the rules of each kind. Raises InvalidValue if not."""
+    if not 1 <= len(name) <= 253 or "/" in name or "%" in name or name in (".", ".."):
+        raise InvalidValue(f"{name!r} is not a Kubernetes object name")
+    return name
+
+
+def api_version(value: str) -> str:
+    """The value, if it has the form of an apiVersion ("v1", "apps/v1"). Raises InvalidValue if not."""
+    if not API_VERSION.fullmatch(value):
+        raise InvalidValue(f"{value!r} is not an apiVersion, for example v1 or apps/v1")
+    return value
+
+
+def kind(name: str) -> str:
+    """The name, if it has the form of a Kubernetes kind ("Pod"). Raises InvalidValue if not."""
+    if not KIND.fullmatch(name):
+        raise InvalidValue(f"{name!r} is not a Kubernetes kind, for example Pod")
+    return name
+
+
+def one_of(value: str, allowed: tuple[str, ...], what: str) -> str:
+    """The value, if it is in allowed. Raises InvalidValue if not."""
+    if value not in allowed:
+        raise InvalidValue(f"{value!r} is not a {what}: give one of {', '.join(allowed)}")
+    return value
+
+
+def object_ref(api: str, kind_: str, name: str | None, ns: str | None) -> None:
+    """Check the parts of a reference to a Kubernetes object. Raises InvalidValue for a part of a wrong
+    form."""
+    api_version(api)
+    kind(kind_)
+    if name is not None:
+        object_name(name)
+    if ns is not None:
+        namespace(ns)
