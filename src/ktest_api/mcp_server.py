@@ -13,6 +13,7 @@ goes to stderr.
 import argparse
 import dataclasses
 import json
+import os
 import re
 import sys
 import time
@@ -25,6 +26,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from ._api import K8s, Node
+from .concourse import Concourse
 from ._json import Json
 from .cri import Cri
 from ._current import KtestError, engine
@@ -93,8 +95,9 @@ def as_dicts(items: list[Any]) -> list[dict[str, Any]]:
 class Tools:
     """The tools of the server. Each tool calls one ktest-api method (see TOOLS)."""
 
-    def __init__(self, api: Session) -> None:
+    def __init__(self, api: Session, ci: Concourse | None = None) -> None:
         self.api = api
+        self.ci = ci  # None: the server has no CI tool
 
     def _node(self, name: str) -> Node:
         """The node with this name. A wrong name goes to the agent as a ToolError."""
@@ -295,6 +298,22 @@ class Tools:
         pods = ask(self.api.k8s.pods, namespace=namespace, selector=selector, node=node)
         return [{k: v for k, v in dataclasses.asdict(p).items() if k != "raw"} for p in pods]
 
+    def ci_build_log(
+        self, pipeline: str, job: str, build_number: int, attempt: int = 0, tail_lines: int = 200
+    ) -> dict[str, Any]:
+        """The log of a Concourse build of a job (build_number as in the UI): the last tail_lines lines,
+        without color codes. attempt 0 is the build itself; attempt N is its Nth rerun (build.N in the Concourse UI)."""
+        if self.ci is None:
+            raise ToolError("the server has no Concourse")
+        log = ask(self.ci.build_log, pipeline, job, build=build_number, attempt=attempt)
+        if log is None:
+            return {"found": False}
+        lines = ANSI.sub("", log).replace("\r", "").splitlines()
+        return {"found": True, "lines": len(lines), "log": "\n".join(lines[-tail_lines:])}
+
+
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")  # a color or cursor code in a terminal log
+
 
 def event_row(e: Json) -> dict[str, Any]:
     """The fields of an event that tell what happened."""
@@ -336,7 +355,8 @@ INSTRUCTIONS = """Read-only tools for the nodes and the Kubernetes cluster of a 
 - First checks: k8s_nodes and k8s_events for the cluster; node_kernel_problems, node_journal_boots, node_resources,
   node_filesystems and node_certificates for a node. Times are Unix seconds unless a tool tells else.
 - Network: node_interfaces, node_iptables. Containers without the API: node_containers.
-- Objects: k8s_pods, k8s_get, k8s_list. Files and sysctls: node_file."""
+- Objects: k8s_pods, k8s_get, k8s_list. Files and sysctls: node_file.
+- CI: ci_build_log gives the log of a Concourse build, if the server has a Concourse."""
 
 # Each tool and the ktest-api method that it calls. The scope of the method selects the tool.
 # The tool "nodes" reads only the inventory, so it has no scope.
@@ -360,6 +380,7 @@ TOOLS: list[tuple[Callable[..., object], Callable[..., object]]] = [
     (Tools.k8s_events, K8s.list),
     (Tools.k8s_nodes, K8s.list),
     (Tools.k8s_pods, K8s.pods),
+    (Tools.ci_build_log, Concourse.build_log),
 ]
 
 
@@ -368,6 +389,8 @@ def build(tools: Tools, scopes: frozenset[Scope]) -> MCPServer:
     server = MCPServer("ktest-api", instructions=INSTRUCTIONS)
     server.add_tool(tools.nodes, annotations=ToolAnnotations(read_only_hint=True))
     for tool, method in TOOLS:
+        if tool is Tools.ci_build_log and tools.ci is None:
+            continue
         if scope_of(method) in scopes:
             hint = ToolAnnotations(read_only_hint=scope_of(method) == Scope.READ)
             server.add_tool(types.MethodType(tool, tools), annotations=hint)
@@ -422,7 +445,13 @@ def main() -> None:
     parser.add_argument("--ssh-key", help="the private SSH key of that user")
     parser.add_argument("--kubeconfig", help="default: $KUBECONFIG, then ~/.kube/config")
     parser.add_argument("--context", help="the context of the kubeconfig, for example readonly")
+    parser.add_argument("--concourse-url", help="a Concourse for the tool ci_build_log (password: $CONCOURSE_PASSWORD)")
+    parser.add_argument("--concourse-user", default="ktest", help="a local Concourse user that can only read")
+    parser.add_argument("--concourse-team", default="main")
     a = parser.parse_args()
+    ci = None
+    if a.concourse_url:
+        ci = Concourse(a.concourse_url, a.concourse_user, os.environ["CONCOURSE_PASSWORD"], team=a.concourse_team)
     config: Config = {"inventory": a.inventory, "out": sys.stderr}
     if a.user:
         config["user"] = a.user
@@ -434,7 +463,7 @@ def main() -> None:
         config["context"] = a.context
     with connect(config) as api:
         check_read_only(api)
-        build(Tools(api), ROLES["readonly"]).run("stdio")
+        build(Tools(api, ci), ROLES["readonly"]).run("stdio")
 
 
 if __name__ == "__main__":

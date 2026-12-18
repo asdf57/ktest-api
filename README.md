@@ -292,6 +292,15 @@ The text is the log of all steps in their order, as Concourse gives it, with its
 build that still runs has no end: the call waits until the build ends, or until one read takes
 longer than `timeout`.
 
+The MCP server gives this log to an agent as the tool `ci_build_log`. In the video below, a CI job
+deploys `shop/web` on kind and fails. The agent starts from the build log, finds the pods and the
+`FailedMount` events, and compares the hostPath file on the two nodes. The config file exists only on
+the control-plane node. The agent had only the read-only MCP tools.
+
+![An agent debugs a failed Concourse build with the read-only MCP tools](docs/ci-debug.gif)
+
+To pause and rewind, open the video: [docs/ci-debug.mp4](docs/ci-debug.mp4).
+
 ## Files from container images
 
 `ktest_api.registry` gets one file from an image in a registry. It does not
@@ -448,7 +457,10 @@ python -m ktest_api.mcp_server --inventory hosts.yaml --user ktest-ro --ssh-key 
     processes with their state, packages, systemd units with their start order, network
     interfaces, iptables rules, and containers;
   - in the cluster: the nodes with their conditions, events, objects, pods, and pod logs (also the
-    log before a restart).
+    log before a restart);
+  - in CI: the log of a Concourse build or rerun (`ci_build_log`). This tool exists only if the
+    server starts with `--concourse-url` and `--concourse-user`. The password comes from
+    `$CONCOURSE_PASSWORD`, so the agent and the process list do not see it.
 - Only `node_iptables`, `node_containers` and `node_certificates` use root, through the exact
   sudoers rules.
 - The server limits only its own tools. An agent that also has a shell can go around it. Give

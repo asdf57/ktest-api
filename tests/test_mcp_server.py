@@ -21,7 +21,7 @@ TOOL_METHODS = {name: fn for name, fn in vars(Tools).items() if not name.startsw
 
 def tool_names(scopes: frozenset[Scope]) -> dict[str, bool | None]:
     """The tools of a server with these scopes, and their read-only hint."""
-    tools = asyncio.run(build(Tools(mock.Mock()), scopes).list_tools())
+    tools = asyncio.run(build(Tools(mock.Mock(), ci=mock.Mock()), scopes).list_tools())
     return {t.name: t.annotations.read_only_hint if t.annotations else None for t in tools}
 
 
@@ -63,6 +63,19 @@ class MCPServerTest(unittest.TestCase):
 
     def test_role_without_read_has_only_nodes(self) -> None:
         self.assertEqual(set(tool_names(frozenset({Scope.RUN}))), {"nodes"})
+
+    def test_no_ci_tool_without_a_concourse(self) -> None:
+        tools = asyncio.run(build(Tools(mock.Mock()), ROLES["readonly"]).list_tools())
+        self.assertNotIn("ci_build_log", {t.name for t in tools})
+
+    def test_ci_log_without_color_codes_and_only_the_tail(self) -> None:
+        ci = mock.Mock()
+        ci.build_log.return_value = "\x1b[32mfetching\x1b[0m\r\none\r\ntwo\r\n"
+        out = Tools(mock.Mock(), ci=ci).ci_build_log("deploy", "rollout", build_number=3, attempt=1, tail_lines=2)
+        self.assertEqual(out, {"found": True, "lines": 3, "log": "one\ntwo"})
+        ci.build_log.assert_called_once_with("deploy", "rollout", build=3, attempt=1)
+        ci.build_log.return_value = None
+        self.assertEqual(Tools(mock.Mock(), ci=ci).ci_build_log("deploy", "rollout", build_number=9), {"found": False})
 
     def test_each_tool_has_a_method(self) -> None:
         self.assertEqual({fn for name, fn in TOOL_METHODS.items() if name != "nodes"}, {tool for tool, _ in TOOLS})
