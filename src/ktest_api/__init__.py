@@ -43,9 +43,10 @@ from ._api import (
     seconds,
     shell,
 )
-from ._current import Cancelled, KtestError, cancel, in_call, interrupt
+from ._current import Cancelled, InvalidValue, KtestError, cancel, in_call, interrupt
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
 from .engine.site import SiteError
+from ._values import Table
 from .net import Expectation, ProbeResult
 from .session import Config, Session, connect
 
@@ -59,6 +60,7 @@ __all__ = [
     "Duration",
     "Expectation",
     "Handle",
+    "InvalidValue",
     "JSONError",
     "JSONInput",
     "JSONValue",
@@ -79,6 +81,7 @@ __all__ = [
     "Result",
     "Session",
     "SiteError",
+    "Table",
     "Unit",
     "WaitResult",
     "WaitTimeout",

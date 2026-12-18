@@ -24,6 +24,10 @@ class KtestError(Exception):
     """An engine call failed."""
 
 
+class InvalidValue(KtestError, ValueError):
+    """A method refuses a value before it sends anything: for example a unit name with a space."""
+
+
 class CommandFailed(KtestError):
     """A node command exits with a code other than 0, and check=True."""
 

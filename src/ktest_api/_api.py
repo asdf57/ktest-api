@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar, overload, ov
 
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_list, loads, plain
 from ._current import CommandFailed, KtestError, call, checkpoint, engine, marked, operation
+from . import _values
+from ._values import Table
 from .cri import Cri
 from .deb import DPKG_FORMAT, InstalledPackage, parse_installed
 from .net import Endpoint, pod_netns_command
@@ -304,7 +306,9 @@ def journalctl_args(
     fields: dict[str, str] | None = None,
     boot_wall: float | None = None,
 ) -> list[str]:
-    """Returns the journalctl command for node.journal(). Seconds since the boot need boot_wall."""
+    """Returns the journalctl command for node.journal(). Seconds since the boot need boot_wall.
+
+    Raises InvalidValue for a unit, a priority or a time string of a wrong form."""
     cmd: list[str] = [
         "journalctl",
         "-o",
@@ -317,16 +321,16 @@ def journalctl_args(
     if kernel:
         cmd.append("-k")
     for u in units or []:
-        cmd += ["-u", u]
+        cmd += ["-u", _values.unit_name(u)]
     for i in identifiers or []:
         cmd += ["-t", i]
     if priority:
-        cmd += ["-p", priority]
+        cmd += ["-p", _values.priority(priority)]
     if grep:
         cmd += ["--case-sensitive=true", "-g", grep]
     for flag, value, margin in (("--since", since, -CLOCK_MARGIN), ("--until", until, CLOCK_MARGIN)):
         if isinstance(value, str):
-            cmd.append(f"{flag}={value}")
+            cmd.append(f"{flag}={_values.journal_time(value)}")
         elif isinstance(value, datetime.datetime):
             # Unix seconds: the time zone of the node has no effect. Python cuts at the exact time.
             cmd.append(f"{flag}=@{math.floor(value.timestamp()) if margin < 0 else math.ceil(value.timestamp())}")
@@ -520,8 +524,6 @@ KERNEL_PROBLEMS = (
     r"|hard LOCKUP|Call Trace|segfault|I/O error|EXT4-fs error|XFS.*error|nf_conntrack: table full"
     r"|NETDEV WATCHDOG"
 )
-
-IPTABLES_TABLES = ("filter", "nat", "mangle", "raw")
 
 
 def parse_iptables_save(text: str) -> dict[str, list[str]]:
@@ -749,8 +751,9 @@ class Node(Endpoint):
         """The packages that dpkg has installed on the node, whose names match the glob pattern (as
         dpkg-query -W takes it, for example "kube*"). Empty if none match. Needs no sudo.
 
-        Raises CommandFailed if dpkg-query fails, for example if the node has no dpkg."""
-        cmd = ["dpkg-query", "-W", "-f", DPKG_FORMAT, "--", pattern]
+        Raises InvalidValue if the pattern is not a package name or glob. Raises CommandFailed if
+        dpkg-query fails, for example if the node has no dpkg."""
+        cmd = ["dpkg-query", "-W", "-f", DPKG_FORMAT, "--", _values.package_pattern(pattern)]
         res = self.run(cmd, check=False)
         if res.rc not in (0, 1):  # 1: no package matches the pattern
             raise CommandFailed(self.name, shlex.join(cmd), res)
@@ -759,8 +762,9 @@ class Node(Endpoint):
     def package(self, name: str) -> "InstalledPackage | None":
         """The installed package with this name (or name:arch), or None if it is not installed.
 
-        Raises CommandFailed if dpkg-query fails, for example if the node has no dpkg."""
-        found = self.packages(name)
+        Raises InvalidValue if name is not a package name. Raises CommandFailed if dpkg-query fails,
+        for example if the node has no dpkg."""
+        found = self.packages(_values.package_name(name))
         return next((p for p in found if name in (p.name, f"{p.name}:{p.arch}")), None)
 
     def package_of(self, path: str) -> str | None:
@@ -769,10 +773,10 @@ class Node(Endpoint):
         /bin/x.
 
         Raises CommandFailed if dpkg-query fails for another reason than "no package"."""
-        cmd = f"dpkg-query -S -- {shlex.quote(path)}"
+        cmd = ["dpkg-query", "-S", "--", path]
         res = self.run(cmd, check=False)
         if res.rc not in (0, 1):
-            raise CommandFailed(self.name, cmd, res)
+            raise CommandFailed(self.name, shlex.join(cmd), res)
         for line in res.lines():
             names, _, found = line.rpartition(": ")
             if found == path and not names.startswith("diversion "):
@@ -783,13 +787,14 @@ class Node(Endpoint):
         """The paths that the installed package has, as dpkg lists them (directories included), or
         None if the package is not installed.
 
-        Raises CommandFailed if dpkg-query fails for another reason than "not installed"."""
-        cmd = f"dpkg-query -L -- {shlex.quote(name)}"
+        Raises InvalidValue if name is not a package name. Raises CommandFailed if dpkg-query fails
+        for another reason than "not installed"."""
+        cmd = ["dpkg-query", "-L", "--", _values.package_name(name)]
         res = self.run(cmd, check=False)
         if res.rc == 1:
             return None
         if res.rc != 0:
-            raise CommandFailed(self.name, cmd, res)
+            raise CommandFailed(self.name, shlex.join(cmd), res)
         return [line for line in res.lines() if line not in ("", "/.")]
 
     def processes(self, comm: str) -> "builtins.list[Process]":
@@ -805,16 +810,14 @@ class Node(Endpoint):
                 found.append(Process(int(pid), int(ppid), float(age), name, state, cmdline))
         return found
 
-    def iptables(self, table: str = "filter") -> dict[str, "builtins.list[str]"]:
+    def iptables(self, table: Table = "filter") -> dict[str, "builtins.list[str]"]:
         """The IPv4 iptables rules of one table, by chain, in the order of iptables-save. A chain
         without rules has an empty list. A rule is the text after "-A <chain> ". It runs the exact
         command `iptables-save -t <table>` under sudo.
 
-        Raises ValueError if table is not filter, nat, mangle or raw. Raises CommandFailed if
-        iptables-save fails."""
-        if table not in IPTABLES_TABLES:
-            raise ValueError(f"table {table!r}: use one of {', '.join(IPTABLES_TABLES)}")
-        return parse_iptables_save(self.run(["iptables-save", "-t", table], sudo=True).stdout)
+        Raises InvalidValue if table is not an iptables table. Raises CommandFailed if iptables-save
+        fails."""
+        return parse_iptables_save(self.run(["iptables-save", "-t", _values.table(table)], sudo=True).stdout)
 
     def kernel_problems(self, boot: int | None = 0, max_entries: int = 500, sudo: bool = True) -> "Journal":
         """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
@@ -989,6 +992,7 @@ class Node(Endpoint):
     ) -> BootTimeline:
         """The boot milestones: from systemd (the start of a unit, the active state, the failed
         units), the time when a file appeared (mtime), and the start of the oldest process for each name."""
+        names = [_values.unit_name(u) for u in units or []]
         head = self.run(
             "cat /proc/sys/kernel/random/boot_id; cut -d' ' -f1 /proc/uptime; awk '/^btime/ {print $2}' /proc/stat; "
             "systemctl show -p UserspaceTimestampMonotonic -p FinishTimestampMonotonic",
@@ -1007,8 +1011,8 @@ class Node(Endpoint):
             files={},
             processes={},
         )
-        if units:
-            out = self.run(f"systemctl show -p {_UNIT_PROPS} -- {shlex.join(units)}", check=True, sudo=True).stdout
+        if names:
+            out = self.run(["systemctl", "show", "-p", _UNIT_PROPS, "--", *names], check=True, sudo=True).stdout
             timeline.units = {u.name: u for u in _units(out)}
         failed = self.run(
             "systemctl list-units --state=failed --plain --no-legend --no-pager", check=False, sudo=True

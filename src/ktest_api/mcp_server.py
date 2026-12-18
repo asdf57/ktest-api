@@ -5,7 +5,8 @@
 The server is the limit. Give the agent only these tools: no shell, no file tools, no web.
 - Each tool runs fixed commands. A value of the agent goes to a node only as one argument of an exact
   command (a list), never through a shell.
-- The tools take names and literal text, not regular expressions or globs.
+- The tools take names and literal text, not regular expressions. ktest-api checks the form of each
+  value (a unit, a time, a package name) before it sends it.
 - node_file reads only under FILE_DIRS, and refuses SECRET_FILES. k8s_get and k8s_list refuse Secrets.
 - Each tool limits the size of its answer.
 Each call goes to stderr.
@@ -27,6 +28,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from ._api import Node, Platform
+from ._values import Table
 from .concourse import Concourse
 from ._json import Json
 from ._current import KtestError
@@ -65,11 +67,6 @@ FILE_LIMIT = 65536  # characters of a file in one answer
 # Kubernetes kinds that k8s_get and k8s_list refuse.
 SECRET_KINDS = {"secret"}
 
-# The forms of the values that the tools accept.
-UNIT = re.compile(r"[\w@.:-]{1,200}")  # a systemd unit, for example kubelet.service
-JOURNAL_TIME = re.compile(r"[\w :+.-]{1,40}")  # "-10m", "2026-12-15 10:00:00", "today"
-PRIORITY = re.compile(r"[a-z0-7]{1,7}(\.\.[a-z0-7]{1,7})?")  # "err", "0..3"
-PACKAGE = re.compile(r"[a-z0-9.+*-]{1,64}")  # a dpkg name, "*" for any characters
 TEXT_LIMIT = 200  # characters of a literal search text
 
 # The largest limits that an agent can ask for.
@@ -115,13 +112,6 @@ def ask(fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
 def as_dicts(items: list[Any]) -> list[dict[str, Any]]:
     """Dataclass objects as dicts."""
     return [dataclasses.asdict(i) for i in items]
-
-
-def need(pattern: re.Pattern[str], what: str, value: str) -> str:
-    """The value, if it has the form of pattern. Raises ToolError if not."""
-    if not pattern.fullmatch(value):
-        raise ToolError(f"{what} {value!r} has a form that the tool does not accept")
-    return value
 
 
 def at_most(limit: int, value: int, what: str) -> int:
@@ -189,12 +179,12 @@ class Tools:
             raise ToolError(f"text must have 1 to {TEXT_LIMIT} characters")
         j = ask(
             self._node(node).journal,
-            units=[need(UNIT, "unit", u) for u in units or []],
+            units=units,
             grep=re.escape(text) if text else None,
             boot=boot,
-            since=need(JOURNAL_TIME, "since", since) if since else None,
-            until=need(JOURNAL_TIME, "until", until) if until else None,
-            priority=need(PRIORITY, "priority", priority) if priority else None,
+            since=since,
+            until=until,
+            priority=priority,
             kernel=kernel,
             max_entries=at_most(MAX_ENTRIES, max_entries, "max_entries"),
         )
@@ -227,9 +217,9 @@ class Tools:
         return as_dicts(ask(self._node(node).processes, re.escape(name)))
 
     def node_packages(self, node: str, pattern: str = "*") -> list[dict[str, Any]]:
-        """The dpkg packages on a node whose names match pattern: a package name, where "*" stands for
-        any characters, for example "kube*"."""
-        return as_dicts(ask(self._node(node).packages, need(PACKAGE, "pattern", pattern)))
+        """The dpkg packages on a node whose names match pattern: a package name with the glob
+        characters *, ? and [...], for example "kube*"."""
+        return as_dicts(ask(self._node(node).packages, pattern))
 
     def node_kernel_problems(self, node: str, boot: int | None = 0, max_entries: int = 200) -> dict[str, Any]:
         """A short form for common kernel problems: hung tasks, OOM kills, Oops and BUG, lockups,
@@ -285,13 +275,11 @@ class Tools:
         return found
 
     def node_iptables(
-        self, node: str, table: str = "filter", chain: str | None = None, max_rules: int = 200
+        self, node: str, table: Table = "filter", chain: str | None = None, max_rules: int = 200
     ) -> dict[str, Any]:
-        """The IPv4 iptables rules of a node. table: filter, nat, mangle or raw. Without chain: each chain
+        """The IPv4 iptables rules of a node. table: filter, nat, mangle, raw or security. Without chain: each chain
         and its number of rules. With chain: the first max_rules rules of that chain."""
         at_most(MAX_ITEMS, max_rules, "max_rules")
-        if table not in ("filter", "nat", "mangle", "raw"):
-            raise ToolError(f"table {table!r}: give filter, nat, mangle or raw")
         chains = ask(self._node(node).iptables, table)
         if chain is None:
             return {

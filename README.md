@@ -432,8 +432,8 @@ the tools:
 - **No shell.** A value of the agent goes to a node only as one argument of an exact command (a
   list). A test gives each tool a value with shell code and options in it, and fails if the value
   reaches a shell.
-- **Literal values.** The tools take names and literal text, not regular expressions or globs.
-  Units, times, priorities, package names and iptables tables must have a fixed form.
+- **Literal values.** The tools take names and literal text, not regular expressions. ktest-api
+  checks the form of units, times, priorities, package names and iptables tables (see "Errors").
 - **No secrets.** `node_file` reads only under `/etc`, `/proc`, `/sys` and `/var/log`, after it
   follows the symlinks. It refuses files that can hold a secret: keys, kubeconfigs, `/etc/shadow`,
   `/etc/sudoers*`, `/proc/<pid>/environ` and others (`SECRET_FILES`). `k8s_get` and `k8s_list`
@@ -496,12 +496,24 @@ Each exception of ktest-api is a subclass of `KtestError`:
 | Exception       | When                                                     | Data                            |
 |-----------------|----------------------------------------------------------|---------------------------------|
 | `CommandFailed` | A command exits with a code other than 0 (`check=True`). | `.result`: rc, stdout, stderr   |
+| `InvalidValue`  | A method refuses a value before it sends anything.       |                                 |
 | `WaitTimeout`   | A wait runs out of time.                                 | `.result.state`: the last state |
 | `SiteError`     | The kubeconfig or the inventory is not valid.            |                                 |
 | `JSONError`     | A JSON path is missing or has another type.              |                                 |
 | `RegistryError` | A registry does not give an image or a file.             | `.status`: the HTTP status      |
 
-`WaitTimeout` is also a `TimeoutError`. `JSONError` is also a `LookupError`.
+`WaitTimeout` is also a `TimeoutError`. `JSONError` is also a `LookupError`. `InvalidValue` is
+also a `ValueError`.
+
+A method checks the form of each value that it sends to a node, before it runs a command:
+
+- systemd unit names, also globs (`journal(units=...)`, `boot_timeline(units=...)`);
+- journal priorities (`"err"`, `"0..3"`) and journalctl time strings (`"-10m"`, `"2026-12-15 10:00:00"`);
+- dpkg package names (`package`, `package_files`) and globs (`packages`);
+- iptables tables (`Table`: filter, nat, mangle, raw, security).
+
+A value of a wrong form raises `InvalidValue`, and the node gets nothing. A value goes to the node
+as one argument of an exact command, never through a shell.
 `Cancelled` is not a `KtestError`. It derives from `BaseException`. See "Stop a session".
 
 ## Try it

@@ -154,15 +154,12 @@ class RefusalTest(unittest.TestCase):
         Tools(api).node_journal("n1", text="a.b (c)")
         self.assertEqual(api.node.return_value.journal.call_args.kwargs["grep"], r"a\.b\ \(c\)")
 
-    def test_values_of_a_wrong_form(self) -> None:
+    def test_limits_of_the_tools(self) -> None:
         tools = Tools(mock.Mock())
         wrong: list[tuple[str, dict[str, Any]]] = [
-            ("node_journal", {"node": "n1", "units": ["kubelet; id"]}),
-            ("node_journal", {"node": "n1", "since": "$(id)"}),
             ("node_journal", {"node": "n1", "text": "x" * 201}),
             ("node_journal", {"node": "n1", "max_entries": 100000}),
-            ("node_packages", {"node": "n1", "pattern": "kube?"}),
-            ("node_iptables", {"node": "n1", "table": "security"}),
+            ("node_iptables", {"node": "n1", "max_rules": 0}),
             ("k8s_logs", {"namespace": "ns", "pod": "p", "tail": 0}),
         ]
         for name, kwargs in wrong:
@@ -190,6 +187,11 @@ class HostileInputTest(SDKTestCase):
         for cmd in commands:
             if isinstance(cmd, str):
                 self.assertNotIn("pwned", cmd)
+
+    def test_a_value_of_a_wrong_form_goes_to_the_agent(self) -> None:
+        with self.assertRaisesRegex(ToolError, "not a systemd unit name"):
+            Tools(self.t).node_journal("w1", units=["kubelet; id"])
+        self.assertNotIn("exec", self.methods())
 
 
 if __name__ == "__main__":

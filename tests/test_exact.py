@@ -9,7 +9,7 @@ from unittest import mock
 from _fake import SDKTestCase
 
 import ktest_api
-from ktest_api import Result
+from ktest_api import InvalidValue, Result
 from ktest_api._api import parse_df, parse_iptables_save, parse_journal_boots
 from ktest_api.engine import kube, ssh
 from ktest_api.engine.proc import Completed, background
@@ -95,8 +95,10 @@ class NodeReadTest(SDKTestCase):
         self.assertEqual((params["cmd"], params["sudo"]), (["iptables-save", "-t", "nat"], True))
 
     def test_iptables_refuses_another_table(self) -> None:
-        with self.assertRaisesRegex(ValueError, "use one of filter, nat, mangle, raw"):
-            self.t.node("w1").iptables("nat; reboot")
+        bad: Any = "nat; reboot"  # a value from outside, for example JSON: ty does not see it
+        with self.assertRaisesRegex(InvalidValue, "not an iptables table"):
+            self.t.node("w1").iptables(bad)
+        self.assertNotIn("exec", self.methods())
 
     def test_an_exact_command_has_no_cwd(self) -> None:
         with self.assertRaisesRegex(ValueError, "no cwd"):
@@ -155,8 +157,10 @@ class NodeReadTest(SDKTestCase):
 
     def test_a_package_pattern_is_not_an_option(self) -> None:
         self.answer("exec", Result(1, "", "", 0.0))
-        self.t.node("w1").packages("--admindir=/tmp")
-        self.assertEqual(self.calls[-1][1]["cmd"][-2:], ["--", "--admindir=/tmp"])
+        with self.assertRaises(InvalidValue):
+            self.t.node("w1").packages("--admindir=/tmp")
+        self.t.node("w1").packages("kube*")
+        self.assertEqual(self.calls[-1][1]["cmd"][-2:], ["--", "kube*"])
 
     def test_k8s_logs_asks_the_engine(self) -> None:
         self.answer("k8s_logs", "line 1\nline 2\n")
