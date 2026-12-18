@@ -22,6 +22,7 @@ with connect(config()) as api:
     )
     print("CNI configs:", node.run("ls /etc/cni/net.d", check=False).lines())
     print("has /etc/containerd/config.toml:", node.has_file("/etc/containerd/config.toml"))
+    print("/etc/resolv.conf is", node.real_path("/etc/resolv.conf"))  # the path after the symlinks
 
     # The result of a command: rc, stdout, stderr, ok. With check=True, a failure raises CommandFailed.
     res = node.run("systemctl is-active kubelet containerd", check=False)

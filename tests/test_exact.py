@@ -156,7 +156,7 @@ class NodeReadTest(SDKTestCase):
     def test_a_package_pattern_is_not_an_option(self) -> None:
         self.answer("exec", Result(1, "", "", 0.0))
         self.t.node("w1").packages("--admindir=/tmp")
-        self.assertTrue(self.calls[-1][1]["cmd"].endswith(" -- --admindir=/tmp"))
+        self.assertEqual(self.calls[-1][1]["cmd"][-2:], ["--", "--admindir=/tmp"])
 
     def test_k8s_logs_asks_the_engine(self) -> None:
         self.answer("k8s_logs", "line 1\nline 2\n")

@@ -265,9 +265,11 @@ class RebootTest(SDKTestCase):
         self.assertIn("RuntimeError: the BMC refused", self.calls[-1][1]["error"])
 
 
-def _run_here(cmd: str, **_: object) -> Result:
+def _run_here(cmd: str | list[str], **_: object) -> Result:
     """Run the command on this machine with sh."""
-    done = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, check=False)
+    done = subprocess.run(
+        cmd if isinstance(cmd, list) else ["sh", "-c", cmd], capture_output=True, text=True, check=False
+    )
     return Result(done.returncode, done.stdout, done.stderr, 0.0)
 
 

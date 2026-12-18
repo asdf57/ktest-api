@@ -1,72 +1,64 @@
-"""The MCP server: the tools of a role, the errors of a tool, and the check of a role that only reads."""
+"""The MCP server: its tools, the values that they refuse, and the commands that they send."""
 
 import asyncio
-import re
+import contextlib
+import inspect
 import unittest
-from dataclasses import dataclass
-from typing import Any
+from typing import Any, override
 from unittest import mock
 
+from _fake import SDKTestCase
 from mcp.server.mcpserver.exceptions import ToolError
 
-from ktest_api import KtestError
-from ktest_api import mcp_server
-from ktest_api import Json
-from ktest_api.mcp_server import TOOLS, Tools, ask, build, check_read_only, event_row, node_row
-from ktest_api.scope import ROLES, Scope
+from ktest_api import Json, KtestError, Result
+from ktest_api._api import Journal
+from ktest_api.engine.site import Node as SiteNode
+from ktest_api.mcp_server import Tools, ask, build, event_row, file_refusal, node_row
 
+TOOL_NAMES = {name for name in vars(Tools) if not name.startswith("_")}
 
-TOOL_METHODS = {name: fn for name, fn in vars(Tools).items() if not name.startswith("_")}
-
-
-def tool_names(scopes: frozenset[Scope]) -> dict[str, bool | None]:
-    """The tools of a server with these scopes, and their read-only hint."""
-    tools = asyncio.run(build(Tools(mock.Mock(), ci=mock.Mock()), scopes).list_tools())
-    return {t.name: t.annotations.read_only_hint if t.annotations else None for t in tools}
+# A value that does harm if a shell runs it, or if a program takes it as an option.
+HOSTILE = "x'; touch /tmp/pwned #$(id)`id`\n--output=/tmp/pwned"
 
 
 def fail() -> None:
     raise KtestError("node1: journalctl: no permission")
 
 
-@dataclass
-class FakeResult:
-    ok: bool
+def answer_exec(cmd: str | list[str], **_: object) -> Result:
+    """The answer of the fake node: realpath gives the path back, each other command gives nothing."""
+    if isinstance(cmd, list) and cmd[0] == "realpath":
+        return Result(0, cmd[-1] + "\n", "", 0.0)
+    return Result(0, "", "", 0.0)
 
 
-class FakeNode:
-    def __init__(self, name: str, up: bool, sudo: bool) -> None:
-        self.name, self.up, self.sudo = name, up, sudo
-
-    def reachable(self) -> bool:
-        return self.up
-
-    def run(self, cmd: str, check: bool = True) -> FakeResult:
-        assert cmd == "sudo -n true" and not check
-        return FakeResult(self.sudo)
-
-
-class FakeNodes(list[FakeNode]):
-    def run(self, fn: Any) -> list[Any]:
-        return [fn(n) for n in self]
-
-
-def session(*nodes: FakeNode) -> mock.Mock:
-    return mock.Mock(nodes=FakeNodes(nodes))
+def hostile_arguments(fn: Any) -> dict[str, Any]:
+    """The arguments for a tool: the node w1, a path under /etc, and HOSTILE for each other text."""
+    args: dict[str, Any] = {}
+    for name, p in inspect.signature(fn).parameters.items():
+        hint = str(p.annotation)
+        if name == "node":
+            args[name] = "w1"
+        elif name == "path":
+            args[name] = "/etc/" + HOSTILE
+        elif "list" in hint:
+            args[name] = [HOSTILE]
+        elif "str" in hint:
+            args[name] = HOSTILE
+        elif p.default is inspect.Parameter.empty:
+            args[name] = 1
+    return args
 
 
-class MCPServerTest(unittest.TestCase):
-    def test_readonly_role_has_each_read_tool(self) -> None:
-        tools = tool_names(ROLES["readonly"])
-        self.assertEqual(set(tools), set(TOOL_METHODS))
-        self.assertTrue(all(tools.values()))
-
-    def test_role_without_read_has_only_nodes(self) -> None:
-        self.assertEqual(set(tool_names(frozenset({Scope.RUN}))), {"nodes"})
+class ServerTest(unittest.TestCase):
+    def test_each_tool_is_offered_and_only_reads(self) -> None:
+        tools = asyncio.run(build(Tools(mock.Mock(), ci=mock.Mock())).list_tools())
+        self.assertEqual({t.name for t in tools}, TOOL_NAMES)
+        self.assertTrue(all(t.annotations and t.annotations.read_only_hint for t in tools))
 
     def test_no_ci_tool_without_a_concourse(self) -> None:
-        tools = asyncio.run(build(Tools(mock.Mock()), ROLES["readonly"]).list_tools())
-        self.assertNotIn("ci_build_log", {t.name for t in tools})
+        tools = asyncio.run(build(Tools(mock.Mock())).list_tools())
+        self.assertEqual({t.name for t in tools}, TOOL_NAMES - {"ci_build_log"})
 
     def test_ci_log_without_color_codes_and_only_the_tail(self) -> None:
         ci = mock.Mock()
@@ -76,9 +68,6 @@ class MCPServerTest(unittest.TestCase):
         ci.build_log.assert_called_once_with("deploy", "rollout", build=3, attempt=1)
         ci.build_log.return_value = None
         self.assertEqual(Tools(mock.Mock(), ci=ci).ci_build_log("deploy", "rollout", build_number=9), {"found": False})
-
-    def test_each_tool_has_a_method(self) -> None:
-        self.assertEqual({fn for name, fn in TOOL_METHODS.items() if name != "nodes"}, {tool for tool, _ in TOOLS})
 
     def test_event_and_node_rows(self) -> None:
         event = Json(
@@ -112,29 +101,95 @@ class MCPServerTest(unittest.TestCase):
         with self.assertRaisesRegex(ToolError, "no node 'x'"):
             Tools(api).node_file("x", "/etc/hostname")
 
-    def test_a_bad_regexp_goes_to_the_agent(self) -> None:
+
+class RefusalTest(unittest.TestCase):
+    def test_files_that_node_file_reads(self) -> None:
+        for path in ("/etc/hostname", "/proc/sys/net/ipv4/ip_forward", "/sys/class/net/eth0/mtu", "/var/log/syslog"):
+            self.assertIsNone(file_refusal(path), path)
+
+    def test_files_that_node_file_refuses(self) -> None:
+        for path in (
+            "etc/hostname",
+            "/etc/../root/.ssh/id_ed25519",
+            "/etc//hostname",
+            "/root/.bashrc",
+            "/home/u/.kube/config",
+            "/etc/shadow",
+            "/etc/sudoers.d/x",
+            "/etc/ssh/ssh_host_ed25519_key",
+            "/etc/kubernetes/admin.conf",
+            "/etc/kubernetes/pki/ca.key",
+            "/proc/1/environ",
+            "/proc/self/root/root/.ssh/id_rsa",
+            "/etc/app/DB_PASSWORD",
+        ):
+            self.assertIsNotNone(file_refusal(path), path)
+
+    def test_a_symlink_to_a_secret_is_refused(self) -> None:
         api = mock.Mock()
-        api.node.return_value.processes.side_effect = re.compile
-        with self.assertRaisesRegex(ToolError, "missing \\)"):
-            Tools(api).node_processes("n1", "(kubelet")
+        api.node.return_value.real_path.return_value = "/etc/kubernetes/admin.conf"
+        with self.assertRaisesRegex(ToolError, "is /etc/kubernetes/admin.conf: the file can hold a secret"):
+            Tools(api).node_file("n1", "/etc/link")
+        api.node.return_value.file.assert_not_called()
 
-    def test_read_only_session_passes(self) -> None:
-        api = session(FakeNode("n1", up=True, sudo=False), FakeNode("n2", up=False, sudo=True))
-        with mock.patch.object(mcp_server, "k8s_allowed", return_value=False):
-            check_read_only(api)
-        api.log.assert_called_once_with("n2: does not answer; sudo is not checked")
+    def test_a_long_file_is_cut(self) -> None:
+        api = mock.Mock()
+        api.node.return_value.real_path.return_value = "/var/log/big"
+        api.node.return_value.file.return_value = "x" * 70000
+        out = Tools(api).node_file("n1", "/var/log/big")
+        self.assertEqual((out["truncated"], len(out["content"])), (True, 65536))
 
-    def test_sudo_stops_the_start(self) -> None:
-        api = session(FakeNode("n1", up=True, sudo=True))
-        with mock.patch.object(mcp_server, "k8s_allowed", return_value=False):
-            with self.assertRaisesRegex(RuntimeError, "n1: sudo works"):
-                check_read_only(api)
+    def test_no_secrets_from_kubernetes(self) -> None:
+        api = mock.Mock()
+        with self.assertRaisesRegex(ToolError, "do not read the kind"):
+            Tools(api).k8s_get("v1", "Secret", "x", "ns")
+        with self.assertRaisesRegex(ToolError, "do not read the kind"):
+            Tools(api).k8s_list("v1", "secret")
+        api.k8s.get.assert_not_called()
+        api.k8s.list.assert_not_called()
 
-    def test_kubernetes_write_stops_the_start(self) -> None:
-        api = session(FakeNode("n1", up=True, sudo=False))
-        with mock.patch.object(mcp_server, "k8s_allowed", side_effect=lambda verb, res, sub: res == "secrets"):
-            with self.assertRaisesRegex(RuntimeError, "context can get secrets"):
-                check_read_only(api)
+    def test_journal_text_is_literal(self) -> None:
+        api = mock.Mock()
+        api.node.return_value.journal.return_value = Journal()
+        Tools(api).node_journal("n1", text="a.b (c)")
+        self.assertEqual(api.node.return_value.journal.call_args.kwargs["grep"], r"a\.b\ \(c\)")
+
+    def test_values_of_a_wrong_form(self) -> None:
+        tools = Tools(mock.Mock())
+        wrong: list[tuple[str, dict[str, Any]]] = [
+            ("node_journal", {"node": "n1", "units": ["kubelet; id"]}),
+            ("node_journal", {"node": "n1", "since": "$(id)"}),
+            ("node_journal", {"node": "n1", "text": "x" * 201}),
+            ("node_journal", {"node": "n1", "max_entries": 100000}),
+            ("node_packages", {"node": "n1", "pattern": "kube?"}),
+            ("node_iptables", {"node": "n1", "table": "security"}),
+            ("k8s_logs", {"namespace": "ns", "pod": "p", "tail": 0}),
+        ]
+        for name, kwargs in wrong:
+            with self.assertRaises(ToolError, msg=f"{name} {kwargs}"):
+                getattr(tools, name)(**kwargs)
+
+
+class HostileInputTest(SDKTestCase):
+    """Each tool gets HOSTILE for each text. No command may take it through a shell."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.answer("node_list", [SiteNode("w1", "10.0.0.1", in_cluster=True)])
+        self.answer("exec", answer_exec)
+
+    def test_no_value_of_the_agent_reaches_a_shell(self) -> None:
+        tools = Tools(self.t, ci=mock.Mock())
+        for name in sorted(TOOL_NAMES):
+            fn = getattr(tools, name)
+            with contextlib.suppress(Exception):
+                fn(**hostile_arguments(fn))
+        commands = [p["cmd"] for m, p in self.calls if m == "exec"]
+        self.assertTrue(any("pwned" in " ".join(c) for c in commands if isinstance(c, list)))
+        for cmd in commands:
+            if isinstance(cmd, str):
+                self.assertNotIn("pwned", cmd)
 
 
 if __name__ == "__main__":

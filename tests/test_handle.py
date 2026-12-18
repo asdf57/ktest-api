@@ -126,9 +126,15 @@ class InterruptTest(SDKTestCase):
         self.assertEqual((seen, _current.in_call()), ([True], False))
 
 
-def _run_here(cmd: str, stdin: str | None = None, **_: object) -> Result:
+def _run_here(cmd: str | list[str], stdin: str | None = None, **_: object) -> Result:
     """Run the command on this machine with sh."""
-    done = subprocess.run(["sh", "-c", cmd], input=stdin or "", capture_output=True, text=True, check=False)
+    done = subprocess.run(
+        cmd if isinstance(cmd, list) else ["sh", "-c", cmd],
+        input=stdin or "",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     return Result(done.returncode, done.stdout, done.stderr, 0.0)
 
 

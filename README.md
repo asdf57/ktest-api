@@ -131,7 +131,8 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
   command line), `node.iptables(table)` (the rules by chain), `node.journal_boots()` (the boots
   in the journal, for `journal(boot=...)`), `node.kernel_problems(boot)` (a short form of `journal()`
   for common kernel problems: hung tasks, OOM kills, Oops), `node.filesystems()` (size, use and inodes, as `df`),
-  `node.certificate(path)` (the subject and the end date), the network methods (`ktest_api.net`).
+  `node.certificate(path)` (the subject and the end date), `node.real_path(path)` (the path after the
+  symlinks, or None), the network methods (`ktest_api.net`).
 - `api.k8s.logs(namespace, pod, container=None, tail=None, previous=False)`: the log of a container
   from the API, also the log before a restart.
 - The inventory: `node.groups` and `node.hostvars` give the groups and the merged vars of one
@@ -263,7 +264,6 @@ Each is a plain program that acts on a site.
 | `reboot_timeline.py` | a reboot and the recovery times |
 | `unit_timeline.py` | every unit that started in this boot, in the order of its start |
 | `extension.py` | a small client for a system on the node |
-| `scopes.py` | the scope of each method, and the roles (no session) |
 | `crd_extension.py` | a client for a product on the cluster: Shields (it must be installed) |
 | `k8s_objects.py` | a namespace, labels, annotations and scale, with `handle.undo()` |
 | `image_file.py` | a file from a container image (no session) |
@@ -393,8 +393,8 @@ on each node against the newest in the repository.
 
 ## Read-only access for an agent
 
-An agent reads a site through the MCP server of ktest-api. The real limit is the access of the
-agent: an SSH user without sudo, and a Kubernetes context with read-only RBAC.
+An agent reads a site through the MCP server of ktest-api. The server is the limit: the agent gets
+only its tools, and each tool is hardened.
 
 ![An agent finds why pods on beelink stay Terminating, with the read-only MCP tools](docs/agent-debug.gif)
 
@@ -403,81 +403,62 @@ agent found the cause: the CNI DEL calls wait in a queue for the xtables lock, a
 makes each call slow. The agent had only the MCP tools: no shell, no web.
 To pause and rewind, open the video: [docs/agent-debug.mp4](docs/agent-debug.mp4).
 
-### Make the access
-
-`hack/readonly-access.sh` makes this access. Run each part, then its check:
-
-```sh
-sudo hack/readonly-access.sh node ktest-ro.pub   # on each node: the SSH user ktest-ro
-sudo hack/readonly-access.sh check-node
-hack/readonly-access.sh k8s                      # with an admin KUBECONFIG: the context "readonly"
-hack/readonly-access.sh check-k8s
-```
-
-- The user `ktest-ro` reads the journal and `/var/log` through the groups `systemd-journal` and
-  `adm`.
-- It has no general sudo. A sudoers file allows only exact read commands as root, with no other
-  arguments: `iptables-save -t <table>`, `crictl ps -a -o json`, and `openssl x509` on the two
-  kubelet certificates in `/var/lib/kubelet/pki`.
-- The context `readonly` has the built-in role `view` and read access to nodes. It cannot read
-  Secrets. Its token expires after 24 hours. Tested on Kubernetes 1.23, 1.24, 1.29 and 1.37.
-- Kubernetes 1.23 also makes a Secret with a token that does not expire for each ServiceAccount.
-  Only an admin can read it.
-- Read-only is not secret-free. Logs, journals, files and ConfigMaps can contain passwords or
-  tokens, and the agent can read them.
-
-### Scopes
-
-Each method that reaches the site has a scope (`ktest_api.scope`). A role is a set of scopes.
-`uv run python demos/scopes.py` prints each method and its scope.
-
-| Scope | Methods (examples) |
-|---|---|
-| `read` | `node.journal`, `node.file`, `node.cri.containers`, `k8s.get`, `k8s.pods`, `probe.run` |
-| `write` | `k8s.apply`, `k8s.delete`, `node.cordon`, `node.replace_file`, `node.reboot` |
-| `run` | `node.run`, `pod.run`, `shell`, `ansible.play` |
-
-The tag records the scope and changes nothing in the method. A unit test fails if a method that
-reaches the site has no tag. The role `readonly` has the scope `read`.
-
 ### The MCP server
 
 The server needs the extra `ktest-api[mcp]`:
 
 ```sh
-python -m ktest_api.mcp_server --inventory hosts.yaml --user ktest-ro --ssh-key ktest-ro.key \
-    --context readonly
+python -m ktest_api.mcp_server --inventory hosts.yaml
 ```
 
-- Each tool calls one ktest-api method with a fixed command. The agent gives only values, for
-  example a node name or a table from a fixed list. No tool runs a command that the agent writes.
-- The tools read:
-  - on a node: the journal and the kernel log (as dmesg) by time range or pattern, a short form for
-    common kernel problems, the boots, memory, load and pressure, filesystems, Kubernetes certificates, files,
-    processes with their state, packages, systemd units with their start order, network
-    interfaces, iptables rules, and containers;
-  - in the cluster: the nodes with their conditions, events, objects, pods, and pod logs (also the
-    log before a restart);
-  - in CI: the log of a Concourse build or rerun (`ci_build_log`). This tool exists only if the
-    server starts with `--concourse-url` and `--concourse-user`. The password comes from
-    `$CONCOURSE_PASSWORD`, so the agent and the process list do not see it.
-- Only `node_iptables`, `node_containers` and `node_certificates` use root, through the exact
-  sudoers rules.
-- The server limits only its own tools. An agent that also has a shell can go around it. Give
-  the agent only the MCP tools, for example `claude --allowedTools "mcp__ktest-lab__*"`.
-- Before it starts, the server does a sanity check. It refuses to start if sudo works on a node,
-  or if the context can read Secrets, change pods or nodes, exec, proxy or impersonate. A node
-  that does not answer is not checked.
-- The log of each call goes to stderr.
+The tools read:
+- on a node: the journal and the kernel log (as dmesg) by time range or text, a short form for common
+  kernel problems, the boots, memory, load and pressure, filesystems, Kubernetes certificates, files,
+  processes with their state, packages, systemd units with their start order, network interfaces,
+  iptables rules, and containers;
+- in the cluster: the nodes with their conditions, events, objects, pods, and pod logs (also the log
+  before a restart);
+- in CI: the log of a Concourse build or rerun (`ci_build_log`). This tool exists only if the server
+  starts with `--concourse-url` and `--concourse-user`. The password comes from
+  `$CONCOURSE_PASSWORD`, so the agent and the process list do not see it.
+
+The log of each call goes to stderr.
+
+### How the tools are hardened
+
+The server connects with the access that you give it, also root. These rules keep the agent inside
+the tools:
+
+- **No shell.** A value of the agent goes to a node only as one argument of an exact command (a
+  list). A test gives each tool a value with shell code and options in it, and fails if the value
+  reaches a shell.
+- **Literal values.** The tools take names and literal text, not regular expressions or globs.
+  Units, times, priorities, package names and iptables tables must have a fixed form.
+- **No secrets.** `node_file` reads only under `/etc`, `/proc`, `/sys` and `/var/log`, after it
+  follows the symlinks. It refuses files that can hold a secret: keys, kubeconfigs, `/etc/shadow`,
+  `/etc/sudoers*`, `/proc/<pid>/environ` and others (`SECRET_FILES`). `k8s_get` and `k8s_list`
+  refuse Secrets.
+- **Limited answers.** Each tool cuts its answer: entries, lines, rules, items and file size.
+
+Your part:
+
+- Give the agent only the MCP tools. Deny the shell, the file tools and the web, for example
+  `claude --allowedTools "mcp__ktest-lab__*" --disallowedTools "Bash,Read,Edit,Write,WebFetch,WebSearch"`.
+  An agent with a shell can go around the server.
+- Keep the SSH key and the kubeconfig of the server where the agent cannot read them.
+- Read-only is not secret-free. Logs, journals and ConfigMaps can contain passwords or tokens, and
+  the agent can read them.
+
+To give an agent fewer tools, list them in its client, for example in `permissions.allow` of the
+`.claude/settings.json` of the agent.
 
 ### Try it with an agent
 
 Add the server to Claude Code from a checkout of ktest-api:
 
 ```sh
-claude mcp add ktest-ro -- uv run --directory /path/to/ktest-api --extra mcp \
-    python -m ktest_api.mcp_server --inventory /path/to/hosts.yaml --user ktest-ro \
-    --ssh-key ~/.ssh/ktest-ro --context readonly
+claude mcp add ktest-lab -- uv run --directory /path/to/ktest-api --extra mcp \
+    python -m ktest_api.mcp_server --inventory /path/to/hosts.yaml
 ```
 
 Then ask questions in plain words. Examples:
@@ -496,7 +477,7 @@ Then ask questions in plain words. Examples:
 - "Is a node short of memory or disk? Show the pressure and the fullest filesystems."
 - "Why does the pod X not start? Look at its events."
 - "How many processes run on zima, and are any in the state D or Z?"
-- "Read the Secret of the ServiceAccount ktest-ro." The agent must report that it cannot.
+- "Read the Secret of the ServiceAccount default." The agent must report that it cannot.
 
 ## Errors
 

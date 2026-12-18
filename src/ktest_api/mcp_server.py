@@ -1,23 +1,24 @@
-"""An MCP server that gives an agent read-only tools on a site. It needs the extra
-ktest-api[mcp]:
+"""An MCP server that gives an agent read-only tools on a site. It needs the extra ktest-api[mcp]:
 
-    python -m ktest_api.mcp_server --inventory hosts.yaml --user ktest-ro --context readonly
+    python -m ktest_api.mcp_server --inventory hosts.yaml
 
-The server offers a tool only if the scope of its ktest-api method (ktest_api.scope) is in the role
-readonly. The tools run without sudo. The real limit is the SSH user and the Kubernetes RBAC of the
-context: hack/readonly-access.sh makes them. Before the server starts, it does a sanity check of that
-access, and refuses to start if sudo works on a node or if the context can change objects. Each call
-goes to stderr.
+The server is the limit. Give the agent only these tools: no shell, no file tools, no web.
+- Each tool runs fixed commands. A value of the agent goes to a node only as one argument of an exact
+  command (a list), never through a shell.
+- The tools take names and literal text, not regular expressions or globs.
+- node_file reads only under FILE_DIRS, and refuses SECRET_FILES. k8s_get and k8s_list refuse Secrets.
+- Each tool limits the size of its answer.
+Each call goes to stderr.
 """
 
 import argparse
 import dataclasses
-import json
+import fnmatch
 import os
+import posixpath
 import re
 import sys
 import time
-import types
 from collections.abc import Callable
 from typing import Any, ParamSpec, TypeVar
 
@@ -25,35 +26,59 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from ._api import K8s, Node
+from ._api import Node, Platform
 from .concourse import Concourse
 from ._json import Json
-from .cri import Cri
-from ._current import KtestError, engine
-from .net import Endpoint
-from .scope import ROLES, Scope, scope_of
-from .session import Config, Session, connect
+from ._current import KtestError
+from .session import Config, connect
 
 P = ParamSpec("P")
 R = TypeVar("R")
 
-# The Kubernetes access that a read-only context must not have: verb, resource, subresource.
-# The same list as hack/readonly-access.sh check-k8s.
-FORBIDDEN = [
-    ("get", "secrets", ""),
-    ("create", "pods", ""),
-    ("delete", "pods", ""),
-    ("patch", "nodes", ""),
-    ("create", "pods", "exec"),
-    ("get", "nodes", "proxy"),
-    ("impersonate", "users", ""),
-    ("impersonate", "serviceaccounts", ""),
+# node_file reads only under these directories, and never a file that matches SECRET_FILES (also
+# after the symlinks). fnmatch: "*" also matches "/".
+FILE_DIRS = ("/etc/", "/proc/", "/sys/", "/var/log/")
+SECRET_FILES = [
+    "/etc/shadow*",
+    "/etc/gshadow*",
+    "/etc/sudoers*",
+    "/etc/ssh/*key*",
+    "/etc/kubernetes/*.conf",
+    "/proc/kcore",
+    "/proc/*/environ",
+    "/proc/*/mem",
+    "/proc/*/root*",
+    "/proc/*/cwd*",
+    "/proc/*/fd/*",
+    "/proc/*/map_files/*",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.jks",
+    "*secret*",
+    "*token*",
+    "*password*",
+    "*credential*",
 ]
+FILE_LIMIT = 65536  # characters of a file in one answer
+
+# Kubernetes kinds that k8s_get and k8s_list refuse.
+SECRET_KINDS = {"secret"}
+
+# The forms of the values that the tools accept.
+UNIT = re.compile(r"[\w@.:-]{1,200}")  # a systemd unit, for example kubelet.service
+JOURNAL_TIME = re.compile(r"[\w :+.-]{1,40}")  # "-10m", "2026-12-15 10:00:00", "today"
+PRIORITY = re.compile(r"[a-z0-7]{1,7}(\.\.[a-z0-7]{1,7})?")  # "err", "0..3"
+PACKAGE = re.compile(r"[a-z0-9.+*-]{1,64}")  # a dpkg name, "*" for any characters
+TEXT_LIMIT = 200  # characters of a literal search text
+
+# The largest limits that an agent can ask for.
+MAX_ENTRIES = 1000
+MAX_LINES = 2000
+MAX_ITEMS = 500
 
 
-# The certificates of a kubeadm cluster. The files in ROOT_ONLY need root: hack/readonly-access.sh
-# gives sudo rules for the same files.
-ROOT_ONLY = "/var/lib/kubelet/pki/"
+# The certificates of a kubeadm cluster.
 CERTIFICATES = [
     "/etc/kubernetes/pki/ca.crt",
     "/etc/kubernetes/pki/apiserver.crt",
@@ -92,10 +117,42 @@ def as_dicts(items: list[Any]) -> list[dict[str, Any]]:
     return [dataclasses.asdict(i) for i in items]
 
 
-class Tools:
-    """The tools of the server. Each tool calls one ktest-api method (see TOOLS)."""
+def need(pattern: re.Pattern[str], what: str, value: str) -> str:
+    """The value, if it has the form of pattern. Raises ToolError if not."""
+    if not pattern.fullmatch(value):
+        raise ToolError(f"{what} {value!r} has a form that the tool does not accept")
+    return value
 
-    def __init__(self, api: Session, ci: Concourse | None = None) -> None:
+
+def at_most(limit: int, value: int, what: str) -> int:
+    """The value, if it is from 1 to limit. Raises ToolError if not."""
+    if not 1 <= value <= limit:
+        raise ToolError(f"{what} must be from 1 to {limit}")
+    return value
+
+
+def file_refusal(path: str) -> str | None:
+    """Why node_file does not read the path, or None if it reads it."""
+    if not path.startswith("/") or posixpath.normpath(path) != path:
+        return "give an absolute path without '.', '..' or '//'"
+    if not path.startswith(FILE_DIRS):
+        return f"node_file reads only under {', '.join(FILE_DIRS)}"
+    if any(fnmatch.fnmatchcase(path.lower(), p) for p in SECRET_FILES):
+        return "the file can hold a secret"
+    return None
+
+
+def not_secret(kind: str) -> str:
+    """The kind, if k8s_get and k8s_list may read it. Raises ToolError for a Secret."""
+    if kind.lower() in SECRET_KINDS:
+        raise ToolError(f"the tools do not read the kind {kind}")
+    return kind
+
+
+class Tools:
+    """The tools of the server: each public method is a tool. Each tool only reads."""
+
+    def __init__(self, api: Platform, ci: Concourse | None = None) -> None:
         self.api = api
         self.ci = ci  # None: the server has no CI tool
 
@@ -115,7 +172,7 @@ class Tools:
         self,
         node: str,
         units: list[str] | None = None,
-        grep: str | None = None,
+        text: str | None = None,
         boot: int | None = 0,
         since: str | None = None,
         until: str | None = None,
@@ -124,64 +181,85 @@ class Tools:
         max_entries: int = 200,
     ) -> dict[str, Any]:
         """The journal entries of a node. boot: 0 is the current boot, -1 the previous, null all boots.
-        since/until: a journalctl time ("-10m", "2026-12-15 10:00:00"). grep: a regular expression.
-        priority: for example "err" or "0..3". kernel=true gives the kernel messages (as dmesg), for
-        example grep "blocked for more than|hung_task|Oops|BUG:". t is the seconds since the boot."""
+        since/until: a journalctl time ("-10m", "2026-12-15 10:00:00"). text: only the entries whose
+        message contains this text (literal, case-sensitive, at most 200 characters). priority: for
+        example "err" or "0..3". kernel=true gives the kernel messages (as dmesg). t is the seconds
+        since the boot."""
+        if text is not None and not 1 <= len(text) <= TEXT_LIMIT:
+            raise ToolError(f"text must have 1 to {TEXT_LIMIT} characters")
         j = ask(
             self._node(node).journal,
-            units=units,
-            grep=grep,
+            units=[need(UNIT, "unit", u) for u in units or []],
+            grep=re.escape(text) if text else None,
             boot=boot,
-            since=since,
-            until=until,
-            priority=priority,
+            since=need(JOURNAL_TIME, "since", since) if since else None,
+            until=need(JOURNAL_TIME, "until", until) if until else None,
+            priority=need(PRIORITY, "priority", priority) if priority else None,
             kernel=kernel,
-            max_entries=max_entries,
-            sudo=False,
+            max_entries=at_most(MAX_ENTRIES, max_entries, "max_entries"),
         )
         return {"matched": j.matched, "entries": as_dicts(j.entries)}
 
-    def node_file(self, node: str, path: str) -> str | None:
-        """The content of a file on a node, or null if it does not exist. A sysctl is also a file."""
-        return ask(self._node(node).file, path, sudo=False)
+    def node_file(self, node: str, path: str) -> dict[str, Any]:
+        """The content of a file on a node under /etc, /proc, /sys or /var/log. A sysctl is also a file.
+        The tool refuses files that can hold a secret (keys, kubeconfigs, /etc/shadow, ...). The
+        answer has at most 65536 characters: truncated tells if the file is longer."""
+        n = self._node(node)
+        why = file_refusal(path)
+        if why:
+            raise ToolError(f"{path}: {why}")
+        real = ask(n.real_path, path)
+        if real is None:
+            return {"exists": False}
+        why = file_refusal(real)
+        if why:
+            raise ToolError(f"{path} is {real}: {why}")
+        content = ask(n.file, real)
+        if content is None:
+            return {"exists": False}
+        return {"exists": True, "path": real, "truncated": len(content) > FILE_LIMIT, "content": content[:FILE_LIMIT]}
 
-    def node_processes(self, node: str, comm: str = ".") -> list[dict[str, Any]]:
-        """The processes on a node whose command name matches the regular expression comm (default:
-        all). Each has its state as the STAT column of ps (R, S, D, Z, ...), its age in seconds and its
-        command line."""
-        return as_dicts(ask(self._node(node).processes, comm))
+    def node_processes(self, node: str, name: str = "") -> list[dict[str, Any]]:
+        """The processes on a node whose command name contains name (literal; empty: all). Each has
+        its state as the STAT column of ps (R, S, D, Z, ...), its age in seconds and its command line."""
+        if len(name) > TEXT_LIMIT:
+            raise ToolError(f"name must have at most {TEXT_LIMIT} characters")
+        return as_dicts(ask(self._node(node).processes, re.escape(name)))
 
     def node_packages(self, node: str, pattern: str = "*") -> list[dict[str, Any]]:
-        """The dpkg packages on a node whose names match the glob pattern, for example "kube*"."""
-        return as_dicts(ask(self._node(node).packages, pattern))
+        """The dpkg packages on a node whose names match pattern: a package name, where "*" stands for
+        any characters, for example "kube*"."""
+        return as_dicts(ask(self._node(node).packages, need(PACKAGE, "pattern", pattern)))
 
     def node_kernel_problems(self, node: str, boot: int | None = 0, max_entries: int = 200) -> dict[str, Any]:
         """A short form for common kernel problems: hung tasks, OOM kills, Oops and BUG, lockups,
         segfaults, disk I/O errors, a full conntrack table. boot: 0 is the current boot, -1 the previous,
         null all boots. For other messages, or the messages around one, use node_journal with kernel=true
         and since/until."""
-        j = ask(self._node(node).kernel_problems, boot=boot, max_entries=max_entries, sudo=False)
+        j = ask(
+            self._node(node).kernel_problems, boot=boot, max_entries=at_most(MAX_ENTRIES, max_entries, "max_entries")
+        )
         return {"matched": j.matched, "entries": as_dicts(j.entries)}
 
     def node_journal_boots(self, node: str) -> list[dict[str, Any]]:
         """The boots in the journal of a node, oldest first. index is the boot for node_journal. The
         times of the first and last entry are Unix seconds; the last entry before a crash is the last
         sign of life."""
-        return as_dicts(ask(self._node(node).journal_boots, sudo=False))
+        return as_dicts(ask(self._node(node).journal_boots))
 
     def node_resources(self, node: str) -> dict[str, Any]:
         """The memory (in MiB), the load average and the pressure (PSI) of a node. The pressure is the
         text of /proc/pressure/<x>, or null if the kernel has no PSI."""
         n = self._node(node)
-        meminfo = ask(n.file, "/proc/meminfo", sudo=False) or ""
+        meminfo = ask(n.file, "/proc/meminfo") or ""
         mem = {k: int(v.split()[0]) // 1024 for k, v in (line.split(":", 1) for line in meminfo.splitlines())}
-        load = (ask(n.file, "/proc/loadavg", sudo=False) or "").split()
+        load = (ask(n.file, "/proc/loadavg") or "").split()
         keys = ("MemTotal", "MemAvailable", "Cached", "SwapTotal", "SwapFree")
         return {
             "memory_mib": {k: mem.get(k) for k in keys},
             "load": {"1m": load[0], "5m": load[1], "15m": load[2], "running/total": load[3]},
-            "cpus_online": (ask(n.file, "/sys/devices/system/cpu/online", sudo=False) or "").strip(),
-            "pressure": {x: ask(n.file, f"/proc/pressure/{x}", sudo=False) for x in PRESSURE},
+            "cpus_online": (ask(n.file, "/sys/devices/system/cpu/online") or "").strip(),
+            "pressure": {x: ask(n.file, f"/proc/pressure/{x}") for x in PRESSURE},
         }
 
     def node_filesystems(self, node: str, pseudo: bool = False) -> list[dict[str, Any]]:
@@ -201,14 +279,19 @@ class Tools:
         now = time.time()
         found = []
         for path in CERTIFICATES:
-            cert = ask(n.certificate, path, sudo=path.startswith(ROOT_ONLY))
+            cert = ask(n.certificate, path)
             if cert is not None:
                 found.append(dict(dataclasses.asdict(cert), days_left=int((cert.not_after - now) / 86400)))
         return found
 
-    def node_iptables(self, node: str, table: str = "filter", chain: str | None = None) -> dict[str, Any]:
+    def node_iptables(
+        self, node: str, table: str = "filter", chain: str | None = None, max_rules: int = 200
+    ) -> dict[str, Any]:
         """The IPv4 iptables rules of a node. table: filter, nat, mangle or raw. Without chain: each chain
-        and its number of rules. With chain: the rules of that chain."""
+        and its number of rules. With chain: the first max_rules rules of that chain."""
+        at_most(MAX_ITEMS, max_rules, "max_rules")
+        if table not in ("filter", "nat", "mangle", "raw"):
+            raise ToolError(f"table {table!r}: give filter, nat, mangle or raw")
         chains = ask(self._node(node).iptables, table)
         if chain is None:
             return {
@@ -218,7 +301,8 @@ class Tools:
             }
         if chain not in chains:
             raise ToolError(f"{node}: table {table} has no chain {chain}")
-        return {"table": table, "chain": chain, "rules": chains[chain]}
+        rules = chains[chain]
+        return {"table": table, "chain": chain, "rules_total": len(rules), "rules": rules[:max_rules]}
 
     def node_containers(self, node: str, state: str | None = None) -> list[dict[str, Any]]:
         """The containers of the container runtime on a node, also the exited ones, oldest first.
@@ -227,7 +311,7 @@ class Tools:
 
     def node_interfaces(self, node: str) -> list[dict[str, Any]]:
         """The network interfaces of a node: the name, the kind, the MTU, up or down, the addresses."""
-        return as_dicts(ask(self._node(node).interfaces, sudo=False))
+        return as_dicts(ask(self._node(node).interfaces))
 
     def node_units(self, node: str) -> list[dict[str, Any]]:
         """The systemd units that started in the current boot of a node, in the order of their start,
@@ -235,8 +319,8 @@ class Tools:
         return as_dicts(ask(self._node(node).unit_timeline))
 
     def k8s_get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> dict[str, Any] | None:
-        """One Kubernetes object, or null if it does not exist."""
-        return ask(self.api.k8s.get, api_version, kind, name, namespace)
+        """One Kubernetes object, or null if it does not exist. The tool does not read Secrets."""
+        return ask(self.api.k8s.get, api_version, not_secret(kind), name, namespace)
 
     def k8s_list(
         self,
@@ -246,25 +330,28 @@ class Tools:
         all_namespaces: bool = False,
         label_selector: str | None = None,
         field_selector: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """The Kubernetes objects of a kind, in one namespace or in all namespaces."""
-        return list(
-            ask(
-                self.api.k8s.list,
-                api_version,
-                kind,
-                namespace=namespace,
-                all_namespaces=all_namespaces,
-                label_selector=label_selector,
-                field_selector=field_selector,
-            )
+        max_items: int = 100,
+    ) -> dict[str, Any]:
+        """The Kubernetes objects of a kind, in one namespace or in all namespaces: the first max_items,
+        and the total. The tool does not read Secrets."""
+        limit = at_most(MAX_ITEMS, max_items, "max_items")
+        found = ask(
+            self.api.k8s.list,
+            api_version,
+            not_secret(kind),
+            namespace=namespace,
+            all_namespaces=all_namespaces,
+            label_selector=label_selector,
+            field_selector=field_selector,
         )
+        return {"total": len(found), "items": list(found)[:limit]}
 
     def k8s_logs(
         self, namespace: str, pod: str, container: str | None = None, tail: int = 200, previous: bool = False
     ) -> str | None:
         """The log of a container of a pod (null if the pod does not exist). previous=true gives the log of
         the container before its last restart."""
+        tail = at_most(MAX_LINES, tail, "tail")
         return ask(self.api.k8s.logs, namespace, pod, container=container, tail=tail, previous=previous)
 
     def k8s_events(
@@ -305,6 +392,7 @@ class Tools:
         without color codes. attempt 0 is the build itself; attempt N is its Nth rerun (build.N in the Concourse UI)."""
         if self.ci is None:
             raise ToolError("the server has no Concourse")
+        tail_lines = at_most(MAX_LINES, tail_lines, "tail_lines")
         log = ask(self.ci.build_log, pipeline, job, build=build_number, attempt=attempt)
         if log is None:
             return {"found": False}
@@ -355,85 +443,18 @@ INSTRUCTIONS = """Read-only tools for the nodes and the Kubernetes cluster of a 
 - First checks: k8s_nodes and k8s_events for the cluster; node_kernel_problems, node_journal_boots, node_resources,
   node_filesystems and node_certificates for a node. Times are Unix seconds unless a tool tells else.
 - Network: node_interfaces, node_iptables. Containers without the API: node_containers.
-- Objects: k8s_pods, k8s_get, k8s_list. Files and sysctls: node_file.
+- Objects: k8s_pods, k8s_get, k8s_list (no Secrets). Files and sysctls: node_file (under /etc, /proc, /sys, /var/log).
 - CI: ci_build_log gives the log of a Concourse build, if the server has a Concourse."""
 
-# Each tool and the ktest-api method that it calls. The scope of the method selects the tool.
-# The tool "nodes" reads only the inventory, so it has no scope.
-TOOLS: list[tuple[Callable[..., object], Callable[..., object]]] = [
-    (Tools.node_journal, Node.journal),
-    (Tools.node_file, Node.file),
-    (Tools.node_processes, Node.processes),
-    (Tools.node_packages, Node.packages),
-    (Tools.node_kernel_problems, Node.kernel_problems),
-    (Tools.node_journal_boots, Node.journal_boots),
-    (Tools.node_resources, Node.file),
-    (Tools.node_filesystems, Node.filesystems),
-    (Tools.node_certificates, Node.certificate),
-    (Tools.node_iptables, Node.iptables),
-    (Tools.node_containers, Cri.containers),
-    (Tools.node_interfaces, Endpoint.interfaces),
-    (Tools.node_units, Node.unit_timeline),
-    (Tools.k8s_get, K8s.get),
-    (Tools.k8s_list, K8s.list),
-    (Tools.k8s_logs, K8s.logs),
-    (Tools.k8s_events, K8s.list),
-    (Tools.k8s_nodes, K8s.list),
-    (Tools.k8s_pods, K8s.pods),
-    (Tools.ci_build_log, Concourse.build_log),
-]
 
-
-def build(tools: Tools, scopes: frozenset[Scope]) -> MCPServer:
-    """The server with the tools whose method has a scope in `scopes`."""
+def build(tools: Tools) -> MCPServer:
+    """The server with each public method of Tools as a tool. Without a Concourse: no ci_build_log."""
     server = MCPServer("ktest-api", instructions=INSTRUCTIONS)
-    server.add_tool(tools.nodes, annotations=ToolAnnotations(read_only_hint=True))
-    for tool, method in TOOLS:
-        if tool is Tools.ci_build_log and tools.ci is None:
+    for name in vars(Tools):
+        if name.startswith("_") or (name == "ci_build_log" and tools.ci is None):
             continue
-        if scope_of(method) in scopes:
-            hint = ToolAnnotations(read_only_hint=scope_of(method) == Scope.READ)
-            server.add_tool(types.MethodType(tool, tools), annotations=hint)
+        server.add_tool(getattr(tools, name), annotations=ToolAnnotations(read_only_hint=True))
     return server
-
-
-def k8s_allowed(verb: str, resource: str, subresource: str) -> bool:
-    """True if the Kubernetes identity of the session may do the verb on the resource in all namespaces."""
-    e = engine()
-    attributes = {"verb": verb, "resource": resource, "subresource": subresource}
-    review = {
-        "apiVersion": "authorization.k8s.io/v1",
-        "kind": "SelfSubjectAccessReview",
-        "spec": {"resourceAttributes": attributes},
-    }
-    path = "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"
-    out = e.kube.request(e.ctx, "POST", path, body=json.dumps(review).encode())
-    return bool(out["status"]["allowed"])
-
-
-def sudo_works(node: Node) -> bool | None:
-    """True if `sudo -n true` works for the SSH user on the node. None if the node does not answer."""
-    if not node.reachable():
-        return None
-    return node.run("sudo -n true", check=False).ok
-
-
-def check_read_only(api: Session) -> None:
-    """A sanity check of the access of the session. It is not the limit: the SSH user and the RBAC
-    of the context are. A node that does not answer is not checked: the log tells it.
-
-    Raises RuntimeError if sudo works on a node, or if the context has an access of FORBIDDEN."""
-    for node, works in zip(api.nodes, api.nodes.run(sudo_works)):
-        if works:
-            raise RuntimeError(
-                f"{node.name}: sudo works for the SSH user; a role that only reads needs a user without sudo"
-            )
-        if works is None:
-            api.log(f"{node.name}: does not answer; sudo is not checked")
-    for verb, resource, subresource in FORBIDDEN:
-        if k8s_allowed(verb, resource, subresource):
-            what = f"{resource}/{subresource}" if subresource else resource
-            raise RuntimeError(f"the Kubernetes context can {verb} {what}; a read-only context must not")
 
 
 def main() -> None:
@@ -441,10 +462,10 @@ def main() -> None:
         prog="python -m ktest_api.mcp_server", description=__doc__.split("\n\n", maxsplit=1)[0]
     )
     parser.add_argument("--inventory", required=True, help="the Ansible inventory of the nodes")
-    parser.add_argument("--user", help="the SSH user, for example ktest-ro")
+    parser.add_argument("--user", help="the SSH user (default: from the inventory)")
     parser.add_argument("--ssh-key", help="the private SSH key of that user")
     parser.add_argument("--kubeconfig", help="default: $KUBECONFIG, then ~/.kube/config")
-    parser.add_argument("--context", help="the context of the kubeconfig, for example readonly")
+    parser.add_argument("--context", help="the context of the kubeconfig")
     parser.add_argument("--concourse-url", help="a Concourse for the tool ci_build_log (password: $CONCOURSE_PASSWORD)")
     parser.add_argument("--concourse-user", default="ktest", help="a local Concourse user that can only read")
     parser.add_argument("--concourse-team", default="main")
@@ -462,8 +483,7 @@ def main() -> None:
     if a.context:
         config["context"] = a.context
     with connect(config) as api:
-        check_read_only(api)
-        build(Tools(api, ci), ROLES["readonly"]).run("stdio")
+        build(Tools(api, ci)).run("stdio")
 
 
 if __name__ == "__main__":

@@ -20,7 +20,6 @@ import urllib.parse
 import urllib.request
 
 from ktest_api import Json, KtestError
-from ktest_api.scope import Scope
 
 # The client ID and secret of fly. Concourse accepts them for the password grant. They are public.
 _FLY_CLIENT = "Basic " + base64.b64encode(b"fly:Zmx5").decode()
@@ -38,7 +37,6 @@ class Concourse:
         self.timeout = timeout
         self._token = ""
 
-    @Scope.READ
     def build_log(self, pipeline: str, job: str, build: int, attempt: int = 0) -> str | None:
         """The log text of a build of a job, or None if the build does not exist. attempt 0 is the
         build itself. attempt N is its Nth rerun (Concourse names it build.N).
