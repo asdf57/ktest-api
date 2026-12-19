@@ -3,7 +3,7 @@
 import datetime
 import unittest
 
-from ktest_api._api import CLOCK_MARGIN, journalctl_args
+from ktest_api.node import CLOCK_MARGIN, journalctl_args
 
 
 class JournalctlTest(unittest.TestCase):

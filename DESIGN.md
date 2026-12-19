@@ -57,7 +57,8 @@ consumer (ktest, a script, the MCP server)
  Node, Pod, NodeGroup, net, registry, deb, osb, shields, concourse
 ```
 
-- **The clients** (`_api.py`): `Kubernetes` holds the client of the API server (`kubernetes.api`).
+- **The clients** (one module each: `kubernetes.py`, `node.py`, `wait.py`, `ansible.py`; the data
+  types in `result.py`): `Kubernetes` holds the client of the API server (`kubernetes.api`).
   `Nodes` holds the SSH client and the inventory. Each object calls its client directly: there is
   no layer between them, and no global state. A program can open more than one client of each kind.
 - **The link** (`Nodes(..., kubernetes=k8s)`): each inventory host that matches a Kubernetes node

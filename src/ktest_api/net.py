@@ -28,7 +28,9 @@ from .device import Device, colon_pairs, device_at
 from ._json import JSON, Json, JSONInput, JSONValue, plain
 
 if TYPE_CHECKING:
-    from ._api import Duration, Node, Result
+    from ._util import Duration
+    from .node import Node
+    from .result import Result
 
 # Echo requests ping sends 0.2 s apart; a reply is waited for at most this long.
 REPLY_WAIT = 2

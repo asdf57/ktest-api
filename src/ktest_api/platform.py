@@ -16,7 +16,10 @@ when Python exits."""
 from collections.abc import Sequence
 from types import TracebackType
 
-from ._api import Ansible, Kubernetes, Node, Nodes, Wait
+from .ansible import Ansible
+from .kubernetes import Kubernetes
+from .node import Node, Nodes
+from .wait import Wait
 
 
 class Platform:

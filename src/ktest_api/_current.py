@@ -6,7 +6,7 @@ processes are killed (engine/proc.py), and its `with` and `finally` blocks run."
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ._api import Result
+    from .result import Result
 
 
 class KtestError(Exception):

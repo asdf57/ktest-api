@@ -19,7 +19,7 @@ from ._current import InvalidValue
 from ._json import Json
 
 if TYPE_CHECKING:
-    from ._api import Node
+    from .node import Node
 
 Role = Literal["pf", "vf", "device"]
 MLX_DRIVERS = ("mlx5_core", "mlx4_core")

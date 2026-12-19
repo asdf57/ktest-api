@@ -1,15 +1,15 @@
-"""The objects of the platform: nodes, pods, the cluster (k8s), Ansible plays and waits. Each
-method is one engine call or a few commands over SSH. Nothing is recorded or undone by itself: a
-change returns a Handle, and the caller calls handle.undo() if it wants the old state back."""
+"""The nodes of an Ansible inventory, over SSH: commands, files, journals, units and reboots."""
+
+from __future__ import annotations
 
 import atexit
 import base64
 import builtins
 import concurrent.futures
 import copy
+import datetime
 import hashlib
 import io
-import datetime
 import json
 import logging
 import math
@@ -21,60 +21,33 @@ import tarfile
 import tempfile
 import threading
 import time
-import urllib.parse
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from types import TracebackType
-from typing import Any, Literal, TypeAlias, TypeVar, overload, get_args, override
+from typing import TYPE_CHECKING, TypeAlias, override, TypeVar
 
-from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_list, loads, plain
-from ._current import CommandFailed, InvalidValue, KtestError
-from ._progress import PROGRESS_EVERY, progress_line
 from . import _values
-from ._values import RestartKind, ScaleKind, Table
 from .cri import Cri
+from ._current import CommandFailed, KtestError
 from .deb import DPKG_FORMAT, InstalledPackage, parse_installed
 from .device import ALL_DEVICES, Device, parse_devices
-from .net import Endpoint, pod_netns_command
-
 from .engine import inventory as inv
-from .engine.ansible import AnsibleError, Runner
-from .engine.kube import Client as KubeClient
-from .engine.kube import KubeError, ListOptions, Ref, StatusError, applyable, count_states, decode, format_counts
-from .engine.kube import is_not_found
+from .engine.ansible import Runner
 from .engine.proc import background, timestamp
 from .engine.ssh import Client as SSHClient
+from ._json import Json
+from .net import Endpoint
+from .result import Boot, Handle, Result
+from ._util import Duration, abs_path, name_of, seconds
+from ._values import Table
 
-T = TypeVar("T")
-
-Duration: TypeAlias = str | int | float
-OnTimeout: TypeAlias = Literal["raise", "return"]
-
-_DURATION = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
-_UNIT_SECONDS = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
+if TYPE_CHECKING:
+    from .ansible import Ansible
+    from .kubernetes import Kubernetes, Pod
+    from .wait import Wait
 
 log = logging.getLogger("ktest_api")
-
-
-def seconds(value: Duration) -> float:
-    """Returns a duration param in seconds. The param is "1h30m", "90s", "250ms" or a number of seconds."""
-    if isinstance(value, (int, float)):
-        return float(value)
-    text = value.strip()
-    try:
-        return float(text)
-    except ValueError:
-        pass
-    parts = _DURATION.findall(text)
-    if not parts or "".join(n + u for n, u in parts) != text:
-        raise ValueError(f"not a duration: {value!r}")
-    return sum(float(n) * _UNIT_SECONDS[u] for n, u in parts)
-
-
-def _name(node: "Node | str") -> str:
-    if isinstance(node, str):
-        return node
-    return node.name
+T = TypeVar("T")
 
 
 def _replace_paths(path: str) -> tuple[str, str]:
@@ -83,36 +56,12 @@ def _replace_paths(path: str) -> tuple[str, str]:
     return shlex.quote(os.path.join(d, f".{base}.ktest-new")), shlex.quote(os.path.join(d, f".{base}.ktest-orig"))
 
 
-RESTORE_DELETE_WAIT = 600.0  # seconds: the longest time that an undo waits until a deleted object is gone
-
-
-def _path(p: str) -> str:
-    """The absolute path, with ~ expanded."""
-    return os.path.abspath(os.path.expanduser(p))
-
-
 def _is_local(path: str) -> bool:
     """True if the path is relative and stays inside its directory."""
     if path == "" or os.path.isabs(path) or "\x00" in path:
         return False
     clean = os.path.normpath(path)
     return clean != ".." and not clean.startswith("../")
-
-
-def _optional_name(node: "Node | str | None") -> str | None:
-    if not node:
-        return None
-    return _name(node)
-
-
-class WaitTimeout(KtestError, TimeoutError):
-    """A wait runs out of time. .result.state holds the last state that the wait saw."""
-
-    def __init__(self, what: str, result: "WaitResult") -> None:
-        super().__init__(
-            f"{what} not reached after {result.elapsed:.0f}s; last state: {json.dumps(result.state)[:1000]}"
-        )
-        self.result = result
 
 
 @dataclass(frozen=True)
@@ -192,90 +141,6 @@ def parse_x509(path: str, text: str) -> Certificate:
     return Certificate(path, fields["subject"].strip(), fields["issuer"].strip(), end)
 
 
-class Handle:
-    """A change, with the old state in memory. undo() restores the old state now. A second undo()
-    does nothing. Nothing calls undo() unless the caller calls it. If the process stops, the handle
-    is lost."""
-
-    def __init__(self, restore: Callable[[], None] | None = None) -> None:
-        self._restore = restore
-
-    def undo(self) -> None:
-        """Restore the state from before the change.
-
-        Raises KtestError if the restore fails. Then a second undo() tries again."""
-        if self._restore is not None:
-            self._restore()
-            self._restore = None
-
-
-def inverse_merge(old: JSONValue, patch: JSONValue) -> JSONValue:
-    """Returns the JSON merge patch that sets the values that `patch` changes back to their values in
-    `old` (RFC 7386). A key that was not in `old` gets null: the merge patch removes it."""
-    if not isinstance(patch, dict):
-        return copy.deepcopy(old)
-    before = old if isinstance(old, dict) else {}
-    back: dict[str, JSONValue] = {}
-    for key, value in patch.items():
-        if key not in before:
-            back[key] = inverse_merge({}, value) if isinstance(value, dict) else None
-        elif isinstance(value, dict) and isinstance(before[key], dict):
-            back[key] = inverse_merge(before[key], value)
-        else:
-            back[key] = copy.deepcopy(before[key])
-    return back
-
-
-@dataclass
-class Result:
-    rc: int
-    stdout: str
-    stderr: str
-    duration: float
-
-    @property
-    def ok(self) -> bool:
-        return self.rc == 0
-
-    def json(self) -> Json:
-        """Returns stdout as a JSON object with typed reads, for example .json().objs("items"). Use it
-        for crictl -o json, kubectl -o json and similar commands.
-
-        Raises ValueError if stdout is not JSON. Raises JSONError if stdout is not a JSON object."""
-        return Json(get_dict(loads(self.stdout)))
-
-    def json_list(self) -> "builtins.list[Json]":
-        """Returns stdout as a JSON list of objects (ip -j, tc -j, nft -j). Empty output gives []."""
-        return [Json(get_dict(item)) for item in get_list(loads(self.stdout or "[]"))]
-
-    def lines(self) -> list[str]:
-        """Returns the lines of stdout that are not empty, without the leading and trailing spaces."""
-        return [line.strip() for line in self.stdout.splitlines() if line.strip()]
-
-
-@dataclass
-class Boot:
-    """A completed reboot: the boot ID changed (the engine makes sure of it). The times are UTC
-    (RFC 3339)."""
-
-    node: str
-    old_boot_id: str
-    new_boot_id: str
-    issued_at: str  # the time when the reboot method returned
-    down_at: str | None  # the time when ktest-api saw the node go down (None: it did not see it)
-    up_at: str  # the time when the node answered with the new boot ID
-
-
-@dataclass
-class WaitResult:
-    ok: bool
-    elapsed: float
-    state: JSONValue
-
-    def __bool__(self) -> bool:
-        return self.ok
-
-
 @dataclass
 class JournalEntry:
     t: float  # the seconds since the boot
@@ -288,6 +153,7 @@ class JournalEntry:
 # The wall-clock margin in seconds for since/until in seconds since the boot. NTP can change the
 # clock after the boot. Thus journalctl gets a wider window, and Python cuts on the monotonic time.
 CLOCK_MARGIN = 120.0
+
 
 # A time for node.journal(since=, until=): the seconds since the boot, an exact datetime, or a
 # journalctl time string.
@@ -390,98 +256,6 @@ class BootTimeline:
         if start is None or end is None:
             return None
         return end - start
-
-
-@dataclass
-class Pod(Endpoint):
-    """A pod as the API reports it. It is also a network endpoint. run() runs in the network
-    namespace of the pod. The command enters the namespace from the node of the pod, with the tools of
-    the node (see ktest_api.net)."""
-
-    namespace: str
-    name: str
-    uid: str
-    node: str | None
-    phase: str
-    state: str  # as the STATUS column of kubectl
-    ready: bool  # True if each container is ready
-    restarts: int
-    deleting: bool
-    ips: list[str]  # status.podIPs: the IP addresses of the pod (IPv4 and IPv6); empty before it has one
-    raw: Json
-    _nodes: "Nodes | None" = field(default=None, compare=False, repr=False)  # None: the pod cannot run commands
-
-    @classmethod
-    def from_raw(cls, raw: Json, nodes: "Nodes | None" = None) -> "Pod":
-        """The pod of an API object. Without nodes, run() raises KtestError."""
-        main = raw.objs("status", "containerStatuses")
-        statuses = raw.objs("status", "initContainerStatuses") + main
-        deleting = bool(raw.str("metadata", "deletionTimestamp", default=""))
-        phase = raw.str("status", "phase", default="Unknown")
-        state = "Terminating" if deleting else phase
-        if not deleting:
-            for s in statuses:
-                reason = s.str("state", "waiting", "reason", default="") if s.obj("state").get("waiting") else ""
-                if reason:
-                    state = reason
-                    break
-        return cls(
-            namespace=raw.str("metadata", "namespace", default=""),
-            name=raw.str("metadata", "name", default=""),
-            uid=raw.str("metadata", "uid", default=""),
-            node=raw.str("spec", "nodeName", default=None),
-            phase=phase,
-            state=state,
-            ready=bool(main) and all(s.bool("ready", default=False) for s in main),
-            restarts=sum(s.int("restartCount", default=0) for s in statuses),
-            deleting=deleting,
-            ips=[p.str("ip") for p in raw.objs("status", "podIPs")],
-            raw=raw,
-            _nodes=nodes,
-        )
-
-    @override
-    @property
-    def host(self) -> str:
-        if not self.node:
-            raise LookupError(f"pod {self.namespace}/{self.name} is not scheduled on a node")
-        return self.node
-
-    @override
-    @property
-    def label(self) -> str:
-        return f"{self.namespace}/{self.name}"
-
-    @property
-    def runtime_uid(self) -> str:
-        """The UID of the pod in the container runtime (node.cri).
-
-        For a static pod, the API shows a mirror pod with a different UID. The runtime UID is in the
-        annotation kubernetes.io/config.mirror of the mirror pod. For other pods, the two UIDs are equal."""
-        return self.raw.str("metadata", "annotations", "kubernetes.io/config.mirror", default=self.uid)
-
-    @override
-    def run(
-        self, cmd: str, sudo: bool = True, timeout: Duration = 60, stdin: str | None = None, check: bool = True
-    ) -> "Result":
-        """Run a command in the network namespace of the pod, on its node, with the tools of the node.
-        The command enters the namespace with nsenter, which needs root: thus the default is
-        sudo=True.
-
-        Raises CommandFailed if check=True and the exit code is not 0."""
-        if self._nodes is None:
-            raise KtestError(f"pod {self.label} has no SSH access to its node: get it from Platform.k8s.pods()")
-        res = self._nodes.get(self.host).run(
-            pod_netns_command(self.uid, cmd), sudo=sudo, timeout=timeout, stdin=stdin, check=False
-        )
-        if check and not res.ok:
-            raise CommandFailed(self.label, cmd, res)
-        return res
-
-    @property
-    def running(self) -> bool:
-        """True if the phase is Running, each container is ready, and the pod is not being deleted."""
-        return self.phase == "Running" and self.ready and not self.deleting
 
 
 # The default start of node.reboot(): systemctl reboot over SSH. The reboot starts two seconds later,
@@ -1212,13 +986,13 @@ class Nodes:
         project_dir: str | None = None,
         kubernetes: "Kubernetes | None" = None,
     ) -> None:
-        path = _path(inventory)
+        path = abs_path(inventory)
         if not os.path.exists(path):
             raise KtestError(f"no inventory at {inventory}")
         self.kubernetes = kubernetes
         self.ctx = background()
-        self.ssh = SSHClient(_path(ssh_key) if ssh_key else "", list(ssh_options))
-        self._runner = Runner(path, _path(project_dir) if project_dir else os.path.dirname(path))
+        self.ssh = SSHClient(abs_path(ssh_key) if ssh_key else "", list(ssh_options))
+        self._runner = Runner(path, abs_path(project_dir) if project_dir else os.path.dirname(path))
         self._inventory_data: Json | None = None
         self._group_vars: Json | None = None
         self._lock = threading.Lock()
@@ -1284,7 +1058,7 @@ class Nodes:
 
     def others(self, node: "Node | str") -> NodeGroup:
         """All nodes, except this one."""
-        return NodeGroup(n for n in self._nodes if n.name != _name(node))
+        return NodeGroup(n for n in self._nodes if n.name != name_of(node))
 
     def group_vars(self, name: str) -> Json | None:
         """Returns the vars of the inventory group `name`, as group_vars/<name>.yml and the inventory set them.
@@ -1308,456 +1082,3 @@ class Nodes:
             groups = sorted({g for n in self._nodes for g in n.groups})
             raise KtestError(f"no node in the inventory group {name!r} (groups: {', '.join(groups) or 'none'})")
         return found
-
-
-def _plain_map(m: Mapping[str, JSONInput] | None) -> JSON | None:
-    """Returns a mapping of JSON-shaped values as a dict of plain JSON values."""
-    if m is None:
-        return None
-    return {str(k): plain(v) for k, v in m.items()}
-
-
-class Kubernetes:
-    """A Kubernetes cluster, through its API.
-
-        k8s = ktest_api.Kubernetes("~/.kube/config")
-        k8s.pods("kube-system")
-
-    kubeconfig: the kubeconfig file. Default: $KUBECONFIG, then ~/.kube/config.
-    context: the context of the kubeconfig to use. Default: its current-context.
-
-    Raises KtestError if there is no kubeconfig, or if it is not valid."""
-
-    def __init__(self, kubeconfig: str | None = None, *, context: str | None = None) -> None:
-        path = kubeconfig or os.environ.get("KUBECONFIG") or "~/.kube/config"
-        if not os.path.exists(os.path.expanduser(path)):
-            raise KtestError(f"no kubeconfig at {path}: give kubeconfig or set KUBECONFIG")
-        self.api = KubeClient(_path(path), context or "")
-        self.host: str = self.api.host  # the URL of the API server
-        self.ctx = background()
-        self.nodes: "Nodes | None" = None  # Nodes(kubernetes=self) sets it: then pod.run works
-
-    def version(self) -> str:
-        """The version of the API server, for example "v1.31.2".
-
-        Raises KtestError if the API does not answer."""
-        return self.api.server_version(self.ctx.with_timeout(30))
-
-    def discover(self) -> builtins.list[inv.Discovered]:
-        """The nodes of the cluster, with their addresses (for Nodes(kubernetes=...)).
-
-        Raises KtestError if the API does not answer."""
-        return self.api.discover_nodes(self.ctx.with_timeout(60))
-
-    def apply(self, manifest: str | Mapping[str, JSONInput] | Sequence[Mapping[str, JSONInput]]) -> Handle:
-        """Server-side apply YAML or JSON text, a dict, or a list of dicts, as it is. handle.undo()
-        restores each object: it applies the old object again, or deletes an object that did not
-        exist before (newest first)."""
-        if isinstance(manifest, Mapping):
-            text = json.dumps(plain(manifest))
-        elif isinstance(manifest, str):
-            text = manifest
-        else:
-            text = "\n---\n".join(json.dumps(plain(m)) for m in manifest)
-        objs = decode(text)
-        changes: builtins.list[tuple[Ref, JSON | None]] = []
-        for obj in objs:
-            ref = self.api.ref_of(self.ctx, obj)
-            old = self.api.get(self.ctx, ref)
-            self.api.apply(self.ctx, obj)
-            changes.append((ref, old))
-        return Handle(lambda: self._restore(changes))
-
-    def _restore(self, changes: builtins.list[tuple[Ref, JSON | None]]) -> None:
-        """Restore the objects of one apply, the last one first: apply the old object again, or delete
-        an object that did not exist (and wait until it is gone)."""
-        for ref, old in reversed(changes):
-            if old is None:
-                self.api.delete(self.ctx, ref, RESTORE_DELETE_WAIT, log.info)
-            else:
-                self.api.apply(self.ctx, applyable(old))
-
-    def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> Json | None:
-        """The object, or None if it does not exist.
-
-        Raises InvalidValue for an apiVersion, a kind, a name or a namespace of a wrong form."""
-        _values.object_ref(api_version, kind, name, namespace)
-        found = self.api.get(self.ctx, Ref(api_version, kind, name, namespace or ""))
-        return Json(found) if found is not None else None
-
-    def logs(
-        self, namespace: str, pod: str, container: str | None = None, tail: int | None = None, previous: bool = False
-    ) -> str | None:
-        """The log of a container of a pod, from the API: the stdout and the stderr in order. container
-        is needed for a pod with more than one container. tail gives only the last lines. previous=True
-        gives the log of the last container that ended, for example before a restart. None if the pod
-        does not exist.
-
-        Raises InvalidValue for a namespace, a pod or a container name of a wrong form. Raises KtestError
-        if the API refuses, for example when there is no earlier container."""
-        _values.object_ref("v1", "Pod", pod, namespace)
-        if container is not None:
-            _values.container(container)
-        query = {"container": container or "", "tailLines": str(tail) if tail is not None else ""}
-        if previous:
-            query["previous"] = "true"
-        ns, name = urllib.parse.quote(namespace, safe=""), urllib.parse.quote(pod, safe="")
-        path = f"/api/v1/namespaces/{ns}/pods/{name}/log"
-        try:
-            data = self.api.request_bytes(self.ctx, "GET", path, {k: v for k, v in query.items() if v})
-        except StatusError as e:
-            if is_not_found(e) and self.get("v1", "Pod", pod, namespace) is None:
-                return None
-            raise
-        return data.decode(errors="replace")
-
-    def list(
-        self,
-        api_version: str,
-        kind: str,
-        namespace: str | None = None,
-        all_namespaces: bool = False,
-        label_selector: str | None = None,
-        field_selector: str | None = None,
-    ) -> builtins.list[Json]:
-        """The objects of a kind, in one namespace or in all namespaces.
-
-        Raises InvalidValue for an apiVersion, a kind or a namespace of a wrong form."""
-        _values.object_ref(api_version, kind, None, namespace)
-        opts = ListOptions(
-            api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector or ""
-        )
-        return [Json(get_dict(i)) for i in self.api.list(self.ctx, opts)]
-
-    def pods(
-        self,
-        namespace: str | None = None,
-        selector: str | None = None,
-        node: "Node | str | None" = None,
-        name: str | None = None,
-    ) -> builtins.list[Pod]:
-        """The pods by namespace (None: all namespaces), label selector, node, and name regexp."""
-        fields = None
-        if node:
-            fields = f"spec.nodeName={_name(node)}"
-        items = self.list(
-            "v1",
-            "Pod",
-            namespace=namespace,
-            all_namespaces=namespace is None,
-            label_selector=selector,
-            field_selector=fields,
-        )
-        pods = [Pod.from_raw(i, self.nodes) for i in items]
-        if name:
-            pattern = re.compile(name)
-            pods = [p for p in pods if pattern.search(p.name)]
-        return pods
-
-    def running_pods(
-        self,
-        namespace: str | None = None,
-        selector: str | None = None,
-        node: "Node | str | None" = None,
-        name: str | None = None,
-    ) -> builtins.list[Pod]:
-        """The pods() that run: the phase is Running, each container is ready, and the pod is not being
-        deleted."""
-        return [p for p in self.pods(namespace, selector, node, name) if p.running]
-
-    def namespace(self, name: str, labels: Mapping[str, str] | None = None) -> Handle:
-        """Create the namespace `name` (apply). handle.undo() deletes the namespace and all objects in
-        it, if this call made it."""
-        metadata: dict[str, JSONInput] = {"name": name}
-        if labels:
-            metadata["labels"] = dict(labels)
-        return self.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": metadata})
-
-    def label(
-        self, api_version: str, kind: str, name: str, labels: Mapping[str, str | None], namespace: str | None = None
-    ) -> Handle:
-        """Set labels on an object. None removes a label. handle.undo() sets the old values again. For
-        example: api.k8s.label("v1", "Node", "beelink", {"lab/flannel": None})."""
-        return self.patch(api_version, kind, name, {"metadata": {"labels": dict(labels)}}, namespace=namespace)
-
-    def annotate(
-        self,
-        api_version: str,
-        kind: str,
-        name: str,
-        annotations: Mapping[str, str | None],
-        namespace: str | None = None,
-    ) -> Handle:
-        """Set annotations on an object, as label() sets labels."""
-        return self.patch(
-            api_version, kind, name, {"metadata": {"annotations": dict(annotations)}}, namespace=namespace
-        )
-
-    def patch(
-        self,
-        api_version: str,
-        kind: str,
-        name: str,
-        patch: JSONInput,
-        namespace: str | None = None,
-        type: str = "merge",
-    ) -> Handle:
-        """Patch an object (type "merge", "strategic" or "json"). For a merge or a strategic patch,
-        handle.undo() sets the old values of the changed keys again, with a merge patch.
-
-        Raises InvalidValue for a reference or a type of a wrong form. Raises KtestError from
-        handle.undo() for a json patch: it has no undo."""
-        _values.object_ref(api_version, kind, name, namespace)
-        _values.one_of(type, ("merge", "strategic", "json"), "patch type")
-        body = plain(patch)
-        ref = Ref(api_version, kind, name, namespace or "")
-        old = self.api.get(self.ctx, ref)
-        self.api.patch(self.ctx, ref, type, body)
-        return Handle(lambda: self._unpatch(ref, type, old or {}, body))
-
-    def _unpatch(self, ref: Ref, type: str, old: JSONValue, body: JSONValue) -> None:
-        """Set the old values of the keys that a patch changed, with a merge patch."""
-        if type == "json":
-            raise KtestError(f"{ref.kind} {ref.name}: a json patch has no undo")
-        self.api.patch(self.ctx, ref, "merge", inverse_merge(old, body))
-
-    def delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Duration = 0) -> None:
-        """Delete the object. With wait, wait until it is gone.
-
-        Raises InvalidValue for an apiVersion, a kind, a name or a namespace of a wrong form."""
-        _values.object_ref(api_version, kind, name, namespace)
-        self.api.delete(self.ctx, Ref(api_version, kind, name, namespace or ""), seconds(wait))
-
-    def scale(self, kind: ScaleKind, name: str, namespace: str, replicas: int) -> Handle:
-        """Set the replicas of a Deployment, StatefulSet or ReplicaSet. handle.undo() sets the old
-        count again.
-
-        Raises InvalidValue for another kind or a negative count."""
-        _values.one_of(kind, get_args(ScaleKind), "kind that scale() changes")
-        if replicas < 0:
-            raise InvalidValue(f"replicas {replicas}: give 0 or more")
-        return self.patch("apps/v1", kind, name, {"spec": {"replicas": replicas}}, namespace=namespace)
-
-    def rollout_restart(self, kind: RestartKind, name: str, namespace: str) -> None:
-        """Do what `kubectl rollout restart` does: put a time stamp on the pod template. Then the
-        controller replaces each pod. A restart has no undo.
-
-        Raises InvalidValue for another kind."""
-        _values.one_of(kind, get_args(RestartKind), "kind that rollout_restart() restarts")
-        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        patch = {"spec": {"template": {"metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": stamp}}}}}
-        self.patch("apps/v1", kind, name, patch, namespace=namespace, type="strategic")
-
-    def boot_id(self, node: "Node | str") -> str:
-        """The boot ID that the API reports for the node (status.nodeInfo.bootID)."""
-        obj = self.get("v1", "Node", _name(node)) or Json()
-        return obj.str("status", "nodeInfo", "bootID", default="")
-
-
-class Ansible:
-    """Ansible plays on the hosts of an inventory, with ansible-playbook. Each output line goes to the log
-    ("ansible| ...").
-
-    inventory: the Ansible inventory file.
-    project_dir: the directory of the plays. A relative play path is relative to it. Default: the
-        directory of the inventory."""
-
-    def __init__(self, inventory: str, *, project_dir: str | None = None) -> None:
-        path = _path(inventory)
-        self._runner = Runner(path, _path(project_dir) if project_dir else os.path.dirname(path))
-        self._ctx = background()
-
-    def play(
-        self,
-        play: str,
-        limit: "Node | str | None" = None,
-        vars: Mapping[str, JSONInput] | None = None,
-        env: dict[str, str] | None = None,
-    ) -> None:
-        """Run an Ansible play. A relative path is relative to project_dir. A play has no undo: to
-        undo a play, run a play that undoes it.
-
-        Raises AnsibleError if ansible-playbook is not found, if the play does not exist, or if it fails."""
-        self._runner.available()
-        path = self._runner.resolve(play)
-        if not os.path.exists(path):
-            raise AnsibleError(f"play {play}: {path} does not exist")
-        self._runner.play(self._ctx, play, _optional_name(limit) or "", _plain_map(vars), dict(env) if env else None)
-
-
-class Wait:
-    """Waits on a cluster, and waits on a condition (until). Each long wait writes a "still waiting"
-    line to the log each minute."""
-
-    def __init__(self, kubernetes: Kubernetes) -> None:
-        self._k8s = kubernetes
-
-    @staticmethod
-    def _finish(what: str, result: WaitResult, on_timeout: OnTimeout) -> WaitResult:
-        if not result.ok and on_timeout == "raise":
-            raise WaitTimeout(what, result)
-        return result
-
-    def node_ready(
-        self, node: "Node | str", boot_id: str | None = None, timeout: Duration = "10m", on_timeout: OnTimeout = "raise"
-    ) -> WaitResult:
-        """Wait until the node is Ready in the API, and reports boot_id if it is given.
-
-        Raises WaitTimeout after `timeout`. With on_timeout="return", returns a false WaitResult."""
-        name, limit = _name(node), seconds(timeout)
-        start = reported = time.monotonic()
-        while True:
-            status = "the API does not answer"
-            try:
-                st = self._k8s.api.node_status(self._k8s.ctx.with_timeout(30), name)
-            except KubeError as e:
-                last: JSONValue = str(e)
-            else:
-                last = st.to_json()
-                if st.ready and (not boot_id or st.boot_id == boot_id):
-                    result = WaitResult(True, time.monotonic() - start, last)
-                    break
-                status = "Ready, old boot" if st.ready else "not Ready"
-            if time.monotonic() - reported >= PROGRESS_EVERY:
-                reported = time.monotonic()
-                log.info(progress_line(f"{name} Ready", reported - start, limit, status))
-            if time.monotonic() - start > limit:
-                result = WaitResult(False, time.monotonic() - start, last)
-                break
-            time.sleep(2)
-        return self._finish(f"{_name(node)} Ready", result, on_timeout)
-
-    def pods_settled(
-        self,
-        node: "Node | str",
-        namespace: str | None = None,
-        timeout: Duration = "10m",
-        interval: Duration = "5s",
-        on_timeout: OnTimeout = "raise",
-    ) -> WaitResult:
-        """Wait until each pod on the node is Running and Ready, or finished, and no pod is Terminating.
-
-        Raises WaitTimeout after `timeout`. With on_timeout="return", returns a false WaitResult."""
-        name, limit = _name(node), seconds(timeout)
-        start = reported = time.monotonic()
-        while True:
-            state: dict[str, Any] = {}
-            try:
-                states = self._k8s.api.pods_on_node(self._k8s.ctx.with_timeout(60), name, namespace or "")
-            except KubeError as e:
-                state["error"] = str(e)
-            else:
-                unsettled = [p for p in states if not p.settled]
-                counts = count_states(states)
-                state.update(
-                    counts=counts,
-                    summary=format_counts(counts),
-                    unsettled=[p.to_json() for p in unsettled[:20]],
-                    pods=len(states),
-                )
-                if not unsettled:
-                    result = WaitResult(True, time.monotonic() - start, state)
-                    break
-            if time.monotonic() - reported >= PROGRESS_EVERY:
-                reported = time.monotonic()
-                status = state.get("summary") or state.get("error")
-                log.info(progress_line(f"pods settled on {name}", reported - start, limit, status))
-            if time.monotonic() - start > limit:
-                result = WaitResult(False, time.monotonic() - start, state)
-                break
-            time.sleep(seconds(interval))
-        return self._finish(f"pods settled on {_name(node)}", result, on_timeout)
-
-    def new_boot(
-        self,
-        node: "Node | str",
-        old_boot_id: str,
-        timeout: Duration = "30m",
-        interval: Duration = 1,
-        stopping: threading.Event | None = None,
-    ) -> bool:
-        """Wait until the API reports a boot ID other than old_boot_id for the node. Returns False if
-        `stopping` is set first.
-
-        Raises WaitTimeout after `timeout`."""
-        return (
-            self.until(
-                lambda: self._boot_changed(node, old_boot_id),
-                timeout=timeout,
-                interval=interval,
-                what=f"{_name(node)} new boot in the API",
-                stopping=stopping,
-                on_timeout="raise",
-            )
-            is not None
-        )
-
-    def _boot_changed(self, node: "Node | str", old_boot_id: str) -> bool:
-        """True if the API reports a boot ID other than old_boot_id."""
-        try:
-            current = self._k8s.boot_id(node)
-        except (KtestError, JSONError):
-            return False  # the API can be unreachable while the node reboots
-        return bool(current) and current != old_boot_id
-
-    @overload
-    def until(
-        self,
-        fn: Callable[[], T | None | Literal[False]],
-        timeout: Duration = 600,
-        interval: Duration = 5,
-        what: str = "condition",
-        on_timeout: Literal["raise"] = "raise",
-        stopping: None = None,
-        status: Callable[[], object] | None = None,
-        report_every: Duration = PROGRESS_EVERY,
-    ) -> T: ...
-
-    @overload
-    def until(
-        self,
-        fn: Callable[[], T | None | Literal[False]],
-        timeout: Duration = 600,
-        interval: Duration = 5,
-        what: str = "condition",
-        on_timeout: OnTimeout = "raise",
-        stopping: threading.Event | None = None,
-        status: Callable[[], object] | None = None,
-        report_every: Duration = PROGRESS_EVERY,
-    ) -> T | None: ...
-
-    def until(
-        self,
-        fn: Callable[[], T | None | Literal[False]],
-        timeout: Duration = 600,
-        interval: Duration = 5,
-        what: str = "condition",
-        on_timeout: OnTimeout = "raise",
-        stopping: threading.Event | None = None,
-        status: Callable[[], object] | None = None,
-        report_every: Duration = PROGRESS_EVERY,
-    ) -> T | None:
-        """Call fn() each `interval` until it returns a true value, and return that value. If
-        `stopping` is set first, return None. Each `report_every` seconds (default 60), the log shows
-        that the wait continues, with status() if it is given (for example "40 of 99 pods run"). The
-        wait checks this after each call of fn(), so the lines come at most once in each `interval`.
-        A wait with `stopping` runs in a background task and does not write these lines.
-
-        Raises WaitTimeout after `timeout`. With on_timeout="return", returns None."""
-        started = time.monotonic()
-        reported = started
-        stop = stopping or threading.Event()
-        while not stop.is_set():
-            value = fn()
-            if value:
-                return value
-            elapsed = time.monotonic() - started
-            if stopping is None and time.monotonic() - reported >= seconds(report_every):
-                reported = time.monotonic()
-                log.info(progress_line(what, elapsed, seconds(timeout), status() if status else None))
-            if elapsed > seconds(timeout):
-                if on_timeout == "raise":
-                    raise WaitTimeout(what, WaitResult(ok=False, elapsed=elapsed, state=None))
-                return None
-            stop.wait(seconds(interval))
-        return None

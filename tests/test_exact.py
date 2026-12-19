@@ -10,7 +10,7 @@ from _fake import SDKTestCase
 
 import ktest_api
 from ktest_api import InvalidValue, Result
-from ktest_api._api import parse_df, parse_iptables_save, parse_journal_boots
+from ktest_api.node import parse_df, parse_iptables_save, parse_journal_boots
 from ktest_api.engine import kube, ssh
 from ktest_api.engine.proc import Completed, background
 from ktest_api.engine.inventory import Node as SiteNode

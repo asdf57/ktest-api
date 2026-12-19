@@ -28,7 +28,9 @@ from ._current import CommandFailed, KtestError
 from ._json import Json, JSONValue
 
 if TYPE_CHECKING:
-    from ._api import Node, Pod, Result
+    from .kubernetes import Pod
+    from .node import Node
+    from .result import Result
 
 _SANDBOX_STATES = {0: "ready", 1: "notready"}
 _CONTAINER_STATES = {0: "created", 1: "running", 2: "exited", 3: "unknown"}

@@ -9,7 +9,7 @@ from _fake import SDKTestCase
 from test_nodes import NODES
 
 from ktest_api import JSONValue, KtestError, Result
-from ktest_api._api import inverse_merge
+from ktest_api.kubernetes import inverse_merge
 
 
 class InverseMergeTest(SDKTestCase):

@@ -23,32 +23,26 @@ The log goes to the loggers "ktest_api" and "ktest_api.*" of the logging module.
 logging.basicConfig(level=logging.INFO).
 """
 
-from ._api import (
-    Ansible,
-    Kubernetes,
-    Nodes,
-    Wait,
-    Boot,
+from ._util import Duration, seconds
+from .ansible import Ansible
+from .kubernetes import Kubernetes, Pod
+from .node import (
+    KERNEL_PROBLEMS,
     BootTimeline,
-    CommandFailed,
-    Duration,
-    Handle,
+    Certificate,
+    Filesystem,
     Journal,
+    JournalBoot,
     JournalEntry,
     Node,
     NodeGroup,
-    Pod,
-    Certificate,
-    Filesystem,
-    JournalBoot,
-    KERNEL_PROBLEMS,
+    Nodes,
     Process,
-    Result,
     Unit,
-    WaitResult,
-    WaitTimeout,
-    seconds,
 )
+from .result import Boot, Handle, Result, WaitResult, WaitTimeout
+from .wait import Wait
+from ._current import CommandFailed
 from ._current import InvalidValue, KtestError
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
 from .engine.ansible import AnsibleError

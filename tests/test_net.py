@@ -5,7 +5,7 @@ import unittest
 from typing import override
 
 from ktest_api._json import Json
-from ktest_api._api import Result
+from ktest_api import Result
 from ktest_api.net import Endpoint, Probe, ProbeResult, Target
 
 IP_ADDR = [

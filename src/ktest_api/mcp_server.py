@@ -30,7 +30,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from ._api import Node
+from .node import Node
 from ._values import RestartKind, Table
 from .concourse import Concourse
 from ._json import Json
