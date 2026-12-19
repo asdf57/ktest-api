@@ -6,9 +6,9 @@ ktest_api/shields.py are full examples. The demo changes nothing.
     python3 demos/extension.py
 """
 
-from lab import NODE, config
+from lab import NODE, session
 
-from ktest_api import Node, connect
+from ktest_api import Node
 
 
 class Kubelet:
@@ -26,6 +26,6 @@ class Kubelet:
         return ""
 
 
-with connect(config()) as api:
+with session() as api:
     target, kubelet = api.node(NODE), Kubelet()
     print(f"{NODE}: {kubelet.version(target)}, config {kubelet.config_file(target) or 'not set'}")

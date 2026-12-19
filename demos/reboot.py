@@ -12,11 +12,10 @@ wait.node_ready() waits until the API reports the node Ready with the new boot I
     python3 demos/reboot.py           # reboots the node at once, with no question
 """
 
-from lab import NODE, config, reboot_start
+from lab import NODE, session, reboot_start
 
-from ktest_api import connect
 
-with connect(config()) as api:
+with session() as api:
     node = api.node(NODE)
     print(f"{node.name}: boot ID before the reboot: {node.boot_id()}")
 

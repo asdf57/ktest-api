@@ -1,5 +1,5 @@
 """The link from the objects to the engine. The engine runs in the same process: a call on a Node or
-on k8s is a method call on the current engine (a ktest run, or a session of connect()).
+on k8s is a method call on the current engine (a ktest run, or a Session).
 
 A consumer stops the calls at two levels (DESIGN.md, section 7):
 - interrupt(): a running call finishes, then raises Cancelled one time. Later calls work.
@@ -66,7 +66,7 @@ def engine() -> "Engine":
 
     Raises RuntimeError if no session is open."""
     if _Current.engine is None:
-        raise RuntimeError("no engine: open a session with ktest_api.connect()")
+        raise RuntimeError("no engine: open a ktest_api.Session")
     return _Current.engine
 
 

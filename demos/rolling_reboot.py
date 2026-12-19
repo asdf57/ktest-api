@@ -10,6 +10,7 @@ second ends it at once (cancel()).
 """
 
 import argparse
+import logging
 import signal
 import sys
 from typing import Any
@@ -33,7 +34,8 @@ def not_ready(nodes: list[ktest_api.Node]) -> list[str]:
     return names
 
 
-with ktest_api.connect(inventory=args.inventory, out=sys.stderr, ssh_key=args.ssh_key) as api:
+logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+with ktest_api.Session(inventory=args.inventory, ssh_key=args.ssh_key) as api:
     signals: list[int] = []
 
     def on_signal(signum: int, frame: Any) -> None:

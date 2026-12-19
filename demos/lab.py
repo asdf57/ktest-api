@@ -12,12 +12,13 @@ Run a demo from the root of the ktest-api checkout: python demos/<name>.py.
 """
 
 import json
+import logging
 import os
 import sys
 
 from collections.abc import Callable
 
-from ktest_api import Config, JSONInput, Node, shell
+from ktest_api import JSONInput, Node, Session, shell
 from ktest_api._json import plain
 
 NODE = os.environ.get("KTEST_NODE", "beelink")
@@ -27,15 +28,14 @@ NODE = os.environ.get("KTEST_NODE", "beelink")
 OPERATOR_SCRIPT = "/work/ktest-site/reboot-via-operator.sh"
 
 
-def config() -> Config:
-    """The settings of the session. A demo can add keywords, for example connect({**config(), "user": "root"})."""
-    cfg: Config = {
-        "inventory": os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml"),
-        "out": sys.stderr,  # the session log. The report of the demo goes to stdout.
-    }
-    if key := os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt"):
-        cfg["ssh_key"] = key  # or {"beelink": "~/.ssh/a", "zima": "~/.ssh/b"} for a key per node
-    return cfg
+def session(user: str | None = None) -> Session:
+    """Open the session of the demos. The log goes to stderr. The report of the demo goes to stdout."""
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    return Session(
+        inventory=os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml"),
+        ssh_key=os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None,
+        user=user,
+    )
 
 
 def reboot_start(node: Node) -> Callable[[], object] | None:

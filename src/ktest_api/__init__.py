@@ -1,13 +1,13 @@
 """ktest-api: the nodes and the cluster of a Kubernetes site, from Python.
 
-A session (connect()) reaches the nodes over SSH and the cluster through its API. ktest-api is a
+A Session reaches the nodes over SSH and the cluster through its API. ktest-api is a
 mechanism with no opinions: it does what the caller asks, records nothing and undoes nothing by
 itself. A change returns a Handle; handle.undo() restores the old state. ktest, the test platform,
 is one consumer: it uses the same objects as the `t` of a scenario.
 
     import ktest_api
 
-    with ktest_api.connect(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as p:
+    with ktest_api.Session(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as p:
         node = p.node("worker-1")
         print(node.run("uname -r").stdout)
         demo = p.k8s.namespace("demo")      # a Handle
@@ -17,6 +17,9 @@ Data from the platform (Kubernetes objects, command output from .json(), invento
 A Json is a dict with typed reads along a path, for example pod.raw.str("spec", "nodeName",
 default=None). A missing key raises JSONError with the path, unless a default is given. A value of
 a different type always raises JSONError.
+
+The log goes to the loggers "ktest_api" and "ktest_api.*" of the logging module. To see it:
+logging.basicConfig(level=logging.INFO).
 """
 
 from ._api import (
@@ -49,7 +52,7 @@ from .engine.site import SiteError
 from ._values import RestartKind, ScaleKind, Table
 from .device import Device, Mlx, MlxFirmware, MlxParam, Vf, VfCount
 from .net import DriverInfo, Expectation, Feature, Interface, Limit, LinkInfo, ProbeResult
-from .session import Config, Session, connect
+from .session import Session
 
 __all__ = [
     "JSON",
@@ -58,7 +61,6 @@ __all__ = [
     "Cancelled",
     "Certificate",
     "CommandFailed",
-    "Config",
     "Device",
     "DriverInfo",
     "Duration",
@@ -100,7 +102,6 @@ __all__ = [
     "WaitResult",
     "WaitTimeout",
     "cancel",
-    "connect",
     "in_call",
     "interrupt",
     "seconds",

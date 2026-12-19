@@ -10,11 +10,10 @@ containerd and kubelet are active, the node is Ready, and each pod is settled. T
 
 import time
 
-from lab import NODE, config, reboot_start
+from lab import NODE, session, reboot_start
 
-from ktest_api import connect
 
-with connect(config()) as api:
+with session() as api:
     node = api.node(NODE)
     api.wait.pods_settled(node, timeout="10m")
 

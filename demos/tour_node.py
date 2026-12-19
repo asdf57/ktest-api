@@ -7,11 +7,11 @@ demo removes itself.
 
 import time
 
-from lab import NODE, config
+from lab import NODE, session
 
-from ktest_api import Json, connect
+from ktest_api import Json
 
-with connect(config()) as api:
+with session() as api:
     node = api.node(NODE)
 
     # Files (sysctls are files under /proc/sys).

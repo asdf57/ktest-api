@@ -4,11 +4,11 @@ devlink and Mellanox data of each device. It reads only.
     python3 demos/nic.py
 """
 
-from lab import NODE, config
+from lab import NODE, session
 
-from ktest_api import CommandFailed, connect
+from ktest_api import CommandFailed
 
-with connect(config()) as api:
+with session() as api:
     node = api.node(NODE)
 
     for eth in node.interfaces():

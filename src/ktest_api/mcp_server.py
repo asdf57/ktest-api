@@ -15,6 +15,7 @@ Each call goes to stderr.
 """
 
 import argparse
+import logging
 import dataclasses
 import fnmatch
 import os
@@ -34,7 +35,7 @@ from ._values import RestartKind, Table
 from .concourse import Concourse
 from ._json import Json
 from ._current import KtestError
-from .session import Config, connect
+from .session import Session
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -513,16 +514,11 @@ def main() -> None:
     ci = None
     if a.concourse_url:
         ci = Concourse(a.concourse_url, a.concourse_user, os.environ["CONCOURSE_PASSWORD"], team=a.concourse_team)
-    config: Config = {"inventory": a.inventory, "out": sys.stderr}
-    if a.user:
-        config["user"] = a.user
-    if a.ssh_key:
-        config["ssh_key"] = a.ssh_key
-    if a.kubeconfig:
-        config["kubeconfig"] = a.kubeconfig
-    if a.context:
-        config["context"] = a.context
-    with connect(config) as api:
+    # stdout carries the MCP messages, so the log goes to stderr.
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    with Session(
+        inventory=a.inventory, ssh_key=a.ssh_key, kubeconfig=a.kubeconfig, context=a.context, user=a.user
+    ) as api:
         build(ReadTools(api, ci), WriteTools(api), a.allow_write).run("stdio")
 
 

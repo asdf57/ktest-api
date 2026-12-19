@@ -9,13 +9,13 @@ nodes and watches them with tcpdump. It does not change them.
 
 import sys
 
-from lab import NODE, config
+from lab import NODE, session
 
-from ktest_api import Json, connect
+from ktest_api import Json
 
 NAMESPACE = "ktest-api-demo-network"
 
-with connect(config()) as api:
+with session() as api:
     api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")  # the rest of an earlier run
     namespace = api.k8s.namespace(NAMESPACE)
     api.k8s.apply(

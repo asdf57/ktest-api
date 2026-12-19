@@ -5,9 +5,9 @@ source. It shows the same data for the previous boot. The demo changes nothing.
     python3 demos/boot_story.py
 """
 
-from lab import NODE, config, report
+from lab import NODE, session, report
 
-from ktest_api import Journal, connect
+from ktest_api import Journal
 
 # kubelet logs "E1207 10:01:02.123456  1234 kuberuntime_manager.go:123] ...". Group by the Go file.
 SOURCE = r"\s(\w+\.go):\d+\]"
@@ -18,7 +18,7 @@ def errors(journal: Journal) -> str:
     return f"{journal.matched} errors" + (": " + ", ".join(f"{f} x{n}" for f, n in top) if top else "")
 
 
-with connect(config()) as api:
+with session() as api:
     node = api.node(NODE)
     tl = node.boot_timeline(
         units=["containerd.service", "kubelet.service"], processes=["kubelet", "containerd-shim", "flanneld"]

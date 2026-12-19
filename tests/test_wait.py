@@ -1,7 +1,6 @@
 """t.wait.until: the value, the timeout and the "still waiting" lines."""
 
 import unittest
-from unittest import mock
 
 from _fake import SDKTestCase
 
@@ -19,7 +18,7 @@ class UntilTest(SDKTestCase):
         self.assertIsNone(self.t.wait.until(lambda: False, timeout=0.05, interval=0.01, on_timeout="return"))
 
     def test_report_every_sets_the_time_between_the_still_waiting_lines(self) -> None:
-        with mock.patch.object(self.t, "log") as log:
+        with self.assertLogs("ktest_api", "INFO") as logs:
             self.t.wait.until(
                 lambda: False,
                 timeout=0.3,
@@ -29,15 +28,14 @@ class UntilTest(SDKTestCase):
                 status=lambda: "pin-a Pending",
                 report_every=0.05,
             )
-        lines = [str(c.args[0]) for c in log.call_args_list]
+        lines = [r.getMessage() for r in logs.records]
         self.assertGreaterEqual(len(lines), 3, lines)
         self.assertTrue(all(line.startswith("still waiting: the pod runs (") for line in lines), lines)
         self.assertTrue(all(line.endswith("): pin-a Pending") for line in lines), lines)
 
     def test_the_default_writes_no_line_in_a_short_wait(self) -> None:
-        with mock.patch.object(self.t, "log") as log:
+        with self.assertNoLogs("ktest_api", "INFO"):
             self.t.wait.until(lambda: False, timeout=0.1, interval=0.02, on_timeout="return")
-        log.assert_not_called()
 
 
 if __name__ == "__main__":

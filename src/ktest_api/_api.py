@@ -10,6 +10,7 @@ import copy
 import hashlib
 import datetime
 import json
+import logging
 import math
 import os
 import re
@@ -39,6 +40,8 @@ OnTimeout: TypeAlias = Literal["raise", "return"]
 
 _DURATION = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
 _UNIT_SECONDS = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
+
+log = logging.getLogger("ktest_api")
 
 
 def seconds(value: Duration) -> float:
@@ -556,7 +559,7 @@ class Node(Endpoint):
     def __repr__(self) -> str:
         return f"Node({self.name})"
 
-    # The groups and the vars come from the Ansible inventory of the site (connect(inventory=...)).
+    # The groups and the vars come from the Ansible inventory of the site (Session(inventory=...)).
     # ktest-api reads the inventory one time, when a caller first asks.
 
     @property
@@ -1547,7 +1550,7 @@ class Wait:
             elapsed = time.monotonic() - started
             if stopping is None and time.monotonic() - reported >= seconds(report_every):
                 reported = time.monotonic()
-                self._t.log(progress_line(what, elapsed, seconds(timeout), status() if status else None))
+                log.info(progress_line(what, elapsed, seconds(timeout), status() if status else None))
             if elapsed > seconds(timeout):
                 if on_timeout == "raise":
                     raise WaitTimeout(what, WaitResult(ok=False, elapsed=elapsed, state=None))
@@ -1557,7 +1560,7 @@ class Wait:
 
 
 class Platform:
-    """The nodes and the cluster of a site. In a ktest scenario, it is `t`. In a program, connect()
+    """The nodes and the cluster of a site. In a ktest scenario, it is `t`. In a program, Session()
     opens one. Its objects send their calls to the engine of this process."""
 
     def __init__(self) -> None:
@@ -1568,10 +1571,6 @@ class Platform:
 
     def node(self, name: str) -> Node:
         return self.nodes.get(name)
-
-    def log(self, message: object) -> None:
-        """Write a line to the log of the engine."""
-        call(engine().log, str(message))
 
     def shell(
         self,

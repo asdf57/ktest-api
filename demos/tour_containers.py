@@ -9,11 +9,10 @@ nothing.
 
 from collections import Counter
 
-from lab import NODE, config, report
+from lab import NODE, session, report
 
-from ktest_api import connect
 
-with connect(config()) as api:
+with session() as api:
     node = api.node(NODE)
 
     # Get the data of the container runtime, through crictl. The methods return Sandbox and Container objects.

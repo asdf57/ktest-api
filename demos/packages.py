@@ -31,7 +31,7 @@ def describe(pkg: InstalledPackage | None, name: str) -> str:
     return f"{name}: {pkg.version} ({state}{', held' if pkg.held else ''})"
 
 
-with ktest_api.connect(inventory=args.inventory, ssh_key=args.ssh_key) as api:
+with ktest_api.Session(inventory=args.inventory, ssh_key=args.ssh_key) as api:
     # Two dpkg-query calls for each node, on all nodes at the same time.
     found = api.nodes.run(lambda node: {p.name: p for p in node.packages("kube*") + node.packages("cri-tools")})
     for node, installed in zip(api.nodes, found):

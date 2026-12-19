@@ -6,9 +6,9 @@ start (the rest of an earlier run) and at the end, in a finally block.
     python3 demos/pod_latency.py
 """
 
-from lab import NODE, config, report
+from lab import NODE, session, report
 
-from ktest_api import JSON, Pod, connect
+from ktest_api import JSON, Pod
 
 DELAY_MS = 100
 NAMESPACE = "ktest-api-demo-latency"
@@ -33,7 +33,7 @@ def ping(source: Pod, destination: Pod) -> float:
     return result.rtt_avg or 0.0
 
 
-with connect(config()) as api:
+with session() as api:
     api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")  # the rest of an earlier run
     namespace = api.k8s.namespace(NAMESPACE)
     try:

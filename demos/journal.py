@@ -6,11 +6,10 @@ matching entries come over SSH. The demo changes nothing.
 
 import datetime
 
-from lab import NODE, config
+from lab import NODE, session
 
-from ktest_api import connect
 
-with connect(config()) as api:
+with session() as api:
     node = api.node(NODE)
 
     # since/until in seconds since the boot. They can also be a datetime, or a journalctl time

@@ -11,9 +11,9 @@ The product must be installed. make kind in ktest installs it on the kind cluste
     python3 demos/crd_extension.py
 """
 
-from lab import config, report
+from lab import session, report
 
-from ktest_api import JSONInput, connect
+from ktest_api import JSONInput
 from ktest_api.shields import API_VERSION, KIND, Shields
 
 NAMESPACE = "ktest-api-demo-shields"
@@ -29,7 +29,7 @@ def shield(name: str, namespace: str, protect: bool) -> dict[str, JSONInput]:
 
 
 def main() -> None:
-    with connect(config()) as api:
+    with session() as api:
         shields = Shields(api)
         if not shields.installed():
             raise SystemExit("Shields is not installed: make kind in ktest installs it (hack/shields.yaml)")

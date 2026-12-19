@@ -5,11 +5,10 @@ and the time between the two. The demo changes nothing.
     python3 demos/unit_timeline.py
 """
 
-from lab import NODE, config
+from lab import NODE, session
 
-from ktest_api import connect
 
-with connect(config()) as api:
+with session() as api:
     node = api.node(NODE)
     units = node.unit_timeline()
     print(f"{node.name}: {len(units)} units started in this boot (seconds since the boot)")

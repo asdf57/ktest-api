@@ -7,21 +7,21 @@ deletes the namespace and sets the old labels and annotations again.
 
 import sys
 
-from lab import NODE, config
+from lab import NODE, session
 
-from ktest_api import Json, Session, connect
+from ktest_api import Json, Session
 
 NAMESPACE = "ktest-api-demo-objects"
 LABEL, NOTE = "ktest-demo/role", "ktest-demo/note"
 
 
-def node_values(session: Session, node: str) -> tuple[str | None, str | None]:
+def node_values(platform: Session, node: str) -> tuple[str | None, str | None]:
     """The values of the demo label and annotation on the node. None: the key is not there."""
-    metadata = (session.k8s.get("v1", "Node", node) or Json()).obj("metadata")
+    metadata = (platform.k8s.get("v1", "Node", node) or Json()).obj("metadata")
     return metadata.obj("labels").str(LABEL, default=None), metadata.obj("annotations").str(NOTE, default=None)
 
 
-with connect(config()) as api:
+with session() as api:
     api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")  # the rest of an earlier run
     namespace = api.k8s.namespace(NAMESPACE)  # a Handle: undo() deletes the namespace and its objects
 

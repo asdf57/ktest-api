@@ -7,11 +7,11 @@ stall information and the failed units. The demo changes nothing.
 
 from collections import Counter
 
-from lab import NODE, config, report
+from lab import NODE, session, report
 
-from ktest_api import Json, connect
+from ktest_api import Json
 
-with connect(config()) as api:
+with session() as api:
     node = api.node(NODE)
 
     # One SSH round trip for the data of the node.

@@ -4,6 +4,7 @@ for the log lines and the events."""
 
 import copy
 import io
+import logging
 import os
 import tarfile
 import threading
@@ -24,9 +25,10 @@ from .site import Node, Site, resolve
 from .ssh import Client as SSHClient
 from .ssh import quote
 
+log = logging.getLogger("ktest_api")
+
 RESTORE_DELETE_WAIT = 600.0  # seconds: the longest time that a restore waits until a deleted object is gone
 
-Log = Callable[[str], None]
 Event = Callable[[str, str, "dict[str, Any] | None"], None]  # name, node (or ""), attributes
 
 
@@ -86,18 +88,16 @@ class Engine:
         kube: KubeClient,
         ssh: SSHClient,
         nodes: list[Node],
-        log: Log | None = None,
         event: Event | None = None,
     ) -> None:
         self.site = site
         self.kube = kube
         self.ssh = ssh
         self.nodes = nodes
-        self.log: Log = log or (lambda line: None)
         self.event: Event = event or (lambda name, node, attrs: None)
-        self.ansible = Runner(site.ansible, self.log)
+        self.ansible = Runner(site.ansible)
         self.cwd = os.path.dirname(site.path)  # the directory of the local commands (t.shell)
-        self.ctx = background()  # the context of the API calls (connect)
+        self.ctx = background()  # the context of the API calls
         self._lock = threading.Lock()
         self.pending_reboots: dict[str, PendingReboot] = {}
         self._inventory_once = threading.Lock()
@@ -170,7 +170,7 @@ class Engine:
         except Exception as e:
             raise KtestError(f"reading boot ID before the reboot: {e}") from None
         pending = PendingReboot(via, old, time.time(), time.monotonic() + seconds_left, seconds_left)
-        self.log(f"rebooting {n.name} via {via} (boot_id {old})")
+        log.info(f"rebooting {n.name} via {via} (boot_id {old})")
         self.event("reboot.requested", n.name, {"backend": via, "boot_id": old})
         with self._lock:
             self.pending_reboots[n.name] = pending
@@ -215,12 +215,12 @@ class Engine:
                 if down is None:
                     down = timestamp()
                     self.event("node.unreachable", n.name, None)
-                    self.log(f"{n.name} is down")
+                    log.info(f"{n.name} is down")
                 continue
             if bid != pending.old:
                 up = timestamp()
                 self.event("node.booted", n.name, {"boot_id": bid})
-                self.log(
+                log.info(
                     f"{n.name} is back with boot_id {bid},"
                     f" {time.time() - pending.requested:.0f}s after the reboot was requested"
                 )
@@ -249,7 +249,7 @@ class Engine:
         r = Ref.from_json(ref)
         self.event("k8s.restore", "", {"ref": str(r)})
         if old is None:
-            self.kube.delete(self.ctx, r, RESTORE_DELETE_WAIT, self.log)
+            self.kube.delete(self.ctx, r, RESTORE_DELETE_WAIT, log.info)
         else:
             self.kube.apply(self.ctx, applyable(old))
 
@@ -334,7 +334,7 @@ class Engine:
                 status = "Ready, old boot" if st.ready else "not Ready"
             if time.monotonic() - reported >= PROGRESS_EVERY:
                 reported = time.monotonic()
-                self.log(progress_line(f"{n.name} Ready", reported - start, timeout, status))
+                log.info(progress_line(f"{n.name} Ready", reported - start, timeout, status))
             if time.monotonic() - start > timeout:
                 return WaitResult(False, time.monotonic() - start, last)
             e = ctx.sleep(2)
@@ -366,7 +366,7 @@ class Engine:
             if time.monotonic() - reported >= PROGRESS_EVERY:
                 reported = time.monotonic()
                 status = state.get("summary") or state.get("error")
-                self.log(progress_line(f"pods settled on {n.name}", reported - start, timeout, status))
+                log.info(progress_line(f"pods settled on {n.name}", reported - start, timeout, status))
             if time.monotonic() - start > timeout:
                 return WaitResult(False, time.monotonic() - start, state)
             e = ctx.sleep(interval)
@@ -388,7 +388,7 @@ class Engine:
         self.event("local.exec", "", {"cmd": truncate(cmd, 300), "cwd": directory})
         environ = dict(os.environ)
         environ.update(env or {})
-        on_line = (lambda line: self.log("shell| " + line)) if stream else None
+        on_line = (lambda line: log.info("shell| %s", line)) if stream else None
         done = run_command(ctx.with_timeout(timeout), ["sh", "-c", cmd], cwd=directory, env=environ, on_line=on_line)
         return Result(
             done.rc if done.rc >= 0 else -1,

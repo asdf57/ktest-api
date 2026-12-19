@@ -14,9 +14,9 @@ parser.add_argument("--inventory", required=True)
 parser.add_argument("--ssh-key", default="")
 args = parser.parse_args()
 
-# connect() opens SSH master connections and reads the inventory. It records nothing and changes
+# Session() opens SSH master connections and reads the inventory. It records nothing and changes
 # nothing. close() at the end of the block stops the local ssh processes.
-with ktest_api.connect(inventory=args.inventory, ssh_key=args.ssh_key) as api:
+with ktest_api.Session(inventory=args.inventory, ssh_key=args.ssh_key) as api:
     for node in api.nodes:
         # A command runs as the SSH user, exactly as written. These commands need no root.
         kernel, uptime = node.run("uname -r; cut -d' ' -f1 /proc/uptime").stdout.split()

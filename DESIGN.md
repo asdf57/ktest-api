@@ -35,11 +35,10 @@ policy.
   has none. A consumer that wants one writes it as code before its call. Example: a consumer that
   must not have two nodes down checks the other nodes before it calls `node.reboot()`.
 - **No callbacks.** ktest-api calls no code of the consumer at its own events. The consumer calls
-  ktest-api, never the reverse. The one exception is output: the log lines and the events go to
-  the sinks that the consumer gives. A sink receives data. It does not raise and does not change
-  the site.
-- **Silent by default.** A session prints nothing. The log and the events go to the functions that
-  the consumer gives.
+  ktest-api, never the reverse. The one exception is output: the events go to the sink that the
+  consumer gives. A sink receives data. It does not raise and does not change the site.
+- **Standard logging.** The log goes to the logger `ktest_api` of the `logging` module, and to its
+  children. ktest-api configures no handler. The program chooses the handlers and the levels.
 
 A test for a new feature: does a consumer that does not want this behavior have to work around it?
 If yes, the feature is policy. Put it in the consumer.
@@ -48,7 +47,7 @@ If yes, the feature is policy. Put it in the consumer.
 
 ```
 consumer (ktest, a script, the server)
-   │  connect(...) ─► Session ─► Platform: nodes, k8s, wait, ansible
+   │  Session(...) ─► Platform: nodes, k8s, wait, ansible
    │                                │  each call: call(engine().<method>, ...)
    ▼                                ▼
  Node, Pod, NodeGroup, K8s ...    Engine (engine/engine.py)
@@ -58,9 +57,8 @@ consumer (ktest, a script, the server)
                                    └─ proc.py     child processes and cancellation (Context)
 ```
 
-- **`connect()` and `Session`** (`session.py`): `connect()` reads the site (the kubeconfig, the
-  Ansible inventory, the SSH key and user), opens an `Engine`, and returns a `Session`. A `Session`
-  is a `Platform`. `close()` stops the local SSH master processes. It changes nothing on the site.
+- **`Session`** (`session.py`): `Session(...)` reads the site (the kubeconfig, the Ansible
+  inventory, the SSH key and user) and opens an `Engine`. A `Session` is a `Platform`. `close()` stops the local SSH master processes. It changes nothing on the site.
   A session that the consumer did not close closes when Python exits (`atexit`). This is the one
   automatic step, and it is local only.
 - **`Platform`** (`_api.py`): the objects of a site. `nodes` (`Nodes`, `NodeGroup`, `Node`),

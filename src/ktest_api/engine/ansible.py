@@ -1,6 +1,7 @@
 """Ansible plays, with their output in the log, and the groups and the vars of the inventory."""
 
 import json
+import logging
 import os
 import shutil
 from collections.abc import Callable
@@ -10,15 +11,16 @@ from .._current import KtestError
 from .proc import Context, run_command
 from .site import AnsibleCfg, SiteError, group_hosts, list_inventory
 
+log = logging.getLogger("ktest_api.ansible")
+
 
 class AnsibleError(KtestError):
     """An Ansible run failed."""
 
 
 class Runner:
-    def __init__(self, cfg: AnsibleCfg, out: Callable[[str], None]) -> None:
+    def __init__(self, cfg: AnsibleCfg) -> None:
         self.cfg = cfg
-        self.out = out
 
     def available(self) -> None:
         """Check that ansible-playbook is available.
@@ -50,7 +52,7 @@ class Runner:
         environ = dict(os.environ)
         environ.update({"ANSIBLE_FORCE_COLOR": "0", "PYTHONUNBUFFERED": "1"})
         environ.update(env or {})
-        self.out(f"ansible| {self.cfg.playbook} {' '.join(args)}")
+        log.info("ansible| %s %s", self.cfg.playbook, " ".join(args))
         tail: list[str] = []
         try:
             done = run_command(
@@ -71,7 +73,7 @@ class Runner:
         """Log a line of the play, and keep the last 20 lines in `tail`."""
         if not text.strip():
             return
-        self.out(f"ansible| {text}")
+        log.info("ansible| %s", text)
         tail.append(text)
         del tail[:-20]
 
@@ -90,7 +92,7 @@ class Runner:
     def _list(self, export: bool) -> dict[str, Any]:
         if not self.cfg.inventory:
             raise AnsibleError(
-                "the site has no Ansible inventory (connect(inventory=...)); node groups and vars come from it"
+                "the site has no Ansible inventory (Session(inventory=...)); node groups and vars come from it"
             )
         binary = "ansible-inventory"
         if "/" in self.cfg.playbook:  # ansible-inventory is next to ansible-playbook

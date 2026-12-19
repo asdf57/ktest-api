@@ -6,11 +6,10 @@ state of kube-proxy and Flannel, and tc. The demo changes nothing.
 
 from collections import Counter
 
-from lab import NODE, config
+from lab import NODE, session
 
-from ktest_api import connect
 
-with connect(config()) as api:
+with session() as api:
     node = api.node(NODE)
 
     # Interfaces: a method with a typed result (ktest_api.net.Interface).

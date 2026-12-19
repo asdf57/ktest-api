@@ -29,7 +29,7 @@ uv add "ktest-api @ git+https://github.com/asdf57/ktest-api"
 ```python
 import ktest_api
 
-with ktest_api.connect(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as api:
+with ktest_api.Session(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as api:
     node = api.node("worker-1")
     print(node.run("uname -r").stdout)
     node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", sudo=True)
@@ -42,8 +42,12 @@ with ktest_api.connect(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as a
 # close() only stops the local SSH connections. It changes nothing on the site.
 ```
 
+A `Session` holds resources that live longer than one call: one SSH master connection for each
+node, the Kubernetes client and the inventory. Use `with`, or call `close()`. A session that is
+not closed closes when Python exits. One session can be open in a process at a time.
+
 ktest-api reads no configuration file. A site has three items and an optional SSH user.
-`connect()` takes them as keywords:
+`Session()` takes them as keywords:
 
 - `kubeconfig`: the cluster. The default is `$KUBECONFIG`, then `~/.kube/config`.
 - `context`: the context of the kubeconfig. The default is its `current-context`.
@@ -67,9 +71,21 @@ ktest-api reads no configuration file. A site has three items and an optional SS
   ktest-api uses `ansible_user`. Without both, SSH selects the user: first
   `~/.ssh/config`, then the local login name.
 
-One keyword is not about the site:
+### Logging
 
-- `out`: where the log goes, for example `sys.stderr`. By default, a session prints nothing.
+ktest-api logs with the `logging` module of Python, to the logger `ktest_api` and its children
+(`ktest_api.ansible`). It configures no handler, so the program decides where the log goes:
+
+```python
+import logging
+logging.basicConfig(level=logging.INFO)                   # the log of all calls to stderr
+logging.getLogger("ktest_api.ansible").setLevel(logging.WARNING)  # no play output
+```
+
+The progress lines (reboots, waits, the "still waiting" lines), the output of `shell(stream=True)`
+and the play output are at `INFO`. A problem with the site, for example an inventory host that is
+not in the cluster, is a `WARNING`. Without a logging configuration, Python prints only the
+warnings, to stderr.
 
 `node.run(cmd)` runs `cmd` as the SSH user. `node.run(cmd, sudo=True)` runs it
 under sudo. A str runs in `sh`. A list is an exact command with no shell:
@@ -120,7 +136,7 @@ catch it.
 
 A program with its own configuration file (ktest has a site file) reads the
 file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
-`Site` to `connect(site=...)`. A `Site` has more SSH settings (`proxy_jump`,
+`Site` to `Session(site=...)`. A `Site` has more SSH settings (`proxy_jump`,
 `certificate`, host key checks). `parse()` rejects an unknown key.
 
 ## The objects
@@ -596,8 +612,8 @@ uv run ipython
 ```
 
 ```python
-from ktest_api import connect
-api = connect(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519")
+from ktest_api import Session
+api = Session(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519")
 node = api.node("beelink")
 node.cri.containers(state="exited")
 api.close()

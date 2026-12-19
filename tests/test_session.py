@@ -1,4 +1,4 @@
-"""Sessions (connect) against the fake nodes (fake/cluster.py), in this process."""
+"""Sessions against the fake nodes (fake/cluster.py), in this process."""
 
 import contextlib
 import io
@@ -12,7 +12,7 @@ from unittest import mock
 
 from fake.cluster import Cluster
 
-from ktest_api import Cancelled, KtestError, Session, connect
+from ktest_api import Cancelled, KtestError, Session
 from ktest_api.session import make_site
 from ktest_api.engine.site import NodeSpec, Site, SiteError
 
@@ -29,7 +29,7 @@ class SessionTest(unittest.TestCase):
         self.enterContext(mock.patch.object(tempfile, "tempdir", self.tmp))
 
     def session(self) -> Session:
-        return connect(self.cluster.config())
+        return Session(**self.cluster.config())
 
     def test_quiet_and_no_files_left(self) -> None:
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -70,20 +70,20 @@ class SessionTest(unittest.TestCase):
         with self.session() as p, self.assertRaises(KtestError):
             p.node("a").run("exit 3")
         with self.assertRaises(KtestError):
-            connect(kubeconfig=str(self.cluster.root / "kubeconfig"))
+            Session(kubeconfig=str(self.cluster.root / "kubeconfig"))
 
     def test_the_inventory_is_required(self) -> None:
         with self.assertRaisesRegex(SiteError, "inventory is required"):
-            connect(kubeconfig=str(self.cluster.root / "kubeconfig"))
+            Session(kubeconfig=str(self.cluster.root / "kubeconfig"))
 
     def test_the_user_replaces_ansible_user(self) -> None:
-        self.assertEqual([n.user for n in make_site(self.cluster.config()).nodes], ["root", "root"])
-        site = make_site({**self.cluster.config(), "user": "admin"})
+        self.assertEqual([n.user for n in make_site(**self.cluster.config()).nodes], ["root", "root"])
+        site = make_site(**self.cluster.config(), user="admin")
         self.assertEqual([n.user for n in site.nodes], ["admin", "admin"])
 
     def test_the_context_selects_a_kubeconfig_context(self) -> None:
-        self.assertEqual(make_site(self.cluster.config()).kube_context, "")
-        self.assertEqual(make_site({**self.cluster.config(), "context": "readonly"}).kube_context, "readonly")
+        self.assertEqual(make_site(**self.cluster.config()).kube_context, "")
+        self.assertEqual(make_site(**self.cluster.config(), context="readonly").kube_context, "readonly")
 
     def test_a_site_object(self) -> None:
         site = Site(
@@ -91,8 +91,13 @@ class SessionTest(unittest.TestCase):
             discover=False,
             nodes=[NodeSpec("a", address="a"), NodeSpec("b", address="b")],
         )
-        with connect(site=site) as p:
+        with Session(site=site) as p:
             self.assertEqual([n.name for n in p.nodes], ["a", "b"])
+
+    def test_the_log_goes_to_the_logging_module(self) -> None:
+        with self.session() as p, self.assertLogs("ktest_api", "INFO") as logs:
+            p.shell("echo hello", stream=True)
+        self.assertIn("shell| hello", [r.getMessage() for r in logs.records])
 
     def test_one_session_at_a_time(self) -> None:
         with self.session():

@@ -32,7 +32,7 @@ def pod(name: str, node: str) -> ktest_api.JSON:
     }
 
 
-with ktest_api.connect(inventory=args.inventory, ssh_key=args.ssh_key) as api:
+with ktest_api.Session(inventory=args.inventory, ssh_key=args.ssh_key) as api:
     a, b = [api.node(n) for n in args.nodes.split(",")] if args.nodes else list(api.nodes)[:2]
 
     # Each change returns a Handle with the old state. The namespace handle knows if the namespace

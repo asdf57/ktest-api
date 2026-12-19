@@ -9,9 +9,15 @@ import os
 import pathlib
 import shutil
 import threading
-from typing import override
+from typing import TypedDict, override
 
-from ktest_api import Config
+
+class Keywords(TypedDict):
+    """The Session keywords of the fake cluster."""
+
+    kubeconfig: str
+    inventory: str
+
 
 FAKE_SSH = pathlib.Path(__file__).with_name("ssh")
 
@@ -71,8 +77,8 @@ class Cluster:
             )
         )
 
-    def config(self) -> Config:
-        """The connect() keywords for the two nodes."""
+    def config(self) -> "Keywords":
+        """The Session keywords for the two nodes."""
         return {"kubeconfig": str(self.root / "kubeconfig"), "inventory": str(self.root / "inventory.yaml")}
 
     def close(self) -> None:

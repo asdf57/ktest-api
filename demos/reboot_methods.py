@@ -12,11 +12,11 @@ the error of the start, and the node stays in its boot.
     python3 demos/reboot_methods.py
 """
 
-from lab import NODE, config
+from lab import NODE, session
 
-from ktest_api import KtestError, connect, shell
+from ktest_api import KtestError, shell
 
-with connect(config()) as api:
+with session() as api:
     target = api.node(NODE)
     before = target.boot_id()
 
