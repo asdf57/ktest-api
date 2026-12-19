@@ -56,7 +56,7 @@ def main() -> None:
             result = shields.expect_all_protected(NAMESPACE)
             report(result.name, result.ok, evidence=result.evidence)
             for p in shields.pods():
-                print(f"controller pod {p.name} runs on {p.host}")
+                print(f"controller pod {p.name} runs on {p.node}")
         finally:
             namespace.undo()  # deletes the namespace and the shields in it
 

@@ -13,7 +13,7 @@ with session() as api:
     node = api.node(NODE)
 
     # Interfaces: a method with a typed result (ktest_api.net.Interface).
-    interfaces = node.interfaces()
+    interfaces = node.netns.interfaces()
     veths = [i for i in interfaces if i.kind == "veth"]
     print(f"interfaces ({len(veths)} pod veths not listed):")
     for i in interfaces:
@@ -44,7 +44,7 @@ with session() as api:
     # tc: also a method (the qdiscs and the filters of each device).
     for dev in ("flannel.1", "cni0"):
         if node.has_file(f"/sys/class/net/{dev}"):
-            tc = node.tc(dev)
+            tc = node.netns.tc(dev)
             print(
                 f"tc {dev}: qdiscs {[q.str('kind') for q in tc.qdiscs]}, "
                 f"{sum(len(f) for f in tc.filters.values())} filters"

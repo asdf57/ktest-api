@@ -11,7 +11,7 @@ from ktest_api import CommandFailed
 with session() as api:
     node = api.node(NODE)
 
-    for eth in node.interfaces():
+    for eth in node.netns.interfaces():
         try:
             info, link = eth.driver(), eth.link()
         except CommandFailed as e:  # for example: ethtool is not installed

@@ -1,18 +1,17 @@
-"""Network checks on the objects tests already hold. A Node (its host network
-namespace) and a Pod (its own, entered from its node) are both endpoints:
+"""Network namespaces and network checks. A node has a host network namespace (node.netns). A pod
+has one network namespace (pod.netns), which ktest-api enters from the node of the pod:
 
     a, b = t.k8s.pods("demo")
-    a.probe(b).run().expect_reachable()                       # ping from a's netns to b's IP
-    a.probe(b).run().expect_path(arrives_on="eth0")           # seen arriving on b's eth0
-    node.probe(other.at("eth0.100")).via("eth0.100").run().expect_unreachable()
-    node.tc("eth0").expect_filter("ingress", kind="flower", match={"keys": {"ip_proto": "icmp"}}, offloaded=False)
+    a.netns.probe(b.netns).run().expect_reachable()                 # ping from a's netns to b's IP
+    a.netns.probe(b.netns).run().expect_path(arrives_on="eth0")     # seen arriving on b's eth0
+    node.netns.probe(other.netns.at("eth0.100")).via("eth0.100").run().expect_unreachable()
+    node.netns.tc("eth0").expect_filter("ingress", kind="flower", match={"keys": {"ip_proto": "icmp"}}, offloaded=False)
 
 Commands run with
 the node's own tools (ip, ping, tcpdump, tc), so they work in any pod, even one
 whose image has no shell.
 """
 
-import abc
 import json
 import math
 import re
@@ -21,7 +20,7 @@ import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 from . import _values
 from ._current import CommandFailed
@@ -95,16 +94,16 @@ class Interface:
     mtu: int
     up: bool
     addresses: list[str]  # IPv4 and IPv6, without prefix length
-    endpoint: "Endpoint" = field(compare=False, repr=False)
+    netns: "NetNS" = field(compare=False, repr=False)
 
     def _ethtool_run(self, *args: str) -> "tuple[str, Result]":
         cmd = shlex.join(["ethtool", *args, _values.ifname(self.name)])
-        return cmd, self.endpoint.run(cmd, timeout=30, check=False)
+        return cmd, self.netns.run(cmd, timeout=30, check=False)
 
     def _ethtool(self, *args: str) -> str:
         cmd, res = self._ethtool_run(*args)
         if not res.ok:
-            raise CommandFailed(self.endpoint.host, cmd, res)
+            raise CommandFailed(self.netns.node.name, cmd, res)
         return res.stdout
 
     def _ethtool_optional(self, *args: str) -> str | None:
@@ -113,7 +112,7 @@ class Interface:
             return res.stdout
         if "not supported" in res.stderr.lower():
             return None
-        raise CommandFailed(self.endpoint.host, cmd, res)
+        raise CommandFailed(self.netns.node.name, cmd, res)
 
     def driver(self) -> DriverInfo:
         """The driver of the interface (ethtool -i). Raises CommandFailed if ethtool fails."""
@@ -200,20 +199,19 @@ class Interface:
         interface has no module or the driver does not support it. Raises CommandFailed on another
         failure."""
         cmd = shlex.join(["ethtool", "-m", _values.ifname(self.name)])
-        res = self.endpoint.run(cmd, sudo=True, timeout=30, check=False)
+        res = self.netns.run(cmd, sudo=True, timeout=30, check=False)
         if res.ok:
             return colon_pairs(res.stdout)
         if any(e in res.stderr for e in ("not supported", "Input/output error", "No such device or address")):
             return None
-        raise CommandFailed(self.endpoint.host, cmd, res)
+        raise CommandFailed(self.netns.node.name, cmd, res)
 
     def device(self) -> Device | None:
         """The hardware behind the interface: its PCI function (or other bus device). Returns None for
         an interface with no device (veth, bridge, vxlan, lo) and for an interface in a pod."""
-        node = self.endpoint.host_node()
-        if node is None:
+        if self.netns.pod_uid is not None:
             return None
-        return device_at(node, f"/sys/class/net/{_values.ifname(self.name)}/device")
+        return device_at(self.netns.node, f"/sys/class/net/{_values.ifname(self.name)}/device")
 
 
 def _limits(text: str) -> dict[str, Limit]:
@@ -234,35 +232,38 @@ def _limits(text: str) -> dict[str, Limit]:
     return {k: Limit(v, maxes[k]) for k, v in current.items() if k in maxes}
 
 
-class Endpoint(abc.ABC):
-    """What Node and Pod share: a network namespace you can run commands in. A subclass gives run(cmd)
-    (runs in the namespace) and the two names below."""
+class NetNS:
+    """A network namespace: the host namespace of a node (node.netns), or the namespace of a pod
+    (pod.netns). The commands run on the node, with the tools of the node. They enter the namespace
+    of a pod with nsenter, as root. Thus a pod needs no tools."""
 
-    @abc.abstractmethod
+    def __init__(self, node: "Node", pod_uid: str | None = None, label: str = "") -> None:
+        self.node = node  # the node that the namespace is on
+        self.pod_uid = pod_uid  # the UID of the pod; None for the host namespace of the node
+        self.label = label or node.name  # the name in check names and in the log
+
+    @override
+    def __repr__(self) -> str:
+        return f"NetNS({self.label})"
+
     def run(
         self, cmd: str, sudo: bool = False, timeout: "Duration" = 60, stdin: str | None = None, check: bool = True
     ) -> "Result":
-        """Run cmd in the network namespace of the endpoint."""
+        """Run sh -c cmd in the namespace. In the namespace of a pod, the command always runs as root,
+        because nsenter needs root.
 
-    @property
-    @abc.abstractmethod
-    def host(self) -> str:
-        """The node the commands run on (for checks)."""
+        Raises CommandFailed if check=True and the exit code is not 0."""
+        if self.pod_uid is None:
+            return self.node.run(cmd, sudo=sudo, timeout=timeout, stdin=stdin, check=check)
+        res = self.node.run(pod_netns_command(self.pod_uid, cmd), sudo=True, timeout=timeout, stdin=stdin, check=False)
+        if check and not res.ok:
+            raise CommandFailed(self.label, cmd, res)
+        return res
 
-    @property
-    @abc.abstractmethod
-    def label(self) -> str:
-        """How the endpoint is named in check names and logs."""
-
-    def host_node(self) -> "Node | None":
-        """The node, if this endpoint is the host network namespace of a node. None for a pod."""
-        return None
-
-    def interfaces(self, sudo: bool = True) -> list[Interface]:
-        """The namespace's interfaces (ip -j -d addr). A pod needs sudo to enter its namespace. A node
-        needs none: sudo=False runs ip as the SSH user."""
+    def interfaces(self) -> list[Interface]:
+        """The interfaces of the namespace (ip -j -d addr). In the host namespace, ip runs as the SSH user."""
         found: list[Interface] = []
-        for link in self.run("ip -j -d addr show", timeout=30, check=False, sudo=sudo).json_list():
+        for link in self.run("ip -j -d addr show", timeout=30, check=False).json_list():
             kind = link.str("linkinfo", "info_kind", default="")
             vlan_id = link.int("linkinfo", "info_data", "id", default=None) if kind == "vlan" else None
             found.append(
@@ -273,7 +274,7 @@ class Endpoint(abc.ABC):
                     mtu=link.int("mtu", default=0),
                     up="UP" in link.strs("flags"),
                     addresses=[a.str("local") for a in link.objs("addr_info") if a.str("scope", default="") != "host"],
-                    endpoint=self,
+                    netns=self,
                 )
             )
         return found
@@ -294,11 +295,12 @@ class Endpoint(abc.ABC):
         raise LookupError(f"{self.label}: no IPv4 address on {ifname or 'any interface'}")
 
     def at(self, ifname: str) -> "Target":
-        """This endpoint, addressed through one of its interfaces: probe(other.at("eth0.100"))."""
+        """This namespace, addressed through one of its interfaces: probe(other.netns.at("eth0.100"))."""
         return Target(self, self.address_of(ifname), ifname)
 
-    def probe(self, destination: "Endpoint | Target | str") -> "Probe":
-        """Start building a probe from this endpoint; .run() sends it."""
+    def probe(self, destination: "NetNS | Target | str") -> "Probe":
+        """Start building a probe from this namespace. Its run() sends it. The destination is a
+        namespace (its first IPv4 address), a Target (other.at(ifname)) or an address."""
         return Probe(self, _target(destination))
 
     def tc(self, dev: str) -> "TcState":
@@ -317,12 +319,12 @@ class Endpoint(abc.ABC):
 
 @dataclass(frozen=True)
 class Target:
-    endpoint: Endpoint | None  # None: a plain address, nothing observed at the far end
+    netns: NetNS | None  # None: a plain address, nothing observed at the far end
     address: str
     ifname: str | None = None
 
 
-def _target(destination: "Endpoint | Target | str") -> Target:
+def _target(destination: "NetNS | Target | str") -> Target:
     if isinstance(destination, Target):
         return destination
     if isinstance(destination, str):
@@ -331,10 +333,10 @@ def _target(destination: "Endpoint | Target | str") -> Target:
 
 
 class Probe:
-    """An ICMP probe being built: from an endpoint to a target, optionally through one interface, with a
+    """An ICMP probe being built: from a namespace to a target, optionally through one interface, with a
     packet size (Don't Fragment set) and a count. Nothing is sent until run()."""
 
-    def __init__(self, source: Endpoint, target: Target) -> None:
+    def __init__(self, source: NetNS, target: Target) -> None:
         self.source = source
         self.target = target
         self._via: str | None = None
@@ -351,8 +353,8 @@ class Probe:
 
     def describe(self) -> str:
         text = f"{self.source.label} -> {self.target.address}"
-        if self.target.endpoint is not None:
-            text = f"{self.source.label} -> {self.target.endpoint.label} ({self.target.address})"
+        if self.target.netns is not None:
+            text = f"{self.source.label} -> {self.target.netns.label} ({self.target.address})"
         if self._via:
             text += f" via {self._via}"
         return text
@@ -373,12 +375,12 @@ class Probe:
         route = self.source.run(route_cmd, timeout=30, check=False, sudo=True)
         routes = route.json_list() if route.ok else []
         if not route.ok:
-            result.errors.append(f"ip route get on {self.source.host}: {_why(route)}")
+            result.errors.append(f"ip route get on {self.source.node.name}: {_why(route)}")
         if routes:
             result.out_interface = routes[0].str("dev", default="")
             result.source_address = routes[0].str("prefsrc", default="")
         watcher = None
-        if self.target.endpoint is not None:
+        if self.target.netns is not None:
             watcher = threading.Thread(target=result._watch_arrivals, daemon=True)  # pylint: disable=protected-access
             watcher.start()
             time.sleep(1)  # let tcpdump start before the first packet
@@ -418,7 +420,7 @@ class Arrival:
 @dataclass
 class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
     """What a probe saw: replies and round trips at the source, the route it took out, and (when the target
-    is an endpoint) the interfaces the echo requests arrived on at the far end."""
+    is a namespace) the interfaces the echo requests arrived on at the far end."""
 
     probe: Probe
     sent: int = 0
@@ -433,7 +435,7 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
 
     def _watch_arrivals(self) -> None:
         target = self.probe.target
-        if target.endpoint is None:
+        if target.netns is None:
             return
         # The ping sends one packet each 0.2 s and waits REPLY_WAIT for the last reply. An interface that
         # sees no packet listens until the end, so this time sets the duration of the probe.
@@ -448,15 +450,15 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
             ' | sed -u "s/^/$i /" &\n'
             "done\nwait"
         )
-        out = target.endpoint.run(cmd, timeout=listen + 30, check=False, sudo=True)
+        out = target.netns.run(cmd, timeout=listen + 30, check=False, sudo=True)
         if not out.ok:
-            self.errors.append(f"tcpdump on {target.endpoint.host}: {_why(out)}")
+            self.errors.append(f"tcpdump on {target.netns.node.name}: {_why(out)}")
         for line in out.stdout.splitlines():
             # eth0 16:50:01.123456 IP 10.244.1.2 > 10.244.0.5: ICMP echo request, ...
             if found := re.match(r"(\S+) \S+ IP (\S+) > ", line):
                 self.arrivals.append(Arrival(found.group(1), found.group(2)))
             elif not re.match(r"\S+ (\s*$|tcpdump: verbose|listening on|\d+ packets? )", line):
-                self.errors.append(f"tcpdump on {target.endpoint.host}: {line}")
+                self.errors.append(f"tcpdump on {target.netns.node.name}: {line}")
 
     def _evidence(self) -> JSON:
         evidence: JSON = {
@@ -476,7 +478,7 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
     def expect_reachable(self) -> Expectation:
         """At least one echo came back."""
         return _expect(
-            f"reachable: {self.probe.describe()}", self.received > 0, self.probe.source.host, self._evidence()
+            f"reachable: {self.probe.describe()}", self.received > 0, self.probe.source.node.name, self._evidence()
         )
 
     def expect_unreachable(self) -> Expectation:
@@ -484,7 +486,7 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         return _expect(
             f"not reachable: {self.probe.describe()}",
             self.sent > 0 and self.received == 0,
-            self.probe.source.host,
+            self.probe.source.node.name,
             self._evidence(),
         )
 
@@ -496,16 +498,15 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         return _expect(
             f"loss under {below:g}%: {self.probe.describe()}",
             loss < below,
-            self.probe.source.host,
+            self.probe.source.node.name,
             {**self._evidence(), "loss_percent": loss},
         )
 
     def expect_latency(self, max_below_ms: float) -> Expectation:
         """Every echo came back within `max_below_ms` milliseconds."""
         ok = self.rtt_max is not None and self.rtt_max < max_below_ms
-        return _expect(
-            f"latency under {max_below_ms:g} ms: {self.probe.describe()}", ok, self.probe.source.host, self._evidence()
-        )
+        name = f"latency under {max_below_ms:g} ms: {self.probe.describe()}"
+        return _expect(name, ok, self.probe.source.node.name, self._evidence())
 
     def expect_path(
         self, out: str | None = None, source: str | None = None, arrives_on: str | None = None
@@ -523,7 +524,7 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
                 problems.append(f"arrived on {seen or 'nothing'}, not {arrives_on}")
                 problems += self.errors  # for example: tcpdump is not installed
         evidence = {"problems": problems, **self._evidence()}  # first: the log line shows the start
-        return _expect(f"path: {self.probe.describe()}", not problems, self.probe.source.host, evidence)
+        return _expect(f"path: {self.probe.describe()}", not problems, self.probe.source.node.name, evidence)
 
     def expect_mtu(self, mtu: int) -> Expectation:
         """The path carries packets of exactly `mtu` bytes with Don't Fragment set, and nothing larger."""
@@ -535,7 +536,7 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
             f"{mtu} bytes received": fits.received,
             f"{mtu + 1} bytes received": too_big.received,
         }
-        return _expect(f"path MTU {mtu}: {self.probe.describe()}", ok, self.probe.source.host, evidence)
+        return _expect(f"path MTU {mtu}: {self.probe.describe()}", ok, self.probe.source.node.name, evidence)
 
     def _resend(self, size: int) -> "ProbeResult":
         again = ProbeResult(self.probe)
@@ -567,7 +568,7 @@ def _offloaded(entry: Json) -> bool:
 class TcState:
     """tc qdiscs and filters on one device, as read; expect_* record checks, packets() reads counters."""
 
-    endpoint: Endpoint
+    netns: NetNS
     dev: str
     qdiscs: list[Json]
     filters: dict[str, list[Json]]  # "ingress" / "egress" -> filter entries with options
@@ -587,7 +588,7 @@ class TcState:
     def expect_qdisc(self, kind: str) -> Expectation:
         kinds = [q.str("kind", default="") for q in self.qdiscs]
         return _expect(
-            f"tc qdisc {kind} on {self.endpoint.label} {self.dev}", kind in kinds, self.endpoint.host, {"qdiscs": kinds}
+            f"tc qdisc {kind} on {self.netns.label} {self.dev}", kind in kinds, self.netns.node.name, {"qdiscs": kinds}
         )
 
     def expect_filter(
@@ -598,14 +599,14 @@ class TcState:
         found = self.find(direction, kind, match)
         if offloaded is not None:
             found = [entry for entry in found if _offloaded(entry) == offloaded]
-        name = f"tc {direction} {kind} filter on {self.endpoint.label} {self.dev}"
+        name = f"tc {direction} {kind} filter on {self.netns.label} {self.dev}"
         if match is not None:
             name += f" matching {json.dumps(plain(match), separators=(',', ':'))}"
         if offloaded is True:
             name += ", in hardware"
         if offloaded is False:
             name += ", in software"
-        return _expect(name, found, self.endpoint.host, {"filters": list(self.filters.get(direction, []))})
+        return _expect(name, found, self.netns.node.name, {"filters": list(self.filters.get(direction, []))})
 
     def packets(self, direction: str, kind: str | None = None, match: Mapping[str, JSONInput] | None = None) -> int:
         """Packets the matching filters' actions have seen (read tc again for a newer count)."""

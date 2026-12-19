@@ -76,7 +76,7 @@ reaches the hosts of an Ansible inventory over SSH:
   its `ansible_host` is the name or one of the addresses of the node (InternalIP, ExternalIP or
   Hostname). Then `node.name` is the Kubernetes name, `node.address` is the address for SSH, and
   `node.inventory_name` is the name in the inventory. `nodes.get()` accepts each of the three. The
-  Kubernetes questions of a node (`node.pods()`, `node.cordon()`) and `pod.run()` need the cluster.
+  Kubernetes questions of a node (`node.pods()`, `node.cordon()`) and `pod.netns` need the cluster.
 
 `Platform(inventory=..., kubeconfig=..., ...)` is `Kubernetes` and `Nodes(..., kubernetes=k8s)`
 for one site, with `api.wait` (`Wait`) and `api.ansible` (`Ansible`). It takes the keywords of both.
@@ -113,7 +113,7 @@ under sudo. A str runs in `sh`. A list is an exact command with no shell:
 `node.run(["iptables-save", "-t", "nat"], sudo=True)` sends
 `sudo -n -- iptables-save -t nat`, so a sudoers rule can allow exactly that command. A method that needs root for its own work uses sudo, and its
 docstring tells this: for example `node.journal()`, `node.replace_file()`,
-`pod.run()` and the network probes. ktest-api does not check the SSH host keys
+`pod.netns.run()` and the network probes. ktest-api does not check the SSH host keys
 and does not record them.
 
 Relative paths are relative to the current directory.
@@ -180,15 +180,17 @@ file itself, and gives the values to the keywords.
   `delete`, `scale`.
 - A `Pod` (from `api.k8s.pods(...)` or `pod(...)`): `name`, `namespace`, `node`, `phase`,
   `state`, `ready`, `restarts`, `ips` (the IP addresses from `status.podIPs`, IPv4 and IPv6) and
-  `raw` (the full object). `pod.interfaces()` and `pod.address_of()` read the addresses inside the
-  pod.
+  `raw` (the full object). `pod.netns` is the network namespace of the pod: `pod.netns.interfaces()`
+  and `pod.netns.address_of()` read the addresses inside the pod.
 - `api.wait`: `node_ready`, `pods_settled`, `new_boot`, `until`. A long wait writes a "still waiting"
   line each 60 seconds. `until(..., status=fn)` adds the return value of `fn()` to the line.
   `report_every="5s"` writes the line more often.
 - `api.ansible.play(...)`: an Ansible play. `ktest_api.Ansible(inventory)` gives the same without a
   cluster.
-- `ktest_api.net`: network probes. `x.probe(target).run()` pings from a node or a pod. When the
-  target is a node or a pod, tcpdump on the target sees on which interface the pings arrive. Each
+- `ktest_api.net`: network namespaces and probes. `node.netns` is the host network namespace of a
+  node, and `pod.netns` the namespace of a pod. `a.netns.probe(b.netns).run()` pings from one
+  namespace to another. `b.netns.at("eth0.100")` addresses one interface. When the target is a
+  namespace, tcpdump in the target sees on which interface the pings arrive. Each
   version of tcpdump works. If a part of the probe cannot see its data (for example, tcpdump is not
   installed), `result.errors` and the evidence of `expect_path` tell why.
 - `ktest_api.registry`: files from container images. `ktest_api.deb`: files from Debian packages
@@ -267,13 +269,13 @@ install it. In ktest, `make kind` installs it (`hack/shields.yaml`).
 
 ## Network interfaces and devices
 
-An `Interface` is a Linux network interface (a `net_device`): `node.interface(name)`
-or `pod.interface(name)`. Its methods run `ethtool` in the same network namespace.
+An `Interface` is a Linux network interface (a `net_device`): `node.netns.interface(name)`
+or `pod.netns.interface(name)`. Its methods run `ethtool` in the same network namespace.
 A `Device` is the hardware behind an interface: one device on a bus, mostly a PCI
 function. All the methods are questions. They change nothing.
 
 ```python
-eth = node.interface("enp59s0f0")         # None if there is no such interface
+eth = node.netns.interface("enp59s0f0")   # None if there is no such interface
 eth.driver()                              # DriverInfo(driver="mlx5_core", version=..., firmware="16.35.2000 (...)", bus="0000:3b:00.0")
 eth.link()                                # LinkInfo(speed_mbps=25000, duplex="full", autoneg=True, up=True)
 eth.features()["tcp-segmentation-offload"]  # Feature(on=True, fixed=False)      (ethtool -k)

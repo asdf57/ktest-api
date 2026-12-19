@@ -36,7 +36,7 @@ from .engine.ansible import Runner
 from .engine.proc import background, timestamp
 from .engine.ssh import Client as SSHClient
 from ._json import Json
-from .net import Endpoint
+from .net import NetNS
 from .result import Boot, Handle, Result
 from ._util import Duration, abs_path, name_of, seconds
 from ._values import Table
@@ -289,8 +289,9 @@ def parse_iptables_save(text: str) -> dict[str, list[str]]:
     return chains
 
 
-class Node(Endpoint):
-    """A node of the site. It is also a network endpoint: its host network namespace (see ktest_api.net)."""
+class Node:
+    """A node of the site: a host of the inventory, over SSH. node.netns is its host network namespace,
+    and node.cri its container runtime."""
 
     def __init__(self, spec: inv.Node, nodes: "Nodes") -> None:
         self.name: str = spec.name  # the Kubernetes name, if the node is in the cluster
@@ -299,6 +300,7 @@ class Node(Endpoint):
         self.user: str | None = spec.user or None
         self.in_cluster: bool = spec.in_cluster
         self.cri = Cri(self)  # the container runtime of the node, through crictl (ktest_api.cri)
+        self.netns = NetNS(self)  # the host network namespace of the node (ktest_api.net)
         self._spec = spec
         self._nodes = nodes
 
@@ -350,15 +352,6 @@ class Node(Endpoint):
             raise KeyError(f"node {self.name} is not in the Ansible inventory")
         return copy.deepcopy(self._nodes.inventory_data().obj("hosts", host, "hostvars"))
 
-    @override
-    @property
-    def host(self) -> str:
-        return self.name
-
-    @override
-    def host_node(self) -> "Node":
-        return self
-
     def devices(self) -> builtins.list[Device]:
         """The devices behind the interfaces of the node (from /sys/class/net/*/device), one entry for
         each device. Interfaces with no device (veth, bridge, vxlan, lo) add nothing."""
@@ -374,12 +367,6 @@ class Node(Endpoint):
             return None
         raise CommandFailed(self.name, "ofed_info -s", res)
 
-    @override
-    @property
-    def label(self) -> str:
-        return self.name
-
-    @override
     def run(
         self,
         cmd: str | list[str],

@@ -48,7 +48,7 @@ from ._json import JSON, Json, JSONError, JSONInput, JSONValue
 from .engine.ansible import AnsibleError
 from ._values import RestartKind, ScaleKind, Table
 from .device import Device, Mlx, MlxFirmware, MlxParam, Vf, VfCount
-from .net import DriverInfo, Expectation, Feature, Interface, Limit, LinkInfo, ProbeResult
+from .net import DriverInfo, Expectation, Feature, Interface, Limit, LinkInfo, NetNS, ProbeResult
 from .platform import Platform
 
 __all__ = [
@@ -83,6 +83,7 @@ __all__ = [
     "Mlx",
     "MlxFirmware",
     "MlxParam",
+    "NetNS",
     "Node",
     "NodeGroup",
     "Nodes",

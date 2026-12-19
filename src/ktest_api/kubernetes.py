@@ -12,18 +12,18 @@ import time
 import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, get_args, override
+from typing import TYPE_CHECKING, get_args
 
 from . import _values
-from ._current import CommandFailed, InvalidValue, KtestError
+from ._current import InvalidValue, KtestError
 from .engine import inventory as inv
 from .engine.kube import Client as KubeClient
 from .engine.kube import ListOptions, Ref, StatusError, applyable, decode
 from .engine.kube import is_not_found
 from .engine.proc import background
 from ._json import JSON, Json, JSONInput, JSONValue, get_dict, plain
-from .net import Endpoint, pod_netns_command
-from .result import Handle, Result
+from .net import NetNS
+from .result import Handle
 from ._util import Duration, abs_path, name_of, seconds
 from ._values import RestartKind, ScaleKind
 
@@ -54,10 +54,8 @@ def inverse_merge(old: JSONValue, patch: JSONValue) -> JSONValue:
 
 
 @dataclass
-class Pod(Endpoint):
-    """A pod as the API reports it. It is also a network endpoint. run() runs in the network
-    namespace of the pod. The command enters the namespace from the node of the pod, with the tools of
-    the node (see ktest_api.net)."""
+class Pod:
+    """A pod as the API reports it. pod.netns is its network namespace, on its node (ktest_api.net)."""
 
     namespace: str
     name: str
@@ -101,17 +99,22 @@ class Pod(Endpoint):
             _nodes=nodes,
         )
 
-    @override
-    @property
-    def host(self) -> str:
-        if not self.node:
-            raise LookupError(f"pod {self.namespace}/{self.name} is not scheduled on a node")
-        return self.node
-
-    @override
     @property
     def label(self) -> str:
+        """The name in the form namespace/name."""
         return f"{self.namespace}/{self.name}"
+
+    @property
+    def netns(self) -> NetNS:
+        """The network namespace of the pod, on its node. ktest-api enters it with nsenter, as root.
+
+        Raises KtestError if the pod is not on a node yet, or if it came from a Kubernetes client without
+        Nodes (use a Platform)."""
+        if self._nodes is None:
+            raise KtestError(f"pod {self.label}: no SSH access to its node: get it from Platform.k8s.pods()")
+        if not self.node:
+            raise KtestError(f"pod {self.label} is not scheduled on a node")
+        return NetNS(self._nodes.get(self.node), self.uid, self.label)
 
     @property
     def runtime_uid(self) -> str:
@@ -120,24 +123,6 @@ class Pod(Endpoint):
         For a static pod, the API shows a mirror pod with a different UID. The runtime UID is in the
         annotation kubernetes.io/config.mirror of the mirror pod. For other pods, the two UIDs are equal."""
         return self.raw.str("metadata", "annotations", "kubernetes.io/config.mirror", default=self.uid)
-
-    @override
-    def run(
-        self, cmd: str, sudo: bool = True, timeout: Duration = 60, stdin: str | None = None, check: bool = True
-    ) -> "Result":
-        """Run a command in the network namespace of the pod, on its node, with the tools of the node.
-        The command enters the namespace with nsenter, which needs root: thus the default is
-        sudo=True.
-
-        Raises CommandFailed if check=True and the exit code is not 0."""
-        if self._nodes is None:
-            raise KtestError(f"pod {self.label} has no SSH access to its node: get it from Platform.k8s.pods()")
-        res = self._nodes.get(self.host).run(
-            pod_netns_command(self.uid, cmd), sudo=sudo, timeout=timeout, stdin=stdin, check=False
-        )
-        if check and not res.ok:
-            raise CommandFailed(self.label, cmd, res)
-        return res
 
     @property
     def running(self) -> bool:

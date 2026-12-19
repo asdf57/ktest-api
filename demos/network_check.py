@@ -33,7 +33,7 @@ with session() as api:
     pod = api.wait.until(lambda: next(iter(api.k8s.running_pods(NAMESPACE)), None), timeout="3m", what="pod running")
     assert pod is not None  # until() returns the first true value
 
-    eth0 = pod.interface("eth0")
+    eth0 = pod.netns.interface("eth0")
     if eth0 is None:
         sys.exit(f"{pod.label}: no eth0")
     print(f"{pod.label} on {NODE}: eth0 {', '.join(eth0.addresses)}, MTU {eth0.mtu}")
@@ -42,7 +42,7 @@ with session() as api:
     api_ip = api_server.str("subsets", 0, "addresses", 0, "ip", default="")
 
     for other in api.nodes:
-        result = pod.probe(other).count(5).run()
+        result = pod.netns.probe(other.netns).count(5).run()
         ok = all(
             [
                 result.expect_reachable(),
@@ -56,7 +56,7 @@ with session() as api:
             f" avg {result.rtt_avg} ms {'ok' if ok else 'FAILED'}"
         )
     if api_ip:
-        result = pod.probe(api_ip).count(5).run()
+        result = pod.netns.probe(api_ip).count(5).run()
         print(
             f"  -> API server {api_ip}: {result.received}/{result.sent} back"
             f" {'ok' if result.expect_reachable() else 'FAILED'}"
@@ -67,7 +67,7 @@ with session() as api:
     # drops the packets.
     for remote in api.nodes.others(NODE):
         if remote.has_file("/sys/class/net/flannel.1"):
-            fits = pod.probe(remote.at("flannel.1")).run().expect_mtu(eth0.mtu)
+            fits = pod.netns.probe(remote.netns.at("flannel.1")).run().expect_mtu(eth0.mtu)
             print(f"  path MTU {eth0.mtu} over VXLAN to {remote.name}: {'ok' if fits else 'FAILED'}")
 
     namespace.undo()

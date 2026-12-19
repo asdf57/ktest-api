@@ -1,12 +1,11 @@
-"""Tests for Endpoint.interface(). The method finds one interface by its name in the output of ip -j -d addr."""
+"""Tests for NetNS: interface() finds one interface by its name in the output of ip -j -d addr, and a
+probe reads its capture."""
 
 import json
 import unittest
-from typing import override
 
-from ktest_api._json import Json
 from ktest_api import Result
-from ktest_api.net import Endpoint, Probe, ProbeResult, Target
+from ktest_api.net import NetNS, Probe, ProbeResult, Target
 
 IP_ADDR = [
     {
@@ -19,63 +18,37 @@ IP_ADDR = [
 ]
 
 
-class _Result:
-    def __init__(self, stdout: str) -> None:
-        self.stdout = stdout
+class _Node:
+    """A node for a NetNS: its run() gives one fixed result."""
 
-    def json_list(self) -> list[Json]:
-        return [Json(i) for i in json.loads(self.stdout)]
+    def __init__(self, name: str, result: Result) -> None:
+        self.name = name
+        self.result = result
+
+    def run(self, *_: object, **__: object) -> Result:
+        return self.result
 
 
-class _Pod(Endpoint):
-    @override
-    def run(self, cmd, sudo=False, timeout=60, stdin=None, check=True):  # type: ignore[override]
-        return _Result(json.dumps(IP_ADDR))
+def _netns(name: str, result: Result, label: str) -> NetNS:
+    return NetNS(_Node(name, result), label=label)  # ty: ignore[invalid-argument-type]  # a fake node
 
-    @property
-    @override
-    def host(self) -> str:
-        return "w1"
 
-    @property
-    @override
-    def label(self) -> str:
-        return "ns/pod"
+def _pod() -> NetNS:
+    return _netns("w1", Result(0, json.dumps(IP_ADDR), "", 0.0), "ns/pod")
 
 
 class TestInterface(unittest.TestCase):
     def test_the_named_interface(self) -> None:
-        eth0 = _Pod().interface("eth0")
+        eth0 = _pod().interface("eth0")
         assert eth0 is not None
         self.assertEqual((eth0.name, eth0.mtu, eth0.up, eth0.addresses), ("eth0", 1450, True, ["10.244.1.5"]))
 
     def test_none_when_the_interface_does_not_exist(self) -> None:
-        self.assertIsNone(_Pod().interface("flannel.1"))
-
-
-class _Capture(Endpoint):
-    """The far end of a probe. run() returns the given output of the capture command."""
-
-    def __init__(self, result: Result) -> None:
-        self.result = result
-
-    @override
-    def run(self, cmd, sudo=False, timeout=60, stdin=None, check=True):  # type: ignore[override]
-        return self.result
-
-    @property
-    @override
-    def host(self) -> str:
-        return "w2"
-
-    @property
-    @override
-    def label(self) -> str:
-        return "ns/b"
+        self.assertIsNone(_pod().interface("flannel.1"))
 
 
 def capture(result: Result) -> ProbeResult:
-    probe = ProbeResult(Probe(_Pod(), Target(_Capture(result), "10.244.2.7")))
+    probe = ProbeResult(Probe(_pod(), Target(_netns("w2", result, "ns/b"), "10.244.2.7")))
     probe._watch_arrivals()  # pylint: disable=protected-access
     return probe
 

@@ -146,7 +146,7 @@ class NicTest(SDKTestCase):
         self.node = self.t.node("w1")
 
     def test_ethtool_questions(self) -> None:
-        eth = self.node.interface("enp59s0f0")
+        eth = self.node.netns.interface("enp59s0f0")
         assert eth is not None
         self.assertEqual((eth.driver().driver, eth.driver().bus), ("mlx5_core", "0000:3b:00.0"))
         link = eth.link()
@@ -176,7 +176,7 @@ class NicTest(SDKTestCase):
 
     def test_a_failure_raises(self) -> None:
         self.exec.table = {"ip -j -d addr": ok(IP_ADDR), "ethtool": Result(1, "", "No such device", 0.0)}
-        eth = self.node.interface("enp59s0f0")
+        eth = self.node.netns.interface("enp59s0f0")
         assert eth is not None
         for question in (eth.driver, eth.rings, eth.module):
             with self.assertRaises(Exception) as caught:
@@ -202,7 +202,7 @@ class NicTest(SDKTestCase):
             virtio.devlink_info()
 
     def test_interface_to_device(self) -> None:
-        eth = self.node.interface("enp59s0f0")
+        eth = self.node.netns.interface("enp59s0f0")
         assert eth is not None
         self.assertEqual(eth.device(), self.node.devices()[0])
         self.assertIn("/sys/class/net/enp59s0f0/device", self.exec.commands[-2])

@@ -302,7 +302,7 @@ class ReadTools:
 
     def node_interfaces(self, node: str) -> list[dict[str, Any]]:
         """The network interfaces of a node: the name, the kind, the MTU, up or down, the addresses."""
-        return as_dicts(ask(self._node(node).interfaces))
+        return as_dicts(ask(self._node(node).netns.interfaces))
 
     def node_units(self, node: str) -> list[dict[str, Any]]:
         """The systemd units that started in the current boot of a node, in the order of their start,

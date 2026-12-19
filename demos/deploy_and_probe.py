@@ -44,7 +44,7 @@ with ktest_api.Platform(inventory=args.inventory, ssh_key=args.ssh_key) as api:
             lambda: len(api.k8s.running_pods(NS, selector="app=latency-check")) == 2, timeout="2m", what="both pods run"
         )
         src, dst = sorted(api.k8s.pods(NS, selector="app=latency-check"), key=lambda p: p.name)
-        result = src.probe(dst).count(20).run()  # a measurement: it returns data, also for a failure
+        result = src.netns.probe(dst.netns).count(20).run()  # a measurement: it returns data, also for a failure
         print(f"{a.name} -> {b.name}: {result.received} of {result.sent} replies, rtt avg {result.rtt_avg} ms")
         verdict = result.expect_latency(max_below_ms=5.0)  # judges the data, records nothing
         print(f"{verdict.name}: {'ok' if verdict.ok else 'FAILED'}")

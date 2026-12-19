@@ -28,7 +28,7 @@ def pause_pod(ns: str, pod: str, node: str) -> JSON:
 
 
 def ping(source: Pod, destination: Pod) -> float:
-    result = source.probe(destination).count(10).run()
+    result = source.netns.probe(destination.netns).count(10).run()
     result.expect_reachable()
     return result.rtt_avg or 0.0
 
@@ -50,9 +50,9 @@ with session() as api:
         a, b = sorted(api.k8s.pods(NAMESPACE), key=lambda p: p.name)
 
         before = ping(a, b)
-        a.run(f"tc qdisc add dev eth0 root netem delay {DELAY_MS}ms")
+        a.netns.run(f"tc qdisc add dev eth0 root netem delay {DELAY_MS}ms")
         during = ping(a, b)
-        a.run("tc qdisc del dev eth0 root")  # the qdisc is in the pod: the namespace delete also removes it
+        a.netns.run("tc qdisc del dev eth0 root")  # the qdisc is in the pod: the namespace delete also removes it
         after = ping(a, b)
     finally:
         namespace.undo()

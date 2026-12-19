@@ -63,7 +63,7 @@ consumer (ktest, a script, the MCP server)
   no layer between them, and no global state. A program can open more than one client of each kind.
 - **The link** (`Nodes(..., kubernetes=k8s)`): each inventory host that matches a Kubernetes node
   gets the Kubernetes name. A node can then answer Kubernetes questions (`node.pods()`,
-  `node.cordon()`), and a pod can run commands on its node (`pod.run()`). `Platform` makes this
+  `node.cordon()`), and a pod can run commands in its network namespace (`pod.netns.run()`). `Platform` makes this
   link, and adds `wait` and `ansible`.
 - **Close** (`Nodes.close()`, `Platform.close()`): stops the local SSH master processes. It
   changes nothing on the site. A client that the consumer did not close closes when Python exits
@@ -71,8 +71,11 @@ consumer (ktest, a script, the MCP server)
 - **Clients below** (`engine/`): the SSH, Kubernetes and Ansible clients. They know nothing about
   tests or consumers. They log with the logging module, and they raise `KtestError` subclasses.
 - **Data** (`_json.py`): data from the site is a `Json`: a dict with typed reads along a path.
-- **Network** (`net.py`): a `Node` and a `Pod` are endpoints. A probe runs in the network namespace
-  of the source, with the tools of the node (`nsenter`). Thus a pod needs no tools.
+- **Network** (`net.py`): a node has a host network namespace (`node.netns`), and a pod has one
+  network namespace (`pod.netns`). Both are a `NetNS`. A command or a probe runs in the namespace,
+  with the tools of the node; a pod namespace is entered with `nsenter`. Thus a pod needs no tools.
+  The objects follow the real system: a part that an object has is an attribute (`node.netns`,
+  `node.cri`), not a base class.
 - **Images** (`registry.py`): `Image(ref).file(path)` and `.extract(path, dest)` read files from a
   registry over HTTPS with the standard library. No Docker is needed.
 - **Clients for other systems** (`osb.py`, `shields.py`): plain classes over the public API. The

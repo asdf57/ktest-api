@@ -1,6 +1,6 @@
 """The hardware behind a network interface: one device on a bus, mostly a PCI function.
 
-    eth = node.interface("enp59s0f0")
+    eth = node.netns.interface("enp59s0f0")
     dev = eth.device()                  # None for veth, bridge, vxlan, lo
     if dev and dev.role == "pf":
         print(dev.vf_count(), [vf.mac for vf in dev.vfs()])
