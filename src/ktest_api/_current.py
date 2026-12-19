@@ -32,7 +32,8 @@ class CommandFailed(KtestError):
     """A node command exits with a code other than 0, and check=True."""
 
     def __init__(self, node: str, cmd: str, result: "Result") -> None:
-        super().__init__(f"{node}: `{cmd}` exited {result.rc}: {result.stderr.strip()[:500]}")
+        cause = result.stderr.strip() or result.stdout.strip() or "no output"  # mstflint writes errors to stdout
+        super().__init__(f"{node}: `{cmd}` exited {result.rc}: {cause[:500]}")
         self.result = result
 
 

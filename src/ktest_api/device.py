@@ -38,7 +38,8 @@ done"""
 ALL_DEVICES = "set -- /sys/class/net/*/device\n" + DEVICE_FIELDS
 # Prints "<index> <address>" for each VF of the PF at "$1".
 VF_ADDRESSES = r"""for f in "$1"/virtfn*; do
-  t=$(readlink -e -- "$f") && printf '%s %s\n' "${f##*virtfn}" "${t##*/}"
+  t=$(readlink -e -- "$f") || continue
+  printf '%s %s\n' "${f##*virtfn}" "${t##*/}"
 done"""
 
 

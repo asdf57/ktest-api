@@ -146,7 +146,8 @@ class Interface:
         return found
 
     def rings(self) -> dict[str, Limit] | None:
-        """The ring sizes (ethtool -g), for example {"rx": Limit(current=1024, max=8192)}. Returns None if
+        """The ring sizes (ethtool -g), for example {"rx": Limit(current=1024, max=8192)}. A name with spaces
+        gets "-" ("rx-mini"). Returns None if
         the driver does not support it."""
         out = self._ethtool_optional("-g")
         return None if out is None else _limits(out)
@@ -159,15 +160,16 @@ class Interface:
 
     def coalesce(self) -> dict[str, str] | None:
         """The interrupt coalescing settings (ethtool -c), for example {"rx-usecs": "8", "adaptive-rx":
-        "on"}. Returns None if the driver does not support it."""
+        "on", "cqe-mode-rx": "on"}. Returns None if the driver does not support it."""
         out = self._ethtool_optional("-c")
         if out is None:
             return None
         found: dict[str, str] = {}
         for line in out.splitlines()[1:]:
-            adaptive = re.match(r"Adaptive RX:\s*(\S+)\s+TX:\s*(\S+)", line.strip())
-            if adaptive:
-                found["adaptive-rx"], found["adaptive-tx"] = adaptive.groups()
+            pair = re.fullmatch(r"(.+?) RX:\s*(\S+)\s+TX:\s*(\S+)", line.strip())  # "Adaptive RX: on  TX: off"
+            if pair:
+                name = pair.group(1).lower().replace(" ", "-")
+                found[f"{name}-rx"], found[f"{name}-tx"] = pair.group(2), pair.group(3)
                 continue
             name, sep, value = line.partition(":")
             if sep and name.strip():
@@ -225,7 +227,7 @@ def _limits(text: str) -> dict[str, Limit]:
         elif section is not None:
             key, sep, value = stripped.partition(":")
             if sep and value.strip().isdigit():
-                section[key.strip().lower()] = int(value.strip())
+                section[key.strip().lower().replace(" ", "-")] = int(value.strip())
     return {k: Limit(v, maxes[k]) for k, v in current.items() if k in maxes}
 
 

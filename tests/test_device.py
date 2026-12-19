@@ -24,7 +24,7 @@ ETHTOOL_G = (
     "Ring parameters for enp59s0f0:\nPre-set maximums:\nRX:\t\t8192\nRX Mini:\tn/a\nTX:\t\t8192\n"
     "Current hardware settings:\nRX:\t\t1024\nRX Mini:\tn/a\nTX:\t\t1024\nTCP data split:\toff\n"
 )
-ETHTOOL_C = "Coalesce parameters for enp59s0f0:\nAdaptive RX: on  TX: off\nrx-usecs: 8\nrx-frames: 128\n"
+ETHTOOL_C = "Coalesce parameters for enp59s0f0:\nAdaptive RX: on  TX: off\nrx-usecs: 8\nrx-frames: 128\nCQE mode RX: on  TX: off\n"
 ETHTOOL_A = "Pause parameters for enp59s0f0:\nAutonegotiate:\toff\nRX:\t\ton\nTX:\t\ton\n"
 ETHTOOL_S = "NIC statistics:\n     rx_packets: 123\n     rx_discards_phy: 0\n     ch0_arm: -\n"
 DEVICES = (
@@ -156,7 +156,15 @@ class NicTest(SDKTestCase):
         assert rings is not None
         self.assertEqual((rings["rx"].current, rings["rx"].max, set(rings)), (1024, 8192, {"rx", "tx"}))
         self.assertEqual(
-            eth.coalesce(), {"adaptive-rx": "on", "adaptive-tx": "off", "rx-usecs": "8", "rx-frames": "128"}
+            eth.coalesce(),
+            {
+                "adaptive-rx": "on",
+                "adaptive-tx": "off",
+                "rx-usecs": "8",
+                "rx-frames": "128",
+                "cqe-mode-rx": "on",
+                "cqe-mode-tx": "off",
+            },
         )
         self.assertEqual(eth.pause(), {"autonegotiate": False, "rx": True, "tx": True})
         self.assertEqual(eth.stats(), {"rx_packets": 123, "rx_discards_phy": 0})
