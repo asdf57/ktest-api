@@ -4,7 +4,11 @@ probe reads its capture."""
 import json
 import unittest
 
-from ktest_api import Result
+from types import SimpleNamespace
+
+from ktest_api import CommandFailed, KtestError, Result
+from ktest_api._json import Json
+from ktest_api.cri import Sandbox
 from ktest_api.net import NetNS, Probe, ProbeResult, Target
 
 IP_ADDR = [
@@ -18,23 +22,76 @@ IP_ADDR = [
 ]
 
 
-class _Node:
-    """A node for a NetNS: its run() gives one fixed result."""
+class _Cri:
+    """The container runtime of a fake node: one sandbox, or none."""
 
-    def __init__(self, name: str, result: Result) -> None:
+    def __init__(self, sandbox: Sandbox | None, pid: int | None = 4242) -> None:
+        self._sandbox = sandbox
+        self._pid = pid
+
+    def sandbox(self, _pod: object) -> Sandbox | None:
+        return self._sandbox
+
+    def inspect(self, _item: object) -> Json:
+        return Json({"info": {"pid": self._pid}} if self._pid else {"info": {}})
+
+
+class _Node:
+    """A node for a NetNS: its run() records the command and gives one fixed result."""
+
+    def __init__(self, name: str, result: Result, cri: _Cri | None = None) -> None:
         self.name = name
         self.result = result
+        self.cri = cri
+        self.calls: list[tuple[object, bool]] = []
 
-    def run(self, *_: object, **__: object) -> Result:
+    def run(self, cmd: object, sudo: bool = False, **__: object) -> Result:
+        self.calls.append((cmd, sudo))
         return self.result
 
 
-def _netns(name: str, result: Result, label: str) -> NetNS:
-    return NetNS(_Node(name, result), label=label)  # ty: ignore[invalid-argument-type]  # a fake node
+def _netns(name: str, result: Result) -> NetNS:
+    return NetNS(_Node(name, result))  # ty: ignore[invalid-argument-type]  # a fake node
 
 
 def _pod() -> NetNS:
-    return _netns("w1", Result(0, json.dumps(IP_ADDR), "", 0.0), "ns/pod")
+    return _netns("w1", Result(0, json.dumps(IP_ADDR), "", 0.0))
+
+
+def _sandbox(state: str = "ready") -> Sandbox:
+    return Sandbox("sb1", "a", "demo", "uid-1", state, 0.0, 0, {}, {}, None, Json({}))
+
+
+def _pod_netns(node: _Node) -> NetNS:
+    pod = SimpleNamespace(label="demo/a")
+    return NetNS(node, pod)  # ty: ignore[invalid-argument-type]  # a fake node and pod
+
+
+class TestRun(unittest.TestCase):
+    def test_host_runs_the_exact_command(self) -> None:
+        node = _Node("w1", Result(0, "", "", 0.0))
+        NetNS(node).run(["ip", "route"])  # ty: ignore[invalid-argument-type]
+        self.assertEqual(node.calls, [(["ip", "route"], False)])
+
+    def test_pod_enters_the_sandbox_namespace(self) -> None:
+        node = _Node("w1", Result(0, "", "", 0.0), _Cri(_sandbox()))
+        _pod_netns(node).run(["ip", "route"])
+        self.assertEqual(node.calls, [(["nsenter", "--net=/proc/4242/ns/net", "--", "ip", "route"], True)])
+
+    def test_pod_without_a_ready_sandbox(self) -> None:
+        for cri in (_Cri(None), _Cri(_sandbox("notready"))):
+            with self.assertRaisesRegex(KtestError, "demo/a: no ready sandbox on w1"):
+                _pod_netns(_Node("w1", Result(0, "", "", 0.0), cri)).run(["true"])
+
+    def test_pod_without_a_pid(self) -> None:
+        with self.assertRaisesRegex(KtestError, "no pid for sandbox sb1"):
+            _pod_netns(_Node("w1", Result(0, "", "", 0.0), _Cri(_sandbox(), pid=None))).run(["true"])
+
+    def test_a_failed_command_raises(self) -> None:
+        node = _Node("w1", Result(1, "", "boom", 0.0), _Cri(_sandbox()))
+        with self.assertRaises(CommandFailed):
+            _pod_netns(node).run(["false"])
+        self.assertFalse(_pod_netns(node).run(["false"], check=False).ok)
 
 
 class TestInterface(unittest.TestCase):
@@ -48,7 +105,7 @@ class TestInterface(unittest.TestCase):
 
 
 def capture(result: Result) -> ProbeResult:
-    probe = ProbeResult(Probe(_pod(), Target(_netns("w2", result, "ns/b"), "10.244.2.7")))
+    probe = ProbeResult(Probe(_pod(), Target(_netns("w2", result), "10.244.2.7")))
     probe._watch_arrivals()  # pylint: disable=protected-access
     return probe
 

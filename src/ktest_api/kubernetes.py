@@ -114,7 +114,7 @@ class Pod:
             raise KtestError(f"pod {self.label}: no SSH access to its node: get it from Platform.k8s.pods()")
         if not self.node:
             raise KtestError(f"pod {self.label} is not scheduled on a node")
-        return NetNS(self._nodes.get(self.node), self.uid, self.label)
+        return NetNS(self._nodes.get(self.node), self)
 
     @property
     def runtime_uid(self) -> str:

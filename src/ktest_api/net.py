@@ -23,12 +23,13 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, override
 
 from . import _values
-from ._current import CommandFailed
+from ._current import CommandFailed, KtestError
 from .device import Device, colon_pairs, device_at
 from ._json import JSON, Json, JSONInput, JSONValue, plain
 
 if TYPE_CHECKING:
     from ._util import Duration
+    from .kubernetes import Pod
     from .node import Node
     from .result import Result
 
@@ -97,8 +98,8 @@ class Interface:
     netns: "NetNS" = field(compare=False, repr=False)
 
     def _ethtool_run(self, *args: str) -> "tuple[str, Result]":
-        cmd = shlex.join(["ethtool", *args, _values.ifname(self.name)])
-        return cmd, self.netns.run(cmd, timeout=30, check=False)
+        argv = ["ethtool", *args, _values.ifname(self.name)]
+        return shlex.join(argv), self.netns.run(argv, timeout=30, check=False)
 
     def _ethtool(self, *args: str) -> str:
         cmd, res = self._ethtool_run(*args)
@@ -198,8 +199,9 @@ class Interface:
         """The data of the plugged transceiver module (ethtool -m, under sudo). Returns None if the
         interface has no module or the driver does not support it. Raises CommandFailed on another
         failure."""
-        cmd = shlex.join(["ethtool", "-m", _values.ifname(self.name)])
-        res = self.netns.run(cmd, sudo=True, timeout=30, check=False)
+        argv = ["ethtool", "-m", _values.ifname(self.name)]
+        cmd = shlex.join(argv)
+        res = self.netns.run(argv, sudo=True, timeout=30, check=False)
         if res.ok:
             return colon_pairs(res.stdout)
         if any(e in res.stderr for e in ("not supported", "Input/output error", "No such device or address")):
@@ -209,7 +211,7 @@ class Interface:
     def device(self) -> Device | None:
         """The hardware behind the interface: its PCI function (or other bus device). Returns None for
         an interface with no device (veth, bridge, vxlan, lo) and for an interface in a pod."""
-        if self.netns.pod_uid is not None:
+        if self.netns.pod is not None:
             return None
         return device_at(self.netns.node, f"/sys/class/net/{_values.ifname(self.name)}/device")
 
@@ -249,10 +251,10 @@ class NetNS:
     (pod.netns). The commands run on the node, with the tools of the node. They enter the namespace
     of a pod with nsenter, as root. Thus a pod needs no tools."""
 
-    def __init__(self, node: "Node", pod_uid: str | None = None, label: str = "") -> None:
+    def __init__(self, node: "Node", pod: "Pod | None" = None) -> None:
         self.node = node  # the node that the namespace is on
-        self.pod_uid = pod_uid  # the UID of the pod; None for the host namespace of the node
-        self.label = label or node.name  # the name in check names and in the log
+        self.pod = pod  # None for the host namespace of the node
+        self.label = pod.label if pod is not None else node.name  # the name in check names and in the log
 
     @override
     def __repr__(self) -> str:
@@ -260,22 +262,24 @@ class NetNS:
 
     def run(
         self,
-        cmd: str | list[str],
+        argv: list[str],
         sudo: bool = False,
         timeout: "Duration" = 60,
         stdin: str | None = None,
         check: bool = True,
     ) -> "Result":
-        """Run cmd in the namespace: a string runs with sh -c, a list runs as exact arguments. In the
-        namespace of a pod, the command always runs as root, because nsenter needs root.
+        """Run argv in the namespace, as exact arguments. A shell is ["sh", "-c", script].
 
-        Raises CommandFailed if check=True and the exit code is not 0."""
-        if self.pod_uid is None:
-            return self.node.run(cmd, sudo=sudo, timeout=timeout, stdin=stdin, check=check)
-        text = cmd if isinstance(cmd, str) else shlex.join(cmd)
-        res = self.node.run(pod_netns_command(self.pod_uid, text), sudo=True, timeout=timeout, stdin=stdin, check=False)
+        In the namespace of a pod, the command runs as root, because nsenter needs root. The method finds the
+        ready sandbox of the pod and its pid on each call. Thus it follows a new sandbox and never uses an old pid.
+
+        Raises KtestError if the pod has no ready sandbox. Raises CommandFailed if check=True and the exit code
+        is not 0."""
+        if self.pod is None:
+            return self.node.run(argv, sudo=sudo, timeout=timeout, stdin=stdin, check=check)
+        res = self.node.run(_nsenter(self.node, self.pod, argv), sudo=True, timeout=timeout, stdin=stdin, check=False)
         if check and not res.ok:
-            raise CommandFailed(self.label, text, res)
+            raise CommandFailed(self.label, shlex.join(argv), res)
         return res
 
     def iptables(self, table: _values.Table = "filter") -> dict[str, list[str]]:
@@ -290,7 +294,7 @@ class NetNS:
     def interfaces(self) -> list[Interface]:
         """The interfaces of the namespace (ip -j -d addr). In the host namespace, ip runs as the SSH user."""
         found: list[Interface] = []
-        for link in self.run("ip -j -d addr show", timeout=30, check=False).json_list():
+        for link in self.run(["ip", "-j", "-d", "addr", "show"], timeout=30, check=False).json_list():
             kind = link.str("linkinfo", "info_kind", default="")
             vlan_id = link.int("linkinfo", "info_data", "id", default=None) if kind == "vlan" else None
             found.append(
@@ -332,13 +336,12 @@ class NetNS:
 
     def tc(self, dev: str) -> "TcState":
         """The tc qdiscs and filters on one device in this namespace (tc -j -s -d)."""
-        qdiscs = self.run(
-            f"tc -j -s -d qdisc show dev {shlex.quote(dev)}", timeout=30, check=False, sudo=True
-        ).json_list()
+        qdiscs = self.run(["tc", "-j", "-s", "-d", "qdisc", "show", "dev", dev], timeout=30, check=False, sudo=True)
+        qdiscs = qdiscs.json_list()
         filters: dict[str, list[Json]] = {}
         for direction in ("ingress", "egress"):
             out = self.run(
-                f"tc -j -s -d filter show dev {shlex.quote(dev)} {direction}", timeout=30, check=False, sudo=True
+                ["tc", "-j", "-s", "-d", "filter", "show", "dev", dev, direction], timeout=30, check=False, sudo=True
             )
             filters[direction] = [e for e in out.json_list() if e.has("options")]
         return TcState(self, dev, qdiscs, filters)
@@ -387,18 +390,22 @@ class Probe:
         return text
 
     def _ping(self, size: int | None) -> str:
-        cmd = f"ping -n -c {self._count} -i 0.2 -W {REPLY_WAIT}"
+        """Send the pings and return the output of ping (stdout, then stderr)."""
+        argv = ["ping", "-n", "-c", str(self._count), "-i", "0.2", "-W", str(REPLY_WAIT)]
         if self._via:
-            cmd += f" -I {shlex.quote(self._via)}"
+            argv += ["-I", self._via]
         if size:
-            cmd += f" -M do -s {size - 28}"  # 20 bytes IP header + 8 bytes ICMP header
-        return cmd + f" {shlex.quote(self.target.address)} 2>&1"
+            argv += ["-M", "do", "-s", str(size - 28)]  # 20 bytes IP header + 8 bytes ICMP header
+        res = self.source.run(
+            [*argv, self.target.address], timeout=self._count + REPLY_WAIT + 30, check=False, sudo=True
+        )
+        return res.stdout + res.stderr
 
     def run(self) -> "ProbeResult":
         result = ProbeResult(self)
-        route_cmd = f"ip -j route get {shlex.quote(self.target.address)}"
+        route_cmd = ["ip", "-j", "route", "get", self.target.address]
         if self._via:
-            route_cmd += f" oif {shlex.quote(self._via)}"
+            route_cmd += ["oif", self._via]
         route = self.source.run(route_cmd, timeout=30, check=False, sudo=True)
         routes = route.json_list() if route.ok else []
         if not route.ok:
@@ -411,9 +418,7 @@ class Probe:
             watcher = threading.Thread(target=result._watch_arrivals, daemon=True)  # pylint: disable=protected-access
             watcher.start()
             time.sleep(1)  # let tcpdump start before the first packet
-        result.output = self.source.run(
-            self._ping(None), timeout=self._count + REPLY_WAIT + 30, check=False, sudo=True
-        ).stdout
+        result.output = self._ping(None)
         result.sent, result.received, result.rtt_avg, result.rtt_max = _parse_ping(result.output)
         if watcher is not None:
             watcher.join(timeout=REPLY_WAIT + 10)
@@ -477,7 +482,7 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
             ' | sed -u "s/^/$i /" &\n'
             "done\nwait"
         )
-        out = target.netns.run(cmd, timeout=listen + 30, check=False, sudo=True)
+        out = target.netns.run(["sh", "-c", cmd], timeout=listen + 30, check=False, sudo=True)
         if not out.ok:
             self.errors.append(f"tcpdump on {target.netns.node.name}: {_why(out)}")
         for line in out.stdout.splitlines():
@@ -567,9 +572,7 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
 
     def _resend(self, size: int) -> "ProbeResult":
         again = ProbeResult(self.probe)
-        again.output = self.probe.source.run(
-            self.probe._ping(size), timeout=self.probe._count + REPLY_WAIT + 30, check=False, sudo=True
-        ).stdout
+        again.output = self.probe._ping(size)  # pylint: disable=protected-access
         again.sent, again.received, again.rtt_avg, again.rtt_max = _parse_ping(again.output)
         return again
 
@@ -644,8 +647,15 @@ class TcState:
         return total
 
 
-# Pods enter their netns from the node: the sandbox's pid comes from crictl, by the pod's UID.
-def pod_netns_command(pod_uid: str, cmd: str) -> str:
-    sandbox = f"$(crictl pods -q --label io.kubernetes.pod.uid={shlex.quote(pod_uid)} --state ready | head -1)"
-    pid = f"$(crictl inspectp -o go-template --template '{{{{.info.pid}}}}' {sandbox})"
-    return f"nsenter -t {pid} -n -- sh -c {shlex.quote(cmd)}"
+def _nsenter(node: "Node", pod: "Pod", argv: list[str]) -> list[str]:
+    """The nsenter command for argv in the network namespace of the pod: from the pid of its ready sandbox.
+
+    Raises KtestError if the pod has no ready sandbox, or if the runtime gives no pid."""
+    sandbox = node.cri.sandbox(pod)
+    if sandbox is None or sandbox.state != "ready":
+        raise KtestError(f"pod {pod.label}: no ready sandbox on {node.name}")
+    info = node.cri.inspect(sandbox)
+    pid = info.int("info", "pid", default=None) if info is not None else None
+    if not pid:
+        raise KtestError(f"pod {pod.label}: crictl inspectp gives no pid for sandbox {sandbox.id} on {node.name}")
+    return ["nsenter", f"--net=/proc/{pid}/ns/net", "--", *argv]

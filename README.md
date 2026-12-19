@@ -116,6 +116,11 @@ docstring tells this: for example `node.journal.entries()`, `node.replace_file()
 `pod.netns.run()` and the network probes. ktest-api does not check the SSH host keys
 and does not record them.
 
+`netns.run(argv)` runs an exact command in a network namespace. A shell is
+`["sh", "-c", script]`. For a pod, ktest-api finds the ready sandbox and its pid on each
+call, then runs `nsenter --net=/proc/<pid>/ns/net -- argv` as root. This also works
+for static pods.
+
 Relative paths are relative to the current directory.
 
 ## Changes and undo
