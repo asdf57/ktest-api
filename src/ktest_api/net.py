@@ -12,6 +12,7 @@ the node's own tools (ip, ping, tcpdump, tc), so they work in any pod, even one
 whose image has no shell.
 """
 
+import abc
 import json
 import math
 import re
@@ -233,24 +234,25 @@ def _limits(text: str) -> dict[str, Limit]:
     return {k: Limit(v, maxes[k]) for k, v in current.items() if k in maxes}
 
 
-class Endpoint:
-    """What Node and Pod share: a network namespace you can run commands in. Subclasses provide
-    run(cmd) (runs in the namespace) and the two names below."""
+class Endpoint(abc.ABC):
+    """What Node and Pod share: a network namespace you can run commands in. A subclass gives run(cmd)
+    (runs in the namespace) and the two names below."""
 
+    @abc.abstractmethod
     def run(
         self, cmd: str, sudo: bool = False, timeout: "Duration" = 60, stdin: str | None = None, check: bool = True
     ) -> "Result":
-        raise NotImplementedError
+        """Run cmd in the network namespace of the endpoint."""
 
     @property
+    @abc.abstractmethod
     def host(self) -> str:
         """The node the commands run on (for checks)."""
-        raise NotImplementedError
 
     @property
+    @abc.abstractmethod
     def label(self) -> str:
         """How the endpoint is named in check names and logs."""
-        raise NotImplementedError
 
     def host_node(self) -> "Node | None":
         """The node, if this endpoint is the host network namespace of a node. None for a pod."""
