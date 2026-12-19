@@ -192,9 +192,9 @@ class RefusalTest(unittest.TestCase):
 
     def test_journal_text_is_literal(self) -> None:
         api = mock.Mock()
-        api.node.return_value.journal.return_value = Journal()
+        api.node.return_value.journal.entries.return_value = Journal()
         ReadTools(api).node_journal("n1", text="a.b (c)")
-        self.assertEqual(api.node.return_value.journal.call_args.kwargs["grep"], r"a\.b\ \(c\)")
+        self.assertEqual(api.node.return_value.journal.entries.call_args.kwargs["grep"], r"a\.b\ \(c\)")
 
     def test_limits_of_the_tools(self) -> None:
         tools = ReadTools(mock.Mock())

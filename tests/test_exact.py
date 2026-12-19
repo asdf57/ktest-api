@@ -10,7 +10,9 @@ from _fake import SDKTestCase
 
 import ktest_api
 from ktest_api import InvalidValue, Result
-from ktest_api.node import parse_df, parse_iptables_save, parse_journal_boots
+from ktest_api.journal import parse_journal_boots
+from ktest_api.net import parse_iptables_save
+from ktest_api.node import parse_df
 from ktest_api.engine import kube, ssh
 from ktest_api.engine.proc import Completed, background
 from ktest_api.engine.inventory import Node as SiteNode
@@ -90,14 +92,14 @@ class NodeReadTest(SDKTestCase):
 
     def test_iptables_is_one_exact_command_under_sudo(self) -> None:
         self.answer("exec", Result(0, SAVE, "", 0.0))
-        self.assertEqual(len(self.t.node("w1").iptables("nat")["KUBE-SERVICES"]), 2)
+        self.assertEqual(len(self.t.node("w1").netns.iptables("nat")["KUBE-SERVICES"]), 2)
         params: dict[str, Any] = self.calls[-1][1]
         self.assertEqual((params["cmd"], params["sudo"]), (["iptables-save", "-t", "nat"], True))
 
     def test_iptables_refuses_another_table(self) -> None:
         bad: Any = "nat; reboot"  # a value from outside, for example JSON: ty does not see it
         with self.assertRaisesRegex(InvalidValue, "not an iptables table"):
-            self.t.node("w1").iptables(bad)
+            self.t.node("w1").netns.iptables(bad)
         self.assertNotIn("exec", self.methods())
 
     def test_an_exact_command_has_no_cwd(self) -> None:
@@ -149,8 +151,8 @@ class NodeReadTest(SDKTestCase):
         self.assertEqual(self.calls[-1][1]["cmd"][:2], ["df", "-B1"])
 
     def test_kernel_problems_is_a_journal_query(self) -> None:
-        with mock.patch.object(ktest_api.Node, "journal") as journal:
-            self.t.node("w1").kernel_problems(boot=-1)
+        with mock.patch.object(ktest_api.NodeJournal, "entries") as journal:
+            self.t.node("w1").journal.kernel_problems(boot=-1)
         journal.assert_called_once_with(
             grep=ktest_api.KERNEL_PROBLEMS, boot=-1, kernel=True, max_entries=500, sudo=True
         )
@@ -158,8 +160,8 @@ class NodeReadTest(SDKTestCase):
     def test_a_package_pattern_is_not_an_option(self) -> None:
         self.answer("exec", Result(1, "", "", 0.0))
         with self.assertRaises(InvalidValue):
-            self.t.node("w1").packages("--admindir=/tmp")
-        self.t.node("w1").packages("kube*")
+            self.t.node("w1").dpkg.packages("--admindir=/tmp")
+        self.t.node("w1").dpkg.packages("kube*")
         self.assertEqual(self.calls[-1][1]["cmd"][-2:], ["--", "kube*"])
 
     def test_k8s_logs_asks_the_engine(self) -> None:

@@ -25,16 +25,21 @@ import lzma
 import os
 import posixpath
 import re
+import shlex
 import tarfile
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from functools import cached_property
-from typing import override
+from typing import TYPE_CHECKING, override
 
-from ._current import KtestError
+from . import _values
+from ._current import CommandFailed, KtestError
 from ._json import Json
+
+if TYPE_CHECKING:
+    from .node import Node
 
 _INDEXES = (("Packages.xz", lzma.decompress), ("Packages.gz", gzip.decompress), ("Packages", bytes))
 
@@ -173,7 +178,7 @@ class Repository:
 
 @dataclass(frozen=True)
 class InstalledPackage:
-    """A package that dpkg has installed on a node (node.package, node.packages)."""
+    """A package that dpkg has installed on a node (node.dpkg.package, node.dpkg.packages)."""
 
     name: str
     version: str
@@ -181,7 +186,7 @@ class InstalledPackage:
     held: bool  # apt-mark hold: apt does not upgrade the package
 
 
-# The output of dpkg-query for node.packages(): one line for each package.
+# The output of dpkg-query for node.dpkg.packages(): one line for each package.
 DPKG_FORMAT = r"${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n"
 
 
@@ -297,3 +302,60 @@ def _split(text: str) -> list[tuple[list[int], int]]:
         weights = [-1 if c == "~" else ord(c) if c.isalpha() else ord(c) + 256 for c in letters]
         out.append((weights + [0], int(digits or 0)))
     return out
+
+
+class Dpkg:
+    """The dpkg database of a node (node.dpkg): the installed packages and their files."""
+
+    def __init__(self, node: "Node") -> None:
+        self._node = node
+
+    def packages(self, pattern: str = "*") -> "list[InstalledPackage]":
+        """The packages that dpkg has installed on the node, whose names match the glob pattern (as
+        dpkg-query -W takes it, for example "kube*"). Empty if none match. Needs no sudo.
+
+        Raises InvalidValue if the pattern is not a package name or glob. Raises CommandFailed if
+        dpkg-query fails, for example if the node has no dpkg."""
+        cmd = ["dpkg-query", "-W", "-f", DPKG_FORMAT, "--", _values.package_pattern(pattern)]
+        res = self._node.run(cmd, check=False)
+        if res.rc not in (0, 1):  # 1: no package matches the pattern
+            raise CommandFailed(self._node.name, shlex.join(cmd), res)
+        return parse_installed(res.stdout)
+
+    def package(self, name: str) -> "InstalledPackage | None":
+        """The installed package with this name (or name:arch), or None if it is not installed.
+
+        Raises InvalidValue if name is not a package name. Raises CommandFailed if dpkg-query fails,
+        for example if the node has no dpkg."""
+        found = self.packages(_values.package_name(name))
+        return next((p for p in found if name in (p.name, f"{p.name}:{p.arch}")), None)
+
+    def package_of(self, path: str) -> str | None:
+        """The name of the installed package that has the file at path, or None if no package has
+        it. dpkg knows the path as the package lists it: with a merged /usr, ask for /usr/bin/x, not
+        /bin/x.
+
+        Raises CommandFailed if dpkg-query fails for another reason than "no package"."""
+        cmd = ["dpkg-query", "-S", "--", path]
+        res = self._node.run(cmd, check=False)
+        if res.rc not in (0, 1):
+            raise CommandFailed(self._node.name, shlex.join(cmd), res)
+        for line in res.lines():
+            names, _, found = line.rpartition(": ")
+            if found == path and not names.startswith("diversion "):
+                return names.split(", ")[0]
+        return None
+
+    def files(self, name: str) -> "list[str] | None":
+        """The paths that the installed package has, as dpkg lists them (directories included), or
+        None if the package is not installed.
+
+        Raises InvalidValue if name is not a package name. Raises CommandFailed if dpkg-query fails
+        for another reason than "not installed"."""
+        cmd = ["dpkg-query", "-L", "--", _values.package_name(name)]
+        res = self._node.run(cmd, check=False)
+        if res.rc == 1:
+            return None
+        if res.rc != 0:
+            raise CommandFailed(self._node.name, shlex.join(cmd), res)
+        return [line for line in res.lines() if line not in ("", "/.")]

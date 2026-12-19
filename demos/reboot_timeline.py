@@ -25,7 +25,7 @@ with session() as api:
     settled = api.wait.pods_settled(node, timeout="15m", on_timeout="return")
     settled_after = time.monotonic() - started
 
-    tl = node.boot_timeline(units=["containerd.service", "kubelet.service"])
+    tl = node.systemd.boot_timeline(units=["containerd.service", "kubelet.service"])
 
     print(
         f"{node.name}: boot {boot.old_boot_id and boot.old_boot_id[:8]} -> {boot.new_boot_id and boot.new_boot_id[:8]}"

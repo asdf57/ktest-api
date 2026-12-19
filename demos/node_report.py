@@ -40,7 +40,7 @@ with session() as api:
         line = node.file(f"/proc/pressure/{resource}") or ""
         pressure[resource] = line.split("avg10=")[1].split()[0] if "avg10=" in line else "n/a"
 
-    timeline = node.boot_timeline(units=["containerd.service", "kubelet.service"])
+    timeline = node.systemd.boot_timeline(units=["containerd.service", "kubelet.service"])
 
     print(f"{node.name} ({node.address})")
     print(f"  {os_name}, kernel {kernel}, cgroup {cgroup}, up {float(uptime) / 3600:.1f} h")

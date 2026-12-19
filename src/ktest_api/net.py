@@ -232,6 +232,18 @@ def _limits(text: str) -> dict[str, Limit]:
     return {k: Limit(v, maxes[k]) for k, v in current.items() if k in maxes}
 
 
+def parse_iptables_save(text: str) -> dict[str, list[str]]:
+    """The rules of iptables-save output for one table, by chain."""
+    chains: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        if line.startswith(":"):
+            chains.setdefault(line[1:].split(" ", 1)[0], [])
+        elif line.startswith("-A "):
+            chain, _, rule = line[3:].partition(" ")
+            chains.setdefault(chain, []).append(rule)
+    return chains
+
+
 class NetNS:
     """A network namespace: the host namespace of a node (node.netns), or the namespace of a pod
     (pod.netns). The commands run on the node, with the tools of the node. They enter the namespace
@@ -247,18 +259,33 @@ class NetNS:
         return f"NetNS({self.label})"
 
     def run(
-        self, cmd: str, sudo: bool = False, timeout: "Duration" = 60, stdin: str | None = None, check: bool = True
+        self,
+        cmd: str | list[str],
+        sudo: bool = False,
+        timeout: "Duration" = 60,
+        stdin: str | None = None,
+        check: bool = True,
     ) -> "Result":
-        """Run sh -c cmd in the namespace. In the namespace of a pod, the command always runs as root,
-        because nsenter needs root.
+        """Run cmd in the namespace: a string runs with sh -c, a list runs as exact arguments. In the
+        namespace of a pod, the command always runs as root, because nsenter needs root.
 
         Raises CommandFailed if check=True and the exit code is not 0."""
         if self.pod_uid is None:
             return self.node.run(cmd, sudo=sudo, timeout=timeout, stdin=stdin, check=check)
-        res = self.node.run(pod_netns_command(self.pod_uid, cmd), sudo=True, timeout=timeout, stdin=stdin, check=False)
+        text = cmd if isinstance(cmd, str) else shlex.join(cmd)
+        res = self.node.run(pod_netns_command(self.pod_uid, text), sudo=True, timeout=timeout, stdin=stdin, check=False)
         if check and not res.ok:
-            raise CommandFailed(self.label, cmd, res)
+            raise CommandFailed(self.label, text, res)
         return res
+
+    def iptables(self, table: _values.Table = "filter") -> dict[str, list[str]]:
+        """The IPv4 iptables rules of one table in the namespace, by chain, in the order of
+        iptables-save. A chain without rules has an empty list. A rule is the text after
+        "-A <chain> ". It runs the exact command `iptables-save -t <table>` under sudo.
+
+        Raises InvalidValue if table is not an iptables table. Raises CommandFailed if iptables-save
+        fails."""
+        return parse_iptables_save(self.run(["iptables-save", "-t", _values.table(table)], sudo=True).stdout)
 
     def interfaces(self) -> list[Interface]:
         """The interfaces of the namespace (ip -j -d addr). In the host namespace, ip runs as the SSH user."""

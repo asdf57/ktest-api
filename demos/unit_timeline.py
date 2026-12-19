@@ -10,7 +10,7 @@ from lab import NODE, session
 
 with session() as api:
     node = api.node(NODE)
-    units = node.unit_timeline()
+    units = node.systemd.unit_timeline()
     print(f"{node.name}: {len(units)} units started in this boot (seconds since the boot)")
     print(f"  {'start':>8} {'active':>8} {'took':>7}  unit")
     for u in units:

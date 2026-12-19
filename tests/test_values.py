@@ -72,13 +72,13 @@ class MethodTest(SDKTestCase):
     def test_a_bad_value_sends_nothing(self) -> None:
         bad_kind: Any = "Pod"  # a value from outside: ty does not see it
         calls: list[Any] = [
-            lambda: self.node.journal(units=["kubelet; id"]),
-            lambda: self.node.journal(priority="high"),
-            lambda: self.node.journal(since="$(id)"),
-            lambda: self.node.packages("--admindir=/tmp"),
-            lambda: self.node.package("kube*"),
-            lambda: self.node.package_files("--admindir=/tmp"),
-            lambda: self.node.boot_timeline(units=["kubelet; id"]),
+            lambda: self.node.journal.entries(units=["kubelet; id"]),
+            lambda: self.node.journal.entries(priority="high"),
+            lambda: self.node.journal.entries(since="$(id)"),
+            lambda: self.node.dpkg.packages("--admindir=/tmp"),
+            lambda: self.node.dpkg.package("kube*"),
+            lambda: self.node.dpkg.files("--admindir=/tmp"),
+            lambda: self.node.systemd.boot_timeline(units=["kubelet; id"]),
             lambda: self.t.k8s.get("v1", "Pod", "a/b", "ns"),
             lambda: self.t.k8s.list("v1", "Pod", namespace="a/../secrets"),
             lambda: self.t.k8s.logs("ns", "p", container="a b"),
@@ -94,7 +94,7 @@ class MethodTest(SDKTestCase):
         self.assertEqual([m for m in self.methods() if m != "node_list"], [])
 
     def test_a_good_value_goes_as_one_argument(self) -> None:
-        self.node.journal(units=["kubelet.service"], priority="0..3", since="-10m")
+        self.node.journal.entries(units=["kubelet.service"], priority="0..3", since="-10m")
         cmd = self.calls[-1][1]["cmd"]
         self.assertEqual(cmd[cmd.index("-u") + 1], "kubelet.service")
         self.assertIn("--since=-10m", cmd)

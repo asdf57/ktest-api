@@ -36,13 +36,13 @@ with session() as api:
         "| taints",
         [t.str("key") for t in obj.objs("spec", "taints")],
         "| groups",
-        node.groups,
+        node.inventory.groups,
         "| ansible_host",
-        node.hostvars.get("ansible_host"),
+        node.inventory.hostvars.get("ansible_host"),
     )
 
     # Diagnostics: the boots in the journal, the disks, and a certificate with its end date.
-    for boot in node.journal_boots()[-3:]:
+    for boot in node.journal.boots()[-3:]:
         first, last = (time.strftime("%Y-%m-%d %H:%M", time.gmtime(t)) for t in (boot.first_entry, boot.last_entry))
         print(f"boot {boot.index:3d} {boot.boot_id[:8]} {first} .. {last} UTC")
     for fs in node.filesystems():

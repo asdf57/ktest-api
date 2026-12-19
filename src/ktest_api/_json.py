@@ -6,7 +6,7 @@ always raises JSONError.
 
     pod.raw.str("metadata", "name")
     pod.raw.objs("status", "containerStatuses")
-    node.hostvars.int("ansible_port", default=22)
+    node.inventory.hostvars.int("ansible_port", default=22)
 """
 
 import builtins

@@ -51,13 +51,13 @@ class NodesTest(SDKTestCase):
 
     def test_groups_and_vars_from_the_inventory(self) -> None:
         cp2 = self.t.node("cp2")
-        self.assertEqual(cp2.groups, ["k8s", "k8s_coordinators"])
-        self.assertTrue(cp2.hostvars.bool("etcd_member"))
+        self.assertEqual(cp2.inventory.groups, ["k8s", "k8s_coordinators"])
+        self.assertTrue(cp2.inventory.hostvars.bool("etcd_member"))
 
     def test_inventory_is_read_once_and_vars_are_copies(self) -> None:
         cp2 = self.t.node("cp2")
-        cp2.hostvars["etcd_member"] = False
-        self.assertTrue(cp2.hostvars.bool("etcd_member"))
+        cp2.inventory.hostvars["etcd_member"] = False
+        self.assertTrue(cp2.inventory.hostvars.bool("etcd_member"))
         self.assertEqual(self.methods().count("inventory"), 1)
 
     def test_group_vars(self) -> None:
@@ -71,16 +71,16 @@ class NodesTest(SDKTestCase):
         self.assertEqual((node.name, node.address, node.inventory_name), ("pat-i01", "10.1.1.123", "10.1.1.123"))
 
     def test_an_inventory_by_ip_address_gives_the_groups_and_the_vars(self) -> None:
-        self.assertEqual(self.t.node("pat-i01").groups, ["infra"])
-        self.assertEqual(self.t.node("pat-i01").hostvars.str("kube_host_name"), "pat-i01")
-        self.assertEqual(self.t.node("pat-i02").inventory_host, "pat-2")  # through ansible_host
+        self.assertEqual(self.t.node("pat-i01").inventory.groups, ["infra"])
+        self.assertEqual(self.t.node("pat-i01").inventory.hostvars.str("kube_host_name"), "pat-i01")
+        self.assertEqual(self.t.node("pat-i02").inventory.host, "pat-2")  # through ansible_host
         self.assertEqual([n.name for n in self.t.nodes.group("infra")], ["pat-i01", "pat-i02"])
 
     def test_node_missing_from_the_inventory(self) -> None:
         extra = self.t.node("extra")
-        self.assertEqual(extra.groups, [])
+        self.assertEqual(extra.inventory.groups, [])
         with self.assertRaises(KeyError):
-            _ = extra.hostvars
+            _ = extra.inventory.hostvars
 
     def test_run_is_concurrent_and_keeps_node_order(self) -> None:
         all_started = threading.Barrier(len(NODES), timeout=5)  # passes only if all nodes run at the same time
@@ -146,7 +146,7 @@ class NodeCommandTest(SDKTestCase):
         )
         listed = "kubelet.service loaded active running kubelet\n-.slice loaded active active Root Slice\n"
         self.answer("exec", lambda cmd, **_: Result(0, listed if cmd[1] == "list-units" else show, "", 0.0))
-        units = self.node.unit_timeline()
+        units = self.node.systemd.unit_timeline()
         self.assertEqual([u.name for u in units], ["-.slice", "containerd.service", "kubelet.service"])
         self.assertEqual((units[2].activating, units[2].active, units[2].restarts), (30.5, 31.0, 2))
         cmd, sudo = self.calls[-1][1]["cmd"], self.calls[-1][1]["sudo"]
@@ -210,29 +210,29 @@ class PackagesTest(SDKTestCase):
         self.node = self.t.node("w1")
 
     def test_packages_and_held(self) -> None:
-        found = [(p.name, p.version, p.held) for p in self.node.packages("kube*")]
+        found = [(p.name, p.version, p.held) for p in self.node.dpkg.packages("kube*")]
         self.assertEqual(found, [("kubelet", "1.31.4-1.1", True), ("kubernetes-cni", "1.5.1-1.1", False)])
-        self.assertEqual(self.node.packages("nothing*"), [])
+        self.assertEqual(self.node.dpkg.packages("nothing*"), [])
         self.assertFalse(self.calls[-1][1]["sudo"])  # dpkg-query needs no root
 
     def test_one_package_or_none(self) -> None:
-        pkg = self.node.package("libc6:amd64")
+        pkg = self.node.dpkg.package("libc6:amd64")
         self.assertEqual((pkg.name, pkg.version) if pkg else None, ("libc6", "2.41-12"))
-        self.assertIsNone(self.node.package("old-tool"))  # removed; only its config files are there
-        self.assertIsNone(self.node.package("nothing"))
+        self.assertIsNone(self.node.dpkg.package("old-tool"))  # removed; only its config files are there
+        self.assertIsNone(self.node.dpkg.package("nothing"))
 
     def test_the_package_of_a_file(self) -> None:
-        self.assertEqual(self.node.package_of("/opt/cni/bin/portmap"), "kubernetes-cni")
-        self.assertEqual(self.node.package_of("/usr/bin/x"), "x-tools")  # not the diversion
-        self.assertIsNone(self.node.package_of("/etc/nothing"))
+        self.assertEqual(self.node.dpkg.package_of("/opt/cni/bin/portmap"), "kubernetes-cni")
+        self.assertEqual(self.node.dpkg.package_of("/usr/bin/x"), "x-tools")  # not the diversion
+        self.assertIsNone(self.node.dpkg.package_of("/etc/nothing"))
 
     def test_the_files_of_a_package(self) -> None:
-        self.assertEqual(self.node.package_files("kubernetes-cni"), ["/opt", "/opt/cni/bin/portmap"])
-        self.assertIsNone(self.node.package_files("nothing"))
+        self.assertEqual(self.node.dpkg.files("kubernetes-cni"), ["/opt", "/opt/cni/bin/portmap"])
+        self.assertIsNone(self.node.dpkg.files("nothing"))
 
     def test_another_failure_is_an_error(self) -> None:
         with self.assertRaisesRegex(CommandFailed, "database is locked"):
-            self.node.packages("locked")
+            self.node.dpkg.packages("locked")
 
 
 class RebootTest(SDKTestCase):

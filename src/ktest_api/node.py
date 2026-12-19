@@ -7,12 +7,9 @@ import base64
 import builtins
 import concurrent.futures
 import copy
-import datetime
 import hashlib
 import io
-import json
 import logging
-import math
 import os
 import re
 import shlex
@@ -22,24 +19,24 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from types import TracebackType
-from typing import TYPE_CHECKING, TypeAlias, override, TypeVar
+from typing import TYPE_CHECKING, override, TypeVar
 
-from . import _values
 from .cri import Cri
 from ._current import CommandFailed, KtestError
-from .deb import DPKG_FORMAT, InstalledPackage, parse_installed
 from .device import ALL_DEVICES, Device, parse_devices
 from .engine import inventory as inv
 from .engine.ansible import Runner
 from .engine.proc import background, timestamp
 from .engine.ssh import Client as SSHClient
 from ._json import Json
+from .deb import Dpkg
+from .journal import NodeJournal
 from .net import NetNS
+from .systemd import Systemd
 from .result import Boot, Handle, Result
-from ._util import Duration, abs_path, name_of, seconds
-from ._values import Table
+from ._util import Duration, abs_path, name_of, seconds, utc_seconds
 
 if TYPE_CHECKING:
     from .ansible import Ansible
@@ -75,14 +72,6 @@ class Process:
 
 
 @dataclass(frozen=True)
-class JournalBoot:
-    index: int  # the value for journal(boot=...): 0 is the current boot, -1 the boot before, ...
-    boot_id: str
-    first_entry: float  # the Unix time in seconds of the first journal entry of the boot
-    last_entry: float  # the Unix time in seconds of the last journal entry of the boot
-
-
-@dataclass(frozen=True)
 class Filesystem:
     source: str  # the device, for example /dev/sda1
     kind: str  # the filesystem type, for example ext4
@@ -100,25 +89,6 @@ class Certificate:
     subject: str
     issuer: str
     not_after: float  # the Unix time in seconds when the certificate ends
-
-
-def utc_seconds(text: str, fmt: str) -> float:
-    """The Unix time of a UTC time in the format fmt."""
-    return datetime.datetime.strptime(text, fmt).replace(tzinfo=datetime.UTC).timestamp()
-
-
-def parse_journal_boots(text: str) -> "list[JournalBoot]":
-    """The boots in the output of `TZ=UTC journalctl --list-boots`, for example
-    `-1 60b6b271... Sun 2026-12-13 21:54:54 UTC Sun 2026-12-13 23:33:10 UTC`. A newer journalctl
-    prints a header line first."""
-    boots = []
-    for line in text.splitlines():
-        f = line.split()
-        if len(f) == 10 and f[0] != "IDX":
-            first, last = " ".join(f[2:6]), " ".join(f[6:10])
-            fmt = "%a %Y-%m-%d %H:%M:%S UTC"
-            boots.append(JournalBoot(int(f[0]), f[1], utc_seconds(first, fmt), utc_seconds(last, fmt)))
-    return boots
 
 
 DF_FIELDS = "source,fstype,size,used,avail,itotal,iused,target"
@@ -141,123 +111,6 @@ def parse_x509(path: str, text: str) -> Certificate:
     return Certificate(path, fields["subject"].strip(), fields["issuer"].strip(), end)
 
 
-@dataclass
-class JournalEntry:
-    t: float  # the seconds since the boot
-    unit: str
-    message: str
-    wall: float = 0.0  # the Unix time in seconds
-    identifier: str = ""  # SYSLOG_IDENTIFIER
-
-
-# The wall-clock margin in seconds for since/until in seconds since the boot. NTP can change the
-# clock after the boot. Thus journalctl gets a wider window, and Python cuts on the monotonic time.
-CLOCK_MARGIN = 120.0
-
-
-# A time for node.journal(since=, until=): the seconds since the boot, an exact datetime, or a
-# journalctl time string.
-JournalTime: TypeAlias = float | datetime.datetime | str
-
-
-def journalctl_args(
-    boot: int | None = 0,
-    units: list[str] | None = None,
-    kernel: bool = False,
-    grep: str | None = None,
-    since: "JournalTime | None" = None,
-    until: "JournalTime | None" = None,
-    priority: str | None = None,
-    identifiers: list[str] | None = None,
-    fields: dict[str, str] | None = None,
-    boot_wall: float | None = None,
-) -> list[str]:
-    """Returns the journalctl command for node.journal(). Seconds since the boot need boot_wall.
-
-    Raises InvalidValue for a unit, a priority or a time string of a wrong form."""
-    cmd: list[str] = [
-        "journalctl",
-        "-o",
-        "json",
-        "--no-pager",
-        "--output-fields=MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER",
-    ]
-    if boot is not None:
-        cmd += ["-b", str(boot)]
-    if kernel:
-        cmd.append("-k")
-    for u in units or []:
-        cmd += ["-u", _values.unit_name(u)]
-    for i in identifiers or []:
-        cmd += ["-t", i]
-    if priority:
-        cmd += ["-p", _values.priority(priority)]
-    if grep:
-        cmd += ["--case-sensitive=true", "-g", grep]
-    for flag, value, margin in (("--since", since, -CLOCK_MARGIN), ("--until", until, CLOCK_MARGIN)):
-        if isinstance(value, str):
-            cmd.append(f"{flag}={_values.journal_time(value)}")
-        elif isinstance(value, datetime.datetime):
-            # Unix seconds: the time zone of the node has no effect. Python cuts at the exact time.
-            cmd.append(f"{flag}=@{math.floor(value.timestamp()) if margin < 0 else math.ceil(value.timestamp())}")
-        elif value is not None:
-            assert boot_wall is not None
-            cmd.append(f"{flag}=@{max(0, int(boot_wall + value + margin))}")
-    for k, v in (fields or {}).items():
-        cmd.append(f"{k}={v}")
-    return cmd
-
-
-@dataclass
-class Journal:
-    """The matching journal entries of one boot."""
-
-    matched: int = 0
-    entries: list[JournalEntry] = field(default_factory=list)
-    groups: dict[str, int] = field(default_factory=dict)
-
-    @property
-    def first(self) -> float | None:
-        if not self.entries:
-            return None
-        return self.entries[0].t
-
-
-@dataclass
-class Unit:
-    """The state of a systemd unit, and its milestones in seconds since the boot (None: never)."""
-
-    name: str
-    active_state: str
-    sub_state: str
-    result: str
-    restarts: int
-    activating: float | None  # the start of the activation
-    main_started: float | None
-    active: float | None
-    deactivating: float | None  # the start of the stop
-    inactive: float | None
-
-
-@dataclass
-class BootTimeline:
-    """The milestones of the current boot of the node, all in seconds since the boot."""
-
-    boot_id: str
-    uptime: float
-    userspace: float | None
-    boot_finished: float | None
-    units: dict[str, Unit]
-    failed: list[str]
-    files: dict[str, float | None]
-    processes: dict[str, float | None]
-
-    def since(self, start: float | None, end: float | None) -> float | None:
-        if start is None or end is None:
-            return None
-        return end - start
-
-
 # The default start of node.reboot(): systemctl reboot over SSH. The reboot starts two seconds later,
 # so that the SSH session ends first.
 SSH_REBOOT = "systemd-run --quiet --on-active=2 --timer-property=AccuracySec=1s systemctl reboot"
@@ -268,25 +121,45 @@ def _start_name(fn: Callable[[], object]) -> str:
     return str(getattr(fn, "__qualname__", None) or repr(fn))
 
 
-# Kernel messages that tell of a common problem: hung tasks, OOM kills, kernel bugs, lockups, segfaults,
-# disk errors and a full conntrack table. A regular expression for journal(kernel=True, grep=...).
-KERNEL_PROBLEMS = (
-    r"blocked for more than|hung_task|Out of memory|oom-kill|Killed process|Oops|BUG:|soft lockup"
-    r"|hard LOCKUP|Call Trace|segfault|I/O error|EXT4-fs error|XFS.*error|nf_conntrack: table full"
-    r"|NETDEV WATCHDOG"
-)
+class InventoryHost:
+    """The entry of a node in the Ansible inventory (node.inventory). ktest-api reads the inventory one
+    time, when a caller first asks."""
 
+    def __init__(self, node: Node, nodes: Nodes) -> None:
+        self._node = node
+        self._nodes = nodes
 
-def parse_iptables_save(text: str) -> dict[str, list[str]]:
-    """The rules of iptables-save output for one table, by chain."""
-    chains: dict[str, list[str]] = {}
-    for line in text.splitlines():
-        if line.startswith(":"):
-            chains.setdefault(line[1:].split(" ", 1)[0], [])
-        elif line.startswith("-A "):
-            chain, _, rule = line[3:].partition(" ")
-            chains.setdefault(chain, []).append(rule)
-    return chains
+    @property
+    def host(self) -> str | None:
+        """The name of this node in the Ansible inventory, or None if the inventory does not have it.
+        The inventory host is the one with the inventory name, the Kubernetes name or the address of
+        the node, or with an ansible_host that is the name or the address."""
+        hosts = self._nodes.inventory_data().obj("hosts")
+        for key in (self._node.inventory_name, self._node.name, self._node.address):
+            if key in hosts:
+                return key
+        for key in hosts:
+            if hosts.obj(key, "hostvars").get("ansible_host") in (self._node.name, self._node.address):
+                return key
+        return None
+
+    @property
+    def groups(self) -> list[str]:
+        """The inventory groups of this node, also through child groups. The list does not contain
+        "all". The list is empty if the node is not in the inventory."""
+        host = self.host
+        return self._nodes.inventory_data().obj("hosts", host).strs("groups") if host else []
+
+    @property
+    def hostvars(self) -> Json:
+        """The variables of the node, as a play sees hostvars[node]. The variables of the node replace
+        those of its groups and of "all".
+
+        Raises KeyError if the node is not in the inventory."""
+        host = self.host
+        if host is None:
+            raise KeyError(f"node {self._node.name} is not in the Ansible inventory")
+        return copy.deepcopy(self._nodes.inventory_data().obj("hosts", host, "hostvars"))
 
 
 class Node:
@@ -301,6 +174,10 @@ class Node:
         self.in_cluster: bool = spec.in_cluster
         self.cri = Cri(self)  # the container runtime of the node, through crictl (ktest_api.cri)
         self.netns = NetNS(self)  # the host network namespace of the node (ktest_api.net)
+        self.journal = NodeJournal(self)  # the systemd journal of the node (ktest_api.journal)
+        self.systemd = Systemd(self)  # systemd on the node (ktest_api.systemd)
+        self.dpkg = Dpkg(self)  # the dpkg database of the node (ktest_api.deb)
+        self.inventory = InventoryHost(self, nodes)  # the entry of the node in the Ansible inventory
         self._spec = spec
         self._nodes = nodes
 
@@ -319,38 +196,6 @@ class Node:
 
     # The groups and the vars come from the Ansible inventory (Nodes(inventory=...)).
     # ktest-api reads the inventory one time, when a caller first asks.
-
-    @property
-    def inventory_host(self) -> str | None:
-        """The name of this node in the Ansible inventory, or None if the inventory does not have it.
-        The inventory host is the one with the inventory name, the Kubernetes name or the address of
-        the node, or with an ansible_host that is the name or the address."""
-        hosts = self._nodes.inventory_data().obj("hosts")
-        for key in (self.inventory_name, self.name, self.address):
-            if key in hosts:
-                return key
-        for key in hosts:
-            if hosts.obj(key, "hostvars").get("ansible_host") in (self.name, self.address):
-                return key
-        return None
-
-    @property
-    def groups(self) -> list[str]:
-        """The inventory groups of this node, also through child groups. The list does not contain
-        "all". The list is empty if the node is not in the inventory."""
-        host = self.inventory_host
-        return self._nodes.inventory_data().obj("hosts", host).strs("groups") if host else []
-
-    @property
-    def hostvars(self) -> Json:
-        """The variables of the node, as a play sees hostvars[node]. The variables of the node replace
-        those of its groups and of "all".
-
-        Raises KeyError if the node is not in the inventory."""
-        host = self.inventory_host
-        if host is None:
-            raise KeyError(f"node {self.name} is not in the Ansible inventory")
-        return copy.deepcopy(self._nodes.inventory_data().obj("hosts", host, "hostvars"))
 
     def devices(self) -> builtins.list[Device]:
         """The devices behind the interfaces of the node (from /sys/class/net/*/device), one entry for
@@ -561,56 +406,6 @@ class Node:
             return None
         raise CommandFailed(self.name, f"realpath -e -- {path}", res)
 
-    def packages(self, pattern: str = "*") -> "builtins.list[InstalledPackage]":
-        """The packages that dpkg has installed on the node, whose names match the glob pattern (as
-        dpkg-query -W takes it, for example "kube*"). Empty if none match. Needs no sudo.
-
-        Raises InvalidValue if the pattern is not a package name or glob. Raises CommandFailed if
-        dpkg-query fails, for example if the node has no dpkg."""
-        cmd = ["dpkg-query", "-W", "-f", DPKG_FORMAT, "--", _values.package_pattern(pattern)]
-        res = self.run(cmd, check=False)
-        if res.rc not in (0, 1):  # 1: no package matches the pattern
-            raise CommandFailed(self.name, shlex.join(cmd), res)
-        return parse_installed(res.stdout)
-
-    def package(self, name: str) -> "InstalledPackage | None":
-        """The installed package with this name (or name:arch), or None if it is not installed.
-
-        Raises InvalidValue if name is not a package name. Raises CommandFailed if dpkg-query fails,
-        for example if the node has no dpkg."""
-        found = self.packages(_values.package_name(name))
-        return next((p for p in found if name in (p.name, f"{p.name}:{p.arch}")), None)
-
-    def package_of(self, path: str) -> str | None:
-        """The name of the installed package that has the file at path, or None if no package has
-        it. dpkg knows the path as the package lists it: with a merged /usr, ask for /usr/bin/x, not
-        /bin/x.
-
-        Raises CommandFailed if dpkg-query fails for another reason than "no package"."""
-        cmd = ["dpkg-query", "-S", "--", path]
-        res = self.run(cmd, check=False)
-        if res.rc not in (0, 1):
-            raise CommandFailed(self.name, shlex.join(cmd), res)
-        for line in res.lines():
-            names, _, found = line.rpartition(": ")
-            if found == path and not names.startswith("diversion "):
-                return names.split(", ")[0]
-        return None
-
-    def package_files(self, name: str) -> "builtins.list[str] | None":
-        """The paths that the installed package has, as dpkg lists them (directories included), or
-        None if the package is not installed.
-
-        Raises InvalidValue if name is not a package name. Raises CommandFailed if dpkg-query fails
-        for another reason than "not installed"."""
-        cmd = ["dpkg-query", "-L", "--", _values.package_name(name)]
-        res = self.run(cmd, check=False)
-        if res.rc == 1:
-            return None
-        if res.rc != 0:
-            raise CommandFailed(self.name, shlex.join(cmd), res)
-        return [line for line in res.lines() if line not in ("", "/.")]
-
     def processes(self, comm: str) -> "builtins.list[Process]":
         """The processes whose command name (comm, at most 15 characters) matches the regexp `comm`.
         For example: node.processes(r"^(iptables|ip6tables|portmap)$")."""
@@ -623,32 +418,6 @@ class Node:
             if pattern.search(name):
                 found.append(Process(int(pid), int(ppid), float(age), name, state, cmdline))
         return found
-
-    def iptables(self, table: Table = "filter") -> dict[str, "builtins.list[str]"]:
-        """The IPv4 iptables rules of one table, by chain, in the order of iptables-save. A chain
-        without rules has an empty list. A rule is the text after "-A <chain> ". It runs the exact
-        command `iptables-save -t <table>` under sudo.
-
-        Raises InvalidValue if table is not an iptables table. Raises CommandFailed if iptables-save
-        fails."""
-        return parse_iptables_save(self.run(["iptables-save", "-t", _values.table(table)], sudo=True).stdout)
-
-    def kernel_problems(self, boot: int | None = 0, max_entries: int = 500, sudo: bool = True) -> "Journal":
-        """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
-        journal(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, ...). Use journal() for other messages
-        or for a time range around a problem.
-
-        Raises CommandFailed if journalctl fails."""
-        return self.journal(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, max_entries=max_entries, sudo=sudo)
-
-    def journal_boots(self, sudo: bool = True) -> "builtins.list[JournalBoot]":
-        """The boots in the journal of the node, oldest first, as `journalctl --list-boots`. The index
-        of a boot is the value for journal(boot=...). It reads under sudo, as journal(). With
-        sudo=False, a user in the group systemd-journal can read it.
-
-        Raises CommandFailed if journalctl fails."""
-        cmd = ["env", "TZ=UTC", "journalctl", "--list-boots", "--no-pager"]
-        return parse_journal_boots(self.run(cmd, sudo=sudo).stdout)
 
     def filesystems(self) -> "builtins.list[Filesystem]":
         """The mounted filesystems of the node, with their size and inodes (GNU df). Needs no sudo.
@@ -686,227 +455,6 @@ class Node:
         """Let new pods run on the node again. It does nothing if the node is not cordoned. Thus a
         cleanup can call it in each case. handle.undo() sets the old value again."""
         return self._k8s().patch("v1", "Node", self.name, {"spec": {"unschedulable": False}})
-
-    def journal(
-        self,
-        units: list[str] | None = None,
-        grep: str | None = None,
-        group: str | None = None,
-        boot: int | None = 0,
-        kernel: bool = False,
-        since: "JournalTime | None" = None,
-        until: "JournalTime | None" = None,
-        priority: str | None = None,
-        identifiers: list[str] | None = None,
-        fields: dict[str, str] | None = None,
-        max_entries: int = 500,
-        sudo: bool = True,
-    ) -> Journal:
-        """The journal entries of a boot (0: the current boot, -1: the previous boot, None: all boots).
-        The times are in seconds since that boot. journalctl runs under sudo. With sudo=False, it runs
-        as the SSH user: that user sees the whole journal only in the group systemd-journal or adm.
-
-        journalctl applies the filters on the node, so only the matching entries come back:
-        - units (-u), kernel (-k), identifiers (-t).
-        - priority (-p), for example "err" or "0..3".
-        - fields: {"_PID": "1234"} gives the match FIELD=value.
-        - grep (-g). Python checks the regexp again. A journalctl without pattern support returns
-          all entries, and Python applies the filter.
-        since/until is one of these:
-        - The seconds since that boot. The cut is exact. It needs a boot.
-        - A datetime. The cut is exact. A datetime without a time zone is the local time of this machine.
-        - A journalctl time string ("-5m", "2026-12-08 10:00:00"). It is the local time of the node,
-          unless it ends in UTC.
-        `group` counts the matches by the first capture group. `matched` counts all matches.
-        `entries` holds the first max_entries.
-
-        Raises ValueError if since/until is in seconds and boot is None."""
-        base = None
-        if isinstance(since, (int, float)) or isinstance(until, (int, float)):
-            if boot is None:
-                raise ValueError("since/until in seconds since boot need a boot (boot=None is all boots)")
-            base = self._boot_wall(boot, sudo)
-        cmd = journalctl_args(
-            boot=boot,
-            units=units,
-            kernel=kernel,
-            grep=grep,
-            since=since,
-            until=until,
-            priority=priority,
-            identifiers=identifiers,
-            fields=fields,
-            boot_wall=base,
-        )
-        res = self.run(cmd, timeout=300, check=False, sudo=sudo)
-        if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # a journalctl without PCRE2
-            res = self.run(
-                [a for a in cmd if a not in ("-g", grep, "--case-sensitive=true")],
-                timeout=300,
-                check=False,
-                sudo=sudo,
-            )
-        pattern = re.compile(grep) if grep else None
-        grouping = re.compile(group) if group else None
-        lo = since if isinstance(since, (int, float)) else None
-        hi = until if isinstance(until, (int, float)) else None
-        wall_lo = since.timestamp() if isinstance(since, datetime.datetime) else None
-        wall_hi = until.timestamp() if isinstance(until, datetime.datetime) else None
-        out = Journal()
-        for line in res.stdout.splitlines():
-            try:
-                e = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            msg = e.get("MESSAGE", "")
-            if isinstance(msg, list):
-                msg = bytes(msg).decode(errors="replace")
-            t = int(e.get("__MONOTONIC_TIMESTAMP", 0)) / 1e6
-            wall = int(e.get("__REALTIME_TIMESTAMP", 0)) / 1e6
-            if (lo is not None and t < lo) or (hi is not None and t > hi):
-                continue
-            if (wall_lo is not None and wall < wall_lo) or (wall_hi is not None and wall > wall_hi):
-                continue
-            if pattern and not pattern.search(msg):
-                continue
-            out.matched += 1
-            if grouping:
-                m = grouping.search(msg)
-                if m:
-                    key = m.group(0)
-                    if m.groups():
-                        key = m.group(1)
-                    out.groups[key] = out.groups.get(key, 0) + 1
-            if len(out.entries) < max_entries:
-                out.entries.append(
-                    JournalEntry(
-                        t=round(t, 3),
-                        unit=e.get("_SYSTEMD_UNIT", ""),
-                        message=msg,
-                        wall=wall,
-                        identifier=e.get("SYSLOG_IDENTIFIER", ""),
-                    )
-                )
-        return out
-
-    def _boot_wall(self, boot: int, sudo: bool) -> float:
-        """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries."""
-        res = self.run(
-            ["journalctl", "-b", str(boot), "-n", "1", "-o", "json", "--output-fields=_BOOT_ID"],
-            timeout=60,
-            sudo=sudo,
-        )
-        e = json.loads(res.stdout.splitlines()[-1])
-        return (int(e["__REALTIME_TIMESTAMP"]) - int(e["__MONOTONIC_TIMESTAMP"])) / 1e6
-
-    def boot_timeline(
-        self, units: list[str] | None = None, files: list[str] | None = None, processes: list[str] | None = None
-    ) -> BootTimeline:
-        """The boot milestones: from systemd (the start of a unit, the active state, the failed
-        units), the time when a file appeared (mtime), and the start of the oldest process for each name."""
-        names = [_values.unit_name(u) for u in units or []]
-        head = self.run(
-            "cat /proc/sys/kernel/random/boot_id; cut -d' ' -f1 /proc/uptime; awk '/^btime/ {print $2}' /proc/stat; "
-            "systemctl show -p UserspaceTimestampMonotonic -p FinishTimestampMonotonic",
-            check=True,
-            sudo=True,
-        ).stdout.splitlines()
-        boot_id, uptime, btime = head[0], float(head[1]), int(head[2])
-        manager = _props("\n".join(head[3:]))
-        timeline = BootTimeline(
-            boot_id=boot_id,
-            uptime=uptime,
-            userspace=_usec(manager.get("UserspaceTimestampMonotonic")),
-            boot_finished=_usec(manager.get("FinishTimestampMonotonic")),
-            units={},
-            failed=[],
-            files={},
-            processes={},
-        )
-        if names:
-            out = self.run(["systemctl", "show", "-p", _UNIT_PROPS, "--", *names], check=True, sudo=True).stdout
-            timeline.units = {u.name: u for u in _units(out)}
-        failed = self.run(
-            "systemctl list-units --state=failed --plain --no-legend --no-pager", check=False, sudo=True
-        ).stdout
-        timeline.failed = [line.split()[0] for line in failed.splitlines() if line.strip()]
-        for f in files or []:
-            res = self.run(f"stat -c %Y {shlex.quote(f)}", check=False, sudo=True)
-            timeline.files[f] = None
-            if res.ok:
-                timeline.files[f] = float(int(res.stdout) - btime)
-        for name in processes or []:
-            res = self.run(
-                f"pid=$(pgrep -xo {shlex.quote(name)}) && awk '{{print $22}}' /proc/$pid/stat", check=False, sudo=True
-            )
-            timeline.processes[name] = None
-            if res.ok and res.stdout.strip():
-                timeline.processes[name] = int(res.stdout) / 100  # from clock ticks (USER_HZ 100) to seconds
-        return timeline
-
-    def unit_timeline(self) -> list[Unit]:
-        """Every unit that started in the current boot, from the start of the boot to now, in the order of
-        the start of its activation. These are the units of `systemd-analyze plot`, also the units that
-        started after the boot finished (the plot stops there). Also the units that ran and stopped. The
-        times are seconds since the boot. A unit that started more than one time shows its last start.
-        systemd forgets a stopped unit that nothing needs, so that unit is not in the list. It needs
-        no root."""
-        listed = self.run(["systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager"]).lines()
-        names = [line.split()[0] for line in listed if line.strip()]
-        out = self.run(["systemctl", "show", "-p", _UNIT_PROPS, "--", *names]).stdout
-        started = [u for u in _units(out) if u.activating is not None or u.active is not None]
-        return sorted(started, key=lambda u: (_first(u.activating, u.active), u.name))
-
-
-def _props(text: str) -> dict[str, str]:
-    out: dict[str, str] = {}
-    for line in text.splitlines():
-        key, sep, value = line.partition("=")
-        if sep:
-            out[key] = value
-    return out
-
-
-_UNIT_PROPS = (
-    "Id,LoadState,ActiveState,SubState,Result,NRestarts,InactiveExitTimestampMonotonic,"
-    "ExecMainStartTimestampMonotonic,ActiveEnterTimestampMonotonic,ActiveExitTimestampMonotonic,"
-    "InactiveEnterTimestampMonotonic"
-)
-
-
-def _units(out: str) -> list[Unit]:
-    """The units in the output of `systemctl show -p _UNIT_PROPS`. A unit that is not found is not in the list."""
-    found = []
-    for block in out.split("\n\n"):
-        p = _props(block)
-        if not p.get("Id") or p.get("LoadState") == "not-found":
-            continue
-        found.append(
-            Unit(
-                name=p["Id"],
-                active_state=p.get("ActiveState", ""),
-                sub_state=p.get("SubState", ""),
-                result=p.get("Result", ""),
-                restarts=int(p.get("NRestarts") or 0),
-                activating=_usec(p.get("InactiveExitTimestampMonotonic")),
-                main_started=_usec(p.get("ExecMainStartTimestampMonotonic")),
-                active=_usec(p.get("ActiveEnterTimestampMonotonic")),
-                deactivating=_usec(p.get("ActiveExitTimestampMonotonic")),
-                inactive=_usec(p.get("InactiveEnterTimestampMonotonic")),
-            )
-        )
-    return found
-
-
-def _first(*values: float | None) -> float:
-    """The first value that is not None, or 0."""
-    return next((v for v in values if v is not None), 0.0)
-
-
-def _usec(value: str | None) -> float | None:
-    if not value or value == "0":
-        return None
-    return round(int(value) / 1e6, 3)
 
 
 class NodeGroup(builtins.list[Node]):
@@ -1052,7 +600,7 @@ class Nodes:
 
         The vars of the hosts and of other groups are not merged in. "all" gives the vars for each host.
         Templates are not rendered. Returns None if the inventory has no group with that name.
-        node.hostvars gives the merged vars of one node."""
+        node.inventory.hostvars gives the merged vars of one node."""
         with self._lock:
             if self._group_vars is None:
                 self._group_vars = Json(self._runner.group_vars())
@@ -1064,8 +612,8 @@ class Nodes:
         node.
 
         Raises KtestError if the group has no node."""
-        found = NodeGroup(sorted((n for n in self._nodes if name in n.groups), key=lambda n: n.name))
+        found = NodeGroup(sorted((n for n in self._nodes if name in n.inventory.groups), key=lambda n: n.name))
         if not found:
-            groups = sorted({g for n in self._nodes for g in n.groups})
+            groups = sorted({g for n in self._nodes for g in n.inventory.groups})
             raise KtestError(f"no node in the inventory group {name!r} (groups: {', '.join(groups) or 'none'})")
         return found

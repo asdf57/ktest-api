@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import os
 import re
 from typing import TYPE_CHECKING, TypeAlias
@@ -39,3 +40,8 @@ def name_of(node: "Node | str") -> str:
 def abs_path(p: str) -> str:
     """The absolute path, with ~ expanded."""
     return os.path.abspath(os.path.expanduser(p))
+
+
+def utc_seconds(text: str, fmt: str) -> float:
+    """The Unix time of a UTC time in the format fmt."""
+    return datetime.datetime.strptime(text, fmt).replace(tzinfo=datetime.UTC).timestamp()

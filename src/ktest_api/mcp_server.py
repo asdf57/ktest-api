@@ -157,7 +157,7 @@ class ReadTools:
         """The nodes of the site: the name to give the other tools, the address, the inventory groups,
         and if the node is in the cluster."""
         return [
-            {"name": n.name, "address": n.address, "groups": n.groups, "in_cluster": n.in_cluster}
+            {"name": n.name, "address": n.address, "groups": n.inventory.groups, "in_cluster": n.in_cluster}
             for n in self.api.nodes
         ]
 
@@ -181,7 +181,7 @@ class ReadTools:
         if text is not None and not 1 <= len(text) <= TEXT_LIMIT:
             raise ToolError(f"text must have 1 to {TEXT_LIMIT} characters")
         j = ask(
-            self._node(node).journal,
+            self._node(node).journal.entries,
             units=units,
             grep=re.escape(text) if text else None,
             boot=boot,
@@ -222,7 +222,7 @@ class ReadTools:
     def node_packages(self, node: str, pattern: str = "*") -> list[dict[str, Any]]:
         """The dpkg packages on a node whose names match pattern: a package name with the glob
         characters *, ? and [...], for example "kube*"."""
-        return as_dicts(ask(self._node(node).packages, pattern))
+        return as_dicts(ask(self._node(node).dpkg.packages, pattern))
 
     def node_kernel_problems(self, node: str, boot: int | None = 0, max_entries: int = 200) -> dict[str, Any]:
         """A short form for common kernel problems: hung tasks, OOM kills, Oops and BUG, lockups,
@@ -230,7 +230,9 @@ class ReadTools:
         null all boots. For other messages, or the messages around one, use node_journal with kernel=true
         and since/until."""
         j = ask(
-            self._node(node).kernel_problems, boot=boot, max_entries=at_most(MAX_ENTRIES, max_entries, "max_entries")
+            self._node(node).journal.kernel_problems,
+            boot=boot,
+            max_entries=at_most(MAX_ENTRIES, max_entries, "max_entries"),
         )
         return {"matched": j.matched, "entries": as_dicts(j.entries)}
 
@@ -238,7 +240,7 @@ class ReadTools:
         """The boots in the journal of a node, oldest first. index is the boot for node_journal. The
         times of the first and last entry are Unix seconds; the last entry before a crash is the last
         sign of life."""
-        return as_dicts(ask(self._node(node).journal_boots))
+        return as_dicts(ask(self._node(node).journal.boots))
 
     def node_resources(self, node: str) -> dict[str, Any]:
         """The memory (in MiB), the load average and the pressure (PSI) of a node. The pressure is the
@@ -283,7 +285,7 @@ class ReadTools:
         """The IPv4 iptables rules of a node. table: filter, nat, mangle, raw or security. Without chain: each chain
         and its number of rules. With chain: the first max_rules rules of that chain."""
         at_most(MAX_ITEMS, max_rules, "max_rules")
-        chains = ask(self._node(node).iptables, table)
+        chains = ask(self._node(node).netns.iptables, table)
         if chain is None:
             return {
                 "table": table,
@@ -307,7 +309,7 @@ class ReadTools:
     def node_units(self, node: str) -> list[dict[str, Any]]:
         """The systemd units that started in the current boot of a node, in the order of their start,
         with their state, result and restarts. The times are seconds since the boot."""
-        return as_dicts(ask(self._node(node).unit_timeline))
+        return as_dicts(ask(self._node(node).systemd.unit_timeline))
 
     def k8s_get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> dict[str, Any] | None:
         """One Kubernetes object, or null if it does not exist. The tool does not read Secrets."""

@@ -20,10 +20,10 @@ def errors(journal: Journal) -> str:
 
 with session() as api:
     node = api.node(NODE)
-    tl = node.boot_timeline(
+    tl = node.systemd.boot_timeline(
         units=["containerd.service", "kubelet.service"], processes=["kubelet", "containerd-shim", "flanneld"]
     )
-    first_sandbox = node.journal(units=["containerd.service"], grep="RunPodSandbox", max_entries=1).first
+    first_sandbox = node.journal.entries(units=["containerd.service"], grep="RunPodSandbox", max_entries=1).first
 
     def at(value: float | None) -> str:
         return f"{value:7.1f}s" if value is not None else "      -"
@@ -40,8 +40,8 @@ with session() as api:
     print(f"  boot finished          {at(tl.boot_finished)}")
 
     for boot, label in ((0, "this boot"), (-1, "previous boot")):
-        kubelet = node.journal(units=["kubelet.service"], boot=boot, grep=r"^E\d{4} ", group=SOURCE)
-        kernel = node.journal(kernel=True, boot=boot, grep=r"(?i)\b(error|fail|warn)", max_entries=3)
+        kubelet = node.journal.entries(units=["kubelet.service"], boot=boot, grep=r"^E\d{4} ", group=SOURCE)
+        kernel = node.journal.entries(kernel=True, boot=boot, grep=r"(?i)\b(error|fail|warn)", max_entries=3)
         print(f"  {label}: kubelet {errors(kubelet)}; kernel {kernel.matched} warnings/errors")
         for e in kernel.entries:
             print(f"      {e.t:8.1f}s  {e.message[:100]}")

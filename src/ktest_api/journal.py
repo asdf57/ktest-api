@@ -1,0 +1,266 @@
+"""The systemd journal of a node (node.journal): its entries, its boots and the kernel problems."""
+
+from __future__ import annotations
+
+import builtins
+import datetime
+import json
+import math
+import re
+from dataclasses import dataclass, field
+from typing import TypeAlias, TYPE_CHECKING
+
+from . import _values
+from ._util import utc_seconds
+
+if TYPE_CHECKING:
+    from .node import Node
+
+
+@dataclass(frozen=True)
+class JournalBoot:
+    index: int  # the value for entries(boot=...): 0 is the current boot, -1 the boot before, ...
+    boot_id: str
+    first_entry: float  # the Unix time in seconds of the first journal entry of the boot
+    last_entry: float  # the Unix time in seconds of the last journal entry of the boot
+
+
+def parse_journal_boots(text: str) -> "list[JournalBoot]":
+    """The boots in the output of `TZ=UTC journalctl --list-boots`, for example
+    `-1 60b6b271... Sun 2026-12-13 21:54:54 UTC Sun 2026-12-13 23:33:10 UTC`. A newer journalctl
+    prints a header line first."""
+    boots = []
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) == 10 and f[0] != "IDX":
+            first, last = " ".join(f[2:6]), " ".join(f[6:10])
+            fmt = "%a %Y-%m-%d %H:%M:%S UTC"
+            boots.append(JournalBoot(int(f[0]), f[1], utc_seconds(first, fmt), utc_seconds(last, fmt)))
+    return boots
+
+
+@dataclass
+class JournalEntry:
+    t: float  # the seconds since the boot
+    unit: str
+    message: str
+    wall: float = 0.0  # the Unix time in seconds
+    identifier: str = ""  # SYSLOG_IDENTIFIER
+
+
+# The wall-clock margin in seconds for since/until in seconds since the boot. NTP can change the
+# clock after the boot. Thus journalctl gets a wider window, and Python cuts on the monotonic time.
+CLOCK_MARGIN = 120.0
+
+
+# A time for node.journal.entries(since=, until=): the seconds since the boot, an exact datetime, or a
+# journalctl time string.
+JournalTime: TypeAlias = float | datetime.datetime | str
+
+
+def journalctl_args(
+    boot: int | None = 0,
+    units: list[str] | None = None,
+    kernel: bool = False,
+    grep: str | None = None,
+    since: "JournalTime | None" = None,
+    until: "JournalTime | None" = None,
+    priority: str | None = None,
+    identifiers: list[str] | None = None,
+    fields: dict[str, str] | None = None,
+    boot_wall: float | None = None,
+) -> list[str]:
+    """Returns the journalctl command for node.journal.entries(). Seconds since the boot need boot_wall.
+
+    Raises InvalidValue for a unit, a priority or a time string of a wrong form."""
+    cmd: list[str] = [
+        "journalctl",
+        "-o",
+        "json",
+        "--no-pager",
+        "--output-fields=MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER",
+    ]
+    if boot is not None:
+        cmd += ["-b", str(boot)]
+    if kernel:
+        cmd.append("-k")
+    for u in units or []:
+        cmd += ["-u", _values.unit_name(u)]
+    for i in identifiers or []:
+        cmd += ["-t", i]
+    if priority:
+        cmd += ["-p", _values.priority(priority)]
+    if grep:
+        cmd += ["--case-sensitive=true", "-g", grep]
+    for flag, value, margin in (("--since", since, -CLOCK_MARGIN), ("--until", until, CLOCK_MARGIN)):
+        if isinstance(value, str):
+            cmd.append(f"{flag}={_values.journal_time(value)}")
+        elif isinstance(value, datetime.datetime):
+            # Unix seconds: the time zone of the node has no effect. Python cuts at the exact time.
+            cmd.append(f"{flag}=@{math.floor(value.timestamp()) if margin < 0 else math.ceil(value.timestamp())}")
+        elif value is not None:
+            assert boot_wall is not None
+            cmd.append(f"{flag}=@{max(0, int(boot_wall + value + margin))}")
+    for k, v in (fields or {}).items():
+        cmd.append(f"{k}={v}")
+    return cmd
+
+
+@dataclass
+class Journal:
+    """The matching journal entries of one boot."""
+
+    matched: int = 0
+    entries: list[JournalEntry] = field(default_factory=list)
+    groups: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def first(self) -> float | None:
+        if not self.entries:
+            return None
+        return self.entries[0].t
+
+
+# Kernel messages that tell of a common problem: hung tasks, OOM kills, kernel bugs, lockups, segfaults,
+# disk errors and a full conntrack table. A regular expression for entries(kernel=True, grep=...).
+KERNEL_PROBLEMS = (
+    r"blocked for more than|hung_task|Out of memory|oom-kill|Killed process|Oops|BUG:|soft lockup"
+    r"|hard LOCKUP|Call Trace|segfault|I/O error|EXT4-fs error|XFS.*error|nf_conntrack: table full"
+    r"|NETDEV WATCHDOG"
+)
+
+
+class NodeJournal:
+    """The systemd journal of a node (node.journal), read with journalctl over SSH."""
+
+    def __init__(self, node: Node) -> None:
+        self._node = node
+
+    def entries(
+        self,
+        units: list[str] | None = None,
+        grep: str | None = None,
+        group: str | None = None,
+        boot: int | None = 0,
+        kernel: bool = False,
+        since: "JournalTime | None" = None,
+        until: "JournalTime | None" = None,
+        priority: str | None = None,
+        identifiers: list[str] | None = None,
+        fields: dict[str, str] | None = None,
+        max_entries: int = 500,
+        sudo: bool = True,
+    ) -> Journal:
+        """The journal entries of a boot (0: the current boot, -1: the previous boot, None: all boots).
+        The times are in seconds since that boot. journalctl runs under sudo. With sudo=False, it runs
+        as the SSH user: that user sees the whole journal only in the group systemd-journal or adm.
+
+        journalctl applies the filters on the node, so only the matching entries come back:
+        - units (-u), kernel (-k), identifiers (-t).
+        - priority (-p), for example "err" or "0..3".
+        - fields: {"_PID": "1234"} gives the match FIELD=value.
+        - grep (-g). Python checks the regexp again. A journalctl without pattern support returns
+          all entries, and Python applies the filter.
+        since/until is one of these:
+        - The seconds since that boot. The cut is exact. It needs a boot.
+        - A datetime. The cut is exact. A datetime without a time zone is the local time of this machine.
+        - A journalctl time string ("-5m", "2026-12-08 10:00:00"). It is the local time of the node,
+          unless it ends in UTC.
+        `group` counts the matches by the first capture group. `matched` counts all matches.
+        `entries` holds the first max_entries.
+
+        Raises ValueError if since/until is in seconds and boot is None."""
+        base = None
+        if isinstance(since, (int, float)) or isinstance(until, (int, float)):
+            if boot is None:
+                raise ValueError("since/until in seconds since boot need a boot (boot=None is all boots)")
+            base = self._boot_wall(boot, sudo)
+        cmd = journalctl_args(
+            boot=boot,
+            units=units,
+            kernel=kernel,
+            grep=grep,
+            since=since,
+            until=until,
+            priority=priority,
+            identifiers=identifiers,
+            fields=fields,
+            boot_wall=base,
+        )
+        res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
+        if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # a journalctl without PCRE2
+            res = self._node.run(
+                [a for a in cmd if a not in ("-g", grep, "--case-sensitive=true")],
+                timeout=300,
+                check=False,
+                sudo=sudo,
+            )
+        pattern = re.compile(grep) if grep else None
+        grouping = re.compile(group) if group else None
+        lo = since if isinstance(since, (int, float)) else None
+        hi = until if isinstance(until, (int, float)) else None
+        wall_lo = since.timestamp() if isinstance(since, datetime.datetime) else None
+        wall_hi = until.timestamp() if isinstance(until, datetime.datetime) else None
+        out = Journal()
+        for line in res.stdout.splitlines():
+            try:
+                e = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            msg = e.get("MESSAGE", "")
+            if isinstance(msg, list):
+                msg = bytes(msg).decode(errors="replace")
+            t = int(e.get("__MONOTONIC_TIMESTAMP", 0)) / 1e6
+            wall = int(e.get("__REALTIME_TIMESTAMP", 0)) / 1e6
+            if (lo is not None and t < lo) or (hi is not None and t > hi):
+                continue
+            if (wall_lo is not None and wall < wall_lo) or (wall_hi is not None and wall > wall_hi):
+                continue
+            if pattern and not pattern.search(msg):
+                continue
+            out.matched += 1
+            if grouping:
+                m = grouping.search(msg)
+                if m:
+                    key = m.group(0)
+                    if m.groups():
+                        key = m.group(1)
+                    out.groups[key] = out.groups.get(key, 0) + 1
+            if len(out.entries) < max_entries:
+                out.entries.append(
+                    JournalEntry(
+                        t=round(t, 3),
+                        unit=e.get("_SYSTEMD_UNIT", ""),
+                        message=msg,
+                        wall=wall,
+                        identifier=e.get("SYSLOG_IDENTIFIER", ""),
+                    )
+                )
+        return out
+
+    def boots(self, sudo: bool = True) -> "builtins.list[JournalBoot]":
+        """The boots in the journal of the node, oldest first, as `journalctl --list-boots`. The index
+        of a boot is the value for entries(boot=...). It reads under sudo, as entries(). With
+        sudo=False, a user in the group systemd-journal can read it.
+
+        Raises CommandFailed if journalctl fails."""
+        cmd = ["env", "TZ=UTC", "journalctl", "--list-boots", "--no-pager"]
+        return parse_journal_boots(self._node.run(cmd, sudo=sudo).stdout)
+
+    def kernel_problems(self, boot: int | None = 0, max_entries: int = 500, sudo: bool = True) -> "Journal":
+        """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
+        entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, ...). Use entries() for other messages
+        or for a time range around a problem.
+
+        Raises CommandFailed if journalctl fails."""
+        return self.entries(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, max_entries=max_entries, sudo=sudo)
+
+    def _boot_wall(self, boot: int, sudo: bool) -> float:
+        """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries."""
+        res = self._node.run(
+            ["journalctl", "-b", str(boot), "-n", "1", "-o", "json", "--output-fields=_BOOT_ID"],
+            timeout=60,
+            sudo=sudo,
+        )
+        e = json.loads(res.stdout.splitlines()[-1])
+        return (int(e["__REALTIME_TIMESTAMP"]) - int(e["__MONOTONIC_TIMESTAMP"])) / 1e6

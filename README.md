@@ -112,7 +112,7 @@ Without a logging configuration, Python prints only the warnings, to stderr.
 under sudo. A str runs in `sh`. A list is an exact command with no shell:
 `node.run(["iptables-save", "-t", "nat"], sudo=True)` sends
 `sudo -n -- iptables-save -t nat`, so a sudoers rule can allow exactly that command. A method that needs root for its own work uses sudo, and its
-docstring tells this: for example `node.journal()`, `node.replace_file()`,
+docstring tells this: for example `node.journal.entries()`, `node.replace_file()`,
 `pod.netns.run()` and the network probes. ktest-api does not check the SSH host keys
 and does not record them.
 
@@ -153,22 +153,27 @@ file itself, and gives the values to the keywords.
 
 ## The objects
 
+A part that a node has is an attribute of the node, with its own methods: `node.netns` (the host
+network namespace), `node.cri` (the container runtime), `node.journal` (the systemd journal),
+`node.systemd`, `node.dpkg` (the installed packages) and `node.inventory` (its entry in the Ansible
+inventory). A pod has `pod.netns`.
+
 - `api.nodes`, `api.node(name)`: the nodes. `node.run(cmd, sudo=..., cwd=...)`, `node.reboot(via=...)`,
-  `node.journal()`, `node.boot_timeline()`, `node.unit_timeline()` (every unit that started in
+  `node.journal.entries()`, `node.systemd.boot_timeline()`, `node.systemd.unit_timeline()` (every unit that started in
   this boot, in order, as `systemd-analyze plot`), `node.processes(comm)` (with the state and the
-  command line), `node.iptables(table)` (the rules by chain), `node.journal_boots()` (the boots
-  in the journal, for `journal(boot=...)`), `node.kernel_problems(boot)` (a short form of `journal()`
+  command line), `node.netns.iptables(table)` (the rules by chain), `node.journal.boots()` (the boots
+  in the journal, for `entries(boot=...)`), `node.journal.kernel_problems(boot)` (a short form of `entries()`
   for common kernel problems: hung tasks, OOM kills, Oops), `node.filesystems()` (size, use and inodes, as `df`),
   `node.certificate(path)` (the subject and the end date), `node.real_path(path)` (the path after the
   symlinks, or None), the network methods (`ktest_api.net`).
 - `api.k8s.logs(namespace, pod, container=None, tail=None, previous=False)`: the log of a container
   from the API, also the log before a restart.
-- The inventory: `node.groups` and `node.hostvars` give the groups and the merged vars of one
+- The inventory: `node.inventory.groups` and `node.inventory.hostvars` give the groups and the merged vars of one
   node, as a play sees them. `api.nodes.group(name)` gives the nodes of a group.
   `api.nodes.group_vars(name)` gives the vars of the group itself, as `group_vars/<name>.yml` and the
   inventory set them. The values are not rendered: `{{ ... }}` stays as text.
-- The packages that dpkg installed on a node: `node.packages()`, `node.package(name)`,
-  `node.package_of(path)`, `node.package_files(name)` (see "Installed packages on a node").
+- The packages that dpkg installed on a node: `node.dpkg.packages()`, `node.dpkg.package(name)`,
+  `node.dpkg.package_of(path)`, `node.dpkg.files(name)` (see "Installed packages on a node").
 - `node.cri`: the container runtime, through crictl (`ktest_api.cri`). It works with each crictl
   version from v1.11 to v1.37. It also works when the API server is down.
   - Questions: `version()`, `sandboxes()`, `sandbox(pod)`, `containers(pod=...)`, `status(c)`,
@@ -439,21 +444,21 @@ of kubernetes-cni, runs it and shows its version.
 
 ## Installed packages on a node
 
-The node methods read the dpkg database of the node with `dpkg-query`. They
+`node.dpkg` reads the dpkg database of the node with `dpkg-query`. They
 change nothing, and they need no sudo.
 
 ```python
 from ktest_api.deb import Repository, Version
 
-node.packages("kube*")                    # [InstalledPackage(name="kubelet", version="1.31.4-1.1", arch="amd64", held=True), ...]
-pkg = node.package("kubelet")             # one package (also "libc6:amd64"), or None if it is not installed
-pkg.version, pkg.held                     # "1.31.4-1.1", True (apt-mark hold)
-node.package_of("/opt/cni/bin/portmap")   # "kubernetes-cni": the package that has the file, or None
-node.package_files("kubernetes-cni")      # the paths of the package, as dpkg lists them, or None
+node.dpkg.packages("kube*")                   # [InstalledPackage(name="kubelet", version="1.31.4-1.1", arch="amd64", held=True), ...]
+pkg = node.dpkg.package("kubelet")            # one package (also "libc6:amd64"), or None if it is not installed
+pkg.version, pkg.held                         # "1.31.4-1.1", True (apt-mark hold)
+node.dpkg.package_of("/opt/cni/bin/portmap")  # "kubernetes-cni": the package that has the file, or None
+node.dpkg.files("kubernetes-cni")             # the paths of the package, as dpkg lists them, or None
 
-Version(pkg.version) >= "1.31"            # the order of dpkg: 1.0~rc1 < 1.0 < 1.0.1 < 1.10 < 1:0.1
+Version(pkg.version) >= "1.31"                # the order of dpkg: 1.0~rc1 < 1.0 < 1.0.1 < 1.10 < 1:0.1
 newest = Repository("https://pkgs.k8s.io/core:/stable:/v1.31/deb/").versions("kubelet")[0]
-pkg.version == newest                     # the installed version against the newest in the repository
+pkg.version == newest                         # the installed version against the newest in the repository
 ```
 
 - A removed package that has only its config files (`rc`) is not installed.
@@ -602,7 +607,7 @@ A method checks the form of each value that it sends to a node, before it runs a
 
 - systemd unit names, also globs (`journal(units=...)`, `boot_timeline(units=...)`);
 - journal priorities (`"err"`, `"0..3"`) and journalctl time strings (`"-10m"`, `"2026-12-15 10:00:00"`);
-- dpkg package names (`package`, `package_files`) and globs (`packages`);
+- dpkg package names (`dpkg.package`, `dpkg.files`) and globs (`dpkg.packages`);
 - iptables tables (`Table`: filter, nat, mangle, raw, security);
 - Kubernetes apiVersions, kinds, object names, namespaces and container names (`k8s.get`, `list`,
   `logs`, `patch`, `delete`), patch types, and the kinds of `scale` (`ScaleKind`) and

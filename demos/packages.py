@@ -33,10 +33,12 @@ def describe(pkg: InstalledPackage | None, name: str) -> str:
 
 with ktest_api.Platform(inventory=args.inventory, ssh_key=args.ssh_key) as api:
     # Two dpkg-query calls for each node, on all nodes at the same time.
-    found = api.nodes.run(lambda node: {p.name: p for p in node.packages("kube*") + node.packages("cri-tools")})
+    found = api.nodes.run(
+        lambda node: {p.name: p for p in node.dpkg.packages("kube*") + node.dpkg.packages("cri-tools")}
+    )
     for node, installed in zip(api.nodes, found):
         print(f"{node.name}:")
         for package in PACKAGES:
             print("  " + describe(installed.get(package), package))
-        owner = node.package_of("/opt/cni/bin/portmap")
+        owner = node.dpkg.package_of("/opt/cni/bin/portmap")
         print(f"  /opt/cni/bin/portmap comes from: {owner or 'no package'}")

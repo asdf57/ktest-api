@@ -96,7 +96,7 @@ Each public function or method is a question or an action. Its name tells which.
   evidence). It records nothing. The consumer decides what to do with it.
 - **Commands run as the SSH user.** `node.run(cmd)` runs `cmd` as it is. `node.run(cmd, sudo=True)`
   runs it under sudo. ktest-api adds no sudo to a command of the caller. A method that needs root
-  for its own work (`node.journal()`, a probe with `nsenter`, `node.replace_file()`) uses sudo,
+  for its own work (`node.journal.entries()`, a probe with `nsenter`, `node.replace_file()`) uses sudo,
   and its docstring tells this.
 - **Durations** are seconds or strings ("10m"). Each remote call and each wait has a timeout.
 - **Wrappers** exist only for core operations (`k8s.namespace`, `k8s.label`, `node.cordon`). The

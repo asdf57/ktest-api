@@ -25,8 +25,8 @@ with ktest_api.Platform(inventory=args.inventory, ssh_key=args.ssh_key) as api:
         conditions = {c.str("type"): c.str("status") for c in obj.objs("status", "conditions")}
         pods = node.pods()
         restarts = Counter({p.name: p.restarts for p in pods if p.restarts})
-        # node.journal() needs root for its own work, so it uses sudo itself. Its docstring tells this.
-        errors = node.journal(units=["kubelet"], priority="err", since="-1h")
+        # node.journal.entries() needs root for its own work, so it uses sudo itself. Its docstring tells this.
+        errors = node.journal.entries(units=["kubelet"], priority="err", since="-1h")
 
         print(f"{node.name}: kernel {kernel}, up {float(uptime) / 3600:.1f}h, kubelet {kubelet}")
         print(f"  conditions: {conditions}")

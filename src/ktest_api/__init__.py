@@ -26,20 +26,9 @@ logging.basicConfig(level=logging.INFO).
 from ._util import Duration, seconds
 from .ansible import Ansible
 from .kubernetes import Kubernetes, Pod
-from .node import (
-    KERNEL_PROBLEMS,
-    BootTimeline,
-    Certificate,
-    Filesystem,
-    Journal,
-    JournalBoot,
-    JournalEntry,
-    Node,
-    NodeGroup,
-    Nodes,
-    Process,
-    Unit,
-)
+from .journal import KERNEL_PROBLEMS, Journal, JournalBoot, JournalEntry, NodeJournal
+from .node import Certificate, Filesystem, InventoryHost, Node, NodeGroup, Nodes, Process
+from .systemd import BootTimeline, Systemd, Unit
 from .result import Boot, Handle, Result, WaitResult, WaitTimeout
 from .wait import Wait
 from ._current import CommandFailed
@@ -47,12 +36,12 @@ from ._current import InvalidValue, KtestError
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
 from .engine.ansible import AnsibleError
 from ._values import RestartKind, ScaleKind, Table
+from .deb import Dpkg
 from .device import Device, Mlx, MlxFirmware, MlxParam, Vf, VfCount
 from .net import DriverInfo, Expectation, Feature, Interface, Limit, LinkInfo, NetNS, ProbeResult
 from .platform import Platform
 
 __all__ = [
-    "JSON",
     "Ansible",
     "AnsibleError",
     "Boot",
@@ -60,6 +49,7 @@ __all__ = [
     "Certificate",
     "CommandFailed",
     "Device",
+    "Dpkg",
     "DriverInfo",
     "Duration",
     "Expectation",
@@ -68,6 +58,8 @@ __all__ = [
     "Handle",
     "Interface",
     "InvalidValue",
+    "InventoryHost",
+    "JSON",
     "JSONError",
     "JSONInput",
     "JSONValue",
@@ -86,6 +78,7 @@ __all__ = [
     "NetNS",
     "Node",
     "NodeGroup",
+    "NodeJournal",
     "Nodes",
     "Platform",
     "Pod",
@@ -94,6 +87,7 @@ __all__ = [
     "RestartKind",
     "Result",
     "ScaleKind",
+    "Systemd",
     "Table",
     "Unit",
     "Vf",

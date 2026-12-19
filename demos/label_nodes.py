@@ -17,7 +17,7 @@ wanted = args.groups.split(",")
 
 with ktest_api.Platform(inventory=args.inventory) as api:
     for node in api.nodes:
-        role = next((g for g in wanted if g in node.groups), None)
+        role = next((g for g in wanted if g in node.inventory.groups), None)
         current = (node.k8s_object() or ktest_api.Json()).str("metadata", "labels", "role", default=None)
         if role is None or role == current:
             continue

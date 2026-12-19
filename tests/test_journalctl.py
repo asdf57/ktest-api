@@ -1,9 +1,9 @@
-"""The journalctl command that node.journal() runs: the filters go to the node, not to Python."""
+"""The journalctl command that node.journal.entries() runs: the filters go to the node, not to Python."""
 
 import datetime
 import unittest
 
-from ktest_api.node import CLOCK_MARGIN, journalctl_args
+from ktest_api.journal import CLOCK_MARGIN, journalctl_args
 
 
 class JournalctlTest(unittest.TestCase):
