@@ -24,7 +24,10 @@ ETHTOOL_G = (
     "Ring parameters for enp59s0f0:\nPre-set maximums:\nRX:\t\t8192\nRX Mini:\tn/a\nTX:\t\t8192\n"
     "Current hardware settings:\nRX:\t\t1024\nRX Mini:\tn/a\nTX:\t\t1024\nTCP data split:\toff\n"
 )
-ETHTOOL_C = "Coalesce parameters for enp59s0f0:\nAdaptive RX: on  TX: off\nrx-usecs: 8\nrx-frames: 128\nCQE mode RX: on  TX: off\n"
+ETHTOOL_C = (
+    "Coalesce parameters for enp59s0f0:\nAdaptive RX: on  TX: off\nrx-usecs: 8\nrx-frames: 128\n"
+    "CQE mode RX: on  TX: off\n"
+)
 ETHTOOL_A = "Pause parameters for enp59s0f0:\nAutonegotiate:\toff\nRX:\t\ton\nTX:\t\ton\n"
 ETHTOOL_S = "NIC statistics:\n     rx_packets: 123\n     rx_discards_phy: 0\n     ch0_arm: -\n"
 DEVICES = (
