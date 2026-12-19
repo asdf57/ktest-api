@@ -13,9 +13,7 @@ from unittest import mock
 
 from fake.cluster import Cluster
 
-from ktest_api import KtestError, Platform
-from ktest_api.platform import make_site
-from ktest_api.engine.site import NodeSpec, Site, SiteError
+from ktest_api import KtestError, Kubernetes, Nodes, Platform
 
 
 class PlatformTest(unittest.TestCase):
@@ -62,35 +60,26 @@ class PlatformTest(unittest.TestCase):
     def test_each_failure_is_a_ktest_error(self) -> None:
         with self.session() as p, self.assertRaises(KtestError):
             p.node("a").run("exit 3")
-        with self.assertRaises(KtestError):
-            Platform(kubeconfig=str(self.cluster.root / "kubeconfig"))
-
-    def test_the_inventory_is_required(self) -> None:
-        with self.assertRaisesRegex(SiteError, "inventory is required"):
-            Platform(kubeconfig=str(self.cluster.root / "kubeconfig"))
+        with self.assertRaisesRegex(KtestError, "no kubeconfig"):
+            Kubernetes(str(self.cluster.root / "missing"))
+        with self.assertRaisesRegex(KtestError, "no inventory"):
+            Nodes(str(self.cluster.root / "missing.yaml"))
 
     def test_the_user_replaces_ansible_user(self) -> None:
-        self.assertEqual([n.user for n in make_site(**self.cluster.config()).nodes], ["root", "root"])
-        site = make_site(**self.cluster.config(), user="admin")
-        self.assertEqual([n.user for n in site.nodes], ["admin", "admin"])
+        with Nodes(self.cluster.config()["inventory"]) as hosts:
+            self.assertEqual([n.user for n in hosts], ["root", "root"])
+        with Nodes(self.cluster.config()["inventory"], user="admin") as hosts:
+            self.assertEqual([n.user for n in hosts], ["admin", "admin"])
 
-    def test_the_context_selects_a_kubeconfig_context(self) -> None:
-        self.assertEqual(make_site(**self.cluster.config()).kube_context, "")
-        self.assertEqual(make_site(**self.cluster.config(), context="readonly").kube_context, "readonly")
+    def test_nodes_without_a_cluster(self) -> None:
+        with Nodes(self.cluster.config()["inventory"]) as hosts:
+            self.assertEqual(hosts.get("a").run("echo hi").stdout, "hi\n")
+            with self.assertRaisesRegex(KtestError, "no Kubernetes cluster"):
+                hosts.get("a").cordon()
 
-    def test_a_site_object(self) -> None:
-        site = Site(
-            kubeconfig=str(self.cluster.root / "kubeconfig"),
-            discover=False,
-            nodes=[NodeSpec("a", address="a"), NodeSpec("b", address="b")],
-        )
-        with Platform(site=site) as p:
-            self.assertEqual([n.name for n in p.nodes], ["a", "b"])
-
-    def test_the_log_goes_to_the_logging_module(self) -> None:
-        with self.session() as p, self.assertLogs("ktest_api", "INFO") as logs:
-            p.shell("echo hello", stream=True)
-        self.assertIn("shell| hello", [r.getMessage() for r in logs.records])
+    def test_kubernetes_without_nodes(self) -> None:
+        k8s = Kubernetes(self.cluster.config()["kubeconfig"])  # the fake API server has no nodes and no pods
+        self.assertEqual((k8s.discover(), k8s.pods()), ([], []))
 
     def test_two_platforms_at_once(self) -> None:
         with self.session() as one, self.session() as two:

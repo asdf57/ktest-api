@@ -10,7 +10,7 @@ from unittest import mock
 from _fake import SDKTestCase
 
 from ktest_api import CommandFailed, KtestError, Node, Result
-from ktest_api.engine.site import Node as SiteNode
+from ktest_api.engine.inventory import Node as SiteNode
 
 NODES = [
     SiteNode("cp1", "10.0.0.1", in_cluster=True),
@@ -243,29 +243,34 @@ class RebootTest(SDKTestCase):
         super().setUp()
         self.answer("node_list", [SiteNode("w1", "10.0.0.1", in_cluster=True)])
         self.answer("exec", Result(0, "", "", 0.0))
+        ids = iter(["boot-1", *["boot-2"] * 10])
+        self.answer("boot_id", lambda **_: next(ids))
         self.node = self.t.node("w1")
 
     def test_the_default_is_systemctl_reboot_over_ssh_with_sudo(self) -> None:
-        self.node.reboot()
-        self.assertEqual(self.methods(), ["node_list", "reboot_begin", "exec", "reboot_end"])
-        self.assertEqual(self.calls[1][1]["via"], "ssh")
+        boot = self.node.reboot()
+        self.assertEqual(self.methods(), ["node_list", "boot_id", "exec", "boot_id"])
         self.assertIn("systemctl reboot", self.calls[2][1]["cmd"])
         self.assertTrue(self.calls[2][1]["sudo"])
+        self.assertEqual((boot.old_boot_id, boot.new_boot_id), ("boot-1", "boot-2"))
 
     def test_via_starts_the_reboot_and_names_it_in_the_log(self) -> None:
         started: list[str] = []
-        self.node.reboot(via=lambda: _power_cycle(self.node, started))
+        with self.assertLogs("ktest_api", "INFO") as logs:
+            self.node.reboot(via=lambda: _power_cycle(self.node, started))
         self.assertEqual(started, ["w1"])
-        self.assertEqual(self.methods(), ["node_list", "reboot_begin", "reboot_end"])
-        self.assertIn("<lambda>", self.calls[1][1]["via"])
-        self.node.reboot(via=_fail_never)
-        self.assertIn("_fail_never", self.calls[-2][1]["via"])
+        self.assertEqual(self.methods(), ["node_list", "boot_id", "boot_id"])
+        self.assertIn("<lambda>", logs.output[0])
 
-    def test_a_failed_start_ends_the_reboot_with_the_error_and_raises(self) -> None:
+    def test_a_failed_start_raises_and_does_not_wait(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "the BMC refused"):
             self.node.reboot(via=_refuse)
-        self.assertEqual(self.calls[-1][0], "reboot_end")
-        self.assertIn("RuntimeError: the BMC refused", self.calls[-1][1]["error"])
+        self.assertEqual(self.methods(), ["node_list", "boot_id"])
+
+    def test_no_new_boot_in_time_raises(self) -> None:
+        self.answer("boot_id", "boot-1")
+        with self.assertRaisesRegex(KtestError, "boot ID still boot-1"):
+            self.node.reboot(via=_fail_never, timeout=0.01)
 
 
 def _run_here(cmd: str | list[str], **_: object) -> Result:
@@ -296,7 +301,7 @@ def _power_cycle(node: Node, started: list[str]) -> None:
 
 
 def _fail_never() -> None:
-    """A start that does nothing (the fake engine needs no reboot)."""
+    """A start that does nothing (the fake clients need no reboot)."""
 
 
 def _refuse() -> None:

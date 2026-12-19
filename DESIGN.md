@@ -35,8 +35,8 @@ policy.
   has none. A consumer that wants one writes it as code before its call. Example: a consumer that
   must not have two nodes down checks the other nodes before it calls `node.reboot()`.
 - **No callbacks.** ktest-api calls no code of the consumer at its own events. The consumer calls
-  ktest-api, never the reverse. The one exception is output: the events go to the sink that the
-  consumer gives. A sink receives data. It does not raise and does not change the site.
+  ktest-api, never the reverse. The one function that ktest-api calls is the one that the caller
+  gives for that call, for example `node.reboot(via=...)` and `wait.until(fn)`.
 - **Standard logging.** The log goes to the logger `ktest_api` of the `logging` module, and to its
   children. ktest-api configures no handler. The program chooses the handlers and the levels.
 
@@ -46,30 +46,29 @@ If yes, the feature is policy. Put it in the consumer.
 ## 3. Parts
 
 ```
-consumer (ktest, a script, the server)
-   │  Platform(...): nodes, k8s, wait, ansible
-   │                                │  each call: call(engine().<method>, ...)
-   ▼                                ▼
- Node, Pod, NodeGroup, K8s ...    Engine (engine/engine.py)
- net, registry, osb, shields       ├─ ssh.py      OpenSSH client, one master connection per node
- (clients for other systems)       ├─ kube.py     a small REST client for the API server
-                                   ├─ ansible.py  ansible-playbook and ansible-inventory
-                                   └─ proc.py     child processes and cancellation (Context)
+consumer (ktest, a script, the MCP server)
+   │
+   ├─ Kubernetes(kubeconfig)          ─► engine/kube.py      a small REST client for the API server
+   ├─ Nodes(inventory, kubernetes=)   ─► engine/ssh.py       OpenSSH, one master connection per node
+   │                                     engine/inventory.py the inventory hosts, matched to the cluster
+   ├─ Ansible(inventory)              ─► engine/ansible.py   ansible-playbook and ansible-inventory
+   ├─ Wait(kubernetes)
+   └─ Platform(...): all of them for one site, linked
+ Node, Pod, NodeGroup, net, registry, deb, osb, shields, concourse
 ```
 
-- **`Platform`** (`platform.py`): `Platform(...)` reads the site (the kubeconfig, the Ansible
-  inventory, the SSH key and user) and opens an `Engine`. `close()` stops the local SSH master
-  processes. It changes nothing on the site. A platform that the consumer did not close closes when
-  Python exits (`atexit`). This is the one automatic step, and it is local only.
-- **The objects** (`_api.py`): `nodes` (`Nodes`, `NodeGroup`, `Node`),
-  `k8s` (`K8s`), `wait` (`Wait`) and `ansible` (`Ansible`). A consumer can give the same objects
-  under its own name (ktest: `t`).
-- **The engine of each object** (`_current.py`): each object keeps the engine of its platform and
-  calls `call(engine, engine.<method>, ...)`. There is no global state: a program can open more
-  than one platform. `call()` converts each engine error to `KtestError` and raises `Cancelled`
-  when the engine is cancelled (section 7).
-- **`Engine`** (`engine/`): the work. It knows nothing about tests or consumers. It logs with the
-  logging module, and it reports events to the event function that its caller gives.
+- **The clients** (`_api.py`): `Kubernetes` holds the client of the API server (`kubernetes.api`).
+  `Nodes` holds the SSH client and the inventory. Each object calls its client directly: there is
+  no layer between them, and no global state. A program can open more than one client of each kind.
+- **The link** (`Nodes(..., kubernetes=k8s)`): each inventory host that matches a Kubernetes node
+  gets the Kubernetes name. A node can then answer Kubernetes questions (`node.pods()`,
+  `node.cordon()`), and a pod can run commands on its node (`pod.run()`). `Platform` makes this
+  link, and adds `wait` and `ansible`.
+- **Close** (`Nodes.close()`, `Platform.close()`): stops the local SSH master processes. It
+  changes nothing on the site. A client that the consumer did not close closes when Python exits
+  (`atexit`). This is the one automatic step, and it is local only.
+- **Clients below** (`engine/`): the SSH, Kubernetes and Ansible clients. They know nothing about
+  tests or consumers. They log with the logging module, and they raise `KtestError` subclasses.
 - **Data** (`_json.py`): data from the site is a `Json`: a dict with typed reads along a path.
 - **Network** (`net.py`): a `Node` and a `Pod` are endpoints. A probe runs in the network namespace
   of the source, with the tools of the node (`nsenter`). Thus a pod needs no tools.
@@ -128,14 +127,12 @@ old state. The handle keeps the old state in memory. `handle.undo()` restores it
 - Each exception of ktest-api is a subclass of `KtestError`. `except KtestError` catches each
   ktest-api failure and nothing else.
 - A subclass exists only when a caller must handle it in code: `CommandFailed` (`.result`),
-  `WaitTimeout` (`.result`), `JSONError`, `RegistryError`, `SiteError`.
+  `WaitTimeout` (`.result`), `JSONError`, `RegistryError`, `AnsibleError`.
 - The message tells what failed, where (the node or the object), and the cause (stderr, the API
   message). The original exception stays (`raise ... from e`).
-- `Cancelled` derives from `BaseException`. `except Exception` does not catch it. It tells that the
-  engine of the call is cancelled (section 7).
 - A docstring tells each subclass that the function raises, and when.
 
-## 7. Ctrl-C and cancellation
+## 7. Ctrl-C and timeouts
 
 ktest-api installs no signal handler and has no interrupt API. Ctrl-C raises `KeyboardInterrupt`
 in the main thread, as in any Python program. A running call stops at once:
@@ -145,18 +142,17 @@ the remote command also stops. Locks are `with` blocks, so they are released. La
 `NodeGroup.run` waits for its threads in short steps, so `KeyboardInterrupt` reaches the main
 thread. The other threads end when their commands end.
 
-The engine has a `Context`. A consumer that gives its own engine (`Platform(engine=...)`, ktest)
-can cancel the context: each running call ends, and each call raises `Cancelled`. ktest uses this
-to stop the background threads of a test.
+Each call that waits has a timeout (`timeout=`). There is no other way to stop a call from another
+thread: a thread that must stop early uses a short timeout, or `wait.until(..., stopping=event)`.
 
 ## 8. Reboots
 
 `node.reboot(via=<function>)` is one action:
 
-1. The engine reads the boot ID.
+1. ktest-api reads the boot ID over SSH.
 2. `via()` starts the reboot. `via` is a function with no arguments. Default: `systemctl reboot`
    over SSH, under sudo.
-3. The engine waits for a new boot ID, and returns the new `Boot`.
+3. ktest-api waits for a new boot ID, and returns the new `Boot`.
 
 The start of a reboot is code in the consumer, not a site setting. There are no reboot classes: a
 function is enough, for example `via=lambda: osb.cold_boot(node)`. `reboot()` does not ask for a confirmation, and it does not check the other nodes. A

@@ -13,11 +13,12 @@ known (DESIGN.md).
 import json
 import shlex
 import ssl
+import subprocess
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
-from ktest_api import Duration, Json, KtestError, Node
+from ktest_api import Duration, Json, KtestError, Node, seconds
 
 
 @dataclass(frozen=True)
@@ -31,12 +32,15 @@ class OsbEntry:
 class Osb:
     """A client for the OSB API. Give the settings here. The methods take the node."""
 
-    def __init__(self, url: str, cert: str = "", key: str = "", ca: str = "") -> None:
+    def __init__(
+        self, url: str, cert: str = "", key: str = "", ca: str = "", cold_boot_script: str = "./ilo_reboot.sh"
+    ) -> None:
         """url: the base URL of the API. cert: the client certificate (PEM); it can also hold the key.
         key: the client key (PEM), if it is a separate file. ca: the CA bundle (PEM), if the system CAs
-        do not trust the API."""
+        do not trust the API. cold_boot_script: the program that cold_boot() runs on this machine."""
         self.url = url.rstrip("/")
         self.cert, self.key, self.ca = cert, key, ca
+        self.cold_boot_script = cold_boot_script
 
     def entry(self, node: Node, timeout: float = 30) -> OsbEntry:
         """The entry of the node: GET <url>/nodes/<node name>.
@@ -59,12 +63,19 @@ class Osb:
         return OsbEntry(lom=raw.str("lom"), raw=raw)
 
     def cold_boot(self, node: Node, timeout: Duration = "10m") -> None:
-        """Start a cold boot of the node through its LOM: ./ilo_reboot.sh <LOM address>, in the
-        directory of the site file. It returns when the script ends. It does not wait for the new boot:
+        """Start a cold boot of the node through its LOM: run cold_boot_script <LOM address> on this
+        machine. It returns when the script ends. It does not wait for the new boot:
         node.reboot(via=lambda: o.cold_boot(node)) does.
 
-        Raises KtestError if the entry is not available, and CommandFailed if the script fails."""
-        node.platform.shell(f"./ilo_reboot.sh {shlex.quote(self.entry(node).lom)}", timeout=timeout)
+        Raises KtestError if the entry is not available, or if the script fails."""
+        cmd = [self.cold_boot_script, self.entry(node).lom]
+        try:
+            done = subprocess.run(cmd, capture_output=True, text=True, timeout=seconds(timeout), check=False)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise KtestError(f"cold boot of {node.name}: {shlex.join(cmd)}: {e}") from e
+        if done.returncode != 0:
+            cause = done.stderr.strip() or done.stdout.strip() or "no output"
+            raise KtestError(f"cold boot of {node.name}: {shlex.join(cmd)} exited {done.returncode}: {cause[:500]}")
 
 
 __all__ = ["Osb", "OsbEntry"]

@@ -13,7 +13,7 @@ from typing import TypedDict, override
 
 
 class Keywords(TypedDict):
-    """The Session keywords of the fake cluster."""
+    """The Platform keywords of the fake cluster."""
 
     kubeconfig: str
     inventory: str
@@ -78,7 +78,7 @@ class Cluster:
         )
 
     def config(self) -> "Keywords":
-        """The Session keywords for the two nodes."""
+        """The Platform keywords for the two nodes."""
         return {"kubeconfig": str(self.root / "kubeconfig"), "inventory": str(self.root / "inventory.yaml")}
 
     def close(self) -> None:

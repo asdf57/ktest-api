@@ -1,0 +1,187 @@
+"""The nodes of an Ansible inventory, and their match with the nodes of a Kubernetes cluster."""
+
+import json
+import os
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from typing import Any
+
+from .._current import KtestError
+
+
+@dataclass
+class NodeSpec:
+    """A host of the inventory."""
+
+    name: str = ""
+    address: str = ""
+    user: str = ""
+    port: int = 0
+    options: list[str] = field(default_factory=list)  # the ssh -o options of this host (ansible_ssh_common_args)
+
+
+@dataclass
+class Node:
+    """A node: a host of the inventory, with its Kubernetes name if it is in the cluster."""
+
+    name: str
+    address: str = ""
+    user: str = ""
+    port: int = 0
+    options: list[str] = field(default_factory=list)
+    in_cluster: bool = False
+    inventory_name: str = ""  # the name of the entry in the site or the inventory, for example an IP address
+
+    def to_json(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"name": self.name, "address": self.address}
+        if self.inventory_name and self.inventory_name != self.name:
+            out["inventory_name"] = self.inventory_name
+        if self.user:
+            out["user"] = self.user
+        if self.port:
+            out["port"] = self.port
+        if self.options:
+            out["options"] = self.options
+        out["in_cluster"] = self.in_cluster
+        return out
+
+
+@dataclass
+class Discovered:
+    name: str
+    internal_ip: str = ""
+    addresses: list[str] = field(default_factory=list)  # all status.addresses: InternalIP, ExternalIP, Hostname
+
+
+def match(spec: NodeSpec, discovered: list[Discovered]) -> Discovered | None:
+    """The Kubernetes node of a site entry. They match if the name or the address of the entry is the
+    name or one of the addresses of the node (InternalIP, ExternalIP, Hostname). Thus an inventory that
+    lists the nodes by IP address works."""
+    keys = {spec.name, spec.address} - {""}
+    return next((d for d in discovered if keys & {d.name, d.internal_ip, *d.addresses}), None)
+
+
+def node(spec: NodeSpec, user: str, discovered: list[Discovered] | None) -> Node:
+    """The node of an inventory host. user replaces ansible_user if it is given. With the nodes of the
+    cluster (discovered), a host that matches a Kubernetes node (see match) gets the Kubernetes name.
+    Its inventory name stays in inventory_name. Without ansible_host, the address is the host name, as
+    in Ansible."""
+    d = match(spec, discovered) if discovered is not None else None
+    return Node(
+        name=d.name if d else spec.name,
+        address=spec.address or spec.name,
+        user=user or spec.user,
+        port=spec.port,
+        options=list(spec.options),
+        in_cluster=d is not None,
+        inventory_name=spec.name,
+    )
+
+
+# --- Ansible inventory groups ------------------------------------------------------------------
+
+
+def group_hosts(inv: dict[str, Any], group: str, seen: set[str]) -> list[str]:
+    """The hosts of a group and of its child groups, from the output of `ansible-inventory --list`.
+
+    Raises KtestError if the group is not in the inventory."""
+    if group in seen:
+        return []
+    seen.add(group)
+    if group not in inv:
+        raise KtestError(f'inventory has no group "{group}"')
+    g: dict[str, Any] = inv[group] or {}
+    hosts: list[str] = [str(h) for h in g.get("hosts") or []]
+    for child in g.get("children") or []:
+        if child not in inv:
+            continue  # listed but empty: ansible-inventory leaves out an empty group such as "ungrouped"
+        hosts.extend(group_hosts(inv, child, seen))
+    return hosts
+
+
+def ansible_command(name: str) -> str:
+    """Returns an Ansible command of the ansible-core that ktest-api installs, next to this Python.
+    A tool install (uv tool, pipx) does not put that directory on PATH. If the command is not there,
+    returns the command on PATH."""
+    local = os.path.join(os.path.dirname(sys.executable), name)
+    return local if os.access(local, os.X_OK) else name
+
+
+def list_inventory(inventory: str, binary: str = "", cwd: str | None = None, export: bool = False) -> dict[str, Any]:
+    """The output of `ansible-inventory --list`: the groups (hosts, children) and _meta.hostvars.
+    ansible-inventory reads each inventory format of Ansible (INI, YAML, group_vars, host_vars).
+
+    With export=True, the command also gets --export. Then each group has its own "vars", and the
+    hostvars contain only the vars of the host itself. Ansible does not merge them.
+
+    Raises KtestError if ansible-inventory is not found, fails, or gives output that is not JSON."""
+    binary = binary or ansible_command("ansible-inventory")
+    try:
+        proc = subprocess.run(
+            [binary, "-i", inventory, "--list", *(["--export"] if export else [])],
+            capture_output=True,
+            check=False,
+            cwd=cwd,
+            timeout=300,
+        )
+    except FileNotFoundError:
+        raise KtestError(f"{binary} not found") from None
+    except subprocess.TimeoutExpired:
+        raise KtestError(f"{binary}: no answer in 300 s") from None
+    if proc.returncode != 0:
+        raise KtestError("ansible-inventory: " + proc.stderr.decode(errors="replace").strip())
+    try:
+        return json.loads(proc.stdout)
+    except ValueError as e:
+        raise KtestError(f"ansible-inventory --list: {e}") from None
+
+
+def inventory_nodes(inventory: str, group: str) -> list[NodeSpec]:
+    """The hosts of a group in an Ansible inventory. A host with `ansible_connection: local` (for
+    example localhost) is not a node: Ansible runs its tasks on the control host, not by SSH."""
+    inv = list_inventory(inventory)
+    hostvars = (inv.get("_meta") or {}).get("hostvars") or {}
+    hosts = sorted(set(group_hosts(inv, group or "all", set())))
+    nodes = []
+    for h in hosts:
+        v = hostvars.get(h) or {}
+        if v.get("ansible_connection") == "local":
+            continue
+        n = NodeSpec(name=h)
+        if isinstance(v.get("ansible_host"), str):
+            n.address = v["ansible_host"]
+        if isinstance(v.get("ansible_user"), str):
+            n.user = v["ansible_user"]
+        if isinstance(v.get("ansible_port"), (int, float)) and not isinstance(v.get("ansible_port"), bool):
+            n.port = int(v["ansible_port"])
+        if isinstance(v.get("ansible_ssh_common_args"), str):
+            n.options = ssh_options(v["ansible_ssh_common_args"])
+        key = v.get("ansible_ssh_private_key_file")
+        if isinstance(key, str) and key:
+            n.options.append("IdentityFile=" + _expand_home(key))
+        nodes.append(n)
+    return nodes
+
+
+def ssh_options(args: str) -> list[str]:
+    """Returns the -o options of an ssh argument string (ansible_ssh_common_args). For example,
+    "-o HostKeyAlias=x -oUser=y" gives [HostKeyAlias=x, User=y]."""
+    out: list[str] = []
+    fields = args.split()
+    i = 0
+    while i < len(fields):
+        f = fields[i]
+        if f == "-o" and i + 1 < len(fields):
+            i += 1
+            out.append(fields[i].strip("\"'"))
+        elif f.startswith("-o") and len(f) > 2:
+            out.append(f[2:].strip("\"'"))
+        i += 1
+    return out
+
+
+def _expand_home(p: str) -> str:
+    """Returns the path with a leading ~/ changed to the home directory."""
+    home = os.path.expanduser("~")
+    return os.path.join(home, p[2:]) if p.startswith("~/") and home != "~" else p

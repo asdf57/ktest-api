@@ -14,6 +14,7 @@ Run a demo from the root of the ktest-api checkout: python demos/<name>.py.
 import json
 import logging
 import os
+import subprocess
 import sys
 
 from collections.abc import Callable
@@ -38,19 +39,22 @@ def session(user: str | None = None) -> Platform:
     )
 
 
-def reboot_start(api: Platform, node: Node) -> Callable[[], object] | None:
+def reboot_start(node: Node) -> Callable[[], object] | None:
     """The start of a reboot for node.reboot(via=...): KTEST_REBOOT_COMMAND, the lab's operator
     script, or None (systemctl reboot over SSH, the default). The command gets KTEST_NODE and
     KTEST_BOOT_ID."""
     command = os.environ.get("KTEST_REBOOT_COMMAND") or (OPERATOR_SCRIPT if os.path.exists(OPERATOR_SCRIPT) else "")
     if not command:
         return None
-    return lambda: run_reboot_command(api, command, node)
+    return lambda: run_reboot_command(command, node)
 
 
-def run_reboot_command(api: Platform, command: str, node: Node) -> None:
-    """Run the reboot command on this machine, with KTEST_NODE and KTEST_BOOT_ID."""
-    api.shell(command, timeout="30m", env={"KTEST_NODE": node.name, "KTEST_BOOT_ID": node.boot_id()})
+def run_reboot_command(command: str, node: Node) -> None:
+    """Run the reboot command on this machine, with KTEST_NODE and KTEST_BOOT_ID.
+
+    Raises subprocess.CalledProcessError if the command fails."""
+    env = {**os.environ, "KTEST_NODE": node.name, "KTEST_BOOT_ID": node.boot_id()}
+    subprocess.run(["sh", "-c", command], env=env, timeout=30 * 60, check=True)
 
 
 def report(

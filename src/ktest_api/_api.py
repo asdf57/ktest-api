@@ -2,12 +2,13 @@
 method is one engine call or a few commands over SSH. Nothing is recorded or undone by itself: a
 change returns a Handle, and the caller calls handle.undo() if it wants the old state back."""
 
+import atexit
 import base64
 import builtins
 import concurrent.futures
-import contextlib
 import copy
 import hashlib
+import io
 import datetime
 import json
 import logging
@@ -15,14 +16,20 @@ import math
 import os
 import re
 import shlex
+import shutil
+import tarfile
+import tempfile
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar, overload, get_args, override
+from types import TracebackType
+from typing import Any, Literal, TypeAlias, TypeVar, overload, get_args, override
 
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_list, loads, plain
-from ._current import CommandFailed, InvalidValue, KtestError, call
+from ._current import CommandFailed, InvalidValue, KtestError
+from ._progress import PROGRESS_EVERY, progress_line
 from . import _values
 from ._values import RestartKind, ScaleKind, Table
 from .cri import Cri
@@ -30,10 +37,13 @@ from .deb import DPKG_FORMAT, InstalledPackage, parse_installed
 from .device import ALL_DEVICES, Device, parse_devices
 from .net import Endpoint, pod_netns_command
 
-if TYPE_CHECKING:
-    from .engine.engine import Engine
-    from .engine.site import Node as SiteNode
-    from .platform import Platform
+from .engine import inventory as inv
+from .engine.ansible import AnsibleError, Runner
+from .engine.kube import Client as KubeClient
+from .engine.kube import KubeError, ListOptions, Ref, StatusError, applyable, count_states, decode, format_counts
+from .engine.kube import is_not_found
+from .engine.proc import background, timestamp
+from .engine.ssh import Client as SSHClient
 
 T = TypeVar("T")
 
@@ -73,41 +83,26 @@ def _replace_paths(path: str) -> tuple[str, str]:
     return shlex.quote(os.path.join(d, f".{base}.ktest-new")), shlex.quote(os.path.join(d, f".{base}.ktest-orig"))
 
 
+RESTORE_DELETE_WAIT = 600.0  # seconds: the longest time that an undo waits until a deleted object is gone
+
+
+def _path(p: str) -> str:
+    """The absolute path, with ~ expanded."""
+    return os.path.abspath(os.path.expanduser(p))
+
+
+def _is_local(path: str) -> bool:
+    """True if the path is relative and stays inside its directory."""
+    if path == "" or os.path.isabs(path) or "\x00" in path:
+        return False
+    clean = os.path.normpath(path)
+    return clean != ".." and not clean.startswith("../")
+
+
 def _optional_name(node: "Node | str | None") -> str | None:
     if not node:
         return None
     return _name(node)
-
-
-def _restore_applied(e: "Engine", changes: list[dict[str, Any]]) -> None:
-    """Restore the objects of one apply, the last one first."""
-    for change in reversed(changes):
-        call(e, e.k8s_restore, ref=change["ref"], old=change["old"])
-
-
-def _restore_patched(
-    e: "Engine",
-    api_version: str,
-    kind: str,
-    name: str,
-    namespace: str | None,
-    type: str,
-    old: JSONValue,
-    body: JSONValue,
-) -> None:
-    """Set the old values of the keys that a patch changed, with a merge patch."""
-    if type == "json":
-        raise KtestError(f"{kind} {name}: a json patch has no undo")
-    call(
-        e,
-        e.k8s_patch,
-        api_version=api_version,
-        kind=kind,
-        name=name,
-        namespace=namespace,
-        type="merge",
-        patch=inverse_merge(old, body),
-    )
 
 
 class WaitTimeout(KtestError, TimeoutError):
@@ -118,14 +113,6 @@ class WaitTimeout(KtestError, TimeoutError):
             f"{what} not reached after {result.elapsed:.0f}s; last state: {json.dumps(result.state)[:1000]}"
         )
         self.result = result
-
-
-PROGRESS_EVERY = 60.0  # seconds between the "still waiting" lines of a wait
-
-
-def progress_line(what: str, elapsed: float, timeout: float, status: object = None) -> str:
-    line = f"still waiting: {what} ({elapsed:.0f}s of {timeout:.0f}s)"
-    return f"{line}: {status}" if status is not None else line
 
 
 @dataclass(frozen=True)
@@ -422,11 +409,11 @@ class Pod(Endpoint):
     deleting: bool
     ips: list[str]  # status.podIPs: the IP addresses of the pod (IPv4 and IPv6); empty before it has one
     raw: Json
-    _engine: "Engine | None" = field(default=None, compare=False, repr=False)  # None: the pod cannot run commands
+    _nodes: "Nodes | None" = field(default=None, compare=False, repr=False)  # None: the pod cannot run commands
 
     @classmethod
-    def from_raw(cls, raw: Json, engine: "Engine | None" = None) -> "Pod":
-        """The pod of an API object. Without engine, run() raises KtestError."""
+    def from_raw(cls, raw: Json, nodes: "Nodes | None" = None) -> "Pod":
+        """The pod of an API object. Without nodes, run() raises KtestError."""
         main = raw.objs("status", "containerStatuses")
         statuses = raw.objs("status", "initContainerStatuses") + main
         deleting = bool(raw.str("metadata", "deletionTimestamp", default=""))
@@ -450,7 +437,7 @@ class Pod(Endpoint):
             deleting=deleting,
             ips=[p.str("ip") for p in raw.objs("status", "podIPs")],
             raw=raw,
-            _engine=engine,
+            _nodes=nodes,
         )
 
     @override
@@ -482,16 +469,10 @@ class Pod(Endpoint):
         sudo=True.
 
         Raises CommandFailed if check=True and the exit code is not 0."""
-        if self._engine is None:
-            raise KtestError(f"pod {self.label} has no platform: get it from platform.k8s.pods()")
-        res = call(
-            self._engine,
-            self._engine.exec,
-            node=self.host,
-            cmd=pod_netns_command(self.uid, cmd),
-            sudo=sudo,
-            timeout=seconds(timeout),
-            stdin=stdin,
+        if self._nodes is None:
+            raise KtestError(f"pod {self.label} has no SSH access to its node: get it from Platform.k8s.pods()")
+        res = self._nodes.get(self.host).run(
+            pod_netns_command(self.uid, cmd), sudo=sudo, timeout=timeout, stdin=stdin, check=False
         )
         if check and not res.ok:
             raise CommandFailed(self.label, cmd, res)
@@ -537,22 +518,30 @@ def parse_iptables_save(text: str) -> dict[str, list[str]]:
 class Node(Endpoint):
     """A node of the site. It is also a network endpoint: its host network namespace (see ktest_api.net)."""
 
-    def __init__(self, spec: "SiteNode", inventory: Callable[[], Json], platform: "Platform", engine: "Engine") -> None:
+    def __init__(self, spec: inv.Node, nodes: "Nodes") -> None:
         self.name: str = spec.name  # the Kubernetes name, if the node is in the cluster
         self.address: str = spec.address
         self.inventory_name: str = spec.inventory_name or spec.name  # the name in the inventory, for example an IP
         self.user: str | None = spec.user or None
         self.in_cluster: bool = spec.in_cluster
         self.cri = Cri(self)  # the container runtime of the node, through crictl (ktest_api.cri)
-        self._inventory = inventory
-        self.platform = platform  # the platform that this node belongs to
-        self._engine = engine
+        self._spec = spec
+        self._nodes = nodes
+
+    def _k8s(self) -> "Kubernetes":
+        """The cluster of the node.
+
+        Raises KtestError if the nodes have no cluster (Nodes without kubernetes=)."""
+        k = self._nodes.kubernetes
+        if k is None:
+            raise KtestError(f"node {self.name}: no Kubernetes cluster: give Nodes(kubernetes=...), or use a Platform")
+        return k
 
     @override
     def __repr__(self) -> str:
         return f"Node({self.name})"
 
-    # The groups and the vars come from the Ansible inventory of the site (Platform(inventory=...)).
+    # The groups and the vars come from the Ansible inventory (Nodes(inventory=...)).
     # ktest-api reads the inventory one time, when a caller first asks.
 
     @property
@@ -560,7 +549,7 @@ class Node(Endpoint):
         """The name of this node in the Ansible inventory, or None if the inventory does not have it.
         The inventory host is the one with the inventory name, the Kubernetes name or the address of
         the node, or with an ansible_host that is the name or the address."""
-        hosts = self._inventory().obj("hosts")
+        hosts = self._nodes.inventory_data().obj("hosts")
         for key in (self.inventory_name, self.name, self.address):
             if key in hosts:
                 return key
@@ -574,7 +563,7 @@ class Node(Endpoint):
         """The inventory groups of this node, also through child groups. The list does not contain
         "all". The list is empty if the node is not in the inventory."""
         host = self.inventory_host
-        return self._inventory().obj("hosts", host).strs("groups") if host else []
+        return self._nodes.inventory_data().obj("hosts", host).strs("groups") if host else []
 
     @property
     def hostvars(self) -> Json:
@@ -585,7 +574,7 @@ class Node(Endpoint):
         host = self.inventory_host
         if host is None:
             raise KeyError(f"node {self.name} is not in the Ansible inventory")
-        return copy.deepcopy(self._inventory().obj("hosts", host, "hostvars"))
+        return copy.deepcopy(self._nodes.inventory_data().obj("hosts", host, "hostvars"))
 
     @override
     @property
@@ -638,15 +627,7 @@ class Node(Endpoint):
         if isinstance(cmd, list):
             if cwd:
                 raise ValueError("an exact command (a list) has no cwd: it runs with no shell")
-            res = call(
-                self._engine,
-                self._engine.exec,
-                node=self.name,
-                cmd=cmd,
-                sudo=sudo,
-                timeout=seconds(timeout),
-                stdin=stdin,
-            )
+            res = self._exec(cmd, sudo, timeout, stdin)
             if check and not res.ok:
                 raise CommandFailed(self.name, shlex.join(cmd), res)
             return res
@@ -655,17 +636,24 @@ class Node(Endpoint):
         if cwd:
             where = "." if cwd == "~" else cwd.removeprefix("~/")  # the command starts in the home directory
             full = f"cd -- {shlex.quote(where)} 2>/dev/null || {{ echo {shlex.quote(marker)} >&2; exit 1; }}\n{cmd}"
-        res = call(
-            self._engine, self._engine.exec, node=self.name, cmd=full, sudo=sudo, timeout=seconds(timeout), stdin=stdin
-        )
+        res = self._exec(full, sudo, timeout, stdin)
         if cwd and res.rc == 1 and res.stderr.strip() == marker:
             raise KtestError(marker.removeprefix("ktest-api: "))
         if check and not res.ok:
             raise CommandFailed(self.name, cmd, res)
         return res
 
+    def _exec(self, cmd: str | list[str], sudo: bool, timeout: Duration, stdin: str | bytes | None) -> Result:
+        n = self._nodes
+        res = n.ssh.run(n.ctx.with_timeout(seconds(timeout)), self._spec, cmd, sudo, stdin or "")
+        return Result(res.rc, res.stdout, res.stderr, res.duration)
+
     def boot_id(self) -> str:
-        return call(self._engine, self._engine.boot_id, node=self.name)
+        """The boot ID of the node, from /proc/sys/kernel/random/boot_id.
+
+        Raises KtestError if the node does not answer."""
+        n = self._nodes
+        return n.ssh.boot_id(n.ctx.with_timeout(30), self._spec)
 
     def reachable(self, timeout: Duration = 30) -> bool:
         """True if the node answers over SSH now. False while the node is down or reboots."""
@@ -683,28 +671,63 @@ class Node(Endpoint):
         Returns the Boot when the node answers with a new boot ID. It does not ask for a
         confirmation, and it does not check the other nodes. For example:
             node.reboot(via=lambda: osb.cold_boot(node))
-            node.reboot(via=lambda: shell(f"./bmc-cycle.sh {node.address}"))
+            node.reboot(via=lambda: subprocess.run(["./bmc-cycle.sh", node.address], check=True))
 
-        Raises KtestError if the node does not come back with a new boot ID in `timeout`."""
-        start = via or (lambda: self.run(SSH_REBOOT, timeout=60, sudo=True))
-        call(
-            self._engine,
-            self._engine.reboot_begin,
-            node=self.name,
-            timeout=seconds(timeout),
-            via=_start_name(via) if via else "ssh",
-        )
+        Raises KtestError if the boot ID cannot be read before the reboot, or if the node does not come
+        back with a new boot ID in `timeout`. An exception of via() goes to the caller."""
+        name = _start_name(via) if via else "ssh"
         try:
-            start()
-        except BaseException as e:
-            with contextlib.suppress(KtestError):  # the engine records the failed reboot. e is the cause.
-                call(self._engine, self._engine.reboot_end, node=self.name, error=f"{type(e).__name__}: {e}")
-            raise
-        return call(self._engine, self._engine.reboot_end, node=self.name)
+            old = self.boot_id()
+        except KtestError as e:
+            raise KtestError(f"reading the boot ID of {self.name} before the reboot: {e}") from e
+        requested = time.time()
+        deadline = time.monotonic() + seconds(timeout)
+        log.info("rebooting %s via %s (boot_id %s)", self.name, name, old)
+        if via is None:
+            self.run(SSH_REBOOT, timeout=60, sudo=True)
+        else:
+            via()
+        issued = timestamp()
+        down: str | None = None
+        while True:
+            try:
+                new = self.boot_id()
+            except KtestError:
+                if down is None:
+                    down = timestamp()
+                    log.info("%s is down", self.name)
+            else:
+                if new != old:
+                    after = time.time() - requested
+                    log.info("%s is back with boot_id %s, %.0fs after the request", self.name, new, after)
+                    return Boot(self.name, old, new, issued, down, timestamp())
+            if time.monotonic() > deadline:
+                raise KtestError(
+                    f"reboot of {self.name}: boot ID still {old} after {seconds(timeout):g}s"
+                    f" (down seen: {'yes' if down else 'no'})"
+                )
+            time.sleep(3)
 
     def pull(self, remote: str, local: str, timeout: Duration = 300) -> None:
-        """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH)."""
-        call(self._engine, self._engine.pull, node=self.name, remote=remote, local=local, timeout=seconds(timeout))
+        """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH,
+        as root). Only regular files inside `remote` are copied.
+
+        Raises CommandFailed if tar fails on the node."""
+        n = self._nodes
+        res = n.ssh.run(n.ctx.with_timeout(seconds(timeout)), self._spec, ["tar", "-C", remote, "-cf", "-", "."], True)
+        if res.rc != 0:
+            raise CommandFailed(self.name, f"tar -C {remote} -cf - .", Result(res.rc, "", res.stderr, res.duration))
+        os.makedirs(local, exist_ok=True)
+        with tarfile.open(fileobj=io.BytesIO(res.raw_stdout), mode="r:") as tar:
+            for member in tar:
+                name = os.path.normpath(member.name)
+                f = tar.extractfile(member) if member.isreg() and _is_local(name) else None
+                if f is None:
+                    continue
+                path = os.path.join(local, name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as out:
+                    out.write(f.read())
 
     def replace_file(self, path: str, content: bytes, mode: str = "0644") -> Handle:
         """Replace the file at `path` with `content`, as root. ktest-api writes the new file next to
@@ -888,20 +911,20 @@ class Node(Endpoint):
 
     def pods(self) -> "builtins.list[Pod]":
         """The pods that the API schedules on this node, in all namespaces."""
-        return self.platform.k8s.pods(node=self)
+        return self._k8s().pods(node=self)
 
     def k8s_object(self) -> Json | None:
         """The Node object of the API for this node, or None if the node is not in the cluster."""
-        return self.platform.k8s.get("v1", "Node", self.name)
+        return self._k8s().get("v1", "Node", self.name)
 
     def cordon(self) -> Handle:
         """Stop new pods on the node (spec.unschedulable). handle.undo() sets the old value again."""
-        return self.platform.k8s.patch("v1", "Node", self.name, {"spec": {"unschedulable": True}})
+        return self._k8s().patch("v1", "Node", self.name, {"spec": {"unschedulable": True}})
 
     def uncordon(self) -> Handle:
         """Let new pods run on the node again. It does nothing if the node is not cordoned. Thus a
         cleanup can call it in each case. handle.undo() sets the old value again."""
-        return self.platform.k8s.patch("v1", "Node", self.name, {"spec": {"unschedulable": False}})
+        return self._k8s().patch("v1", "Node", self.name, {"spec": {"unschedulable": False}})
 
     def journal(
         self,
@@ -1152,52 +1175,116 @@ class NodeGroup(builtins.list[Node]):
 
 
 class Nodes:
-    def __init__(self, platform: "Platform", engine: "Engine") -> None:
-        self._platform = platform
-        self._engine = engine
-        self._nodes: list[Node] | None = None
+    """The hosts of an Ansible inventory, over SSH. It holds one SSH master connection for each node
+    until close().
+
+        with ktest_api.Nodes("hosts.yaml", ssh_key="~/.ssh/id_ed25519") as hosts:
+            hosts.get("worker-1").run("uname -r")
+
+    inventory: an Ansible inventory file, INI or YAML. Its hosts are the nodes, with ansible_host
+        (default: the host name), ansible_port, ansible_user, ansible_ssh_common_args and
+        ansible_ssh_private_key_file. ansible-inventory reads it, so group_vars and host_vars apply. A
+        host with ansible_connection=local is not a node.
+    ssh_key: the private key for each node. Default: the SSH agent and ~/.ssh/config.
+    user: the SSH user for each node. It replaces ansible_user. Default: ansible_user, then the user
+        that ssh selects (~/.ssh/config, then the local login name).
+    ssh_options: ssh -o options, for example ["ProxyJump=bastion", "StrictHostKeyChecking=yes"].
+        They replace the defaults. Without StrictHostKeyChecking or UserKnownHostsFile, ssh does not
+        check the host keys and does not record them.
+    project_dir: the directory of ansible-inventory. Default: the directory of the inventory.
+    kubernetes: the cluster of the nodes. Then a node that is in the cluster has its Kubernetes name
+        (it matches by name or address), the Kubernetes questions of a node work (node.pods(),
+        node.cordon()), and the pods of kubernetes.pods() can run commands (pod.run). The inventory
+        name stays in node.inventory_name.
+
+    A node command runs as the SSH user. With sudo=True, it runs under sudo (not for the user root).
+
+    Raises KtestError if the inventory does not exist, if ansible-inventory cannot read it, or if the
+    cluster does not answer."""
+
+    def __init__(
+        self,
+        inventory: str,
+        *,
+        ssh_key: str | None = None,
+        user: str | None = None,
+        ssh_options: Sequence[str] = (),
+        project_dir: str | None = None,
+        kubernetes: "Kubernetes | None" = None,
+    ) -> None:
+        path = _path(inventory)
+        if not os.path.exists(path):
+            raise KtestError(f"no inventory at {inventory}")
+        self.kubernetes = kubernetes
+        self.ctx = background()
+        self.ssh = SSHClient(_path(ssh_key) if ssh_key else "", list(ssh_options))
+        self._runner = Runner(path, _path(project_dir) if project_dir else os.path.dirname(path))
         self._inventory_data: Json | None = None
-        self._inventory_lock = threading.Lock()
+        self._group_vars: Json | None = None
+        self._lock = threading.Lock()
+        discovered = kubernetes.discover() if kubernetes is not None else None
+        specs = inv.inventory_nodes(path, "")
+        self._nodes = sorted(
+            (Node(inv.node(spec, user or "", discovered), self) for spec in specs), key=lambda n: n.name
+        )
+        self._sockets = tempfile.mkdtemp(prefix="ktest-api-")
+        self.ssh.multiplex(self._sockets)
+        atexit.register(self.close)
+        if kubernetes is not None:
+            kubernetes.nodes = self
 
-    def _load(self) -> list[Node]:
-        if self._nodes is None:
-            self._nodes = [
-                Node(spec, self._inventory, self._platform, self._engine)
-                for spec in call(self._engine, self._engine.node_list)
-            ]
-        return self._nodes
+    def inventory_data(self) -> Json:
+        """The hosts of the inventory with their groups and hostvars: {"hosts": {host: {"groups",
+        "hostvars"}}}. ansible-inventory runs one time, at the first call.
 
-    def _inventory(self) -> Json:
-        with self._inventory_lock:  # the nodes can ask from many threads at the same time
+        Raises KtestError if ansible-inventory fails."""
+        with self._lock:  # the nodes can ask from many threads at the same time
             if self._inventory_data is None:
-                self._inventory_data = Json(get_dict(call(self._engine, self._engine.inventory)))
+                self._inventory_data = Json(self._runner.inventory())
             return self._inventory_data
 
+    def close(self) -> None:
+        """Stop the local SSH master processes. It changes nothing on the nodes. A second close() does
+        nothing."""
+        if not self._sockets:
+            return
+        try:
+            self.ssh.close_masters([n._spec for n in self._nodes])  # pylint: disable=protected-access
+        finally:
+            shutil.rmtree(self._sockets, ignore_errors=True)
+            self._sockets = ""
+
+    def __enter__(self) -> "Nodes":
+        return self
+
+    def __exit__(self, kind: type[BaseException] | None, value: BaseException | None, tb: TracebackType | None) -> None:
+        self.close()
+
     def __iter__(self) -> Iterator[Node]:
-        return iter(self._load())
+        return iter(self._nodes)
 
     def __len__(self) -> int:
-        return len(self._load())
+        return len(self._nodes)
 
     def __getitem__(self, index: int) -> Node:
-        return self._load()[index]
+        return self._nodes[index]
 
     def run(self, fn: Callable[[Node], T]) -> builtins.list[T]:
         """Call fn(node) on each node at the same time (see NodeGroup.run)."""
-        return NodeGroup(self._load()).run(fn)
+        return NodeGroup(self._nodes).run(fn)
 
     def get(self, name: str) -> Node:
         """The node with this Kubernetes name, inventory name or address.
 
         Raises KeyError if no node has it."""
-        for n in self._load():
+        for n in self._nodes:
             if name in (n.name, n.inventory_name, n.address):
                 return n
-        raise KeyError(f"no node {name!r}; nodes: {[n.name for n in self._load()]}")
+        raise KeyError(f"no node {name!r}; nodes: {[n.name for n in self._nodes]}")
 
     def others(self, node: "Node | str") -> NodeGroup:
-        """All nodes of the site, except this one."""
-        return NodeGroup(n for n in self._load() if n.name != _name(node))
+        """All nodes, except this one."""
+        return NodeGroup(n for n in self._nodes if n.name != _name(node))
 
     def group_vars(self, name: str) -> Json | None:
         """Returns the vars of the inventory group `name`, as group_vars/<name>.yml and the inventory set them.
@@ -1205,17 +1292,20 @@ class Nodes:
         The vars of the hosts and of other groups are not merged in. "all" gives the vars for each host.
         Templates are not rendered. Returns None if the inventory has no group with that name.
         node.hostvars gives the merged vars of one node."""
-        found = get_dict(call(self._engine, self._engine.group_vars))
-        return Json(get_dict(found, name)) if name in found else None
+        with self._lock:
+            if self._group_vars is None:
+                self._group_vars = Json(self._runner.group_vars())
+            found = self._group_vars
+        return copy.deepcopy(found.obj(name)) if name in found else None
 
     def group(self, name: str) -> NodeGroup:
         """The nodes in an inventory group, sorted by name. t.nodes.group("workers")[0] selects one
         node.
 
         Raises KtestError if the group has no node."""
-        found = NodeGroup(sorted((n for n in self._load() if name in n.groups), key=lambda n: n.name))
+        found = NodeGroup(sorted((n for n in self._nodes if name in n.groups), key=lambda n: n.name))
         if not found:
-            groups = sorted({g for n in self._load() for g in n.groups})
+            groups = sorted({g for n in self._nodes for g in n.groups})
             raise KtestError(f"no node in the inventory group {name!r} (groups: {', '.join(groups) or 'none'})")
         return found
 
@@ -1227,9 +1317,37 @@ def _plain_map(m: Mapping[str, JSONInput] | None) -> JSON | None:
     return {str(k): plain(v) for k, v in m.items()}
 
 
-class K8s:
-    def __init__(self, engine: "Engine") -> None:
-        self._engine = engine
+class Kubernetes:
+    """A Kubernetes cluster, through its API.
+
+        k8s = ktest_api.Kubernetes("~/.kube/config")
+        k8s.pods("kube-system")
+
+    kubeconfig: the kubeconfig file. Default: $KUBECONFIG, then ~/.kube/config.
+    context: the context of the kubeconfig to use. Default: its current-context.
+
+    Raises KtestError if there is no kubeconfig, or if it is not valid."""
+
+    def __init__(self, kubeconfig: str | None = None, *, context: str | None = None) -> None:
+        path = kubeconfig or os.environ.get("KUBECONFIG") or "~/.kube/config"
+        if not os.path.exists(os.path.expanduser(path)):
+            raise KtestError(f"no kubeconfig at {path}: give kubeconfig or set KUBECONFIG")
+        self.api = KubeClient(_path(path), context or "")
+        self.host: str = self.api.host  # the URL of the API server
+        self.ctx = background()
+        self.nodes: "Nodes | None" = None  # Nodes(kubernetes=self) sets it: then pod.run works
+
+    def version(self) -> str:
+        """The version of the API server, for example "v1.31.2".
+
+        Raises KtestError if the API does not answer."""
+        return self.api.server_version(self.ctx.with_timeout(30))
+
+    def discover(self) -> builtins.list[inv.Discovered]:
+        """The nodes of the cluster, with their addresses (for Nodes(kubernetes=...)).
+
+        Raises KtestError if the API does not answer."""
+        return self.api.discover_nodes(self.ctx.with_timeout(60))
 
     def apply(self, manifest: str | Mapping[str, JSONInput] | Sequence[Mapping[str, JSONInput]]) -> Handle:
         """Server-side apply YAML or JSON text, a dict, or a list of dicts, as it is. handle.undo()
@@ -1241,17 +1359,30 @@ class K8s:
             text = manifest
         else:
             text = "\n---\n".join(json.dumps(plain(m)) for m in manifest)
-        changes = call(self._engine, self._engine.k8s_apply, manifest=text)
-        return Handle(lambda: _restore_applied(self._engine, changes))
+        objs = decode(text)
+        changes: builtins.list[tuple[Ref, JSON | None]] = []
+        for obj in objs:
+            ref = self.api.ref_of(self.ctx, obj)
+            old = self.api.get(self.ctx, ref)
+            self.api.apply(self.ctx, obj)
+            changes.append((ref, old))
+        return Handle(lambda: self._restore(changes))
+
+    def _restore(self, changes: builtins.list[tuple[Ref, JSON | None]]) -> None:
+        """Restore the objects of one apply, the last one first: apply the old object again, or delete
+        an object that did not exist (and wait until it is gone)."""
+        for ref, old in reversed(changes):
+            if old is None:
+                self.api.delete(self.ctx, ref, RESTORE_DELETE_WAIT, log.info)
+            else:
+                self.api.apply(self.ctx, applyable(old))
 
     def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> Json | None:
         """The object, or None if it does not exist.
 
         Raises InvalidValue for an apiVersion, a kind, a name or a namespace of a wrong form."""
         _values.object_ref(api_version, kind, name, namespace)
-        found = call(
-            self._engine, self._engine.k8s_get, api_version=api_version, kind=kind, name=name, namespace=namespace
-        )
+        found = self.api.get(self.ctx, Ref(api_version, kind, name, namespace or ""))
         return Json(found) if found is not None else None
 
     def logs(
@@ -1267,15 +1398,18 @@ class K8s:
         _values.object_ref("v1", "Pod", pod, namespace)
         if container is not None:
             _values.container(container)
-        return call(
-            self._engine,
-            self._engine.k8s_logs,
-            namespace=namespace,
-            pod=pod,
-            container=container,
-            tail=tail,
-            previous=previous,
-        )
+        query = {"container": container or "", "tailLines": str(tail) if tail is not None else ""}
+        if previous:
+            query["previous"] = "true"
+        ns, name = urllib.parse.quote(namespace, safe=""), urllib.parse.quote(pod, safe="")
+        path = f"/api/v1/namespaces/{ns}/pods/{name}/log"
+        try:
+            data = self.api.request_bytes(self.ctx, "GET", path, {k: v for k, v in query.items() if v})
+        except StatusError as e:
+            if is_not_found(e) and self.get("v1", "Pod", pod, namespace) is None:
+                return None
+            raise
+        return data.decode(errors="replace")
 
     def list(
         self,
@@ -1290,17 +1424,10 @@ class K8s:
 
         Raises InvalidValue for an apiVersion, a kind or a namespace of a wrong form."""
         _values.object_ref(api_version, kind, None, namespace)
-        items = call(
-            self._engine,
-            self._engine.k8s_list,
-            api_version=api_version,
-            kind=kind,
-            namespace=namespace,
-            all_namespaces=all_namespaces,
-            label_selector=label_selector,
-            field_selector=field_selector,
+        opts = ListOptions(
+            api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector or ""
         )
-        return [Json(get_dict(i)) for i in items]
+        return [Json(get_dict(i)) for i in self.api.list(self.ctx, opts)]
 
     def pods(
         self,
@@ -1321,7 +1448,7 @@ class K8s:
             label_selector=selector,
             field_selector=fields,
         )
-        pods = [Pod.from_raw(i, self._engine) for i in items]
+        pods = [Pod.from_raw(i, self.nodes) for i in items]
         if name:
             pattern = re.compile(name)
             pods = [p for p in pods if pattern.search(p.name)]
@@ -1383,32 +1510,23 @@ class K8s:
         _values.object_ref(api_version, kind, name, namespace)
         _values.one_of(type, ("merge", "strategic", "json"), "patch type")
         body = plain(patch)
-        old = call(
-            self._engine,
-            self._engine.k8s_patch,
-            api_version=api_version,
-            kind=kind,
-            name=name,
-            namespace=namespace,
-            type=type,
-            patch=body,
-        )
-        return Handle(lambda: _restore_patched(self._engine, api_version, kind, name, namespace, type, old or {}, body))
+        ref = Ref(api_version, kind, name, namespace or "")
+        old = self.api.get(self.ctx, ref)
+        self.api.patch(self.ctx, ref, type, body)
+        return Handle(lambda: self._unpatch(ref, type, old or {}, body))
+
+    def _unpatch(self, ref: Ref, type: str, old: JSONValue, body: JSONValue) -> None:
+        """Set the old values of the keys that a patch changed, with a merge patch."""
+        if type == "json":
+            raise KtestError(f"{ref.kind} {ref.name}: a json patch has no undo")
+        self.api.patch(self.ctx, ref, "merge", inverse_merge(old, body))
 
     def delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Duration = 0) -> None:
         """Delete the object. With wait, wait until it is gone.
 
         Raises InvalidValue for an apiVersion, a kind, a name or a namespace of a wrong form."""
         _values.object_ref(api_version, kind, name, namespace)
-        call(
-            self._engine,
-            self._engine.k8s_delete,
-            api_version=api_version,
-            kind=kind,
-            name=name,
-            namespace=namespace,
-            wait=seconds(wait),
-        )
+        self.api.delete(self.ctx, Ref(api_version, kind, name, namespace or ""), seconds(wait))
 
     def scale(self, kind: ScaleKind, name: str, namespace: str, replicas: int) -> Handle:
         """Set the replicas of a Deployment, StatefulSet or ReplicaSet. handle.undo() sets the old
@@ -1437,8 +1555,17 @@ class K8s:
 
 
 class Ansible:
-    def __init__(self, engine: "Engine") -> None:
-        self._engine = engine
+    """Ansible plays on the hosts of an inventory, with ansible-playbook. Each output line goes to the log
+    ("ansible| ...").
+
+    inventory: the Ansible inventory file.
+    project_dir: the directory of the plays. A relative play path is relative to it. Default: the
+        directory of the inventory."""
+
+    def __init__(self, inventory: str, *, project_dir: str | None = None) -> None:
+        path = _path(inventory)
+        self._runner = Runner(path, _path(project_dir) if project_dir else os.path.dirname(path))
+        self._ctx = background()
 
     def play(
         self,
@@ -1447,24 +1574,23 @@ class Ansible:
         vars: Mapping[str, JSONInput] | None = None,
         env: dict[str, str] | None = None,
     ) -> None:
-        """Run an Ansible play. The path is relative to ansible.project_dir of the site. A play has no
-        undo: to undo a play, run a play that undoes it.
+        """Run an Ansible play. A relative path is relative to project_dir. A play has no undo: to
+        undo a play, run a play that undoes it.
 
-        Raises KtestError if the play fails."""
-        call(
-            self._engine,
-            self._engine.play,
-            play=play,
-            limit=_optional_name(limit),
-            vars=_plain_map(vars),
-            env=dict(env) if env else None,
-        )
+        Raises AnsibleError if ansible-playbook is not found, if the play does not exist, or if it fails."""
+        self._runner.available()
+        path = self._runner.resolve(play)
+        if not os.path.exists(path):
+            raise AnsibleError(f"play {play}: {path} does not exist")
+        self._runner.play(self._ctx, play, _optional_name(limit) or "", _plain_map(vars), dict(env) if env else None)
 
 
 class Wait:
-    def __init__(self, platform: "Platform", engine: "Engine") -> None:
-        self._t = platform
-        self._engine = engine
+    """Waits on a cluster, and waits on a condition (until). Each long wait writes a "still waiting"
+    line to the log each minute."""
+
+    def __init__(self, kubernetes: Kubernetes) -> None:
+        self._k8s = kubernetes
 
     @staticmethod
     def _finish(what: str, result: WaitResult, on_timeout: OnTimeout) -> WaitResult:
@@ -1478,9 +1604,27 @@ class Wait:
         """Wait until the node is Ready in the API, and reports boot_id if it is given.
 
         Raises WaitTimeout after `timeout`. With on_timeout="return", returns a false WaitResult."""
-        result = call(
-            self._engine, self._engine.wait_node_ready, node=_name(node), boot_id=boot_id, timeout=seconds(timeout)
-        )
+        name, limit = _name(node), seconds(timeout)
+        start = reported = time.monotonic()
+        while True:
+            status = "the API does not answer"
+            try:
+                st = self._k8s.api.node_status(self._k8s.ctx.with_timeout(30), name)
+            except KubeError as e:
+                last: JSONValue = str(e)
+            else:
+                last = st.to_json()
+                if st.ready and (not boot_id or st.boot_id == boot_id):
+                    result = WaitResult(True, time.monotonic() - start, last)
+                    break
+                status = "Ready, old boot" if st.ready else "not Ready"
+            if time.monotonic() - reported >= PROGRESS_EVERY:
+                reported = time.monotonic()
+                log.info(progress_line(f"{name} Ready", reported - start, limit, status))
+            if time.monotonic() - start > limit:
+                result = WaitResult(False, time.monotonic() - start, last)
+                break
+            time.sleep(2)
         return self._finish(f"{_name(node)} Ready", result, on_timeout)
 
     def pods_settled(
@@ -1494,14 +1638,34 @@ class Wait:
         """Wait until each pod on the node is Running and Ready, or finished, and no pod is Terminating.
 
         Raises WaitTimeout after `timeout`. With on_timeout="return", returns a false WaitResult."""
-        result = call(
-            self._engine,
-            self._engine.wait_pods_settled,
-            node=_name(node),
-            namespace=namespace,
-            timeout=seconds(timeout),
-            interval=seconds(interval),
-        )
+        name, limit = _name(node), seconds(timeout)
+        start = reported = time.monotonic()
+        while True:
+            state: dict[str, Any] = {}
+            try:
+                states = self._k8s.api.pods_on_node(self._k8s.ctx.with_timeout(60), name, namespace or "")
+            except KubeError as e:
+                state["error"] = str(e)
+            else:
+                unsettled = [p for p in states if not p.settled]
+                counts = count_states(states)
+                state.update(
+                    counts=counts,
+                    summary=format_counts(counts),
+                    unsettled=[p.to_json() for p in unsettled[:20]],
+                    pods=len(states),
+                )
+                if not unsettled:
+                    result = WaitResult(True, time.monotonic() - start, state)
+                    break
+            if time.monotonic() - reported >= PROGRESS_EVERY:
+                reported = time.monotonic()
+                status = state.get("summary") or state.get("error")
+                log.info(progress_line(f"pods settled on {name}", reported - start, limit, status))
+            if time.monotonic() - start > limit:
+                result = WaitResult(False, time.monotonic() - start, state)
+                break
+            time.sleep(seconds(interval))
         return self._finish(f"pods settled on {_name(node)}", result, on_timeout)
 
     def new_boot(
@@ -1531,7 +1695,7 @@ class Wait:
     def _boot_changed(self, node: "Node | str", old_boot_id: str) -> bool:
         """True if the API reports a boot ID other than old_boot_id."""
         try:
-            current = self._t.k8s.boot_id(node)
+            current = self._k8s.boot_id(node)
         except (KtestError, JSONError):
             return False  # the API can be unreachable while the node reboots
         return bool(current) and current != old_boot_id

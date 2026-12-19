@@ -1,9 +1,10 @@
 """ktest-api: the nodes and the cluster of a Kubernetes site, from Python.
 
-A Platform reaches the nodes over SSH and the cluster through its API. ktest-api is a
+Kubernetes reaches a cluster through its API. Nodes reaches the hosts of an Ansible inventory over
+SSH. A Platform links the two: each node knows its Kubernetes name. ktest-api is a
 mechanism with no opinions: it does what the caller asks, records nothing and undoes nothing by
 itself. A change returns a Handle; handle.undo() restores the old state. ktest, the test platform,
-is one consumer: it uses the same objects as the `t` of a scenario.
+is one consumer: the `t` of a scenario gives the objects of a Platform.
 
     import ktest_api
 
@@ -23,6 +24,10 @@ logging.basicConfig(level=logging.INFO).
 """
 
 from ._api import (
+    Ansible,
+    Kubernetes,
+    Nodes,
+    Wait,
     Boot,
     BootTimeline,
     CommandFailed,
@@ -44,9 +49,9 @@ from ._api import (
     WaitTimeout,
     seconds,
 )
-from ._current import Cancelled, InvalidValue, KtestError
+from ._current import InvalidValue, KtestError
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
-from .engine.site import SiteError
+from .engine.ansible import AnsibleError
 from ._values import RestartKind, ScaleKind, Table
 from .device import Device, Mlx, MlxFirmware, MlxParam, Vf, VfCount
 from .net import DriverInfo, Expectation, Feature, Interface, Limit, LinkInfo, ProbeResult
@@ -54,9 +59,10 @@ from .platform import Platform
 
 __all__ = [
     "JSON",
+    "Ansible",
+    "AnsibleError",
     "Boot",
     "BootTimeline",
-    "Cancelled",
     "Certificate",
     "CommandFailed",
     "Device",
@@ -77,6 +83,7 @@ __all__ = [
     "Json",
     "KERNEL_PROBLEMS",
     "KtestError",
+    "Kubernetes",
     "Limit",
     "LinkInfo",
     "Mlx",
@@ -84,6 +91,7 @@ __all__ = [
     "MlxParam",
     "Node",
     "NodeGroup",
+    "Nodes",
     "Platform",
     "Pod",
     "ProbeResult",
@@ -91,11 +99,11 @@ __all__ = [
     "RestartKind",
     "Result",
     "ScaleKind",
-    "SiteError",
     "Table",
     "Unit",
     "Vf",
     "VfCount",
+    "Wait",
     "WaitResult",
     "WaitTimeout",
     "seconds",

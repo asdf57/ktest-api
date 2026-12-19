@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from .._current import KtestError
 from .proc import Context, background, run_command
-from .site import SSH, Node
+from .inventory import Node
 
 # The line that ssh logs for each new host key when it does not record the keys (UserKnownHostsFile=/dev/null).
 _KNOWN_HOSTS_LINE = re.compile(r"^Warning: Permanently added .* to the list of known hosts\.\r?\n", re.MULTILINE)
@@ -31,12 +31,17 @@ def quote(s: str) -> str:
 
 
 class Client:
-    """Runs commands with the SSH settings of the site. With a control directory, all commands to a
-    node use one OpenSSH master connection. Thus many reads at the same time do not reach the
-    MaxStartups limit of sshd."""
+    """Runs commands on nodes with ssh. identity: a private key file, or "" for the SSH agent and
+    ~/.ssh/config. options: ssh -o options of the caller. They come before the defaults of this client,
+    so they replace them (ssh uses the first value of an option). Without StrictHostKeyChecking or
+    UserKnownHostsFile in options, ssh does not check the host keys and does not record them.
 
-    def __init__(self, cfg: SSH) -> None:
-        self.cfg = cfg
+    With a control directory, all commands to a node use one OpenSSH master connection. Thus many reads
+    at the same time do not reach the MaxStartups limit of sshd."""
+
+    def __init__(self, identity: str = "", options: list[str] | None = None) -> None:
+        self.identity = identity
+        self.options = list(options or [])
         self.control_dir = ""
         self._lock = threading.Lock()
         self._node_locks: dict[str, threading.Lock] = {}
@@ -54,19 +59,21 @@ class Client:
             threading.Thread(target=self._ensure_master, args=(background(), n), daemon=True).start()
 
     def run(self, ctx: Context, n: Node, cmd: str | list[str], sudo: bool, stdin: str | bytes = "") -> Result:
-        """Run cmd on the node, under sudo when become is set and sudo is true. A node with the user
-        root needs no sudo. A str runs with sh -c. A list is an exact command: the program and its
+        """Run cmd on the node, under sudo if sudo is true. A node with the user root needs no sudo. A str runs with sh -c. A list is an exact command: the program and its
         arguments, with no shell, so that a sudoers rule can allow exactly that command.
 
         Raises KtestError if ssh does not reach the node, or if ctx ends."""
         exact = isinstance(cmd, list)
         remote = shlex.join(cmd) if isinstance(cmd, list) else "sh -c " + quote(cmd)
-        if sudo and self.cfg.become == "sudo" and n.user != "root":
+        if sudo and n.user != "root":
             remote = ("sudo -n -- " if exact else "sudo -n ") + remote
         self._ensure_master(ctx, n)
         args = ["ssh", *self._args(n), "--", remote]
         data = stdin.encode() if isinstance(stdin, str) else stdin
-        done = run_command(ctx, args, stdin=data if data else None)
+        try:
+            done = run_command(ctx, args, stdin=data if data else None)
+        except OSError as e:  # for example: no ssh program
+            raise KtestError(f"ssh {n.name}: {e}") from e
         stderr = _KNOWN_HOSTS_LINE.sub("", done.stderr.decode(errors="replace"))
         res = Result(done.rc, done.stdout.decode(errors="replace"), stderr, done.duration, done.stdout)
         e = ctx.err()
@@ -89,38 +96,29 @@ class Client:
         return bid
 
     def _args(self, n: Node) -> list[str]:
-        strict = "yes" if self.cfg.strict_host_keys else "no"
-        args = [
+        args: list[str] = []
+        for o in [*self.options, *n.options]:
+            args += ["-o", o]
+        args += [
             "-o",
             "BatchMode=yes",
             "-o",
-            f"ConnectTimeout={self.cfg.connect_timeout}",
+            "ConnectTimeout=10",
             "-o",
             "ServerAliveInterval=5",
             "-o",
             "ServerAliveCountMax=3",
-            "-o",
-            "StrictHostKeyChecking=" + strict,
         ]
-        if self.cfg.identity:
-            args += ["-i", self.cfg.identity, "-o", "IdentitiesOnly=yes"]
-        if self.cfg.certificate:
-            args += ["-o", "CertificateFile=" + self.cfg.certificate]
-        if self.cfg.known_hosts:
-            args += ["-o", "UserKnownHostsFile=" + self.cfg.known_hosts]
-        elif not self.cfg.strict_host_keys:
+        keys = {o.split("=", 1)[0].strip().lower() for o in [*self.options, *n.options]}
+        if not keys & {"stricthostkeychecking", "userknownhostsfile"}:
             # No check: also do not record the keys. run() removes the "Permanently added" line.
             # Do not lower LogLevel: ssh logs some causes of a failure at INFO ("Connection closed by").
-            args += ["-o", "UserKnownHostsFile=/dev/null"]
-        if self.cfg.proxy_jump:
-            args += ["-J", self.cfg.proxy_jump]
+            args += ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"]
+        if self.identity:
+            args += ["-i", self.identity, "-o", "IdentitiesOnly=yes"]
         if self.control_dir:
             # Use the master connection of the node if it is up. If not, ssh connects directly.
             args += ["-o", "ControlMaster=no", "-o", "ControlPath=" + self._socket(n)]
-        for o in self.cfg.options:
-            args += ["-o", o]
-        for o in n.options:
-            args += ["-o", o]
         if n.port:
             args += ["-p", str(n.port)]
         target = f"{n.user}@{n.address}" if n.user else n.address

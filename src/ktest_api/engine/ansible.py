@@ -9,7 +9,7 @@ from typing import Any
 
 from .._current import KtestError
 from .proc import Context, run_command
-from .site import AnsibleCfg, SiteError, group_hosts, list_inventory
+from .inventory import ansible_command, group_hosts, list_inventory
 
 log = logging.getLogger("ktest_api.ansible")
 
@@ -19,21 +19,26 @@ class AnsibleError(KtestError):
 
 
 class Runner:
-    def __init__(self, cfg: AnsibleCfg) -> None:
-        self.cfg = cfg
+    """Runs ansible-playbook and ansible-inventory with one inventory. project_dir: the directory of the
+    plays; a relative play path is relative to it."""
+
+    def __init__(self, inventory: str, project_dir: str = "") -> None:
+        self.inventory_path = inventory
+        self.project_dir = project_dir
+        self.playbook = ansible_command("ansible-playbook")
 
     def available(self) -> None:
         """Check that ansible-playbook is available.
 
         Raises AnsibleError if ansible-playbook is not found."""
-        if shutil.which(self.cfg.playbook) is None:
-            raise AnsibleError(f"{self.cfg.playbook} not found")
+        if shutil.which(self.playbook) is None:
+            raise AnsibleError(f"{self.playbook} not found")
 
     def resolve(self, play: str) -> str:
         """Returns the path of the play: absolute, or relative to the project directory."""
-        if os.path.isabs(play) or not self.cfg.project_dir:
+        if os.path.isabs(play) or not self.project_dir:
             return play
-        return os.path.join(self.cfg.project_dir, play)
+        return os.path.join(self.project_dir, play)
 
     def play(
         self, ctx: Context, play: str, limit: str, vars_: dict[str, Any] | None, env: dict[str, str] | None
@@ -43,8 +48,8 @@ class Runner:
 
         Raises AnsibleError if the play fails."""
         args = [self.resolve(play)]
-        if self.cfg.inventory:
-            args += ["-i", self.cfg.inventory]
+        if self.inventory_path:
+            args += ["-i", self.inventory_path]
         if limit:
             args += ["-l", limit]
         if vars_:
@@ -52,19 +57,19 @@ class Runner:
         environ = dict(os.environ)
         environ.update({"ANSIBLE_FORCE_COLOR": "0", "PYTHONUNBUFFERED": "1"})
         environ.update(env or {})
-        log.info("ansible| %s %s", self.cfg.playbook, " ".join(args))
+        log.info("ansible| %s %s", self.playbook, " ".join(args))
         tail: list[str] = []
         try:
             done = run_command(
                 ctx,
-                [self.cfg.playbook, *args],
-                cwd=self.cfg.project_dir or None,
+                [self.playbook, *args],
+                cwd=self.project_dir or None,
                 env=environ,
                 on_line=lambda text: self._line(text, tail),
                 merge_stderr=True,
             )
         except FileNotFoundError as e:
-            raise AnsibleError(f"running {self.cfg.playbook}: {e}") from None
+            raise AnsibleError(f"running {self.playbook}: {e}") from None
         if done.rc != 0:
             status = "killed" if done.killed else f"exit status {done.rc}"
             raise AnsibleError(f"play {play} failed ({status}); last lines:\n" + "\n".join(tail))
@@ -80,27 +85,20 @@ class Runner:
     def inventory(self) -> dict[str, Any]:
         """The hosts of the site inventory, with their groups and hostvars.
 
-        Raises AnsibleError if the site has no inventory, or ansible-inventory fails."""
+        Raises AnsibleError if ansible-inventory fails."""
         return parse_inventory(self._list(export=False))
 
     def group_vars(self) -> dict[str, dict[str, Any]]:
         """The vars of each inventory group, not merged with the vars of the hosts or of other groups.
 
-        Raises AnsibleError if the site has no inventory, or ansible-inventory fails."""
+        Raises AnsibleError if ansible-inventory fails."""
         return parse_group_vars(self._list(export=True))
 
     def _list(self, export: bool) -> dict[str, Any]:
-        if not self.cfg.inventory:
-            raise AnsibleError(
-                "the site has no Ansible inventory (Platform(inventory=...)); node groups and vars come from it"
-            )
-        binary = "ansible-inventory"
-        if "/" in self.cfg.playbook:  # ansible-inventory is next to ansible-playbook
-            binary = os.path.join(os.path.dirname(self.cfg.playbook), binary)
         try:
-            return list_inventory(self.cfg.inventory, binary, self.cfg.project_dir or None, export=export)
-        except SiteError as e:
-            raise AnsibleError(str(e)) from None
+            return list_inventory(self.inventory_path, "", self.project_dir or None, export=export)
+        except KtestError as e:
+            raise AnsibleError(str(e)) from e
 
 
 def parse_group_vars(listing: dict[str, Any]) -> dict[str, dict[str, Any]]:

@@ -13,7 +13,7 @@ from ktest_api import InvalidValue, Result
 from ktest_api._api import parse_df, parse_iptables_save, parse_journal_boots
 from ktest_api.engine import kube, ssh
 from ktest_api.engine.proc import Completed, background
-from ktest_api.engine.site import SSH, Node as SiteNode
+from ktest_api.engine.inventory import Node as SiteNode
 
 NODES = [SiteNode("w1", "10.0.0.1", in_cluster=True)]
 
@@ -31,7 +31,7 @@ COMMIT
 
 def remote_command(cmd: str | list[str], sudo: bool) -> str:
     """The command that ssh sends to the node for cmd."""
-    client = ssh.Client(SSH(become="sudo"))
+    client = ssh.Client()
     done = Completed(0, b"", b"", 0.0, False)
     with mock.patch.object(client, "_ensure_master"), mock.patch.object(ssh, "run_command", return_value=done) as run:
         client.run(background(), SiteNode("w1", address="10.0.0.1", user="ktest-ro"), cmd, sudo)

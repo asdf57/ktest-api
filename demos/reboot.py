@@ -19,7 +19,7 @@ with session() as api:
     node = api.node(NODE)
     print(f"{node.name}: boot ID before the reboot: {node.boot_id()}")
 
-    boot = node.reboot(via=reboot_start(api, node), timeout="20m")
+    boot = node.reboot(via=reboot_start(node), timeout="20m")
     print(f"{node.name}: boot ID after the reboot:  {boot.new_boot_id}")
     print(f"  reboot started: {boot.issued_at}")
     print(f"  node went down: {boot.down_at or 'not seen'}")  # None if the session did not see it

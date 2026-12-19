@@ -8,7 +8,7 @@ from _fake import SDKTestCase
 
 from ktest_api import InvalidValue, Result
 from ktest_api import _values
-from ktest_api.engine.site import Node as SiteNode
+from ktest_api.engine.inventory import Node as SiteNode
 
 
 class CheckTest(unittest.TestCase):

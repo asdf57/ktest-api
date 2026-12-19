@@ -8,7 +8,7 @@ from typing import override
 
 from _fake import SDKTestCase
 
-from ktest_api.engine.site import Node as SiteNode
+from ktest_api.engine.inventory import Node as SiteNode
 from ktest_api import KtestError
 from ktest_api.concourse import Concourse
 from ktest_api.osb import Osb

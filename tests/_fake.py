@@ -1,46 +1,165 @@
-"""A fake engine for the tests of the objects. Their calls go to plain Python functions, not to an engine."""
+"""Fake clients for the tests of the objects. The SSH client, the Kubernetes client and the Ansible
+runner of a Platform send their calls to plain Python functions. Each call has a name (for example
+"exec" or "k8s_get") and keyword parameters."""
 
-import functools
+# pylint: disable=protected-access  # the fake platform sets the clients of the objects
+
+import builtins
+import threading
 import unittest
+import urllib.parse
 from collections.abc import Callable
 from typing import Any, TypeAlias, override
 
-from ktest_api import Platform
-from ktest_api.engine.proc import background
+from ktest_api import Ansible, Kubernetes, Node, Nodes, Platform, Result, Wait
+from ktest_api.engine.inventory import Discovered
+from ktest_api.engine.kube import ListOptions, Ref, StatusError
+from ktest_api.engine.proc import Context, background
+from ktest_api.engine.ssh import Result as SSHResult
 
 Handler: TypeAlias = Callable[..., Any]
 
 
-class FakeEngine:
-    """Answers each engine method by name, with the answer that the test set, or {}. Records the calls."""
+class Fake:
+    """Answers each call by name, with the answer that the test set, or with `default`. Records the calls."""
 
     def __init__(self) -> None:
-        self.ctx = background()
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.answers: dict[str, Handler] = {}
 
-    def __getattr__(self, method: str) -> Handler:
-        return functools.partial(self.handle, method)
-
-    def handle(self, method: str, **params: Any) -> Any:
-        """Record the call, and return the answer that the test set for the method, or {}."""
+    def handle(self, method: str, default: Any = None, **params: Any) -> Any:
         self.calls.append((method, dict(params)))
         handler = self.answers.get(method)
-        return handler(**params) if handler else {}
+        return handler(**params) if handler else default
+
+
+class FakeSSH:
+    """The SSH client: "exec" (node, cmd, sudo, stdin) and "boot_id" (node)."""
+
+    def __init__(self, fake: Fake) -> None:
+        self.fake = fake
+
+    def run(self, _ctx: Context, n: Any, cmd: str | list[str], sudo: bool, stdin: str | bytes = "") -> SSHResult:
+        r = self.fake.handle("exec", Result(0, "", "", 0.0), node=n.name, cmd=cmd, sudo=sudo, stdin=stdin or None)
+        return SSHResult(r.rc, r.stdout, r.stderr, r.duration, r.stdout.encode())
+
+    def boot_id(self, _ctx: Context, n: Any) -> str:
+        return str(self.fake.handle("boot_id", "boot-1", node=n.name))
+
+    def close_masters(self, nodes: list[Any]) -> None:
+        pass
+
+
+class FakeKube:
+    """The Kubernetes client: "k8s_get", "k8s_list", "k8s_apply", "k8s_patch", "k8s_delete", "k8s_logs"."""
+
+    host = "https://fake"
+
+    def __init__(self, fake: Fake) -> None:
+        self.fake = fake
+
+    def ref_of(self, _ctx: Context, obj: dict[str, Any]) -> Ref:
+        meta = obj.get("metadata") or {}
+        return Ref(obj.get("apiVersion", "v1"), obj.get("kind", ""), meta.get("name", ""), meta.get("namespace", ""))
+
+    def get(self, _ctx: Context, ref: Ref) -> Any:
+        return self.fake.handle("k8s_get", None, **_ref(ref))
+
+    def list(self, _ctx: Context, o: ListOptions) -> Any:
+        return self.fake.handle(
+            "k8s_list",
+            [],
+            api_version=o.api_version,
+            kind=o.kind,
+            namespace=o.namespace or None,
+            all_namespaces=o.all_namespaces,
+            label_selector=o.label_selector or None,
+            field_selector=o.field_selector or None,
+        )
+
+    def apply(self, _ctx: Context, obj: dict[str, Any]) -> None:
+        self.fake.handle("k8s_apply", obj=obj)
+
+    def patch(self, _ctx: Context, ref: Ref, patch_type: str, patch: Any) -> None:
+        self.fake.handle("k8s_patch", **_ref(ref), type=patch_type, patch=patch)
+
+    def delete(self, _ctx: Context, ref: Ref, wait: float, _progress: Any = None) -> None:
+        self.fake.handle("k8s_delete", **_ref(ref), wait=wait)
+
+    def request_bytes(self, _ctx: Context, _method: str, path: str, query: dict[str, str]) -> bytes:
+        parts = path.split("/")  # /api/v1/namespaces/<ns>/pods/<pod>/log
+        params = {
+            "namespace": urllib.parse.unquote(parts[4]),
+            "pod": urllib.parse.unquote(parts[6]),
+            "container": query.get("container"),
+            "tail": int(query["tailLines"]) if "tailLines" in query else None,
+            "previous": query.get("previous") == "true",
+        }
+        text = self.fake.handle("k8s_logs", "", **params)
+        if text is None:
+            raise StatusError(404, "NotFound", f"pods {params['pod']} not found")
+        return str(text).encode()
+
+    def discover_nodes(self, _ctx: Context) -> builtins.list[Discovered]:
+        return []
+
+
+class FakeRunner:
+    """The Ansible runner: "inventory" and "group_vars"."""
+
+    def __init__(self, fake: Fake) -> None:
+        self.fake = fake
+
+    def inventory(self) -> Any:
+        return self.fake.handle("inventory", {})
+
+    def group_vars(self) -> Any:
+        return self.fake.handle("group_vars", {})
+
+
+def _ref(ref: Ref) -> dict[str, Any]:
+    return {"api_version": ref.api_version, "kind": ref.kind, "name": ref.name, "namespace": ref.namespace or None}
+
+
+def fake_platform(fake: Fake) -> Platform:
+    """A Platform whose clients are the fakes. Its nodes come from the answer of "node_list" (a list of
+    ktest_api.engine.inventory.Node)."""
+    k8s = Kubernetes.__new__(Kubernetes)
+    k8s.api = FakeKube(fake)  # ty: ignore[invalid-assignment]
+    k8s.host, k8s.ctx, k8s.nodes = FakeKube.host, background(), None
+    nodes = Nodes.__new__(Nodes)
+    nodes.kubernetes, nodes.ctx = k8s, background()
+    nodes.ssh = FakeSSH(fake)  # ty: ignore[invalid-assignment]
+    nodes._runner = FakeRunner(fake)  # ty: ignore[invalid-assignment]
+    nodes._inventory_data = nodes._group_vars = None
+    nodes._lock, nodes._sockets = threading.Lock(), ""
+    nodes._nodes = [Node(spec, nodes) for spec in fake.handle("node_list", [])]
+    k8s.nodes = nodes
+    p = Platform.__new__(Platform)
+    p.k8s, p.nodes, p.wait = k8s, nodes, Wait(k8s)
+    p.ansible = Ansible.__new__(Ansible)
+    return p
 
 
 class SDKTestCase(unittest.TestCase):
-    """self.answer(method, value or fn(**params)) sets what an engine method returns. self.calls
-    records each call. self.t is a Platform that sends its calls to the fake engine."""
+    """self.answer(method, value or fn(**params)) sets what a client call returns. self.calls records
+    each call. self.t is a Platform with the fake clients. The test makes it at its first use, so that
+    the answer of "node_list" can come after setUp."""
 
     @override
     def setUp(self) -> None:
-        self.engine = FakeEngine()
-        self.calls = self.engine.calls
-        self.t = Platform(engine=self.engine)  # ty: ignore[invalid-argument-type]  # a fake engine
+        self.fake = Fake()
+        self.calls = self.fake.calls
+        self._t: Platform | None = None
+
+    @property
+    def t(self) -> Platform:
+        if self._t is None:
+            self._t = fake_platform(self.fake)
+        return self._t
 
     def answer(self, method: str, value: Any) -> None:
-        self.engine.answers[method] = value if callable(value) else (lambda **_: value)
+        self.fake.answers[method] = value if callable(value) else (lambda **_: value)
 
     def methods(self) -> list[str]:
         return [m for m, _ in self.calls]

@@ -24,12 +24,20 @@ ktest-api needs a kubeconfig, SSH access to the nodes, and Python 3.12.
 uv add "ktest-api @ git+https://github.com/asdf57/ktest-api"
 ```
 
-## A platform
+## Kubernetes, Nodes and Platform
+
+ktest-api has three clients. Each takes its settings as keywords and reads no configuration file.
 
 ```python
 import ktest_api
 
-with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as api:
+k8s = ktest_api.Kubernetes("~/.kube/prod")                            # the cluster only
+k8s.pods("kube-system")
+
+with ktest_api.Nodes("hosts.yaml", ssh_key="~/.ssh/id_ed25519") as hosts:  # the hosts only, over SSH
+    hosts.get("worker-1").run("uname -r")
+
+with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as api:  # both, linked
     node = api.node("worker-1")
     print(node.run("uname -r").stdout)
     node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", sudo=True)
@@ -42,10 +50,40 @@ with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as 
 # close() only stops the local SSH connections. It changes nothing on the site.
 ```
 
-A `Platform` holds resources that live longer than one call: one SSH master connection for each
-node, the Kubernetes client and the inventory. Use `with`, or call `close()`. A platform that is
-not closed closes when Python exits. Each object keeps its platform (`node.platform`), so a
-program can open one platform for each site:
+`Kubernetes(kubeconfig=None, context=None)` reaches the cluster through its API:
+
+- `kubeconfig`: the kubeconfig file. The default is `$KUBECONFIG`, then `~/.kube/config`.
+- `context`: the context of the kubeconfig. The default is its `current-context`.
+
+`Nodes(inventory, ssh_key=None, user=None, ssh_options=(), project_dir=None, kubernetes=None)`
+reaches the hosts of an Ansible inventory over SSH:
+
+- `inventory`: an Ansible inventory file, INI or YAML. Its hosts are the nodes, with
+  `ansible_host`, `ansible_port`, `ansible_user`, `ansible_ssh_common_args` and
+  `ansible_ssh_private_key_file`. ktest-api reads it with `ansible-inventory` of ansible-core (a
+  dependency), so `group_vars/` and `host_vars/` also apply. A host with no `ansible_host` uses
+  its name as its SSH address, as in Ansible. A host with `ansible_connection: local` (for example
+  `localhost`) is not a node.
+- `ssh_key`: the private key for each node. Without it, SSH uses the agent and `~/.ssh/config`.
+- `user`: the SSH user for each node. It replaces `ansible_user`. Without both, SSH selects the
+  user: first `~/.ssh/config`, then the local login name.
+- `ssh_options`: `ssh -o` options, for example `["ProxyJump=bastion", "StrictHostKeyChecking=yes"]`.
+  They replace the defaults. Without `StrictHostKeyChecking` or `UserKnownHostsFile`, ktest-api
+  does not check the SSH host keys and does not record them.
+- `project_dir`: the directory where `ansible-inventory` runs. The default is the directory of the
+  inventory.
+- `kubernetes`: the cluster of the nodes. An inventory host is a Kubernetes node if its name or
+  its `ansible_host` is the name or one of the addresses of the node (InternalIP, ExternalIP or
+  Hostname). Then `node.name` is the Kubernetes name, `node.address` is the address for SSH, and
+  `node.inventory_name` is the name in the inventory. `nodes.get()` accepts each of the three. The
+  Kubernetes questions of a node (`node.pods()`, `node.cordon()`) and `pod.run()` need the cluster.
+
+`Platform(inventory=..., kubeconfig=..., ...)` is `Kubernetes` and `Nodes(..., kubernetes=k8s)`
+for one site, with `api.wait` (`Wait`) and `api.ansible` (`Ansible`). It takes the keywords of both.
+
+`Nodes` and `Platform` hold one SSH master connection for each node. Use `with`, or call
+`close()`. One that is not closed closes when Python exits. Each client is independent, so a
+program can open one for each site:
 
 ```python
 lab = ktest_api.Platform(inventory="lab.yaml", ssh_key="~/.ssh/lab")
@@ -55,31 +93,6 @@ prod.k8s.pods("kube-system")
 lab.close()
 prod.close()
 ```
-
-ktest-api reads no configuration file. A site has three items and an optional SSH user.
-`Platform()` takes them as keywords:
-
-- `kubeconfig`: the cluster. The default is `$KUBECONFIG`, then `~/.kube/config`.
-- `context`: the context of the kubeconfig. The default is its `current-context`.
-- `inventory` (required): an Ansible inventory file, INI or YAML. Its hosts are
-  the nodes, with `ansible_host`, `ansible_port`, `ansible_user`,
-  `ansible_ssh_common_args` and `ansible_ssh_private_key_file`. ktest-api reads
-  it with `ansible-inventory` of ansible-core (a dependency), so `group_vars/`
-  and `host_vars/` also apply. The cluster does not add nodes. It only tells
-  which nodes are in it. The inventory can list a node by its name or by its IP
-  address. An inventory host is a Kubernetes node if its name or its
-  `ansible_host` is the name or one of the addresses of the node (InternalIP,
-  ExternalIP or Hostname in `kubectl get node -o yaml`). Then `node.name` is
-  the Kubernetes name, `node.address` is the address for SSH, and
-  `node.inventory_name` is the name in the inventory. `api.node()` accepts each
-  of the three. A host with no `ansible_host` uses its name as its SSH address,
-  as in Ansible. A host with `ansible_connection: local` (for example `localhost`) is not
-  a node.
-- `ssh_key`: the private key for each node. Without it, SSH uses the agent and
-  `~/.ssh/config`.
-- `user`: the SSH user for each node. It replaces `ansible_user`. Without it,
-  ktest-api uses `ansible_user`. Without both, SSH selects the user: first
-  `~/.ssh/config`, then the local login name.
 
 ### Logging
 
@@ -92,10 +105,8 @@ logging.basicConfig(level=logging.INFO)                   # the log of all calls
 logging.getLogger("ktest_api.ansible").setLevel(logging.WARNING)  # no play output
 ```
 
-The progress lines (reboots, waits, the "still waiting" lines), the output of `shell(stream=True)`
-and the play output are at `INFO`. A problem with the site, for example an inventory host that is
-not in the cluster, is a `WARNING`. Without a logging configuration, Python prints only the
-warnings, to stderr.
+The progress lines (reboots, waits, the "still waiting" lines) and the play output are at `INFO`.
+Without a logging configuration, Python prints only the warnings, to stderr.
 
 `node.run(cmd)` runs `cmd` as the SSH user. `node.run(cmd, sudo=True)` runs it
 under sudo. A str runs in `sh`. A list is an exact command with no shell:
@@ -138,9 +149,7 @@ later calls work. A change that was running can be half done: a program that
 must clean up does it at its next start.
 
 A program with its own configuration file (ktest has a site file) reads the
-file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
-`Site` to `Platform(site=...)`. A `Site` has more SSH settings (`proxy_jump`,
-`certificate`, host key checks). `parse()` rejects an unknown key.
+file itself, and gives the values to the keywords.
 
 ## The objects
 
@@ -176,10 +185,8 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
 - `api.wait`: `node_ready`, `pods_settled`, `new_boot`, `until`. A long wait writes a "still waiting"
   line each 60 seconds. `until(..., status=fn)` adds the return value of `fn()` to the line.
   `report_every="5s"` writes the line more often.
-- `api.ansible.play(...)`: an Ansible play.
-- `api.shell(cmd, cwd="tools", env={...})`: `sh -c cmd` on this machine. A relative `cwd` is
-  relative to the directory of the site file. Without `cwd`: the directory of the site file.
-  `stream=True` also sends each line of the output to the log when it arrives (`shell| <line>`).
+- `api.ansible.play(...)`: an Ansible play. `ktest_api.Ansible(inventory)` gives the same without a
+  cluster.
 - `ktest_api.net`: network probes. `x.probe(target).run()` pings from a node or a pod. When the
   target is a node or a pod, tcpdump on the target sees on which interface the pings arrive. Each
   version of tcpdump works. If a part of the probe cannot see its data (for example, tcpdump is not
@@ -202,10 +209,10 @@ check the other nodes. The log names the function (a lambda shows as `<lambda>`)
 ```python
 node.reboot()                                                      # systemctl reboot over SSH, under sudo (the default)
 node.reboot(via=lambda: osb.cold_boot(node))                       # a client method: osb = Osb(url, cert=...)
-node.reboot(via=lambda: api.shell(f"./bmc-cycle.sh {node.address}"))  # a command on this machine
+node.reboot(via=lambda: subprocess.run(["./bmc-cycle.sh", node.address], check=True))  # a command here
 node.reboot(via=lambda: node.run("reboot -f", sudo=True))          # a command on the node
 node.reboot(via=power_cycle)                                       # your own function: def power_cycle() -> None: ...
-api.shell(f"./bmc-cycle.sh {node.address}")                        # no node.reboot(): ktest-api does not see a reboot
+subprocess.run(["./bmc-cycle.sh", node.address], check=True)      # no node.reboot(): ktest-api does not see a reboot
 node.run("systemd-run --on-active=2 systemctl reboot", sudo=True)  # no node.reboot(): ktest-api does not see a reboot
 ```
 
@@ -582,7 +589,7 @@ Each exception of ktest-api is a subclass of `KtestError`:
 | `CommandFailed` | A command exits with a code other than 0 (`check=True`). | `.result`: rc, stdout, stderr   |
 | `InvalidValue`  | A method refuses a value before it sends anything.       |                                 |
 | `WaitTimeout`   | A wait runs out of time.                                 | `.result.state`: the last state |
-| `SiteError`     | The kubeconfig or the inventory is not valid.            |                                 |
+| `AnsibleError`  | `ansible-playbook` or `ansible-inventory` fails.         |                                 |
 | `JSONError`     | A JSON path is missing or has another type.              |                                 |
 | `RegistryError` | A registry does not give an image or a file.             | `.status`: the HTTP status      |
 
@@ -603,9 +610,6 @@ A method checks the form of each value that it sends to a node, before it runs a
 A value of a wrong form raises `InvalidValue`, and the node gets nothing. A value goes to the node
 as one argument of an exact command. The `Interface` questions also run in a pod, so they send one
 fixed shell command, with the checked name quoted.
-`Cancelled` is not a `KtestError`. It derives from `BaseException`. A call raises it only when the
-engine that a consumer gave (`Platform(engine=...)`) is cancelled.
-
 ## Try it
 
 Use IPython to try the API with a live platform. IPython is a dev dependency.

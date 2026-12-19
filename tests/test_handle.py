@@ -30,22 +30,25 @@ class InverseMergeTest(SDKTestCase):
 class K8sHandleTest(SDKTestCase):
     def test_apply_undo_deletes_a_new_object_and_restores_an_old_one(self) -> None:
         old = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "b", "namespace": "n"}}
-        self.answer("k8s_apply", [{"ref": {"name": "a"}, "old": None}, {"ref": {"name": "b"}, "old": old}])
-        h = self.t.k8s.apply([{"kind": "ConfigMap"}, {"kind": "ConfigMap"}])
-        self.assertNotIn("k8s_restore", self.methods())  # nothing is undone by itself
+        self.answer("k8s_get", lambda name, **_: old if name == "b" else None)
+        a = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "a", "namespace": "n"}}
+        h = self.t.k8s.apply([a, {**old, "data": {"k": "v"}}])
+        applied = len(self.calls)
         h.undo()
-        restores = [p for m, p in self.calls if m == "k8s_restore"]
-        self.assertEqual(restores, [{"ref": {"name": "b"}, "old": old}, {"ref": {"name": "a"}, "old": None}])
+        undo = self.calls[applied:]
+        self.assertEqual([m for m, _ in undo], ["k8s_apply", "k8s_delete"])  # the last object first
+        self.assertEqual(undo[0][1]["obj"]["metadata"]["name"], "b")
+        self.assertEqual((undo[1][1]["name"], undo[1][1]["namespace"]), ("a", "n"))
         h.undo()  # a second undo does nothing
-        self.assertEqual(len([m for m in self.methods() if m == "k8s_restore"]), 2)
+        self.assertEqual(len(self.calls), applied + 2)
 
     def test_apply_sends_the_manifest_as_it_is(self) -> None:
-        self.answer("k8s_apply", [])
-        self.t.k8s.apply({"kind": "Pod", "metadata": {"name": "p"}})
-        self.assertEqual(self.calls[-1][1], {"manifest": '{"kind": "Pod", "metadata": {"name": "p"}}'})
+        pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "p"}}
+        self.t.k8s.apply(pod)
+        self.assertEqual(self.calls[-1], ("k8s_apply", {"obj": pod}))
 
     def test_label_undo_sets_the_old_values(self) -> None:
-        self.answer("k8s_patch", {"metadata": {"labels": {"role": "old"}}})
+        self.answer("k8s_get", {"metadata": {"labels": {"role": "old"}}})
         h = self.t.k8s.label("v1", "Node", "w1", {"role": "new", "extra": "x"})
         h.undo()
         self.assertEqual(self.calls[-1][1]["patch"], {"metadata": {"labels": {"role": "old", "extra": None}}})
@@ -53,7 +56,7 @@ class K8sHandleTest(SDKTestCase):
 
     def test_cordon_returns_a_handle(self) -> None:
         self.answer("node_list", NODES)
-        self.answer("k8s_patch", {"spec": {}})
+        self.answer("k8s_get", {"spec": {}})
         h = self.t.node("w1").cordon()
         self.assertEqual(self.calls[-1][1]["patch"], {"spec": {"unschedulable": True}})
         h.undo()
