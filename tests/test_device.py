@@ -1,0 +1,226 @@
+"""Tests for the interface questions (ethtool) and the device questions (sysfs, devlink, Mellanox), against
+saved command output."""
+
+import json
+import shlex
+from typing import Any, override
+
+from _fake import SDKTestCase
+
+from ktest_api import InvalidValue, Result
+from ktest_api.device import parse_mlxconfig
+from ktest_api.engine.site import Node as SiteNode
+
+IP_ADDR = json.dumps([{"ifname": "enp59s0f0", "mtu": 1500, "flags": ["UP"], "addr_info": []}])
+ETHTOOL_I = (
+    "driver: mlx5_core\nversion: 5.8-1.1.2\nfirmware-version: 16.35.2000 (MT_0000000080)\nbus-info: 0000:3b:00.0\n"
+)
+ETHTOOL = "Settings for enp59s0f0:\n\tSpeed: 25000Mb/s\n\tDuplex: Full\n\tAuto-negotiation: on\n\tLink detected: yes\n"
+ETHTOOL_K = (
+    "Features for enp59s0f0:\nrx-checksumming: on\ntcp-segmentation-offload: on\n"
+    "\ttx-tcp-segmentation: on\nhw-tc-offload: off [fixed]\n"
+)
+ETHTOOL_G = (
+    "Ring parameters for enp59s0f0:\nPre-set maximums:\nRX:\t\t8192\nRX Mini:\tn/a\nTX:\t\t8192\n"
+    "Current hardware settings:\nRX:\t\t1024\nRX Mini:\tn/a\nTX:\t\t1024\nTCP data split:\toff\n"
+)
+ETHTOOL_C = "Coalesce parameters for enp59s0f0:\nAdaptive RX: on  TX: off\nrx-usecs: 8\nrx-frames: 128\n"
+ETHTOOL_A = "Pause parameters for enp59s0f0:\nAutonegotiate:\toff\nRX:\t\ton\nTX:\t\ton\n"
+ETHTOOL_S = "NIC statistics:\n     rx_packets: 123\n     rx_discards_phy: 0\n     ch0_arm: -\n"
+DEVICES = (
+    "address=0000:3b:00.0\nbus=pci\ndriver=mlx5_core\nsriov=1\nnuma=0\n\n"
+    "address=0000:3b:00.0\nbus=pci\ndriver=mlx5_core\nsriov=1\nnuma=0\n\n"
+    "address=0000:3b:00.2\nbus=pci\ndriver=mlx5_core\nphysfn=0000:3b:00.0\nnuma=0\n\n"
+    "address=virtio0\nbus=virtio\ndriver=virtio_net\nnuma=-1\n\n"
+)
+IP_LINK_VFS = json.dumps(
+    [
+        {
+            "ifname": "enp59s0f0",
+            "vfinfo_list": [
+                {
+                    "vf": 0,
+                    "address": "aa:bb:cc:00:00:01",
+                    "vlan_list": [{"vlan": 100}],
+                    "spoofchk": True,
+                    "trust": False,
+                    "link_state": "auto",
+                },
+                {
+                    "vf": 1,
+                    "address": "aa:bb:cc:00:00:02",
+                    "vlan": 0,
+                    "spoofchk": False,
+                    "trust": True,
+                    "link_state": "enable",
+                },
+            ],
+        }
+    ]
+)
+MSTFLINT = (
+    "Image type:            FS4\nFW Version:            16.35.2000\nFW Release Date:       18.12.2022\n"
+    "Base MAC:              b8cef6000000        8\nPSID:                  MT_0000000080\n"
+)
+MLXCONFIG = """
+Device #1:
+----------
+
+Device type:    ConnectX5
+Name:           MCX556A-ECA_Ax
+Device:         0000:3b:00.0
+
+Configurations:                                      Default         Current         Next Boot
+         MEMIC_BAR_SIZE                              0               0               0
+*        SRIOV_EN                                    False(0)        True(1)         True(1)
+*        NUM_OF_VFS                                  0               8               16
+The '*' shows parameters with next value different from default/current value.
+"""
+DEVLINK_INFO = json.dumps(
+    {
+        "info": {
+            "pci/0000:3b:00.0": {
+                "driver": "mlx5_core",
+                "serial_number": "MT1234",
+                "versions": {"running": {"fw.version": "16.35.2000"}},
+            }
+        }
+    }
+)
+
+
+class Answers:
+    """Answers an exec call with the first entry whose key is in the command."""
+
+    def __init__(self, table: dict[str, Result]) -> None:
+        self.table = table
+        self.commands: list[str] = []
+
+    def __call__(self, **params: Any) -> Result:
+        cmd = params["cmd"]
+        text = shlex.join(cmd) if isinstance(cmd, list) else cmd
+        self.commands.append(text)
+        for key, result in self.table.items():
+            if key in text:
+                return result
+        return Result(1, "", f"no answer for {text}", 0.0)
+
+
+def ok(stdout: str) -> Result:
+    return Result(0, stdout, "", 0.0)
+
+
+class NicTest(SDKTestCase):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.answer("node_list", [SiteNode("w1", "10.0.0.1", in_cluster=True)])
+        self.exec = Answers(
+            {
+                "ip -j -d addr": ok(IP_ADDR),
+                "ethtool -i ": ok(ETHTOOL_I),
+                "ethtool -k ": ok(ETHTOOL_K),
+                "ethtool -g ": ok(ETHTOOL_G),
+                "ethtool -c ": ok(ETHTOOL_C),
+                "ethtool -a ": ok(ETHTOOL_A),
+                "ethtool -S ": ok(ETHTOOL_S),
+                "ethtool -l ": Result(1, "", "netlink error: Operation not supported", 0.0),
+                "ethtool -m ": Result(1, "", "netlink error: Input/output error", 0.0),
+                "ethtool enp59s0f0": ok(ETHTOOL),
+                "set -- /sys/class/net": ok(DEVICES),
+                "sh -c 'for p in": ok(DEVICES.split("\n\n", maxsplit=1)[0] + "\n\n"),
+                "sriov_numvfs": ok("8\n64\n"),
+                "virtfn": ok("0 0000:3b:00.2\n1 0000:3b:00.3\n"),
+                "ls -1": ok("enp59s0f0\n"),
+                "ip -j -d link": ok(IP_LINK_VFS),
+                "devlink -j dev info": ok(DEVLINK_INFO),
+                "mstflint": ok(MSTFLINT),
+                "mlxconfig": ok(MLXCONFIG),
+                "ofed_info": ok("MLNX_OFED_LINUX-5.8-1.1.2.1:\n"),
+            }
+        )
+        self.answer("exec", self.exec)
+        self.node = self.t.node("w1")
+
+    def test_ethtool_questions(self) -> None:
+        eth = self.node.interface("enp59s0f0")
+        assert eth is not None
+        self.assertEqual((eth.driver().driver, eth.driver().bus), ("mlx5_core", "0000:3b:00.0"))
+        link = eth.link()
+        self.assertEqual((link.speed_mbps, link.duplex, link.autoneg, link.up), (25000, "full", True, True))
+        features = eth.features()
+        self.assertTrue(features["tcp-segmentation-offload"].on)
+        self.assertTrue(features["tx-tcp-segmentation"].on)
+        self.assertEqual((features["hw-tc-offload"].on, features["hw-tc-offload"].fixed), (False, True))
+        rings = eth.rings()
+        assert rings is not None
+        self.assertEqual((rings["rx"].current, rings["rx"].max, set(rings)), (1024, 8192, {"rx", "tx"}))
+        self.assertEqual(
+            eth.coalesce(), {"adaptive-rx": "on", "adaptive-tx": "off", "rx-usecs": "8", "rx-frames": "128"}
+        )
+        self.assertEqual(eth.pause(), {"autonegotiate": False, "rx": True, "tx": True})
+        self.assertEqual(eth.stats(), {"rx_packets": 123, "rx_discards_phy": 0})
+        self.assertIsNone(eth.channels())  # not supported
+        self.assertIsNone(eth.module())  # no module
+
+    def test_a_failure_raises(self) -> None:
+        self.exec.table = {"ip -j -d addr": ok(IP_ADDR), "ethtool": Result(1, "", "No such device", 0.0)}
+        eth = self.node.interface("enp59s0f0")
+        assert eth is not None
+        for question in (eth.driver, eth.rings, eth.module):
+            with self.assertRaises(Exception) as caught:
+                question()
+            self.assertIn("No such device", str(caught.exception))
+
+    def test_devices_and_roles(self) -> None:
+        devices = self.node.devices()
+        self.assertEqual(
+            [(d.address, d.role) for d in devices],
+            [("0000:3b:00.0", "pf"), ("0000:3b:00.2", "vf"), ("virtio0", "device")],
+        )
+        pf, vf, virtio = devices
+        self.assertEqual((pf.driver, pf.numa_node, virtio.numa_node), ("mlx5_core", 0, None))
+        self.assertIsNone(pf.pf())
+        self.assertEqual(vf.pf(), pf)  # the same address; the node is not compared
+        self.assertIsNone(virtio.mlx())
+        with self.assertRaises(InvalidValue):
+            vf.mlx()
+        with self.assertRaises(InvalidValue):
+            vf.vfs()
+        with self.assertRaises(InvalidValue):
+            virtio.devlink_info()
+
+    def test_interface_to_device(self) -> None:
+        eth = self.node.interface("enp59s0f0")
+        assert eth is not None
+        self.assertEqual(eth.device(), self.node.devices()[0])
+        self.assertIn("/sys/class/net/enp59s0f0/device", self.exec.commands[-2])
+
+    def test_vfs(self) -> None:
+        pf = self.node.devices()[0]
+        self.assertEqual((pf.vf_count().enabled, pf.vf_count().total), (8, 64))
+        vfs = pf.vfs()
+        self.assertEqual(
+            [(v.index, v.address, v.vlan, v.spoof_check, v.trust) for v in vfs],
+            [(0, "0000:3b:00.2", 100, True, False), (1, "0000:3b:00.3", 0, False, True)],
+        )
+
+    def test_devlink_and_mellanox(self) -> None:
+        pf = self.node.devices()[0]
+        self.assertEqual(pf.devlink_info().str("serial_number"), "MT1234")
+        mlx = pf.mlx()
+        assert mlx is not None
+        fw = mlx.firmware()
+        self.assertEqual((fw.version, fw.psid, fw.release_date), ("16.35.2000", "MT_0000000080", "18.12.2022"))
+        config = mlx.config()
+        self.assertEqual(config["NUM_OF_VFS"].next_boot, "16")
+        self.assertEqual((config["SRIOV_EN"].default, config["SRIOV_EN"].current), ("False(0)", "True(1)"))
+        self.assertIn("sudo", str([p for m, p in self.calls if m == "exec"][-1]))
+        self.assertEqual(self.node.ofed_version(), "MLNX_OFED_LINUX-5.8-1.1.2.1")
+
+    def test_ofed_not_installed(self) -> None:
+        self.exec.table = {"ofed_info": Result(127, "", "sh: 1: ofed_info: not found", 0.0)}
+        self.assertIsNone(self.node.ofed_version())
+
+    def test_mlxconfig_skips_other_lines(self) -> None:
+        self.assertEqual(set(parse_mlxconfig(MLXCONFIG)), {"MEMIC_BAR_SIZE", "SRIOV_EN", "NUM_OF_VFS"})

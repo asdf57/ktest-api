@@ -47,7 +47,8 @@ from ._current import Cancelled, InvalidValue, KtestError, cancel, in_call, inte
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
 from .engine.site import SiteError
 from ._values import RestartKind, ScaleKind, Table
-from .net import Expectation, ProbeResult
+from .device import Device, Mlx, MlxFirmware, MlxParam, Vf, VfCount
+from .net import DriverInfo, Expectation, Feature, Interface, Limit, LinkInfo, ProbeResult
 from .session import Config, Session, connect
 
 __all__ = [
@@ -55,28 +56,37 @@ __all__ = [
     "Boot",
     "BootTimeline",
     "Cancelled",
+    "Certificate",
     "CommandFailed",
     "Config",
+    "Device",
+    "DriverInfo",
     "Duration",
     "Expectation",
+    "Feature",
+    "Filesystem",
     "Handle",
+    "Interface",
     "InvalidValue",
     "JSONError",
     "JSONInput",
     "JSONValue",
     "Journal",
+    "JournalBoot",
     "JournalEntry",
     "Json",
+    "KERNEL_PROBLEMS",
     "KtestError",
+    "Limit",
+    "LinkInfo",
+    "Mlx",
+    "MlxFirmware",
+    "MlxParam",
     "Node",
     "NodeGroup",
     "Platform",
     "Pod",
     "ProbeResult",
-    "Certificate",
-    "Filesystem",
-    "JournalBoot",
-    "KERNEL_PROBLEMS",
     "Process",
     "RestartKind",
     "Result",
@@ -85,6 +95,8 @@ __all__ = [
     "SiteError",
     "Table",
     "Unit",
+    "Vf",
+    "VfCount",
     "WaitResult",
     "WaitTimeout",
     "cancel",

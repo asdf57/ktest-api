@@ -26,6 +26,7 @@ from . import _values
 from ._values import RestartKind, ScaleKind, Table
 from .cri import Cri
 from .deb import DPKG_FORMAT, InstalledPackage, parse_installed
+from .device import ALL_DEVICES, Device, parse_devices
 from .net import Endpoint, pod_netns_command
 
 if TYPE_CHECKING:
@@ -594,6 +595,25 @@ class Node(Endpoint):
     @property
     def host(self) -> str:
         return self.name
+
+    @override
+    def host_node(self) -> "Node":
+        return self
+
+    def devices(self) -> builtins.list[Device]:
+        """The devices behind the interfaces of the node (from /sys/class/net/*/device), one entry for
+        each device. Interfaces with no device (veth, bridge, vxlan, lo) add nothing."""
+        return parse_devices(self, self.run(["sh", "-c", ALL_DEVICES, "sh"]).stdout)
+
+    def ofed_version(self) -> str | None:
+        """The version of the installed Mellanox OFED (ofed_info -s), for example
+        "MLNX_OFED_LINUX-5.8-1.1.2.1". Returns None if OFED is not installed."""
+        res = self.run(["ofed_info", "-s"], check=False)
+        if res.ok:
+            return res.stdout.strip().rstrip(":")
+        if res.rc == 127 or "not found" in res.stderr:
+            return None
+        raise CommandFailed(self.name, "ofed_info -s", res)
 
     @override
     @property

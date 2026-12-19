@@ -22,11 +22,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from ._current import operation
+from . import _values
+from ._current import CommandFailed, operation
+from .device import Device, colon_pairs, device_at
 from ._json import JSON, Json, JSONInput, JSONValue, plain
 
 if TYPE_CHECKING:
-    from ._api import Duration, Result
+    from ._api import Duration, Node, Result
 
 # Echo requests ping sends 0.2 s apart; a reply is waited for at most this long.
 REPLY_WAIT = 2
@@ -51,13 +53,180 @@ def _expect(name: str, ok: object, node: str | None, evidence: JSONInput) -> Exp
 
 
 @dataclass(frozen=True)
+class DriverInfo:
+    driver: str
+    version: str
+    firmware: str  # "" if the driver reports none
+    bus: str  # the device address, for example "0000:3b:00.0"; "" for a virtual interface
+
+
+@dataclass(frozen=True)
+class LinkInfo:
+    speed_mbps: int | None  # None if the speed is unknown
+    duplex: str | None  # "full", "half", or None if unknown
+    autoneg: bool | None
+    up: bool  # "Link detected: yes"
+
+
+@dataclass(frozen=True)
+class Feature:
+    on: bool
+    fixed: bool  # the driver cannot change it
+
+
+@dataclass(frozen=True)
+class Limit:
+    current: int
+    max: int
+
+
+@dataclass(frozen=True)
 class Interface:
+    """A network interface (a Linux net_device) of a node or a pod. The fields come from ip -j -d addr.
+    The methods are questions that run ethtool in the same network namespace. A method returns None if
+    the driver does not support the question (for example rings() on a veth)."""
+
     name: str
     kind: str  # "vlan", "veth", "bridge", "vxlan", ... ("" for a plain device)
     vlan_id: int | None
     mtu: int
     up: bool
     addresses: list[str]  # IPv4 and IPv6, without prefix length
+    endpoint: "Endpoint" = field(compare=False, repr=False)
+
+    def _ethtool_run(self, *args: str) -> "tuple[str, Result]":
+        cmd = shlex.join(["ethtool", *args, _values.ifname(self.name)])
+        return cmd, self.endpoint.run(cmd, timeout=30, check=False)
+
+    def _ethtool(self, *args: str) -> str:
+        cmd, res = self._ethtool_run(*args)
+        if not res.ok:
+            raise CommandFailed(self.endpoint.host, cmd, res)
+        return res.stdout
+
+    def _ethtool_optional(self, *args: str) -> str | None:
+        cmd, res = self._ethtool_run(*args)
+        if res.ok:
+            return res.stdout
+        if "not supported" in res.stderr.lower():
+            return None
+        raise CommandFailed(self.endpoint.host, cmd, res)
+
+    def driver(self) -> DriverInfo:
+        """The driver of the interface (ethtool -i). Raises CommandFailed if ethtool fails."""
+        fields = colon_pairs(self._ethtool("-i"))
+        return DriverInfo(
+            fields.get("driver", ""),
+            fields.get("version", ""),
+            fields.get("firmware-version", ""),
+            fields.get("bus-info", ""),
+        )
+
+    def link(self) -> LinkInfo:
+        """The link state (ethtool). Raises CommandFailed if ethtool fails."""
+        fields = colon_pairs(self._ethtool())
+        speed = re.match(r"(\d+)Mb/s", fields.get("Speed", ""))
+        duplex = fields.get("Duplex", "").split(" ")[0].lower()
+        autoneg = fields.get("Auto-negotiation")
+        return LinkInfo(
+            speed_mbps=int(speed.group(1)) if speed else None,
+            duplex=duplex if duplex in ("full", "half") else None,
+            autoneg=None if autoneg is None else autoneg == "on",
+            up=fields.get("Link detected") == "yes",
+        )
+
+    def features(self) -> dict[str, Feature]:
+        """The offload features (ethtool -k), for example {"tcp-segmentation-offload": Feature(on=True,
+        fixed=False)}. Raises CommandFailed if ethtool fails."""
+        found: dict[str, Feature] = {}
+        for line in self._ethtool("-k").splitlines()[1:]:
+            name, sep, rest = line.strip().partition(": ")
+            if sep and rest.split(" ")[0] in ("on", "off"):
+                found[name] = Feature(on=rest.startswith("on"), fixed="[fixed]" in rest)
+        return found
+
+    def rings(self) -> dict[str, Limit] | None:
+        """The ring sizes (ethtool -g), for example {"rx": Limit(current=1024, max=8192)}. Returns None if
+        the driver does not support it."""
+        out = self._ethtool_optional("-g")
+        return None if out is None else _limits(out)
+
+    def channels(self) -> dict[str, Limit] | None:
+        """The queue counts (ethtool -l), for example {"combined": Limit(current=8, max=63)}. Returns None
+        if the driver does not support it."""
+        out = self._ethtool_optional("-l")
+        return None if out is None else _limits(out)
+
+    def coalesce(self) -> dict[str, str] | None:
+        """The interrupt coalescing settings (ethtool -c), for example {"rx-usecs": "8", "adaptive-rx":
+        "on"}. Returns None if the driver does not support it."""
+        out = self._ethtool_optional("-c")
+        if out is None:
+            return None
+        found: dict[str, str] = {}
+        for line in out.splitlines()[1:]:
+            adaptive = re.match(r"Adaptive RX:\s*(\S+)\s+TX:\s*(\S+)", line.strip())
+            if adaptive:
+                found["adaptive-rx"], found["adaptive-tx"] = adaptive.groups()
+                continue
+            name, sep, value = line.partition(":")
+            if sep and name.strip():
+                found[name.strip()] = value.strip()
+        return found
+
+    def pause(self) -> dict[str, bool] | None:
+        """The pause frame settings (ethtool -a), for example {"autonegotiate": False, "rx": True, "tx":
+        True}. Returns None if the driver does not support it."""
+        out = self._ethtool_optional("-a")
+        if out is None:
+            return None
+        return {k.lower(): v == "on" for k, v in colon_pairs(out).items() if v in ("on", "off")}
+
+    def stats(self) -> dict[str, int] | None:
+        """The driver counters (ethtool -S), for example {"rx_packets": 123}. Returns None if the driver
+        does not support it."""
+        out = self._ethtool_optional("-S")
+        if out is None:
+            return None
+        return {k: int(v) for k, v in colon_pairs(out).items() if v.lstrip("-").isdigit()}
+
+    def module(self) -> dict[str, str] | None:
+        """The data of the plugged transceiver module (ethtool -m, under sudo). Returns None if the
+        interface has no module or the driver does not support it. Raises CommandFailed on another
+        failure."""
+        cmd = shlex.join(["ethtool", "-m", _values.ifname(self.name)])
+        res = self.endpoint.run(cmd, sudo=True, timeout=30, check=False)
+        if res.ok:
+            return colon_pairs(res.stdout)
+        if any(e in res.stderr for e in ("not supported", "Input/output error", "No such device or address")):
+            return None
+        raise CommandFailed(self.endpoint.host, cmd, res)
+
+    def device(self) -> Device | None:
+        """The hardware behind the interface: its PCI function (or other bus device). Returns None for
+        an interface with no device (veth, bridge, vxlan, lo) and for an interface in a pod."""
+        node = self.endpoint.host_node()
+        if node is None:
+            return None
+        return device_at(node, f"/sys/class/net/{_values.ifname(self.name)}/device")
+
+
+def _limits(text: str) -> dict[str, Limit]:
+    """The two sections of ethtool -g and -l: "Pre-set maximums" and "Current hardware settings"."""
+    maxes: dict[str, int] = {}
+    current: dict[str, int] = {}
+    section: dict[str, int] | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Pre-set maximums"):
+            section = maxes
+        elif stripped.startswith("Current hardware settings"):
+            section = current
+        elif section is not None:
+            key, sep, value = stripped.partition(":")
+            if sep and value.strip().isdigit():
+                section[key.strip().lower()] = int(value.strip())
+    return {k: Limit(v, maxes[k]) for k, v in current.items() if k in maxes}
 
 
 class Endpoint:
@@ -79,6 +248,10 @@ class Endpoint:
         """How the endpoint is named in check names and logs."""
         raise NotImplementedError
 
+    def host_node(self) -> "Node | None":
+        """The node, if this endpoint is the host network namespace of a node. None for a pod."""
+        return None
+
     def interfaces(self, sudo: bool = True) -> list[Interface]:
         """The namespace's interfaces (ip -j -d addr). A pod needs sudo to enter its namespace. A node
         needs none: sudo=False runs ip as the SSH user."""
@@ -94,6 +267,7 @@ class Endpoint:
                     mtu=link.int("mtu", default=0),
                     up="UP" in link.strs("flags"),
                     addresses=[a.str("local") for a in link.objs("addr_info") if a.str("scope", default="") != "host"],
+                    endpoint=self,
                 )
             )
         return found

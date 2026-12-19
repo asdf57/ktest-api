@@ -239,6 +239,53 @@ The rules for a client:
 Shields (`shields.ktest.io/v1`) is a product on the cluster. The client does not
 install it. In ktest, `make kind` installs it (`hack/shields.yaml`).
 
+## Network interfaces and devices
+
+An `Interface` is a Linux network interface (a `net_device`): `node.interface(name)`
+or `pod.interface(name)`. Its methods run `ethtool` in the same network namespace.
+A `Device` is the hardware behind an interface: one device on a bus, mostly a PCI
+function. All the methods are questions. They change nothing.
+
+```python
+eth = node.interface("enp59s0f0")         # None if there is no such interface
+eth.driver()                              # DriverInfo(driver="mlx5_core", version=..., firmware="16.35.2000 (...)", bus="0000:3b:00.0")
+eth.link()                                # LinkInfo(speed_mbps=25000, duplex="full", autoneg=True, up=True)
+eth.features()["tcp-segmentation-offload"]  # Feature(on=True, fixed=False)      (ethtool -k)
+eth.rings(), eth.channels()               # {"rx": Limit(current=1024, max=8192), ...}  (ethtool -g, -l)
+eth.coalesce(), eth.pause(), eth.stats()  # ethtool -c, -a, -S
+eth.module()                              # the transceiver data (ethtool -m, under sudo)
+
+dev = eth.device()                        # None for veth, bridge, vxlan, lo, and in a pod
+dev.address, dev.bus, dev.driver          # "0000:3b:00.0", "pci", "mlx5_core"
+dev.role                                  # "pf" (can have VFs), "vf", or "device"
+dev.interfaces()                          # ["enp59s0f0"]
+dev.vf_count()                            # VfCount(enabled=8, total=64)       (PF only)
+dev.vfs()                                 # [Vf(index=0, address="0000:3b:00.2", mac=..., vlan=100, spoof_check=True, trust=False, ...)]
+vf.pf()                                   # the PF of a VF; None for another device
+dev.devlink_info(), dev.devlink_params()  # devlink -j dev info / param show   (PCI only)
+node.devices()                            # the devices behind all the interfaces of the node
+
+if (mlx := dev.mlx()):                    # None if the driver is not mlx4 or mlx5
+    mlx.firmware()                        # MlxFirmware(version="16.35.2000", psid="MT_0000000080", ...)  (sudo mstflint query)
+    mlx.config()["NUM_OF_VFS"]            # MlxParam(default="0", current="8", next_boot="16")  (sudo mlxconfig -e query)
+node.ofed_version()                       # "MLNX_OFED_LINUX-5.8-1.1.2.1", or None if OFED is not installed
+```
+
+- A question that the driver does not support returns `None`, for example
+  `rings()` on a veth. `module()` also returns `None` if no module is plugged in.
+- A missing tool raises `CommandFailed` with "command not found". The node must
+  have `ethtool`, and for the other methods `devlink`, `mstflint`, `mlxconfig` or
+  `ofed_info`.
+- `vfs()` and `vf_count()` on a device that is not a PF raise `InvalidValue`.
+  `mlx()` on a VF raises `InvalidValue`, because the firmware belongs to the card:
+  use `vf.pf().mlx()`.
+- A Mellanox PF with SR-IOV off in its firmware has no `sriov_totalvfs`, so its
+  role is `"device"`.
+- The Mellanox parsers follow the documented output of `mstflint` and `mlxconfig`.
+  They are not tested on a real card yet.
+
+`python demos/nic.py` shows the interfaces, the devices and the Mellanox data of a node.
+
 ## Demos
 
 `demos/` has short programs. Each one opens a session and prints a result line
@@ -269,6 +316,7 @@ Each is a plain program that acts on a site.
 | `image_file.py` | a file from a container image (no session) |
 | `deb_file.py` | a file from a Debian package in an apt repository (no session) |
 | `concourse_log.py` | the log of a Concourse build or of one of its reruns (no session) |
+| `nic.py` | the interfaces and devices of a node: ethtool, SR-IOV, devlink, Mellanox (read-only) |
 | `packages.py` | the Kubernetes packages on each node against the newest in the repository (read-only) |
 | `node_facts.py` | reads only: SSH, the API and the journal of each node; commands run as the SSH user |
 | `deploy_and_probe.py` | a change and its cleanup in the script's own `try/finally`, with `handle.undo()`; the script's own labels |
@@ -530,10 +578,12 @@ A method checks the form of each value that it sends to a node, before it runs a
 - iptables tables (`Table`: filter, nat, mangle, raw, security);
 - Kubernetes apiVersions, kinds, object names, namespaces and container names (`k8s.get`, `list`,
   `logs`, `patch`, `delete`), patch types, and the kinds of `scale` (`ScaleKind`) and
-  `rollout_restart` (`RestartKind`).
+  `rollout_restart` (`RestartKind`);
+- interface names (the `Interface` questions) and device addresses (the `Device` questions).
 
 A value of a wrong form raises `InvalidValue`, and the node gets nothing. A value goes to the node
-as one argument of an exact command, never through a shell.
+as one argument of an exact command. The `Interface` questions also run in a pod, so they send one
+fixed shell command, with the checked name quoted.
 `Cancelled` is not a `KtestError`. It derives from `BaseException`. See "Stop a session".
 
 ## Try it
