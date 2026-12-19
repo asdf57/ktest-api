@@ -15,7 +15,7 @@ parser.add_argument("--dry-run", action="store_true")
 args = parser.parse_args()
 wanted = args.groups.split(",")
 
-with ktest_api.Session(inventory=args.inventory) as api:
+with ktest_api.Platform(inventory=args.inventory) as api:
     for node in api.nodes:
         role = next((g for g in wanted if g in node.groups), None)
         current = (node.k8s_object() or ktest_api.Json()).str("metadata", "labels", "role", default=None)

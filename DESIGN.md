@@ -47,7 +47,7 @@ If yes, the feature is policy. Put it in the consumer.
 
 ```
 consumer (ktest, a script, the server)
-   │  Session(...) ─► Platform: nodes, k8s, wait, ansible
+   │  Platform(...): nodes, k8s, wait, ansible
    │                                │  each call: call(engine().<method>, ...)
    ▼                                ▼
  Node, Pod, NodeGroup, K8s ...    Engine (engine/engine.py)
@@ -57,18 +57,19 @@ consumer (ktest, a script, the server)
                                    └─ proc.py     child processes and cancellation (Context)
 ```
 
-- **`Session`** (`session.py`): `Session(...)` reads the site (the kubeconfig, the Ansible
-  inventory, the SSH key and user) and opens an `Engine`. A `Session` is a `Platform`. `close()` stops the local SSH master processes. It changes nothing on the site.
-  A session that the consumer did not close closes when Python exits (`atexit`). This is the one
-  automatic step, and it is local only.
-- **`Platform`** (`_api.py`): the objects of a site. `nodes` (`Nodes`, `NodeGroup`, `Node`),
+- **`Platform`** (`platform.py`): `Platform(...)` reads the site (the kubeconfig, the Ansible
+  inventory, the SSH key and user) and opens an `Engine`. `close()` stops the local SSH master
+  processes. It changes nothing on the site. A platform that the consumer did not close closes when
+  Python exits (`atexit`). This is the one automatic step, and it is local only.
+- **The objects** (`_api.py`): `nodes` (`Nodes`, `NodeGroup`, `Node`),
   `k8s` (`K8s`), `wait` (`Wait`) and `ansible` (`Ansible`). A consumer can give the same objects
   under its own name (ktest: `t`).
-- **The current engine** (`_current.py`): the objects call `call(engine().<method>, ...)`. The
-  engine of the process is set with `attach()`. `call()` converts each engine error to
-  `KtestError` and raises `Cancelled` when the engine is stopped (section 7).
-- **`Engine`** (`engine/`): the work. It knows nothing about tests or consumers. It reports through
-  the log and event functions that its caller gives.
+- **The engine of each object** (`_current.py`): each object keeps the engine of its platform and
+  calls `call(engine, engine.<method>, ...)`. There is no global state: a program can open more
+  than one platform. `call()` converts each engine error to `KtestError` and raises `Cancelled`
+  when the engine is cancelled (section 7).
+- **`Engine`** (`engine/`): the work. It knows nothing about tests or consumers. It logs with the
+  logging module, and it reports events to the event function that its caller gives.
 - **Data** (`_json.py`): data from the site is a `Json`: a dict with typed reads along a path.
 - **Network** (`net.py`): a `Node` and a `Pod` are endpoints. A probe runs in the network namespace
   of the source, with the tools of the node (`nsenter`). Thus a pod needs no tools.
@@ -131,33 +132,22 @@ old state. The handle keeps the old state in memory. `handle.undo()` restores it
 - The message tells what failed, where (the node or the object), and the cause (stderr, the API
   message). The original exception stays (`raise ... from e`).
 - `Cancelled` derives from `BaseException`. `except Exception` does not catch it. It tells that the
-  consumer stopped the session (section 7).
+  engine of the call is cancelled (section 7).
 - A docstring tells each subclass that the function raises, and when.
 
-## 7. Cancellation
+## 7. Ctrl-C and cancellation
 
-The engine has a `Context`. A consumer stops the calls through the session, at two levels:
+ktest-api installs no signal handler and has no interrupt API. Ctrl-C raises `KeyboardInterrupt`
+in the main thread, as in any Python program. A running call stops at once:
+`engine/proc.run_command` kills its child process (the whole process group) on each exception, so
+the remote command also stops. Locks are `with` blocks, so they are released. Later calls work.
 
-- **`interrupt()`**: a call that runs now runs to completion, or to its own timeout. Then it raises
-  `Cancelled` one time. If no call runs, the next call raises it. Calls in other threads also raise
-  `Cancelled` after their current call. The interrupt ends when the main thread gets its
-  `Cancelled`. Then later calls work again. Thus the consumer's `finally` blocks can still call
-  ktest-api. Use it for a graceful stop.
-- **`cancel()`**: a call that runs now ends at once. The engine kills its remote command (the whole
-  process group) and ends its wait. The engine (locks, connections, threads) stays consistent. The
-  call raises `Cancelled`, and each later call raises `Cancelled` at once. Use it for a fast stop.
+`NodeGroup.run` waits for its threads in short steps, so `KeyboardInterrupt` reaches the main
+thread. The other threads end when their commands end.
 
-ktest-api installs no signal handler. A consumer that handles SIGINT calls `interrupt()` or
-`cancel()`.
-
-**In a call:** ktest-api marks the time in which a thread runs an engine call or `NodeGroup.run`.
-A consumer reads the mark (`in_call()`). A consumer that raises an exception from a signal handler
-must not raise it while the mark is set: an exception there can leave a lock held. Example: ktest
-calls `interrupt()`, and raises `Cancelled` itself only if `in_call()` is false (ktest DESIGN.md,
-section 9).
-
-`NodeGroup.run` waits for its threads with a loop that checks the context. After `interrupt()`,
-each thread finishes its current call. Then `NodeGroup.run` raises `Cancelled` one time.
+The engine has a `Context`. A consumer that gives its own engine (`Platform(engine=...)`, ktest)
+can cancel the context: each running call ends, and each call raises `Cancelled`. ktest uses this
+to stop the background threads of a test.
 
 ## 8. Reboots
 

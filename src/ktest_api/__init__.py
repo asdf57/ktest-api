@@ -1,13 +1,13 @@
 """ktest-api: the nodes and the cluster of a Kubernetes site, from Python.
 
-A Session reaches the nodes over SSH and the cluster through its API. ktest-api is a
+A Platform reaches the nodes over SSH and the cluster through its API. ktest-api is a
 mechanism with no opinions: it does what the caller asks, records nothing and undoes nothing by
 itself. A change returns a Handle; handle.undo() restores the old state. ktest, the test platform,
 is one consumer: it uses the same objects as the `t` of a scenario.
 
     import ktest_api
 
-    with ktest_api.Session(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as p:
+    with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as p:
         node = p.node("worker-1")
         print(node.run("uname -r").stdout)
         demo = p.k8s.namespace("demo")      # a Handle
@@ -32,7 +32,6 @@ from ._api import (
     JournalEntry,
     Node,
     NodeGroup,
-    Platform,
     Pod,
     Certificate,
     Filesystem,
@@ -44,15 +43,14 @@ from ._api import (
     WaitResult,
     WaitTimeout,
     seconds,
-    shell,
 )
-from ._current import Cancelled, InvalidValue, KtestError, cancel, in_call, interrupt
+from ._current import Cancelled, InvalidValue, KtestError
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
 from .engine.site import SiteError
 from ._values import RestartKind, ScaleKind, Table
 from .device import Device, Mlx, MlxFirmware, MlxParam, Vf, VfCount
 from .net import DriverInfo, Expectation, Feature, Interface, Limit, LinkInfo, ProbeResult
-from .session import Session
+from .platform import Platform
 
 __all__ = [
     "JSON",
@@ -93,7 +91,6 @@ __all__ = [
     "RestartKind",
     "Result",
     "ScaleKind",
-    "Session",
     "SiteError",
     "Table",
     "Unit",
@@ -101,9 +98,5 @@ __all__ = [
     "VfCount",
     "WaitResult",
     "WaitTimeout",
-    "cancel",
-    "in_call",
-    "interrupt",
     "seconds",
-    "shell",
 ]

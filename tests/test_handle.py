@@ -3,14 +3,12 @@
 import pathlib
 import subprocess
 import tempfile
-import threading
-import time
-from typing import Any, override
+from typing import override
 
 from _fake import SDKTestCase
 from test_nodes import NODES
 
-from ktest_api import Cancelled, JSONValue, KtestError, NodeGroup, Result, _current
+from ktest_api import JSONValue, KtestError, Result
 from ktest_api._api import inverse_merge
 
 
@@ -93,39 +91,6 @@ class ReplaceFileTest(SDKTestCase):
         self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), ["conf"])
 
 
-class InterruptTest(SDKTestCase):
-    @override
-    def setUp(self) -> None:
-        super().setUp()
-        self.answer("node_list", NODES)
-        self.addCleanup(_current.attach, None)
-
-    def slow(self, seconds: float) -> None:
-        self.answer("exec", lambda **_: _sleep(seconds))
-
-    def test_the_call_finishes_then_raises_one_time(self) -> None:
-        self.slow(0.3)
-        threading.Timer(0.1, _current.interrupt).start()
-        with self.assertRaises(Cancelled):
-            self.t.node("w1").run("x")
-        self.assertEqual(self.methods().count("exec"), 1)  # the call ran to completion
-        self.t.node("w1").run("again")  # later calls work
-
-    def test_node_group_waits_for_each_thread_then_raises(self) -> None:
-        self.slow(0.3)
-        threading.Timer(0.1, _current.interrupt).start()
-        with self.assertRaises(Cancelled):
-            NodeGroup(self.t.nodes).run(_run_twice)
-        self.assertEqual(self.methods().count("exec"), len(NODES))  # each first call finished, no second call
-        self.t.node("w1").run("again")  # the main thread got its Cancelled: later calls work
-
-    def test_in_call_is_true_only_inside_a_call(self) -> None:
-        seen: list[bool] = []
-        self.answer("exec", lambda **_: _record_in_call(seen))
-        self.t.node("w1").run("x")
-        self.assertEqual((seen, _current.in_call()), ([True], False))
-
-
 def _run_here(cmd: str | list[str], stdin: str | None = None, **_: object) -> Result:
     """Run the command on this machine with sh."""
     done = subprocess.run(
@@ -136,18 +101,3 @@ def _run_here(cmd: str | list[str], stdin: str | None = None, **_: object) -> Re
         check=False,
     )
     return Result(done.returncode, done.stdout, done.stderr, 0.0)
-
-
-def _sleep(seconds: float) -> Result:
-    time.sleep(seconds)
-    return Result(0, "", "", seconds)
-
-
-def _run_twice(node: Any) -> None:
-    node.run("x")  # runs to completion, then raises Cancelled in this thread
-    node.run("never")
-
-
-def _record_in_call(seen: list[bool]) -> Result:
-    seen.append(_current.in_call())
-    return Result(0, "", "", 0.0)

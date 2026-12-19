@@ -10,7 +10,7 @@ ktest-api is a mechanism with no opinions. It does exactly what the caller asks:
 - It records nothing and undoes nothing by itself. A change returns a `Handle`
   with the old state. `handle.undo()` restores the old state when the caller calls it.
 - It has no guards and no prompts. A reboot does not ask, and it does not check the other nodes.
-- It installs no signal handler. The caller stops it with `interrupt()` or `cancel()`.
+- It installs no signal handler. Ctrl-C raises `KeyboardInterrupt`, as in any Python program.
 
 [DESIGN.md](DESIGN.md) gives the rules.
 
@@ -24,12 +24,12 @@ ktest-api needs a kubeconfig, SSH access to the nodes, and Python 3.12.
 uv add "ktest-api @ git+https://github.com/asdf57/ktest-api"
 ```
 
-## A session
+## A platform
 
 ```python
 import ktest_api
 
-with ktest_api.Session(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as api:
+with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as api:
     node = api.node("worker-1")
     print(node.run("uname -r").stdout)
     node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", sudo=True)
@@ -42,12 +42,22 @@ with ktest_api.Session(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as a
 # close() only stops the local SSH connections. It changes nothing on the site.
 ```
 
-A `Session` holds resources that live longer than one call: one SSH master connection for each
-node, the Kubernetes client and the inventory. Use `with`, or call `close()`. A session that is
-not closed closes when Python exits. One session can be open in a process at a time.
+A `Platform` holds resources that live longer than one call: one SSH master connection for each
+node, the Kubernetes client and the inventory. Use `with`, or call `close()`. A platform that is
+not closed closes when Python exits. Each object keeps its platform (`node.platform`), so a
+program can open one platform for each site:
+
+```python
+lab = ktest_api.Platform(inventory="lab.yaml", ssh_key="~/.ssh/lab")
+prod = ktest_api.Platform(inventory="prod.yaml", kubeconfig="~/.kube/prod")
+lab.node("beelink").run("uname -r")
+prod.k8s.pods("kube-system")
+lab.close()
+prod.close()
+```
 
 ktest-api reads no configuration file. A site has three items and an optional SSH user.
-`Session()` takes them as keywords:
+`Platform()` takes them as keywords:
 
 - `kubeconfig`: the cluster. The default is `$KUBECONFIG`, then `~/.kube/config`.
 - `context`: the context of the kubeconfig. The default is its `current-context`.
@@ -95,8 +105,7 @@ docstring tells this: for example `node.journal()`, `node.replace_file()`,
 `pod.run()` and the network probes. ktest-api does not check the SSH host keys
 and does not record them.
 
-Relative paths are relative to the current directory. Only one session can be
-open in a process.
+Relative paths are relative to the current directory.
 
 ## Changes and undo
 
@@ -119,24 +128,18 @@ nothing to remove. Thus a cleanup can call them in each case.
 `node.run()` and `ansible.play()` return no handle: the caller knows how to
 undo its own command or play.
 
-## Stop a session
+## Ctrl-C
 
-ktest-api installs no signal handler. A program stops the calls in two ways:
-
-- `api.interrupt()`: the running call runs to completion, then raises
-  `Cancelled` one time. Later calls work, for example in a `finally` block.
-- `api.cancel()`: the running call ends at once (its remote command is
-  killed), and each later call raises `Cancelled`.
-
-A typical signal handler calls `interrupt()` on the first Ctrl-C and `cancel()`
-on the second. `ktest_api.in_call()` tells if the thread is in a call of
-ktest-api: a handler that raises its own exception raises it only outside a
-call. `Cancelled` derives from `BaseException`, so `except Exception` does not
-catch it.
+ktest-api installs no signal handler. Ctrl-C raises `KeyboardInterrupt` in the
+main thread, as in any Python program. A running call stops at once: ktest-api
+kills its local child processes (`ssh`, `ansible-playbook`), so the remote
+command also stops. The `with` and `finally` blocks of the program run, and
+later calls work. A change that was running can be half done: a program that
+must clean up does it at its next start.
 
 A program with its own configuration file (ktest has a site file) reads the
 file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
-`Site` to `Session(site=...)`. A `Site` has more SSH settings (`proxy_jump`,
+`Site` to `Platform(site=...)`. A `Site` has more SSH settings (`proxy_jump`,
 `certificate`, host key checks). `parse()` rejects an unknown key.
 
 ## The objects
@@ -182,7 +185,7 @@ file itself. It gives a mapping to `ktest_api.engine.site.parse()`, and the
   version of tcpdump works. If a part of the probe cannot see its data (for example, tcpdump is not
   installed), `result.errors` and the evidence of `expect_path` tell why.
 - `ktest_api.registry`: files from container images. `ktest_api.deb`: files from Debian packages
-  (both with no session). `ktest_api.osb`, `ktest_api.shields` and `ktest_api.concourse`: clients for
+  (both with no platform). `ktest_api.osb`, `ktest_api.shields` and `ktest_api.concourse`: clients for
   other systems.
 
 An `expect_*` method returns an `Expectation`: a name, a result, the node and
@@ -199,10 +202,10 @@ check the other nodes. The log names the function (a lambda shows as `<lambda>`)
 ```python
 node.reboot()                                                      # systemctl reboot over SSH, under sudo (the default)
 node.reboot(via=lambda: osb.cold_boot(node))                       # a client method: osb = Osb(url, cert=...)
-node.reboot(via=lambda: shell(f"./bmc-cycle.sh {node.address}"))   # a command on this machine
+node.reboot(via=lambda: api.shell(f"./bmc-cycle.sh {node.address}"))  # a command on this machine
 node.reboot(via=lambda: node.run("reboot -f", sudo=True))          # a command on the node
 node.reboot(via=power_cycle)                                       # your own function: def power_cycle() -> None: ...
-shell(f"./bmc-cycle.sh {node.address}")                            # no node.reboot(): ktest-api does not see a reboot
+api.shell(f"./bmc-cycle.sh {node.address}")                        # no node.reboot(): ktest-api does not see a reboot
 node.run("systemd-run --on-active=2 systemctl reboot", sudo=True)  # no node.reboot(): ktest-api does not see a reboot
 ```
 
@@ -212,7 +215,7 @@ the new boot itself, for example with `api.wait.new_boot(node, old_boot_id)`.
 ## Clients for other systems
 
 A client is a plain class over the public API (`import ktest_api`). Its
-constructor takes its settings: an API session, a URL, a certificate. Its methods
+constructor takes its settings: a platform, a URL, a certificate. Its methods
 take the node or the object. ktest-api calls none of it: give its values to
 `t.check`, `wait.until` and `node.reboot(via=...)`.
 
@@ -223,7 +226,7 @@ o = osb.Osb("https://osb.example", cert="client.pem")
 o.entry(node).lom                                         # a question: the OSB entry of the node
 node.reboot(via=lambda: o.cold_boot(node))                # an action, with the boot ID check
 
-s = shields.Shields(api)                                  # api: a session, or t in a ktest test
+s = shields.Shields(api)                                  # api: a Platform, or t in a ktest test
 s.expect_all_protected(namespace="a").ok
 api.wait.until(lambda: s.expect_all_protected(namespace="a"), timeout="1m")
 ```
@@ -304,7 +307,7 @@ node.ofed_version()                       # "MLNX_OFED_LINUX-5.8-1.1.2.1", or No
 
 ## Demos
 
-`demos/` has short programs. Each one opens a session and prints a result line
+`demos/` has short programs. Each one opens a platform and prints a result line
 for each check (`report()` in `demos/lab.py`). Run a demo from the root of the
 checkout, for example `uv run python demos/tour_node.py`.
 
@@ -329,20 +332,20 @@ Each is a plain program that acts on a site.
 | `extension.py` | a small client for a system on the node |
 | `crd_extension.py` | a client for a product on the cluster: Shields (it must be installed) |
 | `k8s_objects.py` | a namespace, labels, annotations and scale, with `handle.undo()` |
-| `image_file.py` | a file from a container image (no session) |
-| `deb_file.py` | a file from a Debian package in an apt repository (no session) |
-| `concourse_log.py` | the log of a Concourse build or of one of its reruns (no session) |
+| `image_file.py` | a file from a container image (no platform) |
+| `deb_file.py` | a file from a Debian package in an apt repository (no platform) |
+| `concourse_log.py` | the log of a Concourse build or of one of its reruns (no platform) |
 | `nic.py` | the interfaces and devices of a node: ethtool, SR-IOV, devlink, Mellanox (read-only) |
 | `packages.py` | the Kubernetes packages on each node against the newest in the repository (read-only) |
 | `node_facts.py` | reads only: SSH, the API and the journal of each node; commands run as the SSH user |
 | `deploy_and_probe.py` | a change and its cleanup in the script's own `try/finally`, with `handle.undo()`; the script's own labels |
 | `label_nodes.py` | a change that stays: ktest-api does not undo it |
-| `rolling_reboot.py` | a reboot policy in the script (the other nodes are Ready); the script's own signal handler with `interrupt()` and `cancel()` |
+| `rolling_reboot.py` | a reboot policy in the script (the other nodes are Ready) |
 
 ## Concourse build logs
 
 `ktest_api.concourse` is a proof of concept with one question: the log of a build. It needs no
-session. It logs in as a local Concourse user, and sends the token only to that Concourse.
+platform. It logs in as a local Concourse user, and sends the token only to that Concourse.
 
 ```python
 from ktest_api.concourse import Concourse
@@ -368,7 +371,7 @@ To pause and rewind, open the video: [docs/ci-debug.mp4](docs/ci-debug.mp4).
 ## Files from container images
 
 `ktest_api.registry` gets one file from an image in a registry. It does not
-need Docker, a Docker socket or a session. It uses only the Python standard
+need Docker, a Docker socket or a platform. It uses only the Python standard
 library, so it also works in a small container (for example Alpine).
 
 ```python
@@ -395,7 +398,7 @@ it and shows its version.
 ## Files from Debian packages
 
 `ktest_api.deb` gets files from a .deb package. It does not need apt, dpkg or a
-session. It uses only the Python standard library.
+platform. It uses only the Python standard library.
 
 ```python
 from ktest_api.deb import Package, Repository
@@ -600,11 +603,12 @@ A method checks the form of each value that it sends to a node, before it runs a
 A value of a wrong form raises `InvalidValue`, and the node gets nothing. A value goes to the node
 as one argument of an exact command. The `Interface` questions also run in a pod, so they send one
 fixed shell command, with the checked name quoted.
-`Cancelled` is not a `KtestError`. It derives from `BaseException`. See "Stop a session".
+`Cancelled` is not a `KtestError`. It derives from `BaseException`. A call raises it only when the
+engine that a consumer gave (`Platform(engine=...)`) is cancelled.
 
 ## Try it
 
-Use IPython to try the API with a live session. IPython is a dev dependency.
+Use IPython to try the API with a live platform. IPython is a dev dependency.
 It completes the method names. `node.cri.status?` shows the docstring.
 
 ```sh
@@ -612,8 +616,8 @@ uv run ipython
 ```
 
 ```python
-from ktest_api import Session
-api = Session(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519")
+from ktest_api import Platform
+api = Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519")
 node = api.node("beelink")
 node.cri.containers(state="exited")
 api.close()

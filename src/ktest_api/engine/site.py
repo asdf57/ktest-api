@@ -1,6 +1,6 @@
 """The site: the nodes, how to reach them over SSH, the kubeconfig and Ansible. ktest-api reads
-no site file. Session() makes the site from its keywords. A program with its own file format
-gives a mapping to parse(), or a Site to Session(site=...)."""
+no site file. Platform() makes the site from its keywords. A program with its own file format
+gives a mapping to parse(), or a Site to Platform(site=...)."""
 
 import dataclasses
 import json

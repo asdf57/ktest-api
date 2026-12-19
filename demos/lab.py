@@ -18,7 +18,7 @@ import sys
 
 from collections.abc import Callable
 
-from ktest_api import JSONInput, Node, Session, shell
+from ktest_api import JSONInput, Node, Platform
 from ktest_api._json import plain
 
 NODE = os.environ.get("KTEST_NODE", "beelink")
@@ -28,29 +28,29 @@ NODE = os.environ.get("KTEST_NODE", "beelink")
 OPERATOR_SCRIPT = "/work/ktest-site/reboot-via-operator.sh"
 
 
-def session(user: str | None = None) -> Session:
+def session(user: str | None = None) -> Platform:
     """Open the session of the demos. The log goes to stderr. The report of the demo goes to stdout."""
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
-    return Session(
+    return Platform(
         inventory=os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml"),
         ssh_key=os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None,
         user=user,
     )
 
 
-def reboot_start(node: Node) -> Callable[[], object] | None:
+def reboot_start(api: Platform, node: Node) -> Callable[[], object] | None:
     """The start of a reboot for node.reboot(via=...): KTEST_REBOOT_COMMAND, the lab's operator
     script, or None (systemctl reboot over SSH, the default). The command gets KTEST_NODE and
     KTEST_BOOT_ID."""
     command = os.environ.get("KTEST_REBOOT_COMMAND") or (OPERATOR_SCRIPT if os.path.exists(OPERATOR_SCRIPT) else "")
     if not command:
         return None
-    return lambda: run_reboot_command(command, node)
+    return lambda: run_reboot_command(api, command, node)
 
 
-def run_reboot_command(command: str, node: Node) -> None:
+def run_reboot_command(api: Platform, command: str, node: Node) -> None:
     """Run the reboot command on this machine, with KTEST_NODE and KTEST_BOOT_ID."""
-    shell(command, timeout="30m", env={"KTEST_NODE": node.name, "KTEST_BOOT_ID": node.boot_id()})
+    api.shell(command, timeout="30m", env={"KTEST_NODE": node.name, "KTEST_BOOT_ID": node.boot_id()})
 
 
 def report(

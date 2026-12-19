@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from . import _values
-from ._current import CommandFailed, operation
+from ._current import CommandFailed
 from .device import Device, colon_pairs, device_at
 from ._json import JSON, Json, JSONInput, JSONValue, plain
 
@@ -297,7 +297,6 @@ class Endpoint:
         """Start building a probe from this endpoint; .run() sends it."""
         return Probe(self, _target(destination))
 
-    @operation
     def tc(self, dev: str) -> "TcState":
         """The tc qdiscs and filters on one device in this namespace (tc -j -s -d)."""
         qdiscs = self.run(
@@ -362,7 +361,6 @@ class Probe:
             cmd += f" -M do -s {size - 28}"  # 20 bytes IP header + 8 bytes ICMP header
         return cmd + f" {shlex.quote(self.target.address)} 2>&1"
 
-    @operation
     def run(self) -> "ProbeResult":
         result = ProbeResult(self)
         route_cmd = f"ip -j route get {shlex.quote(self.target.address)}"
@@ -523,7 +521,6 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         evidence = {"problems": problems, **self._evidence()}  # first: the log line shows the start
         return _expect(f"path: {self.probe.describe()}", not problems, self.probe.source.host, evidence)
 
-    @operation
     def expect_mtu(self, mtu: int) -> Expectation:
         """The path carries packets of exactly `mtu` bytes with Don't Fragment set, and nothing larger."""
         fits = self._resend(mtu)

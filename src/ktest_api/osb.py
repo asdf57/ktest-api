@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
-from ktest_api import Duration, Json, KtestError, Node, shell
+from ktest_api import Duration, Json, KtestError, Node
 
 
 @dataclass(frozen=True)
@@ -64,7 +64,7 @@ class Osb:
         node.reboot(via=lambda: o.cold_boot(node)) does.
 
         Raises KtestError if the entry is not available, and CommandFailed if the script fails."""
-        shell(f"./ilo_reboot.sh {shlex.quote(self.entry(node).lom)}", timeout=timeout)
+        node.platform.shell(f"./ilo_reboot.sh {shlex.quote(self.entry(node).lom)}", timeout=timeout)
 
 
 __all__ = ["Osb", "OsbEntry"]

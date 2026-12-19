@@ -4,7 +4,7 @@ via is a function with no arguments. It starts the reboot and returns, or it rai
 the reboot did not start. node.reboot() reads the boot ID before it, and waits for a new boot ID
 after it. Without via, the node reboots with systemctl reboot over SSH. For example:
     node.reboot(via=lambda: osb.cold_boot(node))
-    node.reboot(via=lambda: shell(f"./bmc-cycle.sh {node.address}"))
+    node.reboot(via=lambda: platform.shell(f"./bmc-cycle.sh {node.address}"))
 
 This demo does not reboot the node. It shows what occurs when the start fails: node.reboot() raises
 the error of the start, and the node stays in its boot.
@@ -14,7 +14,7 @@ the error of the start, and the node stays in its boot.
 
 from lab import NODE, session
 
-from ktest_api import KtestError, shell
+from ktest_api import KtestError
 
 with session() as api:
     target = api.node(NODE)
@@ -22,10 +22,10 @@ with session() as api:
 
     def dry_run() -> None:
         """A start that writes what a real start does, and then fails, so that the node does not reboot."""
-        shell(f"echo would power-cycle {target.name} at {target.address}")
+        api.shell(f"echo would power-cycle {target.name} at {target.address}")
         raise RuntimeError("dry run: the reboot did not start")
 
-    for start in (dry_run, lambda: shell("exit 3")):
+    for start in (dry_run, lambda: api.shell("exit 3")):
         try:
             target.reboot(via=start)
         except (RuntimeError, KtestError) as e:

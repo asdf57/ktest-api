@@ -92,7 +92,7 @@ class Runner:
     def _list(self, export: bool) -> dict[str, Any]:
         if not self.cfg.inventory:
             raise AnsibleError(
-                "the site has no Ansible inventory (Session(inventory=...)); node groups and vars come from it"
+                "the site has no Ansible inventory (Platform(inventory=...)); node groups and vars come from it"
             )
         binary = "ansible-inventory"
         if "/" in self.cfg.playbook:  # ansible-inventory is next to ansible-playbook

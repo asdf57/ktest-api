@@ -30,12 +30,12 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from ._api import Node, Platform
+from ._api import Node
 from ._values import RestartKind, Table
 from .concourse import Concourse
 from ._json import Json
 from ._current import KtestError
-from .session import Session
+from .platform import Platform
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -516,7 +516,7 @@ def main() -> None:
         ci = Concourse(a.concourse_url, a.concourse_user, os.environ["CONCOURSE_PASSWORD"], team=a.concourse_team)
     # stdout carries the MCP messages, so the log goes to stderr.
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
-    with Session(
+    with Platform(
         inventory=a.inventory, ssh_key=a.ssh_key, kubeconfig=a.kubeconfig, context=a.context, user=a.user
     ) as api:
         build(ReadTools(api, ci), WriteTools(api), a.allow_write).run("stdio")

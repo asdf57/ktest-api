@@ -1,5 +1,6 @@
-"""Sessions against the fake nodes (fake/cluster.py), in this process."""
+"""Platforms against the fake nodes (fake/cluster.py), in this process."""
 
+import _thread
 import contextlib
 import io
 import os
@@ -12,12 +13,12 @@ from unittest import mock
 
 from fake.cluster import Cluster
 
-from ktest_api import Cancelled, KtestError, Session
-from ktest_api.session import make_site
+from ktest_api import KtestError, Platform
+from ktest_api.platform import make_site
 from ktest_api.engine.site import NodeSpec, Site, SiteError
 
 
-class SessionTest(unittest.TestCase):
+class PlatformTest(unittest.TestCase):
     maxDiff = None
 
     @override
@@ -28,8 +29,8 @@ class SessionTest(unittest.TestCase):
         self.tmp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(tempfile, "tempdir", self.tmp))
 
-    def session(self) -> Session:
-        return Session(**self.cluster.config())
+    def session(self) -> Platform:
+        return Platform(**self.cluster.config())
 
     def test_quiet_and_no_files_left(self) -> None:
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -43,24 +44,16 @@ class SessionTest(unittest.TestCase):
             p.node("a").run("touch $KTEST_FAKE_NODE/marker")
         self.assertTrue(self.cluster.node_file("a", "marker").exists())
 
-    def test_interrupt_lets_the_call_finish_then_raises_one_time(self) -> None:
+    def test_ctrl_c_stops_the_call_and_its_command(self) -> None:
         with self.session() as p:
-            threading.Timer(0.2, p.interrupt).start()
-            with self.assertRaises(Cancelled):
-                p.node("a").run("sleep 1; touch $KTEST_FAKE_NODE/done")
-            self.assertTrue(self.cluster.node_file("a", "done").exists())  # the call ran to completion
-            self.assertEqual(p.node("a").run("echo again").stdout, "again\n")  # later calls work
-
-    def test_cancel_ends_the_call_and_each_later_call(self) -> None:
-        with self.session() as p:
-            threading.Timer(0.2, p.cancel).start()
+            threading.Timer(0.2, _thread.interrupt_main).start()  # as Ctrl-C: KeyboardInterrupt in the main thread
             start = time.monotonic()
-            with self.assertRaises(Cancelled):
+            with self.assertRaises(KeyboardInterrupt):
                 p.node("a").run("sleep 30; touch $KTEST_FAKE_NODE/done")
             self.assertLess(time.monotonic() - start, 10)
-            self.assertFalse(self.cluster.node_file("a", "done").exists())
-            with self.assertRaises(Cancelled):
-                p.node("a").run("true")
+            time.sleep(0.5)
+            self.assertFalse(self.cluster.node_file("a", "done").exists())  # the command was killed
+            self.assertEqual(p.node("a").run("echo again").stdout, "again\n")  # later calls work
 
     def test_stderr_has_only_the_command_output(self) -> None:
         with self.session() as p:
@@ -70,11 +63,11 @@ class SessionTest(unittest.TestCase):
         with self.session() as p, self.assertRaises(KtestError):
             p.node("a").run("exit 3")
         with self.assertRaises(KtestError):
-            Session(kubeconfig=str(self.cluster.root / "kubeconfig"))
+            Platform(kubeconfig=str(self.cluster.root / "kubeconfig"))
 
     def test_the_inventory_is_required(self) -> None:
         with self.assertRaisesRegex(SiteError, "inventory is required"):
-            Session(kubeconfig=str(self.cluster.root / "kubeconfig"))
+            Platform(kubeconfig=str(self.cluster.root / "kubeconfig"))
 
     def test_the_user_replaces_ansible_user(self) -> None:
         self.assertEqual([n.user for n in make_site(**self.cluster.config()).nodes], ["root", "root"])
@@ -91,7 +84,7 @@ class SessionTest(unittest.TestCase):
             discover=False,
             nodes=[NodeSpec("a", address="a"), NodeSpec("b", address="b")],
         )
-        with Session(site=site) as p:
+        with Platform(site=site) as p:
             self.assertEqual([n.name for n in p.nodes], ["a", "b"])
 
     def test_the_log_goes_to_the_logging_module(self) -> None:
@@ -99,10 +92,10 @@ class SessionTest(unittest.TestCase):
             p.shell("echo hello", stream=True)
         self.assertIn("shell| hello", [r.getMessage() for r in logs.records])
 
-    def test_one_session_at_a_time(self) -> None:
-        with self.session():
-            with self.assertRaises(RuntimeError):
-                self.session()
+    def test_two_platforms_at_once(self) -> None:
+        with self.session() as one, self.session() as two:
+            self.assertEqual(one.node("a").run("echo 1").stdout, "1\n")
+            self.assertEqual(two.node("b").run("echo 2").stdout, "2\n")
 
 
 if __name__ == "__main__":

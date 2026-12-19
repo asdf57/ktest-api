@@ -4,9 +4,8 @@ import functools
 import unittest
 from collections.abc import Callable
 from typing import Any, TypeAlias, override
-from unittest import mock
 
-from ktest_api import Platform, _current
+from ktest_api import Platform
 from ktest_api.engine.proc import background
 
 Handler: TypeAlias = Callable[..., Any]
@@ -38,10 +37,7 @@ class SDKTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.engine = FakeEngine()
         self.calls = self.engine.calls
-        patcher = mock.patch.object(_current._Current, "engine", self.engine)  # pylint: disable=protected-access
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.t = Platform()
+        self.t = Platform(engine=self.engine)  # ty: ignore[invalid-argument-type]  # a fake engine
 
     def answer(self, method: str, value: Any) -> None:
         self.engine.answers[method] = value if callable(value) else (lambda **_: value)

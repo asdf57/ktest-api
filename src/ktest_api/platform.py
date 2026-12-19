@@ -1,14 +1,14 @@
-"""A session: the nodes and the cluster of a site, from your own Python program.
+"""A platform: the nodes and the cluster of a site, from your own Python program.
 
     import ktest_api
 
-    with ktest_api.Session(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as p:
+    with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as p:
         p.node("worker-1").run("uname -r").stdout
         pod = p.k8s.apply({...})            # a Handle with the old state
         pod.undo()                          # only if you want the old state back
 
-A session records nothing and undoes nothing by itself. close() stops the local SSH master
-processes; it changes nothing on the site. Without `with`, call close(), or the session closes
+A platform records nothing and undoes nothing by itself. close() stops the local SSH master
+processes; it changes nothing on the site. Without `with`, call close(), or the platform closes
 when Python exits."""
 
 import atexit
@@ -17,11 +17,10 @@ import logging
 import os
 import shutil
 import tempfile
-import threading
 from types import TracebackType
 
-from ._api import Platform
-from ._current import attach, cancel, interrupt
+from ._api import K8s, Ansible, Duration, Node, Nodes, Result, Wait, seconds
+from ._current import CommandFailed, call
 from ._json import JSONValue
 from .engine.engine import Engine, load_env
 from .engine.proc import background
@@ -29,17 +28,20 @@ from .engine.site import Site, SiteError, dump, inventory_nodes, parse
 
 
 log = logging.getLogger("ktest_api")
-_lock = threading.Lock()
 
 
-class Session(Platform):
-    """A connection to a cluster and its nodes. It holds the SSH master connections and the
-    Kubernetes client until close().
+class Platform:
+    """A connection to a site: its nodes over SSH and its cluster through the Kubernetes API. It holds
+    one SSH master connection for each node and the Kubernetes client until close().
+
+        with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as lab:
+            lab.node("worker-1").run("uname -r")
+            lab.k8s.pods("kube-system")
 
     inventory: an Ansible inventory file, INI or YAML (required). Its hosts are the nodes, with
         ansible_host (default: the host name), ansible_port, ansible_user, ansible_ssh_common_args
         and ansible_ssh_private_key_file. ansible-inventory reads it, so group_vars and host_vars
-        apply. It is also the inventory of session.ansible.play. The play paths are relative to its
+        apply. It is also the inventory of platform.ansible.play. The play paths are relative to its
         directory. The cluster does not add nodes. It only tells which nodes are in it.
     ssh_key: the private key for each node. Default: the SSH agent and ~/.ssh/config.
     kubeconfig: the cluster. Default: $KUBECONFIG, then ~/.kube/config.
@@ -48,15 +50,14 @@ class Session(Platform):
         user that ssh selects (~/.ssh/config, then the local login name).
     site: a complete Site, for a program with its own site file (see engine.site.parse). It
         replaces the other keywords.
+    engine: an engine that the caller opened and closes (ktest). It replaces the other keywords.
 
     A node command runs as the SSH user. With sudo=True, it runs under sudo (not needed for the user
     root). ktest-api does not check the SSH host keys and does not record them. The log goes to the
-    loggers "ktest_api.*" of the logging module.
+    loggers "ktest_api.*" of the logging module. Each Platform is independent: a program can open
+    one for each site.
 
-    Raises SiteError if the kubeconfig or the inventory is missing or not valid. Raises RuntimeError
-    if a session is already open in this process."""
-
-    _open: "Session | None" = None  # the open session of this process
+    Raises SiteError if the kubeconfig or the inventory is missing or not valid."""
 
     def __init__(
         self,
@@ -67,48 +68,70 @@ class Session(Platform):
         context: str | None = None,
         user: str | None = None,
         site: Site | None = None,
+        engine: Engine | None = None,
     ) -> None:
-        given = site or make_site(
-            inventory=inventory, ssh_key=ssh_key, kubeconfig=kubeconfig, context=context, user=user
-        )
-        with _lock:
-            if Session._open is not None:
-                raise RuntimeError("a session is already open in this process: close() it first")
-            self._sockets = tempfile.mkdtemp(prefix="ktest-api-")  # the sockets of the SSH masters
+        self._sockets = ""  # the sockets of the SSH masters, if this platform opened its engine
+        if engine is None:
+            given = site or make_site(
+                inventory=inventory, ssh_key=ssh_key, kubeconfig=kubeconfig, context=context, user=user
+            )
+            self._sockets = tempfile.mkdtemp(prefix="ktest-api-")
             try:
-                self._engine = _start(given, self._sockets)
+                engine = _start(given, self._sockets)
             except BaseException:
                 shutil.rmtree(self._sockets, ignore_errors=True)
                 raise
-            attach(self._engine)
-            Session._open = self
+            atexit.register(self.close)
+        self._engine = engine
         self._closed = False
-        super().__init__()
-        atexit.register(self.close)
+        self.nodes = Nodes(self, engine)
+        self.k8s = K8s(engine)
+        self.ansible = Ansible(engine)
+        self.wait = Wait(self, engine)
+
+    def node(self, name: str) -> Node:
+        """The node by its Kubernetes name, its inventory name or its address.
+
+        Raises KeyError if the site has no such node."""
+        return self.nodes.get(name)
+
+    def shell(
+        self,
+        cmd: str,
+        timeout: Duration = 60,
+        check: bool = True,
+        env: dict[str, str] | None = None,
+        cwd: str = "",
+        stream: bool = False,
+    ) -> Result:
+        """Run sh -c cmd on this machine, in the directory cwd. A relative cwd is relative to the
+        directory of the site file. Without cwd: the directory of the site file. The output is in the
+        result (stdout, stderr), as for node.run. With stream=True, the log also shows each line when it
+        arrives ("shell| <line>").
+
+        Raises KtestError if cwd is not a directory. Raises CommandFailed if check=True and the exit
+        code is not 0."""
+        e = self._engine
+        res = call(
+            e, e.local_exec, cmd=cmd, timeout=seconds(timeout), env=dict(env) if env else None, cwd=cwd, stream=stream
+        )
+        if check and not res.ok:
+            raise CommandFailed("local", cmd, res)
+        return res
 
     def close(self) -> None:
         """Stop the local SSH master processes. It changes nothing on the site. A second close() does
-        nothing."""
+        nothing. An engine that the caller gave stays open."""
         if self._closed:
             return
         self._closed = True
-        try:
-            self._engine.close()
-        finally:
-            attach(None)
-            Session._open = None
-            shutil.rmtree(self._sockets, ignore_errors=True)
+        if self._sockets:
+            try:
+                self._engine.close()
+            finally:
+                shutil.rmtree(self._sockets, ignore_errors=True)
 
-    def interrupt(self) -> None:
-        """Stop gracefully: the running call finishes, then raises Cancelled one time. Later calls
-        work. Call it from your own signal handler (ktest-api installs none)."""
-        interrupt()
-
-    def cancel(self) -> None:
-        """Stop at once: the running call ends and raises Cancelled. Each later call raises Cancelled."""
-        cancel()
-
-    def __enter__(self) -> "Session":
+    def __enter__(self) -> "Platform":
         return self
 
     def __exit__(self, kind: type[BaseException] | None, value: BaseException | None, tb: TracebackType | None) -> None:
@@ -142,7 +165,7 @@ def make_site(
     context: str | None = None,
     user: str | None = None,
 ) -> Site:
-    """Returns the site of the Session keywords, with the defaults and the checks of parse()."""
+    """Returns the site of the Platform keywords, with the defaults and the checks of parse()."""
     kubeconfig = kubeconfig or os.environ.get("KUBECONFIG") or ""
     if not kubeconfig and os.path.exists(os.path.expanduser("~/.kube/config")):
         kubeconfig = "~/.kube/config"
@@ -153,7 +176,7 @@ def make_site(
     if ssh_key:
         ssh["identity"] = _path(ssh_key)
     if not inventory:
-        raise SiteError("Session: inventory is required: the nodes come from the Ansible inventory")
+        raise SiteError("Platform: inventory is required: the nodes come from the Ansible inventory")
     nodes: list[JSONValue] = []
     for n in inventory_nodes(_path(inventory), ""):
         # Without ansible_host, the address is the inventory host name, as for Ansible.

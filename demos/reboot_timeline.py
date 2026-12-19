@@ -18,7 +18,7 @@ with session() as api:
     api.wait.pods_settled(node, timeout="10m")
 
     started = time.monotonic()
-    boot = node.reboot(via=reboot_start(node))  # returns when SSH answers with a new boot ID
+    boot = node.reboot(via=reboot_start(api, node))  # returns when SSH answers with a new boot ID
     ssh_back = time.monotonic() - started
     api.wait.node_ready(node, boot_id=boot.new_boot_id, timeout="10m")
     ready = time.monotonic() - started

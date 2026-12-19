@@ -23,7 +23,7 @@ POD_SELECTOR = "app=shield"
 
 
 class Shields:
-    """A client for the Shield objects and the controller. api: a ktest-api session, or t in a ktest
+    """A client for the Shield objects and the controller. api: a ktest-api Platform, or t in a ktest
     test. The scope (the namespace) is a keyword of each call."""
 
     def __init__(self, api: Platform) -> None:
