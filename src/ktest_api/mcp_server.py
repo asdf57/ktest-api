@@ -23,6 +23,7 @@ import posixpath
 import re
 import sys
 import time
+import collections
 from collections.abc import Callable
 from typing import Any, ParamSpec, TypeVar
 
@@ -75,6 +76,7 @@ TEXT_LIMIT = 200  # characters of a literal search text
 # The largest limits that an agent can ask for.
 MAX_ENTRIES = 1000
 MAX_LINES = 2000
+MAX_LOG_BYTES = 200_000_000  # ci_build_log stops reading a build log after this many bytes
 MAX_ITEMS = 500
 
 
@@ -368,18 +370,53 @@ class ReadTools:
         return [{k: v for k, v in dataclasses.asdict(p).items() if k != "raw"} for p in pods]
 
     def ci_build_log(
-        self, pipeline: str, job: str, build_number: int, attempt: int = 0, tail_lines: int = 200
+        self,
+        pipeline: str,
+        job: str,
+        build_number: int,
+        attempt: int = 0,
+        lines: int = 200,
+        start: int | None = None,
+        match: str | None = None,
     ) -> dict[str, Any]:
-        """The log of a Concourse build of a job (build_number as in the UI): the last tail_lines lines,
-        without color codes. attempt 0 is the build itself; attempt N is its Nth rerun (build.N in the Concourse UI)."""
+        """The log of a Concourse build of a job (build_number as in the UI), without color codes. attempt 0
+        is the build itself; attempt N is its Nth rerun (build.N in the Concourse UI).
+        - start=None: the last `lines` lines. start=K: `lines` lines from line K (1 is the first line);
+          the tool stops reading there, so this is quick for a large log.
+        - match: only the lines that contain this text (plain text, not a pattern). Each line then starts
+          with its line number.
+        The tool reads at most 200 MB of a log; "truncated" is then true. "read" is the number of lines read."""
         if self.ci is None:
             raise ToolError("the server has no Concourse")
-        tail_lines = at_most(MAX_LINES, tail_lines, "tail_lines")
-        log = ask(self.ci.build_log, pipeline, job, build=build_number, attempt=attempt)
-        if log is None:
+        lines = at_most(MAX_LINES, lines, "lines")
+        if start is not None and start < 1:
+            raise ToolError("start must be 1 or more")
+        found = ask(self.ci.build_log_lines, pipeline, job, build=build_number, attempt=attempt)
+        if found is None:
             return {"found": False}
-        lines = ANSI.sub("", log).replace("\r", "").splitlines()
-        return {"found": True, "lines": len(lines), "log": "\n".join(lines[-tail_lines:])}
+        kept: collections.deque[str] = collections.deque(maxlen=lines if start is None else None)
+        size, number, truncated = 0, 0, False
+        try:
+            for number, line in enumerate(found, 1):
+                size += len(line) + 1
+                if size > MAX_LOG_BYTES:
+                    truncated = True
+                    break
+                if start is not None and number < start:
+                    continue
+                line = ANSI.sub("", line).replace("\r", "")
+                if match is not None:
+                    if match not in line:
+                        continue
+                    line = f"{number}: {line}"
+                kept.append(line)
+                if start is not None and len(kept) == lines:
+                    break
+        except Error as e:
+            raise ToolError(str(e)) from e
+        finally:
+            found.close()  # stop the download
+        return {"found": True, "read": number, "truncated": truncated, "log": "\n".join(kept)}
 
 
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")  # a color or cursor code in a terminal log

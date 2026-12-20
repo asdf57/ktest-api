@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import inspect
 import unittest
+from collections.abc import Generator
 from typing import Any, override
 from unittest import mock
 
@@ -74,6 +75,17 @@ def hostile_arguments(fn: Any) -> dict[str, Any]:
     return args
 
 
+def iter_lines(lines: list[str]) -> Generator[str, None, None]:
+    yield from lines
+
+
+def counted_lines(count: int, read: list[int]) -> Generator[str, None, None]:
+    """count log lines; read records each line that the caller takes."""
+    for i in range(1, count + 1):
+        read.append(i)
+        yield f"line {i}"
+
+
 class ServerTest(unittest.TestCase):
     def test_each_tool_is_offered_and_only_reads(self) -> None:
         tools = asyncio.run(build(ReadTools(mock.Mock(), ci=mock.Mock()), WriteTools(mock.Mock())).list_tools())
@@ -103,14 +115,28 @@ class ServerTest(unittest.TestCase):
 
     def test_ci_log_without_color_codes_and_only_the_tail(self) -> None:
         ci = mock.Mock()
-        ci.build_log.return_value = "\x1b[32mfetching\x1b[0m\r\none\r\ntwo\r\n"
-        out = ReadTools(mock.Mock(), ci=ci).ci_build_log("deploy", "rollout", build_number=3, attempt=1, tail_lines=2)
-        self.assertEqual(out, {"found": True, "lines": 3, "log": "one\ntwo"})
-        ci.build_log.assert_called_once_with("deploy", "rollout", build=3, attempt=1)
-        ci.build_log.return_value = None
+        ci.build_log_lines.return_value = iter_lines(["\x1b[32mfetching\x1b[0m\r", "one\r", "two\r"])
+        out = ReadTools(mock.Mock(), ci=ci).ci_build_log("deploy", "rollout", build_number=3, attempt=1, lines=2)
+        self.assertEqual(out, {"found": True, "read": 3, "truncated": False, "log": "one\ntwo"})
+        ci.build_log_lines.assert_called_once_with("deploy", "rollout", build=3, attempt=1)
+        ci.build_log_lines.return_value = None
         self.assertEqual(
             ReadTools(mock.Mock(), ci=ci).ci_build_log("deploy", "rollout", build_number=9), {"found": False}
         )
+
+    def test_ci_log_from_a_line_stops_reading(self) -> None:
+        ci = mock.Mock()
+        read: list[int] = []
+        ci.build_log_lines.return_value = counted_lines(1000, read)
+        out = ReadTools(mock.Mock(), ci=ci).ci_build_log("p", "j", build_number=1, start=10, lines=3)
+        self.assertEqual(out["log"], "line 10\nline 11\nline 12")
+        self.assertEqual((out["read"], len(read)), (12, 12))  # the other lines are not read
+
+    def test_ci_log_lines_that_match(self) -> None:
+        ci = mock.Mock()
+        ci.build_log_lines.return_value = iter_lines(["ok", "error: disk full", "ok", "error: timeout"])
+        out = ReadTools(mock.Mock(), ci=ci).ci_build_log("p", "j", build_number=1, match="error")
+        self.assertEqual(out["log"], "2: error: disk full\n4: error: timeout")
 
     def test_event_and_node_rows(self) -> None:
         event = {

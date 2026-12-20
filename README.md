@@ -403,7 +403,7 @@ different cluster, set these environment variables:
 
 ## Concourse build logs
 
-`ktest_api.concourse` is a proof of concept with one question: the log of a build. It needs no
+`ktest_api.concourse` reads the log of a build. It needs no
 platform. It logs in as a local Concourse user, and sends the token only to that Concourse.
 
 ```python
@@ -412,13 +412,23 @@ from ktest_api.concourse import Concourse
 ci = Concourse("https://ci.example", username="ktest", password=password, team="main")
 ci.build_log("deploy", "unit", build=12)              # the log text of build 12, or None
 ci.build_log("deploy", "unit", build=12, attempt=2)   # its second rerun: build 12.2
+ci.build_log_tail("deploy", "unit", build=12, lines=200)       # the last 200 lines, or None
+lines = ci.build_log_lines("deploy", "unit", build=12)         # the lines one at a time, or None
+first = list(itertools.islice(lines, 100))                     # the first 100; the rest is not read
 ```
+
+Concourse sends a log as one stream from its start: it cannot send only a part. `build_log()` keeps
+all the text in memory. For a large log, use `build_log_lines()`: it gives each line as it arrives,
+and the download stops when the loop stops. `build_log_tail()` reads all the stream, but keeps only
+the last lines in memory.
 
 The text is the log of all steps in their order, as Concourse gives it, with its color codes. A
 build that still runs has no end: the call waits until the build ends, or until one read takes
 longer than `timeout`.
 
-The MCP server gives this log to an agent as the tool `ci_build_log`. In the video below, a CI job
+The MCP server gives this log to an agent as the tool `ci_build_log`: the last `lines` lines, or
+`lines` lines from line `start`, and with `match` only the lines that contain a text. The tool reads
+at most 200 MB of a log. In the video below, a CI job
 deploys `shop/web` on kind and fails. The agent starts from the build log, finds the pods and the
 `FailedMount` events, and compares the hostPath file on the two nodes. The config file exists only on
 the control-plane node. The agent had only the read-only MCP tools.
