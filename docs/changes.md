@@ -2,7 +2,10 @@
 
 Back to the [README](../README.md).
 
-A change returns a `Handle`. The handle keeps the old state in memory:
+## The Handle
+
+A change returns a `Handle`.
+The handle keeps the old state in memory:
 
 | Change | `handle.undo()` |
 |---|---|
@@ -12,11 +15,23 @@ A change returns a `Handle`. The handle keeps the old state in memory:
 | `k8s.cordon(node)`, `k8s.uncordon(node)` | sets the old value of `spec.unschedulable` |
 | `node.replace_file(path, content)` | moves the original file back (also `node.restore_file(path)`) |
 
-Nothing calls `undo()` unless the caller calls it. If the process stops, the handles are lost. A
-program that must clean up after a crash does the cleanup at its start. It deletes its own objects
-by their names, and it sets known good values. `k8s.delete()`, `node.restore_file()` and the other
-actions raise `NotFound` if there is nothing to remove. Thus a cleanup gives
-`ignore_not_found=True`. Then the cleanup can call these actions in each case.
+Nothing calls `undo()` unless the caller calls it.
 
-`node.run()` and `ansible.play()` return no handle. The caller knows how to undo its own command or
-play.
+`node.run()` and `ansible.play()` return no handle.
+The caller knows how to undo its own command or play.
+
+## A cleanup after a crash
+
+If the process stops, the handles are lost.
+A program that must clean up after a crash does the cleanup at its start:
+
+- It deletes its own objects by their names.
+- It sets known good values.
+
+`k8s.delete()`, `node.restore_file()` and the other actions raise `NotFound` if there is nothing to
+remove.
+Thus a cleanup gives `ignore_not_found=True`.
+Then the cleanup can call these actions in each case.
+
+With `ignore_not_found=True`, an action that returns a `Handle` can find no object.
+Then its handle does nothing on `undo()`.
