@@ -28,24 +28,49 @@ RESOURCES = {
         {"name": "nodes", "kind": "Node", "namespaced": False, "verbs": ["list"]},
         {"name": "pods", "kind": "Pod", "namespaced": True, "verbs": ["list"]},
         {"name": "events", "kind": "Event", "namespaced": True, "verbs": ["list"]},
+        {"name": "namespaces", "kind": "Namespace", "namespaced": False, "verbs": ["get", "list"]},
     ],
 }
+APPS = {
+    "kind": "APIResourceList",
+    "groupVersion": "apps/v1",
+    "resources": [{"name": "deployments", "kind": "Deployment", "namespaced": True, "verbs": ["get", "list"]}],
+}
+DISCOVERY = {"/api/v1": RESOURCES, "/apis/apps/v1": APPS}
 
 
 class _API(http.server.BaseHTTPRequestHandler):
-    """An empty cluster: no nodes, no pods, no events."""
+    """An empty cluster: no nodes, no pods, no events. It records the method and the path of each call
+    in server.calls. It answers each call other than GET with an empty object."""
 
     def do_GET(self) -> None:
-        body = json.dumps(RESOURCES if self.path.split("?")[0] == "/api/v1" else {"items": []}).encode()
+        assert isinstance(self.server, _Server)
+        self.server.calls.append((self.command, self.path))
+        body = json.dumps(DISCOVERY.get(self.path.split("?")[0], {"items": []})).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
+    def do_other(self) -> None:
+        assert isinstance(self.server, _Server)
+        self.server.calls.append((self.command, self.path))
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+    do_POST = do_PUT = do_PATCH = do_DELETE = do_other
+
     @override
     def log_message(self, format: str, *args: object) -> None:
         pass
+
+
+class _Server(http.server.ThreadingHTTPServer):
+    calls: list[tuple[str, str]]
 
 
 class Cluster:
@@ -53,7 +78,8 @@ class Cluster:
 
     def __init__(self, root: str) -> None:
         self.root = pathlib.Path(root)
-        self.api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _API)
+        self.api = _Server(("127.0.0.1", 0), _API)
+        self.api.calls = []
         threading.Thread(target=self.api.serve_forever, daemon=True).start()
         (self.root / "bin").mkdir()
         shutil.copy(FAKE_SSH, self.root / "bin" / "ssh")
@@ -80,6 +106,10 @@ class Cluster:
     def config(self) -> "Keywords":
         """The Platform keywords for the two nodes."""
         return {"kubeconfig": str(self.root / "kubeconfig"), "inventory": str(self.root / "inventory.yaml")}
+
+    def api_calls(self) -> list[tuple[str, str]]:
+        """The method and the path of each call to the API server, oldest first."""
+        return list(self.api.calls)
 
     def close(self) -> None:
         self.api.shutdown()

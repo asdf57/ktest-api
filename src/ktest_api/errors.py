@@ -26,6 +26,11 @@ class NotFound(Error):
     None, [] or False."""
 
 
+class ReadOnlyError(Error):
+    """A read-only Kubernetes client (read_only=True) refuses a request that can change the cluster or
+    run a command in it. It sends nothing."""
+
+
 class Unreachable(Error):
     """A node or a service does not answer: SSH cannot connect to a node, or the Kubernetes API, a
     registry, an apt repository, OSB or Concourse cannot be reached (connection, DNS or TLS)."""

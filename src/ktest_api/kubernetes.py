@@ -346,10 +346,13 @@ class Kubernetes:
 
     kubeconfig: the kubeconfig file. Default: $KUBECONFIG, then ~/.kube/config.
     context: the context of the kubeconfig to use. Default: its current-context.
+    read_only: True makes the client refuse each request other than GET, and a GET of the subresources
+        exec, attach, portforward and proxy. It raises ReadOnlyError and sends nothing. Thus each action
+        raises ReadOnlyError, and each question works. Default: False.
 
     Raises NotFound if there is no kubeconfig. Raises KubeError if it is not valid."""
 
-    def __init__(self, kubeconfig: str | None = None, *, context: str | None = None) -> None:
+    def __init__(self, kubeconfig: str | None = None, *, context: str | None = None, read_only: bool = False) -> None:
         """Read the kubeconfig. Sends no request to the API.
 
         Raises:
@@ -358,7 +361,7 @@ class Kubernetes:
         path = kubeconfig or os.environ.get("KUBECONFIG") or "~/.kube/config"
         if not os.path.exists(os.path.expanduser(path)):
             raise NotFound(f"no kubeconfig at {path}: give kubeconfig or set KUBECONFIG")
-        self._api = KubeClient(abs_path(path), context or "")
+        self._api = KubeClient(abs_path(path), context or "", read_only)
         self.host: str = self._api.host  # the URL of the API server
 
     def version(self) -> str:
@@ -371,6 +374,7 @@ class Kubernetes:
             KubeError: the API refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
+            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
             WaitTimeout: the API does not answer in 30 s."""
         return self._api.server_version(Deadline(30))
 
@@ -393,6 +397,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the apply (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
+            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         if isinstance(manifest, Mapping):
             text = json.dumps(plain(manifest))
@@ -578,6 +583,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
+            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         metadata: dict[str, Any] = {"name": name}
         if labels:
@@ -633,6 +639,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
+            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         patch = {"metadata": {"annotations": dict(annotations)}}
         return self.patch(api_version, kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
@@ -663,6 +670,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
+            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         if type == "json":
             raise InvalidValue('a JSON patch cannot be undone; use type="merge" or "strategic"')
@@ -700,6 +708,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the delete (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
+            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s, or the object is still there after `wait`."""
         _values.object_ref(api_version, kind, name, namespace)
         try:
@@ -724,6 +733,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
+            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         _values.one_of(kind, get_args(ScaleKind), "kind that scale() changes")
         if replicas < 0:
@@ -742,6 +752,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
+            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         _values.one_of(kind, get_args(RestartKind), "kind that rollout_restart() restarts")
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -792,6 +803,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
+            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         patch = {"spec": {"unschedulable": True}}
         return self.patch("v1", "Node", name_of(node), patch, ignore_not_found=ignore_not_found)
@@ -811,6 +823,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
+            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         patch = {"spec": {"unschedulable": False}}
         return self.patch("v1", "Node", name_of(node), patch, ignore_not_found=ignore_not_found)

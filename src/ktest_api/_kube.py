@@ -19,7 +19,17 @@ from kubernetes.client.exceptions import ApiException
 from kubernetes.config.config_exception import ConfigException
 
 from ._util import PROGRESS_EVERY, progress_line
-from .errors import Error, InvalidValue, JSONError, KubeError, KubeNotFound, StatusError, Unreachable, WaitTimeout
+from .errors import (
+    Error,
+    InvalidValue,
+    JSONError,
+    KubeError,
+    KubeNotFound,
+    ReadOnlyError,
+    StatusError,
+    Unreachable,
+    WaitTimeout,
+)
 from ._json import loads_dict
 from .result import WaitResult
 from ._proc import Deadline
@@ -89,15 +99,39 @@ class PodState:
         return {"namespace": self.namespace, "name": self.name, "state": self.state, "settled": self.settled}
 
 
+# The subresources that run a command in a pod or open a connection into the cluster. A GET can
+# start them, so a read-only client refuses them.
+STREAM_SUBRESOURCES = ("exec", "attach", "portforward", "proxy")
+
+
+def refused_read_only(method: str, path: str) -> bool:
+    """Tell if a read-only client refuses the request: a method other than GET, or a GET of a
+    subresource in STREAM_SUBRESOURCES. path has no query.
+
+    Returns:
+        True if the client must not send the request. Raises nothing."""
+    if method != "GET":
+        return True
+    words = path.strip("/").split("/")
+    rest = words[2:] if words[:1] == ["api"] else words[3:]  # after /api/v1 or /apis/<group>/<version>
+    if rest[:1] == ["proxy"]:
+        return True  # the old form: /api/v1/proxy/...
+    if rest[:1] == ["namespaces"] and len(rest) > 3:
+        rest = rest[2:]  # <resource>/<name>/<subresource> in the namespace
+    return len(rest) > 2 and rest[2] in STREAM_SUBRESOURCES
+
+
 class Client:
-    def __init__(self, kubeconfig: str, context: str = "") -> None:
-        """Read the kubeconfig. Sends no request. Raises KubeError if the kubeconfig cannot be read, is
-        not valid, or has no such context."""
+    def __init__(self, kubeconfig: str, context: str = "", read_only: bool = False) -> None:
+        """Read the kubeconfig. Sends no request. With read_only, request_bytes() refuses each request
+        that refused_read_only() names. Raises KubeError if the kubeconfig cannot be read, is not valid,
+        or has no such context."""
         try:
             self._api = kube_config.new_client_from_config(config_file=kubeconfig, context=context or None)
         except (ConfigException, OSError, yaml.YAMLError) as e:
             raise KubeError(f"kubeconfig {kubeconfig}: {e}") from e
         self._api.user_agent = "ktest-api"
+        self.read_only = read_only
         self.host: str = self._api.configuration.host
         self._lock = threading.Lock()
         self._mappings: dict[tuple[str, str], dict[str, _Mapping]] = {}
@@ -134,9 +168,12 @@ class Client:
         """Do one API call. Returns the body of the answer as it is (for example a pod log), b"" if
         it has none. body is a JSON value: the client encodes it.
 
-        Raises StatusError if the API answers with a code of 400 or more, KubeNotFound for the code 404.
-        Raises Unreachable if the API does not answer (connection, DNS, TLS), and WaitTimeout if the
-        deadline ends before or during the call."""
+        Raises ReadOnlyError before it sends anything if the client is read-only and refused_read_only()
+        refuses the request. Raises StatusError if the API answers with a code of 400 or more,
+        KubeNotFound for the code 404. Raises Unreachable if the API does not answer (connection, DNS,
+        TLS), and WaitTimeout if the deadline ends before or during the call."""
+        if self.read_only and refused_read_only(method, path):
+            raise ReadOnlyError(f"{method} {path}: the client is read-only (read_only=True)")
         start = time.monotonic()
         if deadline.expired():
             raise WaitTimeout(f'{method.title()} "{self.host}{path}": an answer', WaitResult(False, 0.0, None))

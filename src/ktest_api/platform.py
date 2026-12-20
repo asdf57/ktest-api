@@ -33,9 +33,12 @@ class Platform:
             pod = lab.k8s.pods("kube-system")[0]
             lab.pod_netns(pod).interfaces()
 
-    It is Kubernetes(kubeconfig, context=context), Nodes(inventory, ..., k8s_nodes=k8s.nodes()),
-    Wait(k8s) and Ansible(inventory). See Nodes and Kubernetes for
-    the keywords. A program can open one Platform for each site.
+    It is Kubernetes(kubeconfig, context=context, read_only=read_only), Nodes(inventory, ...,
+    k8s_nodes=k8s.nodes()), Wait(k8s) and Ansible(inventory). See Nodes and Kubernetes for the keywords.
+    A program can open one Platform for each site.
+
+    read_only=True makes the Kubernetes client read-only: each k8s action raises ReadOnlyError and
+    sends nothing. It has no effect on the nodes and on Ansible.
 
     Raises NotFound if the kubeconfig or the inventory does not exist, KubeError or AnsibleError if one
     is not valid, and Unreachable or WaitTimeout if the cluster does not answer."""
@@ -51,6 +54,7 @@ class Platform:
         context: str | None = None,
         project_dir: str | None = None,
         share_connections: bool = False,
+        read_only: bool = False,
     ) -> None:
         """Build the parts for the site. It reads the kubeconfig, lists the nodes of the API, and runs
         ansible-inventory. It changes nothing on the site.
@@ -62,7 +66,7 @@ class Platform:
             AnsibleError: ansible-inventory is not found or cannot read the inventory.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s, or ansible-inventory does not end in 300 s."""
-        self.k8s = Kubernetes(kubeconfig, context=context)
+        self.k8s = Kubernetes(kubeconfig, context=context, read_only=read_only)
         self.nodes = Nodes(
             inventory,
             ssh_key=ssh_key,
