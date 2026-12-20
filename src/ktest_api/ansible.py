@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from .errors import AnsibleError, Error
 from ._inventory import ansible_command, group_hosts, list_inventory
-from ._proc import background, run_command
+from ._proc import Deadline, run_command
 from ._json import plain
 from ._util import abs_path, name_of
 
@@ -79,7 +79,7 @@ class Ansible:
         tail: list[str] = []
         try:
             done = run_command(
-                background(),
+                Deadline(),
                 [self._playbook, *args],
                 cwd=self.project_dir,
                 env=environ,

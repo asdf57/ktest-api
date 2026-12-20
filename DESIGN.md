@@ -25,8 +25,8 @@ policy.
 - **Do exactly what the caller asks.** The object that the caller gives is the object that goes to
   the API server. The command that the caller gives is the command that runs.
 - **No hidden control flow.** A call does what its name tells, and nothing more. ktest-api runs no
-  code that the caller did not call. Cancellation comes only from a call, at a line that the caller
-  can see.
+  code that the caller did not call. A call ends at its timeout, or when Ctrl-C raises
+  KeyboardInterrupt.
 - **No automatic cleanup.** ktest-api records no changes and undoes nothing by itself. A change
   returns a `Handle`, and the caller decides if and when it calls `handle.undo()`.
 - **No added data.** ktest-api adds no labels, annotations or names of a consumer to the objects

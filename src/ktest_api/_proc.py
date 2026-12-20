@@ -1,5 +1,4 @@
-"""Cancellation and child processes. A Context ends when something cancels it (SIGINT, the end of a
-run), or at its deadline. Then the commands that started under it are killed."""
+"""Deadlines and child processes. A command that is still running at its deadline is killed."""
 
 import datetime
 import os
@@ -11,90 +10,23 @@ from collections.abc import Callable
 from typing import Any
 
 
-class Canceled(Exception):
-    def __init__(self, message: str = "cancelled") -> None:
-        super().__init__(message)
+class Deadline:
+    """The time by which a call must end. Deadline() has no limit. Deadline(30) ends 30 seconds from now."""
 
-
-class DeadlineExceeded(Exception):
-    def __init__(self, message: str = "timed out") -> None:
-        super().__init__(message)
-
-
-class Context:
-    """A Context ends when its parent ends, or when cancel() is called. A deadline (time.monotonic)
-    also ends it."""
-
-    def __init__(self, parent: "Context | None" = None, deadline: float | None = None) -> None:
-        self._event = threading.Event()
-        self._reason: Exception | None = None
-        self._children: list[Context] = []
-        self._lock = threading.Lock()
-        self.parent = parent
-        self.deadline = deadline
-        if parent is not None:
-            if parent.deadline is not None and (deadline is None or parent.deadline < deadline):
-                self.deadline = parent.deadline
-            with parent._lock:
-                reason = parent._reason
-                if reason is None:
-                    parent._children.append(self)
-            if reason is not None:  # outside the lock: _cancel takes the lock of the parent
-                self._cancel(reason)
-
-    def with_timeout(self, seconds: float) -> "Context":
-        return Context(self, time.monotonic() + seconds)
-
-    def child(self) -> "Context":
-        return Context(self)
-
-    def cancel(self) -> None:
-        self._cancel(Canceled())
-
-    def _cancel(self, reason: Exception) -> None:
-        # pylint: disable=protected-access  # the parent and children are Contexts too
-        with self._lock:
-            if self._reason is not None:
-                return
-            self._reason = reason
-            children = list(self._children)
-            self._children.clear()
-        self._event.set()
-        for c in children:
-            c._cancel(reason)
-        if self.parent is not None:
-            with self.parent._lock:
-                if self in self.parent._children:
-                    self.parent._children.remove(self)
-
-    def err(self) -> Exception | None:
-        if self._reason is not None:
-            return self._reason
-        if self.deadline is not None and time.monotonic() >= self.deadline:
-            self._cancel(DeadlineExceeded())
-            return self._reason
-        return None
+    def __init__(self, seconds: float | None = None) -> None:
+        self.at = None if seconds is None else time.monotonic() + seconds
 
     def remaining(self) -> float | None:
-        if self.deadline is None:
-            return None
-        return max(0.0, self.deadline - time.monotonic())
+        """The seconds left, or None if there is no limit."""
+        return None if self.at is None else max(0.0, self.at - time.monotonic())
 
-    def sleep(self, seconds: float) -> Exception | None:
-        """Wait for `seconds` at most. Return the error of the context if the context ended first."""
+    def expired(self) -> bool:
+        return self.at is not None and time.monotonic() >= self.at
+
+    def sleep(self, seconds: float) -> None:
+        """Sleep for `seconds`, but not past the deadline."""
         rem = self.remaining()
-        wait = seconds if rem is None else min(seconds, rem)
-        self._event.wait(wait)
-        return self.err()
-
-    def raise_if_done(self) -> None:
-        e = self.err()
-        if e is not None:
-            raise type(e)(str(e))
-
-
-def background() -> Context:
-    return Context()
+        time.sleep(seconds if rem is None else min(seconds, rem))
 
 
 class Completed:
@@ -145,7 +77,7 @@ def _feed(pipe: Any, data: bytes) -> None:
 
 
 def run_command(
-    ctx: Context,
+    deadline: Deadline,
     args: list[str],
     *,
     stdin: bytes | None = None,
@@ -154,7 +86,7 @@ def run_command(
     on_line: Callable[[str], None] | None = None,
     merge_stderr: bool = False,
 ) -> Completed:
-    """Run a command until it ends. The command is killed when ctx ends. With on_line, each line of
+    """Run a command until it ends. The command is killed at the deadline. With on_line, each line of
     stdout and stderr goes to on_line when it arrives. The result also contains the lines."""
     start = time.monotonic()
     proc = subprocess.Popen(
@@ -184,12 +116,12 @@ def run_command(
                 break
             except subprocess.TimeoutExpired:
                 poll = min(poll * 2, 0.05)
-                if ctx.err() is not None:
+                if deadline.expired():
                     _kill(proc)
                     killed = True
                     break
     except BaseException:
-        # An exception (for example Cancelled from a signal) stops the wait. The command must also stop.
+        # An exception (for example KeyboardInterrupt) stops the wait. The command must also stop.
         _kill(proc)
         raise
     for th in threads:

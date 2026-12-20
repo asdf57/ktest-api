@@ -21,7 +21,7 @@ from kubernetes.config.config_exception import ConfigException
 
 from ._util import PROGRESS_EVERY, progress_line
 from .errors import KubeError, StatusError
-from ._proc import Context
+from ._proc import Deadline
 from ._inventory import Discovered
 
 JSON = dict[str, Any]
@@ -107,7 +107,7 @@ class Client:
 
     def request(
         self,
-        ctx: Context,
+        deadline: Deadline,
         method: str,
         path: str,
         query: dict[str, str] | None = None,
@@ -117,12 +117,12 @@ class Client:
         """Do one API call, with JSON in and out.
 
         Raises StatusError if the API returns an error. Raises KubeError if the API does not answer."""
-        data = self.request_bytes(ctx, method, path, query, body, content_type)
+        data = self.request_bytes(deadline, method, path, query, body, content_type)
         return json.loads(data) if data else None
 
     def request_bytes(
         self,
-        ctx: Context,
+        deadline: Deadline,
         method: str,
         path: str,
         query: dict[str, str] | None = None,
@@ -133,11 +133,12 @@ class Client:
         body is a JSON value: the client encodes it.
 
         Raises StatusError if the API returns an error. Raises KubeError if the API does not answer."""
-        ctx.raise_if_done()
+        if deadline.expired():
+            raise KubeError(f'{method.title()} "{self.host}{path}": timed out')
         headers = {"Accept": "application/json, */*"}
         if body is not None:
             headers["Content-Type"] = content_type
-        timeout = ctx.remaining()
+        timeout = deadline.remaining()
         try:
             verb, url, sent_headers, sent_body, _ = self._api.param_serialize(
                 method,
@@ -156,15 +157,15 @@ class Client:
             )
             data = bytes(resp.read())
         except (ApiException, urllib3.exceptions.HTTPError, OSError) as e:
-            done = ctx.err()
-            raise KubeError(f'{method.title()} "{self.host}{path}": {done if done is not None else e}') from None
+            cause = "timed out" if deadline.expired() else e
+            raise KubeError(f'{method.title()} "{self.host}{path}": {cause}') from None
         if resp.status >= 400:
             raise _status_error(resp.status, data)
         return data
 
     # --- discovery ---
 
-    def _resources(self, ctx: Context, api_version: str, reset: bool = False) -> dict[str, _Mapping]:
+    def _resources(self, deadline: Deadline, api_version: str, reset: bool = False) -> dict[str, _Mapping]:
         group, _, version = api_version.rpartition("/")
         key = (group, version)
         with self._lock:
@@ -176,7 +177,7 @@ class Client:
         path = f"/apis/{group}/{version}" if group else f"/api/{version}"
         found: dict[str, _Mapping] = {}
         try:
-            listing = self.request(ctx, "GET", path) or {}
+            listing = self.request(deadline, "GET", path) or {}
         except StatusError as e:
             if e.code != 404:
                 raise
@@ -190,13 +191,13 @@ class Client:
             self._mappings[key] = found
         return found
 
-    def _mapping(self, ctx: Context, api_version: str, kind: str, retry: bool = True) -> _Mapping:
+    def _mapping(self, deadline: Deadline, api_version: str, kind: str, retry: bool = True) -> _Mapping:
         if api_version.count("/") > 1:
             raise KubeError(f"unexpected GroupVersion string: {api_version}")
-        found = self._resources(ctx, api_version).get(kind)
+        found = self._resources(deadline, api_version).get(kind)
         if found is None and retry:
             # The kind can be newer than the cached discovery, for example a CRD that a test applied.
-            found = self._resources(ctx, api_version, reset=True).get(kind)
+            found = self._resources(deadline, api_version, reset=True).get(kind)
         if found is None:
             raise KubeError(f'no matches for kind "{kind}" in version "{api_version}"')
         return found
@@ -214,30 +215,30 @@ class Client:
 
     # --- objects ---
 
-    def ref_of(self, ctx: Context, obj: JSON) -> Ref:
+    def ref_of(self, deadline: Deadline, obj: JSON) -> Ref:
         api_version, kind, meta = (
             str(obj.get("apiVersion") or ""),
             str(obj.get("kind") or ""),
             obj.get("metadata") or {},
         )
-        m = self._mapping(ctx, api_version, kind)
+        m = self._mapping(deadline, api_version, kind)
         namespace = ""
         if m.namespaced:
             namespace = str(meta.get("namespace") or "") or "default"
         return Ref(api_version, kind, str(meta.get("name") or ""), namespace)
 
-    def apply(self, ctx: Context, obj: JSON) -> Ref:
+    def apply(self, deadline: Deadline, obj: JSON) -> Ref:
         """Server-side apply one object, as it is."""
-        ref = self.ref_of(ctx, obj)
+        ref = self.ref_of(deadline, obj)
         meta = obj.setdefault("metadata", {})
         if ref.namespace:
             meta["namespace"] = ref.namespace
         else:
             meta.pop("namespace", None)
-        m = self._mapping(ctx, ref.api_version, ref.kind)
+        m = self._mapping(deadline, ref.api_version, ref.kind)
         try:
             self.request(
-                ctx,
+                deadline,
                 "PATCH",
                 self._url(m, ref.namespace, ref.name),
                 {"fieldManager": "ktest", "force": "true"},
@@ -248,18 +249,18 @@ class Client:
             raise KubeError(f"apply {ref}: {e}") from None
         return ref
 
-    def get(self, ctx: Context, ref: Ref) -> JSON | None:
-        m = self._mapping(ctx, ref.api_version, ref.kind)
+    def get(self, deadline: Deadline, ref: Ref) -> JSON | None:
+        m = self._mapping(deadline, ref.api_version, ref.kind)
         try:
-            obj: JSON = self.request(ctx, "GET", self._url(m, ref.namespace, ref.name))
+            obj: JSON = self.request(deadline, "GET", self._url(m, ref.namespace, ref.name))
             return obj
         except KubeError as e:
             if is_not_found(e):
                 return None
             raise KubeError(f"get {ref}: {e}") from None
 
-    def list(self, ctx: Context, o: ListOptions) -> list[JSON]:
-        m = self._mapping(ctx, o.api_version, o.kind, retry=False)
+    def list(self, deadline: Deadline, o: ListOptions) -> list[JSON]:
+        m = self._mapping(deadline, o.api_version, o.kind, retry=False)
         namespace = None if o.all_namespaces else (o.namespace or "default")
         query = {}
         if o.label_selector:
@@ -267,7 +268,7 @@ class Client:
         if o.field_selector:
             query["fieldSelector"] = o.field_selector
         try:
-            listing = self.request(ctx, "GET", self._url(m, namespace), query) or {}
+            listing = self.request(deadline, "GET", self._url(m, namespace), query) or {}
         except KubeError as e:
             raise KubeError(f"list {o.kind}: {e}") from None
         items: list[JSON] = []
@@ -279,7 +280,7 @@ class Client:
             items.append(item)
         return items
 
-    def patch(self, ctx: Context, ref: Ref, patch_type: str, patch: Any) -> None:
+    def patch(self, deadline: Deadline, ref: Ref, patch_type: str, patch: Any) -> None:
         content = {
             "merge": "application/merge-patch+json",
             "strategic": "application/strategic-merge-patch+json",
@@ -287,10 +288,10 @@ class Client:
         }.get(patch_type)
         if content is None:
             raise KubeError(f'patch type must be merge, strategic or json, not "{patch_type}"')
-        m = self._mapping(ctx, ref.api_version, ref.kind)
+        m = self._mapping(deadline, ref.api_version, ref.kind)
         try:
             self.request(
-                ctx,
+                deadline,
                 "PATCH",
                 self._url(m, ref.namespace, ref.name),
                 {"fieldManager": "ktest"},
@@ -300,15 +301,15 @@ class Client:
         except KubeError as e:
             raise KubeError(f"patch {ref}: {e}") from None
 
-    def delete(self, ctx: Context, ref: Ref, wait: float, progress: Callable[[str], None] | None = None) -> None:
+    def delete(self, deadline: Deadline, ref: Ref, wait: float, progress: Callable[[str], None] | None = None) -> None:
         """Delete an object. An object that does not exist is not an error. When wait > 0, wait until
         the object is gone. `progress` gets a "still waiting" line each PROGRESS_EVERY seconds.
 
         Raises KubeError if the object is still present after `wait` seconds."""
-        m = self._mapping(ctx, ref.api_version, ref.kind)
+        m = self._mapping(deadline, ref.api_version, ref.kind)
         body = {"kind": "DeleteOptions", "apiVersion": "v1", "propagationPolicy": "Foreground"}
         try:
-            self.request(ctx, "DELETE", self._url(m, ref.namespace, ref.name), body=body)
+            self.request(deadline, "DELETE", self._url(m, ref.namespace, ref.name), body=body)
         except KubeError as e:
             if is_not_found(e):
                 return
@@ -316,27 +317,27 @@ class Client:
         if wait <= 0:
             return
         start = reported = time.monotonic()
-        deadline = start + wait
+        until = start + wait
         while True:
             try:
-                if self.get(ctx, ref) is None:
+                if self.get(deadline, ref) is None:
                     return
             except KubeError:
                 pass
-            if time.monotonic() > deadline:
+            if time.monotonic() > until:
                 raise KubeError(f"delete {ref}: still present after {wait:g}s")
             if progress and time.monotonic() - reported >= PROGRESS_EVERY:
                 reported = time.monotonic()
                 progress(progress_line(f"delete {ref}", reported - start, wait))
-            e = ctx.sleep(1)
-            if e is not None:
-                raise KubeError(str(e))
+            deadline.sleep(1)
+            if deadline.expired():
+                raise KubeError(f"delete {ref}: timed out")
 
     # --- typed reads ---
 
-    def discover_nodes(self, ctx: Context) -> builtins.list[Discovered]:
+    def discover_nodes(self, deadline: Deadline) -> builtins.list[Discovered]:
         try:
-            listing = self.request(ctx, "GET", "/api/v1/nodes") or {}
+            listing = self.request(deadline, "GET", "/api/v1/nodes") or {}
         except KubeError as e:
             raise KubeError(f"listing nodes: {e}") from None
         nodes = []
@@ -349,8 +350,8 @@ class Client:
             nodes.append(Discovered(str(name), ip, [str(a.get("address")) for a in addresses]))
         return nodes
 
-    def server_version(self, ctx: Context) -> str:
-        info = self.request(ctx, "GET", "/version") or {}
+    def server_version(self, deadline: Deadline) -> str:
+        info = self.request(deadline, "GET", "/version") or {}
         return str(info.get("gitVersion") or "")
 
 

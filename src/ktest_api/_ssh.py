@@ -9,7 +9,7 @@ import threading
 from dataclasses import dataclass
 
 from .errors import Error
-from ._proc import Context, run_command
+from ._proc import Deadline, run_command
 from ._inventory import Node
 
 # The line that ssh logs for each new host key when it does not record the keys (UserKnownHostsFile=/dev/null).
@@ -49,28 +49,27 @@ class Client:
     def multiplex(self, directory: str) -> None:
         self.control_dir = directory
 
-    def run(self, ctx: Context, n: Node, cmd: str | list[str], sudo: bool, stdin: str | bytes = "") -> Result:
+    def run(self, deadline: Deadline, n: Node, cmd: str | list[str], sudo: bool, stdin: str | bytes = "") -> Result:
         """Run cmd on the node, under sudo if sudo is true. A node with the user root needs no sudo.
         A str runs with sh -c. A list is an exact command: the program and its arguments, with no
         shell, so that a sudoers rule can allow exactly that command.
 
-        Raises Error if ssh does not reach the node, or if ctx ends."""
+        Raises Error if ssh does not reach the node, or if deadline ends."""
         exact = isinstance(cmd, list)
         remote = shlex.join(cmd) if isinstance(cmd, list) else "sh -c " + quote(cmd)
         if sudo and n.user != "root":
             remote = ("sudo -n -- " if exact else "sudo -n ") + remote
-        self._ensure_master(ctx, n)
+        self._ensure_master(deadline, n)
         args = ["ssh", *self._args(n), "--", remote]
         data = stdin.encode() if isinstance(stdin, str) else stdin
         try:
-            done = run_command(ctx, args, stdin=data if data else None)
+            done = run_command(deadline, args, stdin=data if data else None)
         except OSError as e:  # for example: no ssh program
             raise Error(f"ssh {n.name}: {e}") from e
         stderr = _KNOWN_HOSTS_LINE.sub("", done.stderr.decode(errors="replace"))
         res = Result(done.rc, done.stdout.decode(errors="replace"), stderr, done.duration, done.stdout)
-        e = ctx.err()
-        if e is not None:
-            raise Error(f"ssh {n.name}: {e}")
+        if done.killed:
+            raise Error(f"ssh {n.name}: the command did not end in time")
         if done.rc == 255:  # ssh did not reach the node. A remote command with exit code 255 gives the same error.
             cause = res.stderr.strip() or "exit 255 and no message from ssh"
             raise Error(f"ssh to {n.name} failed: {cause}")
@@ -78,8 +77,8 @@ class Client:
             res.rc = -1
         return res
 
-    def boot_id(self, ctx: Context, n: Node) -> str:
-        res = self.run(ctx, n, "cat /proc/sys/kernel/random/boot_id", False)
+    def boot_id(self, deadline: Deadline, n: Node) -> str:
+        res = self.run(deadline, n, "cat /proc/sys/kernel/random/boot_id", False)
         if res.rc != 0:
             raise Error(f"reading boot_id on {n.name}: rc={res.rc} {res.stderr.strip()}")
         bid = res.stdout.strip()
@@ -119,7 +118,7 @@ class Client:
     def _socket(self, n: Node) -> str:
         return os.path.join(self.control_dir, n.name + ".sock")
 
-    def _ensure_master(self, ctx: Context, n: Node) -> None:
+    def _ensure_master(self, deadline: Deadline, n: Node) -> None:
         """Start the shared connection of the node if there is none. It has no stdio and runs in the
         background (-f), so no command waits for it. It stops when the client closes (close_masters),
         after one hour without use, or when the node goes away."""
@@ -139,7 +138,7 @@ class Client:
             args += ["-o", "ControlPersist=1h", "-N", "-f", target]
             # No pipes: the master in the background would keep them open.
             timeout = 20.0
-            rem = ctx.remaining()
+            rem = deadline.remaining()
             if rem is not None:
                 timeout = min(timeout, rem)
             try:

@@ -14,7 +14,7 @@ from ktest_api.journal import parse_journal_boots
 from ktest_api.net import parse_iptables_save
 from ktest_api.node import parse_df
 from ktest_api import _kube as kube, _ssh as ssh
-from ktest_api._proc import Completed, background
+from ktest_api._proc import Completed, Deadline
 from ktest_api._inventory import Node as SiteNode
 
 NODES = [SiteNode("w1", "10.0.0.1", in_cluster=True)]
@@ -36,7 +36,7 @@ def remote_command(cmd: str | list[str], sudo: bool) -> str:
     client = ssh.Client()
     done = Completed(0, b"", b"", 0.0, False)
     with mock.patch.object(client, "_ensure_master"), mock.patch.object(ssh, "run_command", return_value=done) as run:
-        client.run(background(), SiteNode("w1", address="10.0.0.1", user="ktest-ro"), cmd, sudo)
+        client.run(Deadline(), SiteNode("w1", address="10.0.0.1", user="ktest-ro"), cmd, sudo)
     return str(run.call_args.args[1][-1])
 
 

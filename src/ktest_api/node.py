@@ -28,7 +28,7 @@ from .errors import CommandFailed, Error, InvalidValue, JSONError
 from .device import ALL_DEVICES, Device, parse_devices
 from . import _inventory as inv
 from .ansible import Ansible
-from ._proc import background, timestamp
+from ._proc import Deadline, timestamp
 from ._ssh import Client as SSHClient
 from ._json import dig
 from .deb import Dpkg
@@ -292,7 +292,7 @@ class Node:
         return res
 
     def _exec(self, cmd: str | list[str], sudo: bool, timeout: Duration, stdin: str | bytes | None) -> Result:
-        res = self._ssh.run(background().with_timeout(seconds(timeout)), self._spec, cmd, sudo, stdin or "")
+        res = self._ssh.run(Deadline(seconds(timeout)), self._spec, cmd, sudo, stdin or "")
         return Result(res.rc, res.stdout, res.stderr, res.duration)
 
     def boot_id(self) -> str:
@@ -303,7 +303,7 @@ class Node:
 
         Raises:
             Error: the node does not answer, or the boot ID cannot be read."""
-        return self._ssh.boot_id(background().with_timeout(30), self._spec)
+        return self._ssh.boot_id(Deadline(30), self._spec)
 
     def reachable(self, timeout: Duration = 30) -> bool:
         """Tells if the node answers over SSH now.
@@ -377,9 +377,7 @@ class Node:
             CommandFailed: tar fails on the node.
             Error: SSH does not reach the node, or the command does not end in time.
             OSError: a local file cannot be written."""
-        res = self._ssh.run(
-            background().with_timeout(seconds(timeout)), self._spec, ["tar", "-C", remote, "-cf", "-", "."], True
-        )
+        res = self._ssh.run(Deadline(seconds(timeout)), self._spec, ["tar", "-C", remote, "-cf", "-", "."], True)
         if res.rc != 0:
             raise CommandFailed(self.name, f"tar -C {remote} -cf - .", Result(res.rc, "", res.stderr, res.duration))
         os.makedirs(local, exist_ok=True)

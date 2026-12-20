@@ -21,7 +21,7 @@ from ._kube import Client as KubeClient
 from ._kube import ListOptions, Ref, applyable, decode
 from .errors import StatusError
 from ._kube import is_not_found
-from ._proc import background
+from ._proc import Deadline
 from ._json import dig, items, plain
 from .net import NetNS
 from .result import Handle
@@ -338,7 +338,7 @@ class Kubernetes:
 
         Raises:
             KubeError: the API refuses the call or does not answer."""
-        return self._api.server_version(background().with_timeout(30))
+        return self._api.server_version(Deadline(30))
 
     def discover(self) -> builtins.list[inv.Discovered]:
         """The nodes of the cluster, with their addresses (for Nodes(kubernetes=...)).
@@ -348,7 +348,7 @@ class Kubernetes:
 
         Raises:
             KubeError: the API refuses the call or does not answer."""
-        return self._api.discover_nodes(background().with_timeout(60))
+        return self._api.discover_nodes(Deadline(60))
 
     def apply(self, manifest: str | Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> Handle:
         """Server-side apply YAML or JSON text, a dict, or a list of dicts, as it is.
@@ -369,9 +369,9 @@ class Kubernetes:
         objs = decode(text)
         changes: builtins.list[tuple[Ref, dict[str, Any] | None]] = []
         for obj in objs:
-            ref = self._api.ref_of(background(), obj)
-            old = self._api.get(background(), ref)
-            self._api.apply(background(), obj)
+            ref = self._api.ref_of(Deadline(), obj)
+            old = self._api.get(Deadline(), ref)
+            self._api.apply(Deadline(), obj)
             changes.append((ref, old))
         return Handle(lambda: self._restore(changes))
 
@@ -380,9 +380,9 @@ class Kubernetes:
         an object that did not exist (and wait until it is gone)."""
         for ref, old in reversed(changes):
             if old is None:
-                self._api.delete(background(), ref, RESTORE_DELETE_WAIT, log.info)
+                self._api.delete(Deadline(), ref, RESTORE_DELETE_WAIT, log.info)
             else:
-                self._api.apply(background(), applyable(old))
+                self._api.apply(Deadline(), applyable(old))
 
     def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> dict[str, Any] | None:
         """Read one object.
@@ -394,7 +394,7 @@ class Kubernetes:
             InvalidValue: an apiVersion, a kind, a name or a namespace has a wrong form.
             KubeError: the API refuses the call or does not answer."""
         _values.object_ref(api_version, kind, name, namespace)
-        return self._api.get(background(), Ref(api_version, kind, name, namespace or ""))
+        return self._api.get(Deadline(), Ref(api_version, kind, name, namespace or ""))
 
     def logs(
         self, namespace: str, pod: str, container: str | None = None, tail: int | None = None, previous: bool = False
@@ -419,7 +419,7 @@ class Kubernetes:
         ns, name = urllib.parse.quote(namespace, safe=""), urllib.parse.quote(pod, safe="")
         path = f"/api/v1/namespaces/{ns}/pods/{name}/log"
         try:
-            data = self._api.request_bytes(background(), "GET", path, {k: v for k, v in query.items() if v})
+            data = self._api.request_bytes(Deadline(), "GET", path, {k: v for k, v in query.items() if v})
         except StatusError as e:
             if is_not_found(e) and self.get("v1", "Pod", pod, namespace) is None:
                 return None
@@ -447,7 +447,7 @@ class Kubernetes:
         opts = ListOptions(
             api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector or ""
         )
-        return self._api.list(background(), opts)
+        return self._api.list(Deadline(), opts)
 
     def pods(
         self,
@@ -570,15 +570,15 @@ class Kubernetes:
         _values.one_of(type, ("merge", "strategic", "json"), "patch type")
         body = plain(patch)
         ref = Ref(api_version, kind, name, namespace or "")
-        old = self._api.get(background(), ref)
-        self._api.patch(background(), ref, type, body)
+        old = self._api.get(Deadline(), ref)
+        self._api.patch(Deadline(), ref, type, body)
         return Handle(lambda: self._unpatch(ref, type, old or {}, body))
 
     def _unpatch(self, ref: Ref, type: str, old: Any, body: Any) -> None:
         """Set the old values of the keys that a patch changed, with a merge patch."""
         if type == "json":
             raise Error(f"{ref.kind} {ref.name}: a json patch has no undo")
-        self._api.patch(background(), ref, "merge", inverse_merge(old, body))
+        self._api.patch(Deadline(), ref, "merge", inverse_merge(old, body))
 
     def delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Duration = 0) -> None:
         """Delete the object. With wait, wait until it is gone.
@@ -588,7 +588,7 @@ class Kubernetes:
             KubeError: the API refuses the delete or does not answer, or the object is still there after
                 `wait`."""
         _values.object_ref(api_version, kind, name, namespace)
-        self._api.delete(background(), Ref(api_version, kind, name, namespace or ""), seconds(wait))
+        self._api.delete(Deadline(), Ref(api_version, kind, name, namespace or ""), seconds(wait))
 
     def scale(self, kind: ScaleKind, name: str, namespace: str, replicas: int) -> Handle:
         """Set the replicas of a Deployment, StatefulSet or ReplicaSet.
