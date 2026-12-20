@@ -35,6 +35,7 @@ class Node:
     inventory_name: str = ""  # the name of the entry in the site or the inventory, for example an IP address
 
     def to_json(self) -> dict[str, Any]:
+        """Returns the node as a JSON object. Empty fields are left out. Raises nothing."""
         out: dict[str, Any] = {"name": self.name, "address": self.address}
         if self.inventory_name and self.inventory_name != self.name:
             out["inventory_name"] = self.inventory_name
@@ -50,6 +51,8 @@ class Node:
 
 @dataclass
 class Discovered:
+    """A node of the Kubernetes cluster, with its addresses."""
+
     name: str
     internal_ip: str = ""
     addresses: list[str] = field(default_factory=list)  # all status.addresses: InternalIP, ExternalIP, Hostname
@@ -58,7 +61,8 @@ class Discovered:
 def match(spec: NodeSpec, discovered: list[Discovered]) -> Discovered | None:
     """The Kubernetes node of a site entry. They match if the name or the address of the entry is the
     name or one of the addresses of the node (InternalIP, ExternalIP, Hostname). Thus an inventory that
-    lists the nodes by IP address works."""
+    lists the nodes by IP address works. Returns the first node that matches, or None if no node
+    matches. Raises nothing."""
     keys = {spec.name, spec.address} - {""}
     return next((d for d in discovered if keys & {d.name, d.internal_ip, *d.addresses}), None)
 
@@ -67,7 +71,7 @@ def node(spec: NodeSpec, user: str, discovered: list[Discovered] | None) -> Node
     """The node of an inventory host. user replaces ansible_user if it is given. With the nodes of the
     cluster (discovered), a host that matches a Kubernetes node (see match) gets the Kubernetes name.
     Its inventory name stays in inventory_name. Without ansible_host, the address is the host name, as
-    in Ansible."""
+    in Ansible. Returns the Node. Raises nothing."""
     d = match(spec, discovered) if discovered is not None else None
     return Node(
         name=d.name if d else spec.name,
@@ -84,7 +88,8 @@ def node(spec: NodeSpec, user: str, discovered: list[Discovered] | None) -> Node
 
 
 def group_hosts(inv: dict[str, Any], group: str, seen: set[str]) -> list[str]:
-    """The hosts of a group and of its child groups, from the output of `ansible-inventory --list`.
+    """Returns the hosts of a group and of its child groups, from the output of `ansible-inventory --list`.
+    A group in `seen` gives [], and a child group that is not in the output adds nothing.
 
     Raises JSONError if the group is not in the inventory."""
     if group in seen:
@@ -104,20 +109,20 @@ def group_hosts(inv: dict[str, Any], group: str, seen: set[str]) -> list[str]:
 def ansible_command(name: str) -> str:
     """Returns an Ansible command of the ansible-core that ktest-api installs, next to this Python.
     A tool install (uv tool, pipx) does not put that directory on PATH. If the command is not there,
-    returns the command on PATH."""
+    returns the command on PATH. Raises nothing."""
     local = os.path.join(os.path.dirname(sys.executable), name)
     return local if os.access(local, os.X_OK) else name
 
 
 def list_inventory(inventory: str, binary: str = "", cwd: str | None = None, export: bool = False) -> dict[str, Any]:
-    """The output of `ansible-inventory --list`: the groups (hosts, children) and _meta.hostvars.
+    """Returns the output of `ansible-inventory --list`: the groups (hosts, children) and _meta.hostvars.
     ansible-inventory reads each inventory format of Ansible (INI, YAML, group_vars, host_vars).
 
     With export=True, the command also gets --export. Then each group has its own "vars", and the
     hostvars contain only the vars of the host itself. Ansible does not merge them.
 
     Raises AnsibleError if ansible-inventory is not found or fails, WaitTimeout if it does not end in
-    300 s, and JSONError if its output is not a JSON object."""
+    300 s, and JSONError if its output is not a JSON object of groups and _meta.hostvars."""
     binary = binary or ansible_command("ansible-inventory")
     try:
         proc = subprocess.run(
@@ -138,14 +143,37 @@ def list_inventory(inventory: str, binary: str = "", cwd: str | None = None, exp
         found = json.loads(proc.stdout)
     except ValueError as e:
         raise JSONError(f"ansible-inventory --list: the output is not JSON: {e}") from e
-    if not isinstance(found, dict):
-        raise JSONError("ansible-inventory --list: the output is not a JSON object")
+    if not isinstance(found, dict) or not _well_formed(found):
+        raise JSONError("ansible-inventory --list: the output is not a JSON object of groups and _meta.hostvars")
     return found
+
+
+def _well_formed(listing: dict[str, Any]) -> bool:
+    """Returns True if the output of ansible-inventory has the form that the parsers read: each group is
+    an object or null with lists of hosts and children and an object of vars, and _meta.hostvars is an
+    object of objects. Raises nothing."""
+    meta = listing.get("_meta") or {}
+    hostvars = meta.get("hostvars") or {} if isinstance(meta, dict) else None
+    if not isinstance(hostvars, dict) or not all(isinstance(v or {}, dict) for v in hostvars.values()):
+        return False
+    for name, group in listing.items():
+        if name == "_meta" or group is None:
+            continue
+        if not isinstance(group, dict) or not isinstance(group.get("vars") or {}, dict):
+            return False
+        if not all(isinstance(group.get(k) or [], list) for k in ("hosts", "children")):
+            return False
+    return True
 
 
 def inventory_nodes(inventory: str, group: str) -> list[NodeSpec]:
     """The hosts of a group in an Ansible inventory. A host with `ansible_connection: local` (for
-    example localhost) is not a node: Ansible runs its tasks on the control host, not by SSH."""
+    example localhost) is not a node: Ansible runs its tasks on the control host, not by SSH. "" is the
+    group "all".
+
+    Returns the hosts, sorted by name. Raises AnsibleError if ansible-inventory is not found or fails,
+    WaitTimeout if it does not end in 300 s, and JSONError if its output is not a JSON object or does not
+    have the group."""
     inv = list_inventory(inventory)
     hostvars = (inv.get("_meta") or {}).get("hostvars") or {}
     hosts = sorted(set(group_hosts(inv, group or "all", set())))
@@ -178,7 +206,8 @@ def inventory_nodes(inventory: str, group: str) -> list[NodeSpec]:
 
 def ssh_options(args: str) -> list[str]:
     """Returns the -o options of an ssh argument string (ansible_ssh_common_args). For example,
-    "-o HostKeyAlias=x -oUser=y" gives [HostKeyAlias=x, User=y]."""
+    "-o HostKeyAlias=x -oUser=y" gives [HostKeyAlias=x, User=y]. Other arguments are left out. Raises
+    nothing."""
     out: list[str] = []
     fields = args.split()
     i = 0
@@ -194,6 +223,6 @@ def ssh_options(args: str) -> list[str]:
 
 
 def _expand_home(p: str) -> str:
-    """Returns the path with a leading ~/ changed to the home directory."""
+    """Returns the path with a leading ~/ changed to the home directory. Raises nothing."""
     home = os.path.expanduser("~")
     return os.path.join(home, p[2:]) if p.startswith("~/") and home != "~" else p

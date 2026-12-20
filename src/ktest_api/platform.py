@@ -52,6 +52,16 @@ class Platform:
         project_dir: str | None = None,
         share_connections: bool = False,
     ) -> None:
+        """Build the parts for the site. It reads the kubeconfig, lists the nodes of the API, and runs
+        ansible-inventory. It changes nothing on the site.
+
+        Raises:
+            NotFound: the kubeconfig or the inventory does not exist.
+            KubeError: the kubeconfig is not valid, or the API refuses the node list (a StatusError).
+            JSONError: the answer of the API or the output of ansible-inventory has a wrong form.
+            AnsibleError: ansible-inventory is not found or cannot read the inventory.
+            Unreachable: the API does not answer.
+            WaitTimeout: the API does not answer in 60 s, or ansible-inventory does not end in 300 s."""
         self.k8s = Kubernetes(kubeconfig, context=context)
         self.nodes = Nodes(
             inventory,
@@ -66,7 +76,7 @@ class Platform:
         self.ansible = Ansible(inventory, project_dir=project_dir)
 
     def node(self, name: str) -> Node | None:
-        """The node by its Kubernetes name, its inventory name or its address.
+        """The node by its Kubernetes name, its inventory name or its address. It sends nothing.
 
         Returns:
             The Node, or None if no node has the name or the address.
@@ -99,7 +109,9 @@ class Platform:
         self.nodes.close()
 
     def __enter__(self) -> "Platform":
+        """Returns the platform itself, for `with`. Raises nothing."""
         return self
 
     def __exit__(self, kind: type[BaseException] | None, value: BaseException | None, tb: TracebackType | None) -> None:
+        """Call close(). The exception of the `with` block, if there is one, continues. Raises nothing."""
         self.close()

@@ -40,7 +40,8 @@ class Osb:
     ) -> None:
         """url: the base URL of the API. cert: the client certificate (PEM); it can also hold the key.
         key: the client key (PEM), if it is a separate file. ca: the CA bundle (PEM), if the system CAs
-        do not trust the API. cold_boot_script: the program that cold_boot() runs on this machine."""
+        do not trust the API. cold_boot_script: the program that cold_boot() runs on this machine. The
+        constructor sends no request and reads no file. Raises nothing."""
         self.url = url.rstrip("/")
         self.cert, self.key, self.ca = cert, key, ca
         self.cold_boot_script = cold_boot_script
@@ -52,7 +53,8 @@ class Osb:
             The OsbEntry, or None if OSB has no entry for the node (HTTP 404).
 
         Raises:
-            OsbError: the API refuses the call (.code), or the certificate or the CA cannot be read.
+            OsbError: the API refuses the call with a code other than 404 (.code), or the certificate, the
+                key or the CA cannot be read.
             JSONError: the answer is not a JSON object, or the entry has no lom.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in `timeout`."""
@@ -92,10 +94,11 @@ class Osb:
 
     def cold_boot(self, node: Node, timeout: Duration = "10m") -> None:
         """Start a cold boot of the node through its LOM: run cold_boot_script <LOM address> on this machine.
-        It returns when the script ends. It does not wait for the new boot:
+        It returns None when the script ends with the code 0. It does not wait for the new boot:
         node.reboot(via=lambda: o.cold_boot(node)) does.
 
         Raises:
+            InvalidValue: the timeout is not a duration. Nothing runs.
             NotFound: OSB has no entry for the node.
             OsbError: the API refuses the call, or the script cannot start or fails.
             JSONError: the answer is not a JSON object, or the entry has no lom.

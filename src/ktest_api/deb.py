@@ -19,6 +19,7 @@ later compresses its own packages with zstd).
 import gzip
 import functools
 import hashlib
+import http.client
 import importlib
 import io
 import lzma
@@ -51,12 +52,19 @@ class Package:
     until a method needs the data."""
 
     def __init__(self, source: str, sha256: str = "", timeout: float = 120) -> None:
+        """source: a file path or an http(s) URL. sha256: if set, the data of the package must have this
+        sha256. timeout: the seconds for the download. The constructor reads nothing. A method that reads
+        the package raises NotFound if the file or the URL does not exist. Raises nothing."""
         self.source = source
         self.sha256 = sha256  # if set, the data of the package must have this sha256
         self.timeout = timeout
 
     @cached_property
     def _data(self) -> bytes:
+        """Returns the bytes of the package, from the URL or the file. The value is kept after the first
+        success. Raises NotFound if the file does not exist or the URL gives 404; DebError if the server
+        refuses the URL, the file cannot be read, or the sha256 is wrong; Unreachable or WaitTimeout if the
+        server does not answer."""
         if re.match(r"https?://", self.source):
             data = _get(self.source, self.timeout)
         else:
@@ -73,7 +81,8 @@ class Package:
 
     @cached_property
     def _members(self) -> dict[str, bytes]:
-        """The members of the ar archive: debian-binary, control.tar.*, data.tar.*."""
+        """Returns the members of the ar archive: debian-binary, control.tar.*, data.tar.*. Raises DebError
+        if the data is not an ar archive or a header has a wrong form, and what _data raises."""
         data = self._data
         if not data.startswith(b"!<arch>\n"):
             raise DebError(f"{self.source}: not a .deb file (no ar header)")
@@ -90,6 +99,9 @@ class Package:
         return members
 
     def _tar(self, prefix: str) -> tarfile.TarFile:
+        """Returns the open tar of the first member whose name starts with prefix. Raises DebError if the
+        package has no such member, the member is zstd and Python is older than 3.14, or the tar cannot be
+        opened; and what _members raises."""
         for name, data in self._members.items():
             if name.startswith(prefix):
                 try:
@@ -100,6 +112,8 @@ class Package:
 
     @cached_property
     def _files(self) -> dict[str, tarfile.TarInfo]:
+        """Returns the members of data.tar by their absolute path. Raises DebError if data.tar cannot be
+        read, and what _tar raises."""
         with self._tar("data.tar") as tar:
             try:
                 return {_path(m.name): m for m in tar.getmembers()}
@@ -109,11 +123,16 @@ class Package:
     @cached_property
     def control(self) -> dict[str, str]:
         """The fields of the control file: Package, Version, Architecture, Depends, ... It is a property:
-        the first read gets the package.
+        the first read gets the package. The value is kept after the first success.
+
+        Returns:
+            The fields, by name. A control file with no fields gives {}.
 
         Raises:
-            NotFound: the file or the URL of the package does not exist.
-            DebError: the package cannot be read, or it has no control file.
+            NotFound: the file or the URL of the package does not exist. The package is the object of the
+                call, so this is NotFound also for a question.
+            DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
+                correct, the data is not a .deb file, or the package has no control file.
             Unreachable: the server does not answer.
             WaitTimeout: the server does not answer in time."""
         with self._tar("control.tar") as tar:
@@ -130,11 +149,12 @@ class Package:
         """The paths of the files in the package (no directories), sorted.
 
         Returns:
-            The paths.
+            The paths. The list is empty if the package has no files.
 
         Raises:
-            NotFound: the file or the URL of the package does not exist.
-            DebError: the package cannot be read: the server refuses the URL, the sha256 is not
+            NotFound: the file or the URL of the package does not exist. The package is the object of the
+                call, so this is NotFound also for a question.
+            DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
                 correct, or the data is not a .deb file.
             Unreachable: the server does not answer.
             WaitTimeout: the server does not answer in time."""
@@ -144,11 +164,13 @@ class Package:
         """The content of a file in the package. A link inside the package gives the file that it points to.
 
         Returns:
-            The content, or None if the package does not have the file.
+            The content, or None if the package exists but has no regular file at the path: no member, a
+            directory, a link to a missing member, or more than 16 links in a row.
 
         Raises:
-            NotFound: the file or the URL of the package does not exist.
-            DebError: the package cannot be read: the server refuses the URL, the sha256 is not
+            NotFound: the file or the URL of the package does not exist. The package is the object of the
+                call, so this is NotFound also for a question.
+            DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
                 correct, or the data is not a .deb file.
             Unreachable: the server does not answer.
             WaitTimeout: the server does not answer in time."""
@@ -174,8 +196,10 @@ class Package:
         """Write a file of the package to dest, with the mode of the file.
 
         Raises:
-            NotFound: the package does not exist, or it does not have the file.
-            DebError: the package cannot be read.
+            NotFound: the file or the URL of the package does not exist, or the package has no regular
+                file at the path.
+            DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
+                correct, or the data is not a .deb file.
             Unreachable: the server does not answer.
             WaitTimeout: the server does not answer in time.
             Error: dest cannot be written."""
@@ -194,6 +218,8 @@ class Repository:
     """An apt repository. Flat: Repository(url). With a suite: Repository(url, "bookworm", "main")."""
 
     def __init__(self, url: str, suite: str = "/", component: str = "main", timeout: float = 120) -> None:
+        """Keep the settings. timeout: the seconds for one download. The constructor reads nothing. Raises
+        nothing."""
         self.url = url.rstrip("/") + "/"
         self.suite = suite
         self.component = component
@@ -201,7 +227,8 @@ class Repository:
         self._index: dict[str, list[dict[str, str]]] = {}
 
     def _entries(self, arch: str) -> list[dict[str, str]]:
-        """The entries of the Packages index for the architecture."""
+        """Returns the entries of the Packages index for the architecture. The index is read one time and
+        kept. Raises what _read_index raises: NotFound, DebError, Unreachable or WaitTimeout."""
         if arch not in self._index:
             base = self.url
             if self.suite != "/":
@@ -216,23 +243,29 @@ class Repository:
             The versions. The list is empty if the repository does not have the package.
 
         Raises:
-            NotFound: the repository has no Packages index.
-            DebError: the server refuses the index, or the index cannot be read.
+            NotFound: the repository has no Packages index (404 for Packages.xz, Packages.gz and Packages).
+            DebError: the server refuses the index (.code), the index cannot be decompressed, or a version
+                in the index has a wrong form.
             Unreachable: the server does not answer.
             WaitTimeout: the server does not answer in time."""
         found = {e.get("Version", "") for e in self._entries(arch) if _matches(e, name, arch)} - {""}
-        return sorted(found, key=Version, reverse=True)
+        try:
+            return sorted(found, key=Version, reverse=True)
+        except InvalidValue as e:  # the data of the server, not a value of the caller
+            raise DebError(f"{self.url}: {name}: the index has a version of a wrong form: {e}") from e
 
     def package(self, name: str, version: str = "", arch: str = "amd64") -> Package | None:
         """The package with this name, version and architecture. Without a version: the newest version.
         Nothing is downloaded until a method of the Package needs the data.
 
         Returns:
-            The Package, or None if the repository does not have it.
+            The Package, or None if the repository does not have the name, the version or the
+            architecture.
 
         Raises:
-            NotFound: the repository has no Packages index.
-            DebError: the server refuses the index, or the index cannot be read.
+            NotFound: the repository has no Packages index (404 for Packages.xz, Packages.gz and Packages).
+            DebError: the server refuses the index (.code), the index cannot be decompressed, or a version
+                in the index has a wrong form.
             Unreachable: the server does not answer.
             WaitTimeout: the server does not answer in time."""
         versions = [version] if version else self.versions(name, arch)
@@ -260,7 +293,13 @@ DPKG_FORMAT = r"${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n"
 def parse_installed(text: str) -> list[InstalledPackage]:
     """The installed packages in the output of dpkg-query -W -f DPKG_FORMAT. The status has two
     letters: the selection (h: hold) and the state (i: installed). A package that is removed but
-    has its config files (rc) is not installed."""
+    has its config files (rc) is not installed.
+
+    Returns:
+        The installed packages. A line that does not have 4 fields is left out. Empty text gives [].
+
+    Raises:
+        Nothing."""
     found = []
     for line in text.splitlines():
         fields = line.split("\t")
@@ -271,12 +310,15 @@ def parse_installed(text: str) -> list[InstalledPackage]:
 
 
 def _matches(entry: dict[str, str], name: str, arch: str) -> bool:
+    """Returns True if the index entry is the package for the architecture (or "all") and has a
+    Filename. Raises nothing."""
     return entry.get("Package") == name and entry.get("Architecture") in (arch, "all") and "Filename" in entry
 
 
 def _read_index(base: str, timeout: float) -> str:
-    """The text of the Packages index at base: the first form that the server has. Raises NotFound if
-    the server has none."""
+    """Returns the text of the Packages index at base: the first form that the server has. Raises
+    NotFound if the server has none; DebError if the server refuses an index (not 404) or it cannot be
+    decompressed; Unreachable or WaitTimeout if the server does not answer."""
     for name, decompress in _INDEXES:
         try:
             data = _get(base + name, timeout)
@@ -290,7 +332,8 @@ def _read_index(base: str, timeout: float) -> str:
 
 
 def _get(url: str, timeout: float) -> bytes:
-    """The body of the URL. Raises NotFound for 404, DebError for another refusal."""
+    """Returns the body of the URL. Raises NotFound for 404; DebError for another refusal (.code) or a
+    broken answer; Unreachable or WaitTimeout (from no_answer) if the server does not answer."""
     try:
         with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout) as res:
             return bytes(res.read())
@@ -298,11 +341,15 @@ def _get(url: str, timeout: float) -> bytes:
         if e.code == 404:
             raise NotFound(f"GET {url}: {e.code} {e.reason}") from e
         raise DebError(f"GET {url}: {e.code} {e.reason}", e.code) from e
+    except http.client.HTTPException as e:
+        raise DebError(f"GET {url}: the answer broke: {e}") from e
     except (urllib.error.URLError, OSError) as e:
         raise no_answer(f"GET {url}", e, timeout) from e
 
 
 def _decompress(source: str, name: str, data: bytes) -> bytes:
+    """Returns the data of a .zst member decompressed, and each other member as it is. Raises DebError if
+    the member is zstd and Python is older than 3.14."""
     if name.endswith(".zst"):
         try:
             zstd = importlib.import_module("compression.zstd")  # Python 3.14 and later
@@ -313,12 +360,13 @@ def _decompress(source: str, name: str, data: bytes) -> bytes:
 
 
 def _path(name: str) -> str:
-    """The absolute path of a member name: ./opt/cni/bin/x -> /opt/cni/bin/x."""
+    """Returns the absolute path of a member name: ./opt/cni/bin/x -> /opt/cni/bin/x. Raises nothing."""
     return posixpath.normpath("/" + name.lstrip("./")) if name not in (".", "./") else "/"
 
 
 def _fields(text: str) -> dict[str, str]:
-    """The fields of a control block. A continuation line starts with a space."""
+    """Returns the fields of a control block. A continuation line starts with a space. A line with no
+    ":" is left out. Raises nothing."""
     fields: dict[str, str] = {}
     key = ""
     for line in text.splitlines():
@@ -338,7 +386,8 @@ class Version:
     string: Version(pkg.version) >= "1.5"."""
 
     def __init__(self, version: str) -> None:
-        """Raises InvalidValue if the epoch (before the first ":") is not a number."""
+        """Parse the version. Each text that has a numeric epoch (or no epoch) is a version. Raises
+        InvalidValue if the epoch (before the first ":") is not a number."""
         self.text = version
         epoch, _, rest = version.partition(":") if ":" in version else ("0", "", version)
         upstream, _, revision = rest.rpartition("-") if "-" in rest else (rest, "", "0")
@@ -347,34 +396,43 @@ class Version:
         self._parts = (int(epoch or 0), _split(upstream), _split(revision))
 
     def __lt__(self, other: "Version | str") -> bool:
+        """Returns True if this version is lower than other. Raises InvalidValue if other is a str with
+        an epoch that is not a number."""
         return self._parts < _version(other)._parts
 
     @override
     def __eq__(self, other: object) -> bool:
+        """Returns True if the versions are equal in the order of dpkg ("1.0" == "1.0-0"), and
+        NotImplemented for another type. Raises InvalidValue if other is a str with an epoch that is not a
+        number."""
         if not isinstance(other, (Version, str)):
             return NotImplemented
         return self._parts == _version(other)._parts
 
     @override
     def __hash__(self) -> int:
+        """Returns the hash of the parsed version. Equal versions have the same hash. Raises nothing."""
         return hash(repr(self._parts))
 
     @override
     def __str__(self) -> str:
+        """Returns the text of the version as it was given. Raises nothing."""
         return self.text
 
     @override
     def __repr__(self) -> str:
+        """Returns Version('<text>'). Raises nothing."""
         return f"Version({self.text!r})"
 
 
 def _version(value: "Version | str") -> Version:
+    """Returns the value as a Version. Raises InvalidValue if a str has an epoch that is not a number."""
     return value if isinstance(value, Version) else Version(value)
 
 
 def _split(text: str) -> list[tuple[list[int], int]]:
-    """The parts of a version: alternate text and number. The text is a list of weights: "~" < end <
-    letters < other characters."""
+    """Returns the parts of a version: alternate text and number. The text is a list of weights: "~" <
+    end < letters < other characters. Raises nothing."""
     out = []
     for letters, digits in re.findall(r"(\D*)(\d*)", text):
         weights = [-1 if c == "~" else ord(c) if c.isalpha() else ord(c) + 256 for c in letters]
@@ -386,6 +444,7 @@ class Dpkg:
     """The dpkg database of a node (node.dpkg): the installed packages and their files."""
 
     def __init__(self, node: "Node") -> None:
+        """Keep the node. The constructor runs no command. Raises nothing."""
         self._node = node
 
     def packages(self, pattern: str = "*") -> "list[InstalledPackage]":
@@ -393,11 +452,12 @@ class Dpkg:
         dpkg-query -W takes it, for example "kube*"). Needs no sudo.
 
         Returns:
-            The installed packages. The list is empty if none match.
+            The installed packages. The list is empty if none match (dpkg-query exits 1).
 
         Raises:
             InvalidValue: the pattern is not a package name or glob.
-            CommandFailed: dpkg-query fails, for example if the node has no dpkg.
+            CommandFailed: dpkg-query exits with a code other than 0 and 1, for example if the node has no
+                dpkg.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cmd = ["dpkg-query", "-W", "-f", DPKG_FORMAT, "--", _values.package_pattern(pattern)]
@@ -410,11 +470,13 @@ class Dpkg:
         """The installed package with this name (or name:arch).
 
         Returns:
-            The InstalledPackage, or None if it is not installed.
+            The InstalledPackage, or None if it is not installed. A package that is removed but has its
+            config files (rc) is not installed.
 
         Raises:
             InvalidValue: name is not a package name.
-            CommandFailed: dpkg-query fails, for example if the node has no dpkg.
+            CommandFailed: dpkg-query exits with a code other than 0 and 1, for example if the node has no
+                dpkg.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         found = self.packages(_values.package_name(name))
@@ -425,10 +487,11 @@ class Dpkg:
         lists it: with a merged /usr, ask for /usr/bin/x, not /bin/x.
 
         Returns:
-            The package name, or None if no package has the file.
+            The package name (the first one if more packages list the file), or None if no package has
+            the file. A diversion line does not count.
 
         Raises:
-            CommandFailed: dpkg-query fails for another reason than "no package".
+            CommandFailed: dpkg-query exits with a code other than 0 and 1 ("no package").
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cmd = ["dpkg-query", "-S", "--", path]
@@ -445,11 +508,11 @@ class Dpkg:
         """The paths that the installed package has, as dpkg lists them (directories included).
 
         Returns:
-            The paths, or None if the package is not installed.
+            The paths, or None if the package is not installed (dpkg-query exits 1).
 
         Raises:
             InvalidValue: name is not a package name.
-            CommandFailed: dpkg-query fails for another reason than "not installed".
+            CommandFailed: dpkg-query exits with a code other than 0 and 1 ("not installed").
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cmd = ["dpkg-query", "-L", "--", _values.package_name(name)]

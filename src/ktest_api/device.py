@@ -86,12 +86,20 @@ class DevlinkParam:
 
 
 def _versions(info: dict[str, Any], kind: str) -> dict[str, str]:
+    """Returns the versions of one kind ("fixed", "running", "stored") of devlink dev info as strings, or
+    {} if devlink shows none. Raises nothing."""
     found = dig(info, "versions", kind, default={})
     return {str(k): str(v) for k, v in found.items()} if isinstance(found, dict) else {}
 
 
 def parse_devlink_info(info: dict[str, Any]) -> DevlinkInfo:
-    """The information of one device, from the "info" of devlink -j dev info."""
+    """Read the information of one device, from the "info" of devlink -j dev info.
+
+    Returns:
+        The DevlinkInfo. A field that devlink does not show is empty.
+
+    Raises:
+        Nothing."""
     return DevlinkInfo(
         driver=str(info.get("driver") or ""),
         serial_number=str(info.get("serial_number") or ""),
@@ -103,7 +111,13 @@ def parse_devlink_info(info: dict[str, Any]) -> DevlinkInfo:
 
 
 def parse_devlink_param(param: dict[str, Any]) -> DevlinkParam:
-    """One parameter of devlink -j dev param show."""
+    """Read one parameter of devlink -j dev param show.
+
+    Returns:
+        The DevlinkParam. A field that devlink does not show is empty.
+
+    Raises:
+        Nothing."""
     return DevlinkParam(
         name=str(param.get("name") or ""),
         type=str(param.get("type") or ""),
@@ -140,16 +154,20 @@ class Device:
     numa_node: int | None  # None if the device has no NUMA node
 
     def _path(self) -> str:
+        """Returns the sysfs path of the device. Raises InvalidValue if the bus or the address has a wrong
+        form."""
         return f"/sys/bus/{_values.device_address(self.bus)}/devices/{_values.device_address(self.address)}"
 
     def interfaces(self) -> list[str]:
         """The names of the interfaces of the device (one for most devices, more for a multi-port function).
 
         Returns:
-            The interface names. The list is empty if the device has no interface (no net/ directory).
+            The interface names. The list is empty if the device has no interface: the stderr of ls has
+            "No such file" (a text match). The method does not detect a device that is gone: it then
+            also returns [].
 
         Raises:
-            InvalidValue: the bus or the address has a wrong form.
+            InvalidValue: the bus or the address has a wrong form. Nothing runs.
             CommandFailed: ls fails for another reason, for example no access.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -165,10 +183,11 @@ class Device:
         """The PF of a VF.
 
         Returns:
-            The PF, or None if the device is not a VF.
+            The PF, or None if the device is not a VF (nothing runs). Also None if the VF or its physfn
+            link is gone: the method does not detect this.
 
         Raises:
-            InvalidValue: the bus or the address has a wrong form.
+            InvalidValue: the bus or the address has a wrong form. Nothing runs.
             CommandFailed: the shell command that reads /sys fails.
             JSONError: the numa_node of the PF is not a number.
             Unreachable: SSH does not reach the node.
@@ -181,11 +200,11 @@ class Device:
         """The enabled and the most VFs of a PF.
 
         Returns:
-            The VfCount, or None if the device is not a PF.
+            The VfCount, or None if the device is not a PF (nothing runs).
 
         Raises:
-            InvalidValue: the bus or the address has a wrong form.
-            CommandFailed: the sysfs files cannot be read.
+            InvalidValue: the bus or the address has a wrong form. Nothing runs.
+            CommandFailed: the sysfs files cannot be read, also when the device is gone.
             JSONError: a sysfs file does not hold a number.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -201,13 +220,14 @@ class Device:
         """The VFs of a PF, with their settings from ip -j -d link.
 
         Returns:
-            The VFs. The list is empty if the device is not a PF, if no VF is enabled, or if the PF has
-            no interface.
+            The VFs. The list is empty if the device is not a PF (nothing runs), if no VF is enabled, or
+            if the PF has no interface (also when the device is gone).
 
         Raises:
-            InvalidValue: the bus or the address has a wrong form.
-            CommandFailed: a command fails.
-            JSONError: the output of ip has an unexpected form.
+            InvalidValue: the bus or the address, or the name of the interface, has a wrong form.
+            CommandFailed: ls, sh or ip fails, for example when the interface is deleted during the call.
+            JSONError: the output of ip is not JSON or has an unexpected form, for example a VF with no
+                index.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         if self.role != "pf":
@@ -228,11 +248,12 @@ class Device:
         running and stored firmware versions.
 
         Returns:
-            The DevlinkInfo, or None if the device is not on the PCI bus.
+            The DevlinkInfo, or None if the device is not on the PCI bus (nothing runs). If devlink shows
+            no info for the device, the fields are empty.
 
         Raises:
-            InvalidValue: the address has a wrong form.
-            CommandFailed: devlink fails or is not installed.
+            InvalidValue: the address has a wrong form. Nothing runs.
+            CommandFailed: devlink fails or is not installed, also when the device is gone.
             JSONError: the output of devlink has an unexpected form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -249,11 +270,11 @@ class Device:
 
         Returns:
             The parameters. The list is empty if the driver has none, or if the device is not on the PCI
-            bus.
+            bus (nothing runs).
 
         Raises:
-            InvalidValue: the address has a wrong form.
-            CommandFailed: devlink fails or is not installed.
+            InvalidValue: the address has a wrong form. Nothing runs.
+            CommandFailed: devlink fails or is not installed, also when the device is gone.
             JSONError: the output of devlink has an unexpected form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -268,7 +289,8 @@ class Device:
 
         Returns:
             The Mlx, or None if the driver is not a Mellanox driver, if the device is not on the PCI bus,
-            or if the device is a VF (the firmware belongs to the card: use device.pf().mlx()).
+            or if the device is a VF (the firmware belongs to the card: use device.pf().mlx()). Nothing
+            runs.
 
         Raises:
             InvalidValue: the address has a wrong form."""
@@ -289,11 +311,11 @@ class Mlx:
         """The firmware of the card (mstflint -d <address> query, under sudo).
 
         Returns:
-            The MlxFirmware.
+            The MlxFirmware. A field that mstflint does not show is "".
 
         Raises:
-            InvalidValue: the address has a wrong form.
-            CommandFailed: mstflint fails or is not installed.
+            InvalidValue: the address has a wrong form. Nothing runs.
+            CommandFailed: mstflint fails or is not installed, also when the card is gone.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         address = _values.device_address(self.address)
@@ -310,11 +332,11 @@ class Mlx:
         {"SRIOV_EN": MlxParam("False(0)", "True(1)", "True(1)")}.
 
         Returns:
-            The settings by name.
+            The settings by name. It is empty if the output has no rows after "Configurations:".
 
         Raises:
-            InvalidValue: the address has a wrong form.
-            CommandFailed: mlxconfig fails or is not installed.
+            InvalidValue: the address has a wrong form. Nothing runs.
+            CommandFailed: mlxconfig fails or is not installed, also when the card is gone.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         address = _values.device_address(self.address)
@@ -323,14 +345,29 @@ class Mlx:
 
 
 def device_at(node: "Node", path: str) -> Device | None:
-    """The device at a sysfs path, for example /sys/class/net/eth0/device. Returns None if the path does
-    not exist."""
+    """Read the device at a sysfs path, for example /sys/class/net/eth0/device. A shell script runs as the
+    SSH user.
+
+    Returns:
+        The Device, or None if the path does not exist.
+
+    Raises:
+        CommandFailed: the shell script fails.
+        JSONError: the numa_node of the device is not a number.
+        Unreachable: SSH does not reach the node.
+        WaitTimeout: the command does not end in time."""
     found = parse_devices(node, node.run(["sh", "-c", DEVICE_FIELDS, "sh", path]).stdout)
     return found[0] if found else None
 
 
 def parse_devices(node: "Node", text: str) -> list[Device]:
-    """The devices in the output of DEVICE_FIELDS, without duplicates."""
+    """Read the devices in the output of DEVICE_FIELDS, without duplicates.
+
+    Returns:
+        The devices. A block with no address is left out.
+
+    Raises:
+        JSONError: the numa_node of a device is not a number."""
     found: dict[str, Device] = {}
     for block in text.split("\n\n"):
         fields = dict(line.partition("=")[::2] for line in block.splitlines() if "=" in line)
@@ -354,8 +391,14 @@ def parse_devices(node: "Node", text: str) -> list[Device]:
 
 
 def parse_mlxconfig(text: str) -> dict[str, MlxParam]:
-    """The rows after "Configurations:" in mlxconfig -e query: an optional "*" (changed from the
-    default), the name, and the default, current and next-boot values."""
+    """Read the rows after "Configurations:" in mlxconfig -e query: an optional "*" (changed from the
+    default), the name, and the default, current and next-boot values.
+
+    Returns:
+        The settings by name. A row with another count of columns is left out.
+
+    Raises:
+        Nothing."""
     found: dict[str, MlxParam] = {}
     rows = False
     for line in text.splitlines():
@@ -369,7 +412,13 @@ def parse_mlxconfig(text: str) -> dict[str, MlxParam]:
 
 
 def colon_pairs(text: str) -> dict[str, str]:
-    """The "key: value" lines of a text, split at the first colon."""
+    """Read the "key: value" lines of a text, split at the first colon.
+
+    Returns:
+        The values by key, with no spaces at the ends. A line with no colon or no key is left out.
+
+    Raises:
+        Nothing."""
     found: dict[str, str] = {}
     for line in text.splitlines():
         key, sep, value = line.partition(":")
@@ -379,7 +428,9 @@ def colon_pairs(text: str) -> dict[str, str]:
 
 
 def _vf(vf: dict[str, Any], addresses: dict[int, str]) -> "Vf":
-    """One VF of the vfinfo_list of ip -j -d link."""
+    """Returns the Vf of one item of the vfinfo_list of ip -j -d link. Raises JSONError if the item has
+    no index, and ValueError or TypeError if the VLAN is not a number (Device.vfs turns them into
+    JSONError)."""
     index = vf.get("vf")
     if not isinstance(index, int):
         raise JSONError(f"ip -j -d link: a VF with no index: {vf}")

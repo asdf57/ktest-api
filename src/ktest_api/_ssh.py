@@ -20,6 +20,9 @@ _KNOWN_HOSTS_LINE = re.compile(r"^Warning: Permanently added .* to the list of k
 
 @dataclass
 class Result:
+    """The result of a command on a node. rc is -1 if a signal stopped the ssh client. raw_stdout is
+    stdout as bytes."""
+
     rc: int
     stdout: str
     stderr: str
@@ -28,7 +31,7 @@ class Result:
 
 
 def quote(s: str) -> str:
-    """Returns s as one POSIX shell word in single quotes."""
+    """Returns s as one POSIX shell word in single quotes. Raises nothing."""
     return "'" + s.replace("'", "'\\''") + "'"
 
 
@@ -42,6 +45,7 @@ class Client:
     at the same time do not reach the MaxStartups limit of sshd."""
 
     def __init__(self, identity: str = "", options: list[str] | None = None) -> None:
+        """Keep the settings. It runs nothing. Raises nothing."""
         self.identity = identity
         self.options = list(options or [])
         self.control_dir = ""
@@ -49,6 +53,8 @@ class Client:
         self._node_locks: dict[str, threading.Lock] = {}
 
     def multiplex(self, directory: str) -> None:
+        """Send the commands through one master connection for each node, with its socket in `directory`.
+        It runs nothing now. Raises nothing."""
         self.control_dir = directory
 
     def run(self, deadline: Deadline, n: Node, cmd: str | list[str], sudo: bool, stdin: str | bytes = "") -> Result:
@@ -56,7 +62,11 @@ class Client:
         A str runs with sh -c. A list is an exact command: the program and its arguments, with no
         shell, so that a sudoers rule can allow exactly that command.
 
-        Raises Unreachable if ssh does not reach the node. Raises WaitTimeout if the deadline ends."""
+        Returns the Result with the exit code of the command, also when it is not 0. The rc is -1 if a
+        signal stopped the ssh client. Raises Unreachable if ssh does not reach the node, if the ssh
+        program cannot start, or if the exit code is 255: ssh gives 255 for its own failure, and a
+        remote command with the exit code 255 looks the same. Raises WaitTimeout if the deadline ends
+        before the command: the command is killed."""
         exact = isinstance(cmd, list)
         remote = shlex.join(cmd) if isinstance(cmd, list) else "sh -c " + quote(cmd)
         if sudo and n.user != "root":
@@ -81,6 +91,9 @@ class Client:
         return res
 
     def boot_id(self, deadline: Deadline, n: Node) -> str:
+        """Returns the boot ID of the node, from /proc/sys/kernel/random/boot_id. Raises CommandFailed if
+        cat fails, JSONError if the boot ID is empty, Unreachable if ssh does not reach the node, and
+        WaitTimeout if the deadline ends."""
         cmd = "cat /proc/sys/kernel/random/boot_id"
         res = self.run(deadline, n, cmd, False)
         if res.rc != 0:
@@ -91,6 +104,8 @@ class Client:
         return bid
 
     def _args(self, n: Node) -> list[str]:
+        """Returns the ssh arguments for the node: the options, the identity, the control socket, the port
+        and, last, the target. Raises nothing."""
         args: list[str] = []
         for o in [*self.options, *n.options]:
             args += ["-o", o]
@@ -120,12 +135,15 @@ class Client:
         return [*args, target]
 
     def _socket(self, n: Node) -> str:
+        """Returns the path of the control socket of the node. Raises nothing."""
         return os.path.join(self.control_dir, n.name + ".sock")
 
     def _ensure_master(self, deadline: Deadline, n: Node) -> None:
         """Start the shared connection of the node if there is none. It has no stdio and runs in the
         background (-f), so no command waits for it. It stops when the client closes (close_masters),
-        after one hour without use, or when the node goes away."""
+        after one hour without use, or when the node goes away. Raises nothing: if the master does not
+        start in time or the ssh program cannot start, the command connects directly, and the command
+        reports the failure."""
         if not self.control_dir:
             return
         with self._lock:
@@ -154,12 +172,17 @@ class Client:
                     timeout=timeout,
                     check=False,
                 )
-            except subprocess.TimeoutExpired:
+            except (subprocess.TimeoutExpired, OSError):
                 pass
 
     def close_masters(self, nodes: list[Node]) -> None:
+        """Stop the master connection of each node. A node with no master is not an error. Raises nothing:
+        if the ssh program cannot start, no master can run."""
         if not self.control_dir:
             return
         for n in nodes:
             base = self._args(n)
-            subprocess.run(["ssh", *base[:-1], "-O", "exit", base[-1]], capture_output=True, check=False)
+            try:
+                subprocess.run(["ssh", *base[:-1], "-O", "exit", base[-1]], capture_output=True, check=False)
+            except OSError:
+                return

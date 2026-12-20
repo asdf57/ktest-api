@@ -43,6 +43,13 @@ These rules apply to each public function and method of ktest-api:
 - `except ktest_api.Error` catches each failure of ktest-api and nothing else. All classes are in
   `ktest_api.errors`, and the package exports each one.
 - A returned object is a typed class. Its `.raw` has the source data (the API object, the output).
+- `None` tells that the thing you ask about is not there. `NotFound` tells that the object that you
+  ask is not there:
+
+```python
+eth = node.netns.interface("eth1")  # None: there is no eth1
+eth.rings()                         # None: the driver shows no ring sizes; NotFound: eth1 was deleted
+```
 
 | Exception       | When                                                                      | Data                              |
 |-----------------|---------------------------------------------------------------------------|-----------------------------------|
@@ -81,6 +88,8 @@ Each situation has one result:
 A wrong output never gives a bare `ValueError`, `KeyError`, `TypeError` or `IndexError`, and never
 an empty result. The `Raises:` section of each docstring lists each class that the method raises
 (`help(node.file)`). `tests/test_contract.py` checks these rules for each public method.
+`tests/test_docs.py` checks that each function has a docstring that tells its returns and its
+raises, and that each class in a `raise` statement of the function is in the docstring.
 
 ```python
 from ktest_api import NotFound, StatusError

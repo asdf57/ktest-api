@@ -30,9 +30,15 @@ class JournalBoot:
 
 
 def parse_journal_boots(text: str) -> "list[JournalBoot]":
-    """The boots in the output of `TZ=UTC journalctl --list-boots`, for example
+    """Read the boots in the output of `TZ=UTC journalctl --list-boots`, for example
     `-1 60b6b271... Sun 2026-12-13 21:54:54 UTC Sun 2026-12-13 23:33:10 UTC`. A newer journalctl
-    prints a header line first. Raises JSONError for a line of a wrong form."""
+    prints a header line first.
+
+    Returns:
+        The boots, in the order of the output. A line that does not have 10 columns is left out.
+
+    Raises:
+        JSONError: a line of 10 columns has an index that is not a number, or a time of a wrong form."""
     boots = []
     for line in text.splitlines():
         f = line.split()
@@ -88,9 +94,13 @@ def journalctl_args(
     boot_wall: float | None = None,
     raw: bool = False,
 ) -> list[str]:
-    """Returns the journalctl command for node.journal.entries(). Seconds since the boot need boot_wall.
+    """Make the journalctl command for node.journal.entries(). Seconds since the boot need boot_wall.
 
-    Raises InvalidValue for a unit, a priority or a time string of a wrong form."""
+    Returns:
+        The command, as exact arguments.
+
+    Raises:
+        InvalidValue: a unit, a priority or a time string has a wrong form."""
     cmd: list[str] = ["journalctl", "-o", "json", "--no-pager"]
     if not raw:
         cmd.append("--output-fields=MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER")
@@ -155,6 +165,7 @@ class NodeJournal:
     """The systemd journal of a node (node.journal), read with journalctl over SSH."""
 
     def __init__(self, node: Node) -> None:
+        """The journal of node. Nothing runs. Raises nothing."""
         self._node = node
 
     def entries(
@@ -193,12 +204,15 @@ class NodeJournal:
         fields that the class reads, unless raw=True: then journalctl sends all fields (more data).
 
         Returns:
-            The Journal. It is empty if nothing matches or the boot is not in the journal.
+            The Journal. It is empty if nothing matches or the boot is not in the journal. journalctl
+            then exits with an error, but its stderr has only the notes of JOURNAL_NOTES (a text match).
 
         Raises:
             InvalidValue: since/until is in seconds and boot is None; grep or group is not a valid regexp;
-                or a unit name, a priority or a time string has a wrong form.
-            CommandFailed: journalctl fails.
+                or a unit name, a priority or a time string has a wrong form. With since/until in
+                seconds, the check of a unit, a priority or a time string comes after the command that
+                reads the start of the boot.
+            CommandFailed: journalctl fails, and its stderr has a line that is not in JOURNAL_NOTES.
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -282,10 +296,10 @@ class NodeJournal:
         the current boot. journalctl runs under sudo. With sudo=False, it runs as the SSH user.
 
         Returns:
-            The boots.
+            The boots. The list is empty if the journal has none.
 
         Raises:
-            CommandFailed: journalctl fails.
+            CommandFailed: journalctl exits with a code other than 0.
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -298,10 +312,10 @@ class NodeJournal:
         a time range around a problem. journalctl runs under sudo, as in entries().
 
         Returns:
-            The Journal. It is empty if nothing matches.
+            The Journal. It is empty if nothing matches or the boot is not in the journal.
 
         Raises:
-            CommandFailed: journalctl fails.
+            CommandFailed: journalctl fails, and its stderr has a line that is not in JOURNAL_NOTES.
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -309,7 +323,9 @@ class NodeJournal:
 
     def _boot_wall(self, boot: int, sudo: bool) -> float | None:
         """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries, or
-        None if the boot has no entries."""
+        None if the boot has no entries. Raises CommandFailed if journalctl fails with a stderr line
+        that is not in JOURNAL_NOTES, JSONError if the entry is not JSON or has no timestamps, and
+        Unreachable or WaitTimeout from SSH."""
         res = self._node.run(
             ["journalctl", "-b", str(boot), "-n", "1", "-o", "json", "--output-fields=_BOOT_ID"],
             timeout=60,
@@ -329,8 +345,8 @@ class NodeJournal:
 
 
 def _times(entry: dict[str, Any], node: str) -> tuple[float, float]:
-    """The monotonic time and the wall time of a journal entry, in seconds. Raises JSONError if one is
-    not a number."""
+    """Returns the monotonic time and the wall time of a journal entry, in seconds. A missing time is 0.
+    Raises JSONError if one is not a number."""
     try:
         return int(entry.get("__MONOTONIC_TIMESTAMP", 0)) / 1e6, int(entry.get("__REALTIME_TIMESTAMP", 0)) / 1e6
     except (TypeError, ValueError) as e:
@@ -342,5 +358,6 @@ JOURNAL_NOTES = ("-- No entries --", "No such boot", "no persistent journal", "b
 
 
 def _journal_errors(stderr: str) -> list[str]:
-    """The stderr lines of journalctl that are not one of JOURNAL_NOTES."""
+    """Returns the stderr lines of journalctl that are not empty and have no text of JOURNAL_NOTES.
+    Raises nothing."""
     return [line for line in stderr.splitlines() if line.strip() and not any(n in line for n in JOURNAL_NOTES)]

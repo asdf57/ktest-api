@@ -24,13 +24,15 @@ log = logging.getLogger("ktest_api.ansible")
 
 
 def _optional_name(node: "Node | str | None") -> str | None:
+    """Returns the name of the node, or None for None or "". Raises nothing."""
     if not node:
         return None
     return name_of(node)
 
 
 def _plain_map(m: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """Returns a mapping of JSON-shaped values as a dict of plain JSON values."""
+    """Returns a mapping of JSON-shaped values as a dict of plain JSON values, or None for None. Raises
+    InvalidValue if a value is not JSON-shaped."""
     if m is None:
         return None
     return {str(k): plain(v) for k, v in m.items()}
@@ -54,6 +56,7 @@ class Ansible:
         play path is relative to it. Default: the directory of the inventory."""
 
     def __init__(self, inventory: str, *, project_dir: str | None = None) -> None:
+        """Keep the paths. It reads no file and runs nothing. Raises nothing."""
         self.inventory_path = abs_path(inventory)
         self.project_dir = abs_path(project_dir) if project_dir else os.path.dirname(self.inventory_path)
         self._playbook = ansible_command("ansible-playbook")
@@ -66,11 +69,13 @@ class Ansible:
         env: dict[str, str] | None = None,
     ) -> None:
         """Run an Ansible play. A relative path is relative to project_dir. A play has no undo: to undo a play,
-        run a play that undoes it.
+        run a play that undoes it. limit gives -l, and vars gives -e as JSON. The play has no time limit.
 
         Raises:
+            InvalidValue: a value in vars is not JSON-shaped.
             NotFound: the play does not exist.
-            AnsibleError: ansible-playbook is not found, or the play fails."""
+            AnsibleError: ansible-playbook is not found or cannot start, or the play fails (an exit code
+                that is not 0). The message has the last 20 lines of the output."""
         if shutil.which(self._playbook) is None:
             raise AnsibleError(f"{self._playbook} not found")
         path = play if os.path.isabs(play) else os.path.join(self.project_dir, play)
@@ -111,7 +116,7 @@ class Ansible:
 
         Raises:
             AnsibleError: ansible-inventory is not found or fails.
-            JSONError: the output of ansible-inventory is not a JSON object.
+            JSONError: the output of ansible-inventory has a wrong form.
             WaitTimeout: ansible-inventory does not end in 300 seconds."""
         return parse_inventory(self._list(export=False))
 
@@ -123,16 +128,19 @@ class Ansible:
 
         Raises:
             AnsibleError: ansible-inventory is not found or fails.
-            JSONError: the output of ansible-inventory is not a JSON object.
+            JSONError: the output of ansible-inventory has a wrong form.
             WaitTimeout: ansible-inventory does not end in 300 seconds."""
         return parse_group_vars(self._list(export=True))
 
     def _list(self, export: bool) -> dict[str, Any]:
+        """Returns the output of ansible-inventory --list (with --export if export). Raises AnsibleError,
+        WaitTimeout or JSONError, as list_inventory."""
         return list_inventory(self.inventory_path, "", self.project_dir, export=export)
 
 
 def _line(text: str, tail: list[str]) -> None:
-    """Log a line of a play, and keep the last 20 lines in `tail`."""
+    """Log a line of a play, and keep the last 20 lines in `tail`. An empty line is left out. Raises
+    nothing."""
     if not text.strip():
         return
     log.info("ansible| %s", text)
@@ -141,12 +149,24 @@ def _line(text: str, tail: list[str]) -> None:
 
 
 def parse_group_vars(listing: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Returns the vars of each group from the output of `ansible-inventory --list --export`."""
+    """Read the vars of each group from the output of `ansible-inventory --list --export`.
+
+    Returns:
+        {group: {var: value}}. A group with no vars has {}.
+
+    Raises:
+        Nothing for an output that ansible-inventory gives (list_inventory checks its form)."""
     return {group: dict(data.get("vars") or {}) for group, data in listing.items() if group != "_meta"}
 
 
 def parse_inventory(listing: dict[str, Any]) -> dict[str, InventoryEntry]:
-    """Returns the hosts of the output of `ansible-inventory --list`."""
+    """Read the hosts, their groups and their hostvars from the output of `ansible-inventory --list`.
+
+    Returns:
+        Each host by its inventory name. The groups are sorted and do not contain "all".
+
+    Raises:
+        Nothing for an output that ansible-inventory gives (list_inventory checks its form)."""
     hostvars: dict[str, Any] = (listing.get("_meta") or {}).get("hostvars") or {}
     hosts = {name: InventoryEntry(name, [], v or {}) for name, v in hostvars.items()}
     for group in listing:

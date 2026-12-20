@@ -55,7 +55,7 @@ class Reference:
         """Parse an image name. For example, nginx gives docker.io, library/nginx, latest.
 
         Returns:
-            The Reference.
+            The Reference. The method does not check the name: each text gives a Reference.
 
         Raises:
             Nothing."""
@@ -77,6 +77,8 @@ class Image:
     """An image in a registry, for one platform ("os/arch" or "os/arch/variant")."""
 
     def __init__(self, name: str, platform: str = "linux/amd64", timeout: float = 60) -> None:
+        """Parse the name. timeout: the seconds for one request. The constructor sends no request. A
+        method that reads the image raises NotFound if the registry has no such image. Raises nothing."""
         self.name = name
         self.ref = Reference.parse(name)
         self.platform = platform
@@ -91,12 +93,14 @@ class Image:
         """The digest of the image manifest for the platform.
 
         Returns:
-            The digest, for example "sha256:...".
+            The digest, for example "sha256:...". The method reads the manifest one time and keeps it.
 
         Raises:
-            NotFound: the registry has no such image.
-            RegistryError: the registry refuses the image, the manifest or a layer, the image has no
-                manifest for the platform, or the data is not correct.
+            NotFound: the registry has no image with this name and tag or digest (HTTP 404 for the
+                manifest). The image is the object of the call, so this is NotFound also for a question.
+            RegistryError: the registry refuses the image, the manifest, a layer or the token (.code), the
+                image has no manifest for the platform, or the data is not correct (a wrong digest, a manifest
+                that is not a JSON object, a layer that is not a tar or is zstd, more than 16 links).
             Unreachable: the registry does not answer.
             WaitTimeout: the registry does not answer in time."""
         return self._manifest[0]
@@ -105,12 +109,15 @@ class Image:
         """The content of the file at the path in the image.
 
         Returns:
-            The content, or None if the image does not have a regular file there.
+            The content, or None if the image exists but has no regular file at the path: no file, a
+            directory, a device, a file that a whiteout removes, or a link to a path that does not exist.
 
         Raises:
-            NotFound: the registry has no such image.
-            RegistryError: the registry refuses the image, the manifest or a layer, the image has no
-                manifest for the platform, or the data is not correct.
+            NotFound: the registry has no image with this name and tag or digest (HTTP 404 for the
+                manifest). The image is the object of the call, so this is NotFound also for a question.
+            RegistryError: the registry refuses the image, the manifest, a layer or the token (.code), the
+                image has no manifest for the platform, or the data is not correct (a wrong digest, a manifest
+                that is not a JSON object, a layer that is not a tar or is zstd, more than 16 links).
             Unreachable: the registry does not answer.
             WaitTimeout: the registry does not answer in time."""
         found = self._find(path)
@@ -120,9 +127,11 @@ class Image:
         """Write the file at the path in the image to dest, with the mode of the file in the image.
 
         Raises:
-            NotFound: the registry has no such image, or the image does not have the file.
-            RegistryError: the registry refuses the image, the manifest or a layer, the image has no
-                manifest for the platform, or the data is not correct.
+            NotFound: the registry has no image with this name and tag or digest (HTTP 404 for the
+                manifest), or the image has no regular file at the path.
+            RegistryError: the registry refuses the image, the manifest, a layer or the token (.code), the
+                image has no manifest for the platform, or the data is not correct (a wrong digest, a manifest
+                that is not a JSON object, a layer that is not a tar or is zstd, more than 16 links).
             Unreachable: the registry does not answer.
             WaitTimeout: the registry does not answer in time.
             Error: dest cannot be written."""
@@ -141,12 +150,19 @@ class Image:
 
     @cached_property
     def _manifest(self) -> tuple[str, dict[str, Any]]:
+        """Returns the digest and the manifest for the platform. For an index, it reads the manifest of the
+        platform. The value is kept after the first success. Raises NotFound, RegistryError, Unreachable
+        and WaitTimeout as _get_manifest and _select do."""
         digest, manifest = self._get_manifest(self.ref.reference)
         if manifest.get("mediaType") in _INDEXES or "manifests" in manifest:
             digest, manifest = self._get_manifest(self._select(manifest))
         return digest, manifest
 
     def _get_manifest(self, reference: str) -> tuple[str, dict[str, Any]]:
+        """Returns the digest and the JSON object of the manifest or index for a tag or a digest. Raises
+        NotFound if the registry answers 404; RegistryError if it refuses the request, the answer breaks,
+        the digest is wrong, or the body is not a JSON object; Unreachable or WaitTimeout if the registry
+        does not answer."""
         try:
             res = self._open(f"{self._base}/manifests/{reference}", accept=", ".join(_INDEXES + _MANIFESTS))
         except RegistryError as e:
@@ -154,7 +170,12 @@ class Image:
                 raise NotFound(f"{self.name}: the registry has no image {reference}: {e}") from e
             raise
         with res:
-            body = res.read()
+            try:
+                body = res.read()
+            except http.client.HTTPException as e:
+                raise RegistryError(f"{self.name}: the manifest {reference}: {e}", self.name) from e
+            except OSError as e:
+                raise no_answer(f"{self.name}: the manifest {reference}", e, self.timeout) from e
             digest = "sha256:" + hashlib.sha256(body).hexdigest()
         if reference.startswith("sha256:") and reference != digest:
             raise RegistryError(f"{self.name}: the manifest has the digest {digest}, not {reference}", self.name)
@@ -167,6 +188,8 @@ class Image:
         return digest, manifest
 
     def _select(self, index: dict[str, Any]) -> str:
+        """Returns the digest of the manifest for the platform in an index. Raises RegistryError if the
+        index has no manifest for the platform, or the entry has no digest."""
         want = self.platform.split("/")
         found = []
         for entry in items(index, "manifests"):
@@ -183,9 +206,10 @@ class Image:
 
     def _find(self, path: str) -> tuple[bytes, int] | None:
         """The data and the mode of the regular file at the path. It follows symbolic links and hard
-        links inside the image.
+        links inside the image. Returns None if the image has no regular file at the path.
 
-        Raises RegistryError if there are more than _MAX_LINKS links."""
+        Raises RegistryError if there are more than _MAX_LINKS links, and NotFound, RegistryError,
+        Unreachable or WaitTimeout as _manifest and _search do."""
         path = posixpath.normpath("/" + path).lstrip("/")
         layers = items(self._manifest[1], "layers")
         for _ in range(_MAX_LINKS):
@@ -201,7 +225,9 @@ class Image:
 
     def _search(self, layer: dict[str, Any], path: str) -> tuple[tuple[bytes, int] | None, str | None, bool]:
         """Search one layer for the path. Returns (the file, the path of a link to follow, stop).
-        stop is True if a whiteout in this layer hides the path in the lower layers."""
+        stop is True if a whiteout in this layer hides the path in the lower layers. Raises RegistryError
+        if the layer is zstd, has no digest, is not a tar, breaks, or has a wrong digest, or the registry
+        refuses it; Unreachable or WaitTimeout if the registry does not answer."""
         media = str(layer.get("mediaType") or "")
         if "zstd" in media:
             raise RegistryError(
@@ -211,11 +237,11 @@ class Image:
             stream = _Hashed(res)
             try:
                 found, target, stop = _scan(tarfile.open(fileobj=stream, mode="r|*"), path)
-            except (tarfile.TarError, EOFError, zlib.error, lzma.LZMAError) as e:
+                stream.drain()
+            except (tarfile.TarError, EOFError, zlib.error, lzma.LZMAError, http.client.HTTPException) as e:
                 raise RegistryError(f"{self.name}: the layer {_digest(self.name, layer)}: {e}", self.name) from e
             except OSError as e:
                 raise no_answer(f"{self.name}: the layer {_digest(self.name, layer)}", e, self.timeout) from e
-            stream.drain()
         if stream.digest() != _digest(self.name, layer):
             raise RegistryError(
                 f"{self.name}: the layer has the digest {stream.digest()}, not {_digest(self.name, layer)}", self.name
@@ -226,9 +252,10 @@ class Image:
 
     def _open(self, url: str, accept: str = "") -> http.client.HTTPResponse:
         """Open the URL. If the registry asks for a token, get an anonymous pull token. The token goes
-        only to the registry. A redirect (to a CDN) does not get it.
+        only to the registry. A redirect (to a CDN) does not get it. Returns the open response.
 
-        Raises RegistryError if the registry does not give the URL."""
+        Raises RegistryError if the registry refuses the URL (.code, also 404) or the token; Unreachable
+        or WaitTimeout (from no_answer) if the registry does not answer."""
         for attempt in range(2):
             req = urllib.request.Request(url)
             if accept:
@@ -253,6 +280,9 @@ class Image:
         raise RegistryError(f"{self.name}: GET {url}: the registry refuses the anonymous token", self.name, 401)
 
     def _get_token(self, challenge: str) -> str:
+        """Returns an anonymous pull token from the realm of the challenge. Raises RegistryError if the
+        challenge has no realm, or the realm refuses the request, or its answer is not JSON or has no
+        token; Unreachable or WaitTimeout (from no_answer) if the realm does not answer."""
         params = _challenge_params(challenge[len("bearer ") :])
         realm = params.pop("realm", "")
         if not realm:
@@ -278,7 +308,8 @@ class Image:
 
 def _scan(tar: tarfile.TarFile, path: str) -> tuple[tuple[bytes, int] | None, str | None, bool]:
     """Search the members of one layer for the path. Returns (the file, the path of a link to follow,
-    stop). stop is True if a whiteout in this layer hides the path in the lower layers."""
+    stop). stop is True if a whiteout in this layer hides the path in the lower layers. It raises what
+    tarfile raises for a bad tar or a broken stream (the caller changes it to a ktest-api error)."""
     found: tuple[bytes, int] | None = None
     target: str | None = None
     stop = False
@@ -307,12 +338,13 @@ def _scan(tar: tarfile.TarFile, path: str) -> tuple[tuple[bytes, int] | None, st
 
 
 def _covers(name: str, path: str) -> bool:
-    """True if name is the path or a parent directory of the path."""
+    """Returns True if name is the path or a parent directory of the path. Raises nothing."""
     return path == name or path.startswith(name + "/")
 
 
 def _challenge_params(text: str) -> dict[str, str]:
-    """The key="value" pairs of a WWW-Authenticate challenge. A value can contain commas."""
+    """Returns the key="value" pairs of a WWW-Authenticate challenge. A value can contain commas. Raises
+    nothing."""
     params: dict[str, str] = {}
     while text:
         key, _, text = text.strip().partition("=")
@@ -329,16 +361,20 @@ class _Hashed(io.RawIOBase):
     """A stream that computes the sha256 digest of the bytes that it reads."""
 
     def __init__(self, raw: http.client.HTTPResponse) -> None:
+        """Wrap the response. Raises nothing."""
         super().__init__()
         self._raw = raw
         self._sha = hashlib.sha256()
 
     @override
     def readable(self) -> bool:
+        """Returns True: the stream is readable. Raises nothing."""
         return True
 
     @override
     def readinto(self, buffer: Buffer) -> int:
+        """Read into the buffer and add the bytes to the digest. Returns the count of bytes; 0 at the end.
+        Raises what the response raises (OSError, http.client.HTTPException): the caller changes it."""
         view = memoryview(buffer).cast("B")
         data = self._raw.read(len(view))
         view[: len(data)] = data
@@ -346,15 +382,18 @@ class _Hashed(io.RawIOBase):
         return len(data)
 
     def drain(self) -> None:
+        """Read the rest of the stream, so that the digest covers all the blob. Raises what readinto
+        raises."""
         while self.read(1 << 20):
             pass
 
     def digest(self) -> str:
+        """Returns the sha256 digest of the bytes read until now. Raises nothing."""
         return "sha256:" + self._sha.hexdigest()
 
 
 def _digest(name: str, entry: dict[str, Any]) -> str:
-    """The digest of a manifest entry or a layer. Raises RegistryError if it has none."""
+    """Returns the digest of a manifest entry or a layer. Raises RegistryError if it has none."""
     digest = entry.get("digest")
     if not isinstance(digest, str) or not digest:
         raise RegistryError(f"{name}: a manifest entry has no digest", name)

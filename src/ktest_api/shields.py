@@ -60,6 +60,7 @@ class Shields:
     test. The scope (the namespace) is a keyword of each call."""
 
     def __init__(self, api: Platform) -> None:
+        """Keep the Platform. The constructor sends no request. Raises nothing."""
         self.api = api
 
     def objects(self, namespace: str | None = None) -> list[Shield]:
@@ -72,6 +73,7 @@ class Shields:
             InvalidValue: the namespace has a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             Unreachable: the API does not answer.
+            JSONError: the answer of the API is not JSON.
             WaitTimeout: the API does not answer in time."""
         found = self.api.k8s.list(API_VERSION, KIND, namespace=namespace, all_namespaces=namespace is None)
         return [Shield.from_raw(o) for o in found]
@@ -85,6 +87,7 @@ class Shields:
         Raises:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             Unreachable: the API does not answer.
+            JSONError: the answer of the API is not JSON.
             WaitTimeout: the API does not answer in time."""
         return self.api.k8s.pods(namespace=NAMESPACE, selector=POD_SELECTOR)
 
@@ -92,11 +95,12 @@ class Shields:
         """Tells if the Shield CRD exists.
 
         Returns:
-            True if the CRD exists.
+            True if the CRD exists. False if it does not exist.
 
         Raises:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             Unreachable: the API does not answer.
+            JSONError: the answer of the API is not JSON.
             WaitTimeout: the API does not answer in time."""
         return (
             self.api.k8s.get("apiextensions.k8s.io/v1", "CustomResourceDefinition", "shields.shields.ktest.io")
@@ -107,11 +111,12 @@ class Shields:
         """Judge: at least one controller pod runs.
 
         Returns:
-            The Expectation.
+            The Expectation. It passes if at least one controller pod runs. With no pods, it fails.
 
         Raises:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             Unreachable: the API does not answer.
+            JSONError: the answer of the API is not JSON.
             WaitTimeout: the API does not answer in time."""
         pods = self.pods()
         names = [p.name for p in pods]
@@ -122,12 +127,13 @@ class Shields:
         """Judge: each Shield is protected, and there is at least one Shield.
 
         Returns:
-            The Expectation.
+            The Expectation. It fails if a Shield is not protected, or if there is no Shield.
 
         Raises:
             InvalidValue: the namespace has a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             Unreachable: the API does not answer.
+            JSONError: the answer of the API is not JSON.
             WaitTimeout: the API does not answer in time."""
         objs = self.objects(namespace)
         bad = [o.name for o in objs if o.protected is not True]

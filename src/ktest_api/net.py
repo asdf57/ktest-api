@@ -48,10 +48,12 @@ class Expectation:
     evidence: Any = None
 
     def __bool__(self) -> bool:
+        """Returns ok. Raises nothing."""
         return self.ok
 
 
 def _expect(name: str, ok: object, node: str | None, evidence: Any) -> Expectation:
+    """Returns an Expectation with ok as a bool and the evidence as plain JSON. Raises nothing."""
     return Expectation(name, bool(ok), node, plain(evidence))
 
 
@@ -91,7 +93,8 @@ class Limit:
 class Interface:
     """A network interface (a Linux net_device) of a node or a pod. The fields come from ip -j -d addr.
     The methods are questions that run ethtool in the same network namespace. A method returns None if
-    the driver does not support the question (for example rings() on a veth)."""
+    the driver does not support the question (for example rings() on a veth). A method raises NotFound
+    if the interface does not exist any more: the question then has no object."""
 
     name: str
     kind: str  # "vlan", "veth", "bridge", "vxlan", ... ("" for a plain device)
@@ -103,6 +106,10 @@ class Interface:
     netns: "NetNS" = field(compare=False, repr=False)
 
     def _ethtool_run(self, *args: str, sudo: bool = False) -> "tuple[str, Result]":
+        """Run ethtool with args and the interface name in the namespace, with check=False. Returns the
+        command as text and the Result. Raises NotFound if ethtool says "No such device" (not "No such
+        device or address"): the interface is gone. Raises InvalidValue for a wrong interface name, and
+        each error of NetNS.run (NotFound, CommandFailed, JSONError, Unreachable, WaitTimeout)."""
         argv = ["ethtool", *args, _values.ifname(self.name)]
         res = self.netns.run(argv, sudo=sudo, timeout=30, check=False)
         if not res.ok and "No such device" in res.stderr.replace("No such device or address", ""):
@@ -110,12 +117,16 @@ class Interface:
         return shlex.join(argv), res
 
     def _ethtool(self, *args: str) -> str:
+        """Returns the stdout of ethtool. Raises CommandFailed if ethtool fails, and each error of
+        _ethtool_run."""
         cmd, res = self._ethtool_run(*args)
         if not res.ok:
             raise CommandFailed(self.netns.node.name, cmd, res)
         return res.stdout
 
     def _ethtool_optional(self, *args: str) -> str | None:
+        """Returns the stdout of ethtool, or None if its stderr has "not supported" (case ignored).
+        Raises CommandFailed for another failure of ethtool, and each error of _ethtool_run."""
         cmd, res = self._ethtool_run(*args)
         if res.ok:
             return res.stdout
@@ -130,9 +141,11 @@ class Interface:
             The DriverInfo.
 
         Raises:
-            InvalidValue: the interface name has a wrong form.
-            CommandFailed: ethtool fails.
-            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            NotFound: the interface does not exist any more (ethtool says "No such device"), or the
+                namespace is of a pod that has no ready sandbox now.
+            InvalidValue: the interface name has a wrong form. Nothing runs.
+            CommandFailed: ethtool fails for another cause, or (in a pod) crictl fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         fields = colon_pairs(self._ethtool("-i"))
@@ -151,9 +164,11 @@ class Interface:
             The LinkInfo. A field is None if ethtool does not report it.
 
         Raises:
-            InvalidValue: the interface name has a wrong form.
-            CommandFailed: ethtool fails.
-            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            NotFound: the interface does not exist any more (ethtool says "No such device"), or the
+                namespace is of a pod that has no ready sandbox now.
+            InvalidValue: the interface name has a wrong form. Nothing runs.
+            CommandFailed: ethtool fails for another cause, or (in a pod) crictl fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         fields = colon_pairs(self._ethtool())
@@ -176,9 +191,11 @@ class Interface:
             The features by name.
 
         Raises:
-            InvalidValue: the interface name has a wrong form.
-            CommandFailed: ethtool fails.
-            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            NotFound: the interface does not exist any more (ethtool says "No such device"), or the
+                namespace is of a pod that has no ready sandbox now.
+            InvalidValue: the interface name has a wrong form. Nothing runs.
+            CommandFailed: ethtool fails for another cause, or (in a pod) crictl fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         found: dict[str, Feature] = {}
@@ -193,12 +210,16 @@ class Interface:
         gets "-" ("rx-mini").
 
         Returns:
-            The ring sizes, or None if the driver does not support the question.
+            The ring sizes, or None if the driver does not support the question: the stderr of ethtool
+            has "not supported" (a text match, case ignored). An interface that is gone raises NotFound.
 
         Raises:
-            InvalidValue: the interface name has a wrong form.
-            CommandFailed: ethtool fails for a cause other than "not supported".
-            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            NotFound: the interface does not exist any more (ethtool says "No such device"), or the
+                namespace is of a pod that has no ready sandbox now.
+            InvalidValue: the interface name has a wrong form. Nothing runs.
+            CommandFailed: ethtool fails for a cause other than "not supported", or (in a pod) crictl
+                fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-g")
@@ -208,12 +229,16 @@ class Interface:
         """The queue counts (ethtool -l), for example {"combined": Limit(current=8, max=63)}.
 
         Returns:
-            The queue counts, or None if the driver does not support the question.
+            The queue counts, or None if the driver does not support the question: the stderr of ethtool
+            has "not supported" (a text match, case ignored). An interface that is gone raises NotFound.
 
         Raises:
-            InvalidValue: the interface name has a wrong form.
-            CommandFailed: ethtool fails for a cause other than "not supported".
-            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            NotFound: the interface does not exist any more (ethtool says "No such device"), or the
+                namespace is of a pod that has no ready sandbox now.
+            InvalidValue: the interface name has a wrong form. Nothing runs.
+            CommandFailed: ethtool fails for a cause other than "not supported", or (in a pod) crictl
+                fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-l")
@@ -224,12 +249,16 @@ class Interface:
         "cqe-mode-rx": "on"}.
 
         Returns:
-            The settings, or None if the driver does not support the question.
+            The settings, or None if the driver does not support the question: the stderr of ethtool
+            has "not supported" (a text match, case ignored). An interface that is gone raises NotFound.
 
         Raises:
-            InvalidValue: the interface name has a wrong form.
-            CommandFailed: ethtool fails for a cause other than "not supported".
-            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            NotFound: the interface does not exist any more (ethtool says "No such device"), or the
+                namespace is of a pod that has no ready sandbox now.
+            InvalidValue: the interface name has a wrong form. Nothing runs.
+            CommandFailed: ethtool fails for a cause other than "not supported", or (in a pod) crictl
+                fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-c")
@@ -251,12 +280,16 @@ class Interface:
         """The pause frame settings (ethtool -a), for example {"autonegotiate": False, "rx": True, "tx": True}.
 
         Returns:
-            The settings, or None if the driver does not support the question.
+            The settings, or None if the driver does not support the question: the stderr of ethtool
+            has "not supported" (a text match, case ignored). An interface that is gone raises NotFound.
 
         Raises:
-            InvalidValue: the interface name has a wrong form.
-            CommandFailed: ethtool fails for a cause other than "not supported".
-            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            NotFound: the interface does not exist any more (ethtool says "No such device"), or the
+                namespace is of a pod that has no ready sandbox now.
+            InvalidValue: the interface name has a wrong form. Nothing runs.
+            CommandFailed: ethtool fails for a cause other than "not supported", or (in a pod) crictl
+                fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-a")
@@ -268,12 +301,16 @@ class Interface:
         """The driver counters (ethtool -S), for example {"rx_packets": 123}.
 
         Returns:
-            The counters, or None if the driver does not support the question.
+            The counters, or None if the driver does not support the question: the stderr of ethtool
+            has "not supported" (a text match, case ignored). An interface that is gone raises NotFound.
 
         Raises:
-            InvalidValue: the interface name has a wrong form.
-            CommandFailed: ethtool fails for a cause other than "not supported".
-            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            NotFound: the interface does not exist any more (ethtool says "No such device"), or the
+                namespace is of a pod that has no ready sandbox now.
+            InvalidValue: the interface name has a wrong form. Nothing runs.
+            CommandFailed: ethtool fails for a cause other than "not supported", or (in a pod) crictl
+                fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-S")
@@ -286,12 +323,15 @@ class Interface:
 
         Returns:
             The module data, or None if the interface has no module or the driver does not support the
-            question.
+            question: the stderr of ethtool has "not supported", "Input/output error" or "No such device
+            or address" (a text match). An interface that is gone raises NotFound.
 
         Raises:
-            InvalidValue: the interface name has a wrong form.
-            CommandFailed: ethtool fails for another cause.
-            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            NotFound: the interface does not exist any more (ethtool says "No such device"), or the
+                namespace is of a pod that has no ready sandbox now.
+            InvalidValue: the interface name has a wrong form. Nothing runs.
+            CommandFailed: ethtool fails for another cause, or (in a pod) crictl fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cmd, res = self._ethtool_run("-m", sudo=True)
@@ -306,11 +346,13 @@ class Interface:
 
         Returns:
             The Device, or None for an interface with no device (veth, bridge, vxlan, lo) and for an
-            interface in a pod.
+            interface in a pod (nothing runs). The method does not detect an interface that is gone: it
+            then also returns None, because /sys/class/net/<name>/device does not exist.
 
         Raises:
-            InvalidValue: the interface name has a wrong form.
+            InvalidValue: the interface name has a wrong form. Nothing runs.
             CommandFailed: the shell command that reads /sys fails.
+            JSONError: the numa_node of the device is not a number.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         if self.netns.pod is not None:
@@ -319,7 +361,8 @@ class Interface:
 
 
 def _limits(text: str) -> dict[str, Limit]:
-    """The two sections of ethtool -g and -l: "Pre-set maximums" and "Current hardware settings"."""
+    """Returns the Limits in the two sections of ethtool -g and -l: "Pre-set maximums" and "Current
+    hardware settings". A name with no maximum is left out. Raises nothing."""
     maxes: dict[str, int] = {}
     current: dict[str, int] = {}
     section: dict[str, int] | None = None
@@ -339,7 +382,13 @@ def _limits(text: str) -> dict[str, Limit]:
 
 
 def parse_iptables_save(text: str) -> dict[str, list[str]]:
-    """The rules of iptables-save output for one table, by chain."""
+    """Read the iptables-save output of one table.
+
+    Returns:
+        The rules by chain. A chain with no rules has an empty list.
+
+    Raises:
+        Nothing."""
     chains: dict[str, list[str]] = {}
     for line in text.splitlines():
         if line.startswith(":"):
@@ -356,12 +405,14 @@ class NetNS:
     of a pod with nsenter, as root. Thus a pod needs no tools."""
 
     def __init__(self, node: "Node", pod: "Pod | None" = None) -> None:
+        """The host namespace of node, or the namespace of pod on node. Nothing runs. Raises nothing."""
         self.node = node  # the node that the namespace is on
         self.pod = pod  # None for the host namespace of the node
         self.label = pod.label if pod is not None else node.name  # the name in check names and in the log
 
     @override
     def __repr__(self) -> str:
+        """Returns "NetNS(<label>)". Raises nothing."""
         return f"NetNS({self.label})"
 
     def run(
@@ -377,13 +428,17 @@ class NetNS:
         the pod and its pid on each call. Thus it follows a new sandbox and never uses an old pid.
 
         Returns:
-            The Result: rc, stdout, stderr and the duration.
+            The Result: rc, stdout, stderr and the duration. With check=False, also when the exit code
+            is not 0.
 
         Raises:
-            CommandFailed: check=True and the exit code is not 0.
-            NotFound: (in a pod) the pod has no ready sandbox.
+            NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
+                deleted), or crictl inspectp gives no pid for the sandbox.
+            CommandFailed: check=True and the exit code is not 0, or (in a pod) crictl fails when it
+                finds the sandbox.
+            JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in `timeout`, or crictl does not end in time."""
         if self.pod is None:
             return self.node.run(argv, sudo=sudo, timeout=timeout, stdin=stdin, check=check)
         res = self.node.run(_nsenter(self.node, self.pod, argv), sudo=True, timeout=timeout, stdin=stdin, check=False)
@@ -400,9 +455,11 @@ class NetNS:
             The rules by chain.
 
         Raises:
-            InvalidValue: table is not an iptables table.
-            CommandFailed: iptables-save fails.
-            NotFound: (in a pod) the pod has no ready sandbox.
+            InvalidValue: table is not an iptables table. Nothing runs.
+            NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
+                deleted), or crictl inspectp gives no pid for the sandbox.
+            CommandFailed: iptables-save fails, or (in a pod) crictl fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         return parse_iptables_save(self.run(["iptables-save", "-t", _values.table(table)], sudo=True).stdout)
@@ -411,12 +468,14 @@ class NetNS:
         """The interfaces of the namespace (ip -j -d addr). In the host namespace, ip runs as the SSH user.
 
         Returns:
-            The interfaces.
+            The interfaces. The list is empty if ip shows none.
 
         Raises:
-            CommandFailed: ip fails.
-            JSONError: the output of ip is not JSON, or has an unexpected form.
-            NotFound: (in a pod) the pod has no ready sandbox.
+            NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
+                deleted), or crictl inspectp gives no pid for the sandbox.
+            CommandFailed: ip fails, or (in a pod) crictl fails.
+            JSONError: the output of ip is not JSON, or has an unexpected form (for example an interface
+                with no name), or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         links = self.run(["ip", "-j", "-d", "addr", "show"], timeout=30).json_list()
@@ -429,12 +488,14 @@ class NetNS:
         """One interface of the namespace, from ip -j -d addr.
 
         Returns:
-            The Interface, or None if the interface does not exist.
+            The Interface, or None if the namespace has no interface with this name.
 
         Raises:
-            CommandFailed: ip fails.
-            JSONError: the output of ip is not JSON, or has an unexpected form.
-            NotFound: (in a pod) the pod has no ready sandbox.
+            NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
+                deleted), or crictl inspectp gives no pid for the sandbox.
+            CommandFailed: ip fails, or (in a pod) crictl fails.
+            JSONError: the output of ip is not JSON, or has an unexpected form, or (in a pod) the output
+                of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         return next((i for i in self.interfaces() if i.name == name), None)
@@ -444,11 +505,15 @@ class NetNS:
         (eth0 for a pod).
 
         Returns:
-            The address, or None if the interface has no IPv4 address, or no interface has one.
+            The address. None if the interface `ifname` does not exist or has no IPv4 address, or, with no
+            ifname, if no interface has one.
 
         Raises:
-            CommandFailed: ip fails.
-            NotFound: (in a pod) the pod has no ready sandbox.
+            NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
+                deleted), or crictl inspectp gives no pid for the sandbox.
+            CommandFailed: ip fails, or (in a pod) crictl fails.
+            JSONError: the output of ip is not JSON, or has an unexpected form, or (in a pod) the output
+                of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         for interface in self.interfaces():
@@ -485,12 +550,15 @@ class NetNS:
         """The tc qdiscs and filters on one device in this namespace (tc -j -s -d), under sudo.
 
         Returns:
-            The TcState, or None if the device does not exist.
+            The TcState, or None if the device does not exist: the stderr of tc qdisc show has "Cannot
+            find device" (a text match).
 
         Raises:
-            CommandFailed: tc fails for another reason.
-            JSONError: the output of tc is not JSON.
-            NotFound: (in a pod) the pod has no ready sandbox.
+            NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
+                deleted), or crictl inspectp gives no pid for the sandbox.
+            CommandFailed: tc fails for another cause (also tc filter show for a device that is deleted
+                after tc qdisc show), or (in a pod) crictl fails.
+            JSONError: the output of tc is not JSON, or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         argv = ["tc", "-j", "-s", "-d", "qdisc", "show", "dev", dev]
@@ -515,6 +583,8 @@ class Target:
 
 
 def _target(destination: "NetNS | Target | str") -> Target:
+    """Returns the destination as a Target: a Target as it is, a str as an address, a NetNS with no
+    address yet. Raises nothing."""
     if isinstance(destination, Target):
         return destination
     if isinstance(destination, str):
@@ -523,7 +593,8 @@ def _target(destination: "NetNS | Target | str") -> Target:
 
 
 def _resolved(target: Target) -> Target:
-    """The target with its address. Raises NotFound if its namespace has no IPv4 address there."""
+    """Returns the target with its address: the target as it is if it has an address or no namespace.
+    Raises NotFound if its namespace has no IPv4 address there, and each error of NetNS.address_of."""
     if target.address or target.netns is None:
         return target
     address = target.netns.address_of(target.ifname)
@@ -537,6 +608,7 @@ class Probe:
     packet size (Don't Fragment set) and a count. Nothing is sent until run()."""
 
     def __init__(self, source: NetNS, target: Target) -> None:
+        """A probe from source to target with 3 echo requests. Nothing is sent. Raises nothing."""
         self.source = source
         self.target = target
         self._via: str | None = None
@@ -582,7 +654,9 @@ class Probe:
         return text
 
     def _ping(self, size: int | None) -> str:
-        """Send the pings and return the output of ping (stdout, then stderr)."""
+        """Send the pings under sudo, with check=False. Returns the output of ping (stdout, then stderr),
+        also when ping fails. Raises each error of NetNS.run: NotFound (a pod with no ready sandbox),
+        CommandFailed and JSONError (crictl), Unreachable and WaitTimeout."""
         argv = ["ping", "-n", "-c", str(self._count), "-i", "0.2", "-W", str(REPLY_WAIT)]
         if self._via:
             argv += ["-I", self._via]
@@ -600,14 +674,18 @@ class Probe:
 
         Returns:
             The ProbeResult. It is a measurement: a probe with no replies is a result, not an exception.
+            A failed ip route get or tcpdump is in result.errors, not an exception. The tcpdump on the
+            target runs in a thread: an exception there (for example Unreachable) does not come to the
+            caller. The thread stops, and result.arrivals and result.errors get nothing from it.
 
         Raises:
-            NotFound: the target namespace has no IPv4 address (on the interface of at()), or (in a pod)
-                the pod has no ready sandbox.
-            CommandFailed: ip fails when it reads the address of the target namespace.
-            JSONError: the output of ip is not JSON.
-            Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            NotFound: the target namespace has no IPv4 address (on the interface of at()), or the source
+                or the target namespace is of a pod that has no ready sandbox now.
+            CommandFailed: ip fails when it reads the address of the target namespace, or (in a pod)
+                crictl fails.
+            JSONError: the output of ip is not JSON, or (in a pod) the output of crictl has a wrong form.
+            Unreachable: SSH does not reach the node of the source or of the target.
+            WaitTimeout: a command does not end in time."""
         self.target = _resolved(self.target)
         result = ProbeResult(self)
         route_cmd = ["ip", "-j", "route", "get", self.target.address]
@@ -633,11 +711,13 @@ class Probe:
 
 
 def _why(result: "Result") -> str:
-    """The cause of a failed command: its stderr, or its exit code."""
+    """Returns the cause of a failed command: its stderr, or its exit code. Raises nothing."""
     return result.stderr.strip() or f"exit code {result.rc}"
 
 
 def _parse_ping(output: str) -> tuple[int, int, float | None, float | None]:
+    """Returns the sent and received counts, and the average and the largest round trip in ms, from the
+    output of ping. A count is 0 and a time is None if ping does not show it. Raises nothing."""
     counts = re.search(r"(\d+) packets transmitted, (\d+) received", output)
     sent = 0
     received = 0
@@ -673,6 +753,10 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
     errors: list[str] = field(default_factory=list)  # why a part of the probe saw nothing
 
     def _watch_arrivals(self) -> None:
+        """Run tcpdump on each interface of the target namespace that is up, under sudo, and add each
+        echo request seen to self.arrivals. A failed tcpdump goes into self.errors. Nothing happens for a
+        target with no namespace. It runs in a thread of Probe.run(). Raises each error of NetNS.run
+        (NotFound, CommandFailed, JSONError, Unreachable, WaitTimeout): the thread then stops."""
         target = self.probe.target
         if target.netns is None:
             return
@@ -700,6 +784,8 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
                 self.errors.append(f"tcpdump on {target.netns.node.name}: {line}")
 
     def _evidence(self) -> dict[str, Any]:
+        """Returns the evidence of the expectations: the probe, the counts, the route, the arrivals, the
+        last lines of ping and the errors. Raises nothing."""
         evidence: dict[str, Any] = {
             "probe": self.probe.describe(),
             "sent": self.sent,
@@ -801,12 +887,15 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         It sends two more pings: one of `mtu` bytes and one of `mtu` + 1 bytes.
 
         Returns:
-            The Expectation.
+            The Expectation. It is a measurement: no reply is a result, not an exception.
 
         Raises:
-            NotFound: (in a pod) the pod has no ready sandbox.
+            NotFound: the source namespace is of a pod that has no ready sandbox now (for example the pod is
+                deleted), or crictl inspectp gives no pid for the sandbox.
+            CommandFailed: (in a pod) crictl fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: ping does not end in time."""
         fits = self._resend(mtu)
         too_big = self._resend(mtu + 1)
         ok = fits.received > 0 and too_big.received == 0
@@ -818,6 +907,8 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         return _expect(f"path MTU {mtu}: {self.probe.describe()}", ok, self.probe.source.node.name, evidence)
 
     def _resend(self, size: int) -> "ProbeResult":
+        """Returns a new ProbeResult with the counts of a ping of `size` bytes with Don't Fragment set.
+        Raises each error of Probe._ping."""
         again = ProbeResult(self.probe)
         again.output = self.probe._ping(size)  # pylint: disable=protected-access
         again.sent, again.received, again.rtt_avg, again.rtt_max = _parse_ping(again.output)
@@ -825,7 +916,8 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
 
 
 def _matches(actual: Any, wanted: Any) -> bool:
-    """Every key of `wanted` is in `actual` with a matching value (recursively); other keys are ignored."""
+    """Returns True if each key of `wanted` is in `actual` with a matching value (recursively). Other keys
+    are ignored. Raises nothing."""
     if isinstance(wanted, Mapping):
         if not isinstance(actual, dict):
             return False
@@ -834,7 +926,9 @@ def _matches(actual: Any, wanted: Any) -> bool:
 
 
 def _interface(link: dict[str, Any], netns: NetNS) -> "Interface":
-    """One interface of the output of ip -j -d addr."""
+    """Returns the Interface of one object of ip -j -d addr. Raises JSONError if the object has no name,
+    and ValueError or TypeError if the mtu is not a number (NetNS.interfaces turns them into
+    JSONError)."""
     kind = str(dig(link, "linkinfo", "info_kind", default=""))
     vlan_id = dig(link, "linkinfo", "info_data", "id") if kind == "vlan" else None
     name = link.get("ifname")
@@ -855,7 +949,8 @@ def _interface(link: dict[str, Any], netns: NetNS) -> "Interface":
 
 
 def _offloaded(options: dict[str, Any]) -> bool:
-    """The filter is in hardware: in_hw set (and in_hw_count above 0 where the kernel reports it)."""
+    """Returns True if the filter is in hardware: in_hw is set, and in_hw_count is above 0 where the
+    kernel shows it. Raises nothing."""
     if options.get("not_in_hw") or not options.get("in_hw"):
         return False
     count = options.get("in_hw_count", 1)
@@ -863,12 +958,18 @@ def _offloaded(options: dict[str, Any]) -> bool:
 
 
 def _int(value: Any) -> int:
-    """An int of tc, or 0 if tc shows none or another type."""
+    """Returns an int of tc, or 0 if tc shows none or another type. Raises nothing."""
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def parse_qdisc(raw: dict[str, Any]) -> "Qdisc":
-    """One qdisc of tc -j -s -d qdisc show."""
+    """Read one qdisc of tc -j -s -d qdisc show.
+
+    Returns:
+        The Qdisc. A field that tc does not show has its empty value.
+
+    Raises:
+        Nothing."""
     return Qdisc(
         kind=str(raw.get("kind") or ""),
         handle=str(raw.get("handle") or ""),
@@ -884,7 +985,13 @@ def parse_qdisc(raw: dict[str, Any]) -> "Qdisc":
 
 
 def parse_filter(raw: dict[str, Any], direction: str) -> "TcFilter":
-    """One filter of tc -j -s -d filter show. Its actions are in options.actions."""
+    """Read one filter of tc -j -s -d filter show. Its actions are in options.actions.
+
+    Returns:
+        The TcFilter. A field that tc does not show has its empty value.
+
+    Raises:
+        Nothing."""
     options = dict(raw.get("options") or {})
     handle = options.get("handle")
     return TcFilter(
@@ -1035,9 +1142,12 @@ class TcState:
 
 
 def _nsenter(node: "Node", pod: "Pod", argv: list[str]) -> list[str]:
-    """The nsenter command for argv in the network namespace of the pod: from the pid of its ready sandbox.
+    """Returns the nsenter command for argv in the network namespace of the pod: from the pid of its ready
+    sandbox. crictl runs under sudo on each call.
 
-    Raises NotFound if the pod has no ready sandbox, or if the runtime gives no pid."""
+    Raises NotFound if the pod has no ready sandbox (for example the pod is deleted), or if the runtime
+    gives no pid. Raises CommandFailed if crictl fails, JSONError if its output has a wrong form, and
+    Unreachable or WaitTimeout from SSH."""
     sandbox = node.cri.sandbox(pod)
     if sandbox is None or sandbox.state != "ready":
         raise NotFound(f"pod {pod.label}: no ready sandbox on {node.name}")

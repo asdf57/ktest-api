@@ -47,13 +47,14 @@ T = TypeVar("T")
 
 
 def _replace_paths(path: str) -> tuple[str, str]:
-    """The quoted paths of the new file and of the original that replace_file uses for `path`."""
+    """Returns the quoted paths of the new file and of the original that replace_file uses for `path`.
+    Raises nothing."""
     d, base = os.path.split(path)
     return shlex.quote(os.path.join(d, f".{base}.ktest-new")), shlex.quote(os.path.join(d, f".{base}.ktest-orig"))
 
 
 def _is_local(path: str) -> bool:
-    """True if the path is relative and stays inside its directory."""
+    """Returns True if the path is relative and stays inside its directory, else False. Raises nothing."""
     if path == "" or os.path.isabs(path) or "\x00" in path:
         return False
     clean = os.path.normpath(path)
@@ -97,8 +98,14 @@ DF_FIELDS = "source,fstype,size,used,avail,itotal,iused,target"
 
 
 def parse_df(text: str) -> "list[Filesystem]":
-    """The filesystems in the output of `df -B1 --output=<DF_FIELDS>`. The mount point is the last field.
-    Raises JSONError for a line of a wrong form."""
+    """Read the filesystems in the output of `df -B1 --output=<DF_FIELDS>`. The first line is the header.
+    The mount point is the last field. A "-" number is 0.
+
+    Returns:
+        One Filesystem for each line. Output with only the header gives [].
+
+    Raises:
+        JSONError: a line has fewer fields, or a number of a wrong form."""
     found = []
     for line in text.splitlines()[1:]:
         try:
@@ -112,7 +119,13 @@ def parse_df(text: str) -> "list[Filesystem]":
 
 
 def parse_x509(path: str, text: str) -> Certificate:
-    """The certificate in the output of `openssl x509 -noout -subject -issuer -enddate`."""
+    """Read the certificate in the output of `openssl x509 -noout -subject -issuer -enddate`.
+
+    Returns:
+        The Certificate.
+
+    Raises:
+        JSONError: the output has no subject, issuer or notAfter, or the end date has a wrong form."""
     fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
     subject, issuer, not_after = fields.get("subject"), fields.get("issuer"), fields.get("notAfter")
     if subject is None or issuer is None or not_after is None:
@@ -123,7 +136,8 @@ def parse_x509(path: str, text: str) -> Certificate:
 
 def _write_member(tar: tarfile.TarFile, member: tarfile.TarInfo, local: str) -> None:
     """Write a regular file of the archive below `local`. Other members, and paths that leave `local`,
-    are skipped."""
+    are skipped. Raises OSError if the local file cannot be written, and tarfile.TarError if the archive
+    is not correct: pull turns them into Error and JSONError."""
     name = os.path.normpath(member.name)
     f = tar.extractfile(member) if member.isreg() and _is_local(name) else None
     if f is None:
@@ -140,7 +154,8 @@ SSH_REBOOT = "systemd-run --quiet --on-active=2 --timer-property=AccuracySec=1s 
 
 
 def _start_name(fn: Callable[[], object]) -> str:
-    """The name of a reboot start in the log: the qualified name of the function."""
+    """Returns the name of a reboot start in the log: the qualified name of the function, or its repr.
+    Raises nothing."""
     return str(getattr(fn, "__qualname__", None) or repr(fn))
 
 
@@ -149,6 +164,7 @@ class InventoryHost:
     time, when a caller first asks."""
 
     def __init__(self, node: Node, nodes: Nodes) -> None:
+        """Keep the node and its Nodes. It reads nothing. Raises nothing."""
         self._node = node
         self._nodes = nodes
 
@@ -163,7 +179,7 @@ class InventoryHost:
 
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
-            JSONError: the output of ansible-inventory is not a JSON object.
+            JSONError: the output of ansible-inventory has a wrong form.
             WaitTimeout: ansible-inventory does not end in 300 seconds."""
         hosts = self._nodes.inventory_data()
         for key in (self._node.inventory_name, self._node.name, self._node.address):
@@ -183,7 +199,7 @@ class InventoryHost:
 
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
-            JSONError: the output of ansible-inventory is not a JSON object.
+            JSONError: the output of ansible-inventory has a wrong form.
             WaitTimeout: ansible-inventory does not end in 300 seconds."""
         host = self.host
         return list(self._nodes.inventory_data()[host].groups) if host else []
@@ -199,7 +215,7 @@ class InventoryHost:
 
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
-            JSONError: the output of ansible-inventory is not a JSON object.
+            JSONError: the output of ansible-inventory has a wrong form.
             WaitTimeout: ansible-inventory does not end in 300 seconds."""
         host = self.host
         if host is None:
@@ -212,6 +228,7 @@ class Node:
     and node.cri its container runtime."""
 
     def __init__(self, spec: inv.Node, nodes: "Nodes", ssh: SSHClient) -> None:
+        """Make the node and its parts. It connects to nothing. Raises nothing."""
         self.name: str = spec.name  # the Kubernetes name, if the node is in the cluster
         self.address: str = spec.address
         self.inventory_name: str = spec.inventory_name or spec.name  # the name in the inventory, for example an IP
@@ -229,6 +246,7 @@ class Node:
 
     @override
     def __repr__(self) -> str:
+        """Returns "Node(<name>)". Raises nothing."""
         return f"Node({self.name})"
 
     # The groups and the vars come from the Ansible inventory (Nodes(inventory=...)).
@@ -253,7 +271,8 @@ class Node:
         "MLNX_OFED_LINUX-5.8-1.1.2.1".
 
         Returns:
-            The version, or None if OFED is not installed.
+            The version, or None if OFED is not installed: the exit code is 127, or stderr contains
+            "not found".
 
         Raises:
             CommandFailed: ofed_info is installed but fails.
@@ -282,14 +301,16 @@ class Node:
         SSH user (also with sudo=True). With check=False, the caller examines .rc.
 
         Returns:
-            The Result: rc, stdout, stderr and the duration.
+            The Result: rc, stdout, stderr and the duration. With check=False, also a Result whose rc is
+            not 0. The rc is -1 if a signal stopped the ssh client.
 
         Raises:
-            InvalidValue: cmd is a list and cwd is given.
-            CommandFailed: check=True and the exit code is not 0.
-            NotFound: cwd is not a directory on the node.
-            Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in `timeout`."""
+            InvalidValue: cmd is a list and cwd is given, or `timeout` is not a duration. Nothing runs then.
+            CommandFailed: check=True and the exit code is not 0 (and not 255).
+            NotFound: cwd is not a directory on the node, also with check=False.
+            Unreachable: SSH does not reach the node, or the exit code is 255. ssh gives 255 for its own
+                failure, so a command that exits with 255 also gives Unreachable.
+            WaitTimeout: the command does not end in `timeout`. ktest-api kills the local ssh client."""
         if isinstance(cmd, list):
             if cwd:
                 raise InvalidValue(f"{self.name}: an exact command (a list) has no cwd: it runs with no shell")
@@ -310,6 +331,9 @@ class Node:
         return res
 
     def _exec(self, cmd: str | list[str], sudo: bool, timeout: Duration, stdin: str | bytes | None) -> Result:
+        """Returns the Result of the command, also when its exit code is not 0. Raises InvalidValue if
+        timeout is not a duration, Unreachable if SSH does not reach the node (or the exit code is 255),
+        and WaitTimeout if the command does not end in time."""
         res = self._ssh.run(Deadline(seconds(timeout)), self._spec, cmd, sudo, stdin or "")
         return Result(res.rc, res.stdout, res.stderr, res.duration)
 
@@ -323,14 +347,15 @@ class Node:
             CommandFailed: the boot ID cannot be read.
             JSONError: the boot ID is empty.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in 30 seconds."""
         return self._ssh.boot_id(Deadline(30), self._spec)
 
     def reachable(self, timeout: Duration = 30) -> bool:
         """Tells if the node answers over SSH now.
 
         Returns:
-            True if `true` runs on the node. False while the node is down or reboots.
+            True if `true` runs on the node and exits with 0. False if SSH does not reach the node, or
+            the command does not end in `timeout`: for example, the node is down or reboots.
 
         Raises:
             InvalidValue: `timeout` is not a duration."""
@@ -353,12 +378,17 @@ class Node:
             The Boot, when the node answers with a new boot ID.
 
         Raises:
-            Unreachable: SSH does not reach the node before the reboot.
+            InvalidValue: `timeout` is not a duration. This comes after the first read of the boot ID,
+                and before the start of the reboot.
+            Unreachable: SSH does not reach the node before the reboot, or during the default start.
             WaitTimeout: the node does not come back with a new boot ID in `timeout`. .result.state
-                tells the old boot ID and if the node was seen down.
+                tells the old boot ID and if the node was seen down. Also: the read of the boot ID before
+                the reboot, or the default start, does not end in time.
             CommandFailed: the boot ID cannot be read before the reboot, or the default start
                 (systemctl reboot) fails.
-            An exception of via() goes to the caller as it is."""
+            JSONError: the boot ID before the reboot is empty.
+            An exception of via() goes to the caller as it is. While ktest-api waits for the new boot
+            ID, it ignores each failure of the read: the node is down."""
         name = _start_name(via) if via else "ssh"
         old = self.boot_id()
         requested = time.time()
@@ -394,12 +424,13 @@ class Node:
         sudo). Only regular files inside `remote` are copied.
 
         Raises:
-            NotFound: `remote` does not exist on the node.
-            CommandFailed: tar fails on the node.
+            InvalidValue: `timeout` is not a duration. Nothing runs then.
+            NotFound: `remote` does not exist on the node: tar fails and its stderr contains "No such file".
+            CommandFailed: tar fails on the node for another cause.
             JSONError: the output of tar is not a tar archive.
-            Error: a local file cannot be written.
+            Error: a local file or directory cannot be written. Files that are written stay.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in `timeout`."""
         res = self._ssh.run(Deadline(seconds(timeout)), self._spec, ["tar", "-C", remote, "-cf", "-", "."], True)
         if res.rc != 0 and "No such file" in res.stderr:
             raise NotFound(f"{self.name}: no directory {remote}")
@@ -422,13 +453,17 @@ class Node:
         handle.undo() and restore_file(path) move it back.
 
         Returns:
-            A Handle. Its undo() calls restore_file(path).
+            A Handle. Its undo() calls restore_file(path): it moves the original back to `path`. undo()
+            raises NotFound if the original is gone (for example, an earlier restore_file moved it back),
+            and CommandFailed, Unreachable or WaitTimeout as restore_file. After a failed undo(), a second
+            undo() tries again.
 
         Raises:
-            CommandFailed: a file is mounted over `path`, the original of an earlier replace_file is still
-                there (call restore_file first), or a write, check or rename fails.
+            CommandFailed: `path` does not exist (ln fails), a file is mounted over `path`, the original of
+                an earlier replace_file is still there (call restore_file first), or a write, check or
+                rename fails. The new file is removed in each case.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: a command does not end in time (60 seconds; 300 seconds for the write)."""
         q = shlex.quote(path)
         new, orig = _replace_paths(path)
         self.run(
@@ -451,12 +486,13 @@ class Node:
         return Handle(lambda: self.restore_file(path))
 
     def restore_file(self, path: str, ignore_not_found: bool = False) -> None:
-        """Move the original of an earlier replace_file back to `path`, under sudo. With
-        ignore_not_found=True, no original is not an error: the call changes nothing. A cleanup uses it.
+        """Move the original of an earlier replace_file back to `path`, under sudo. It also removes a new
+        file that a stopped replace_file left. With ignore_not_found=True, no original is not an error: the
+        call changes nothing more and returns. ignore_not_found skips only NotFound. A cleanup uses it.
 
         Raises:
             NotFound: there is no original of an earlier replace_file (not with ignore_not_found=True).
-            CommandFailed: the move fails.
+            CommandFailed: the move fails, also with ignore_not_found=True.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         new, orig = _replace_paths(path)
@@ -480,10 +516,12 @@ class Node:
         SSH user.
 
         Returns:
-            The content of the file, or None if the file does not exist.
+            The content of the file, or None if the file does not exist: cat fails and `test -e` exits
+            with 1.
 
         Raises:
-            CommandFailed: the file exists but ktest-api cannot read it.
+            CommandFailed: the file exists but ktest-api cannot read it (for example, it is a directory or
+                access is denied).
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         res = self.run(["cat", "--", path], check=False, sudo=sudo)
@@ -513,7 +551,8 @@ class Node:
         `realpath -e -- <path>` under sudo. With sudo=False, it runs as the SSH user.
 
         Returns:
-            The real path, or None if the path does not exist.
+            The real path, or None if the path does not exist: realpath fails and its stderr contains
+            "No such file".
 
         Raises:
             CommandFailed: realpath fails for another reason, for example no access.
@@ -534,7 +573,7 @@ class Node:
             The matching processes. The list is empty if no process matches.
 
         Raises:
-            InvalidValue: `comm` is not a valid regexp.
+            InvalidValue: `comm` is not a valid regexp. Nothing runs then.
             CommandFailed: ps fails.
             JSONError: a line of ps has a wrong form.
             Unreachable: SSH does not reach the node.
@@ -576,7 +615,8 @@ class Node:
         sudo=False, it reads as the SSH user.
 
         Returns:
-            The Certificate, or None if the file does not exist.
+            The Certificate, or None if the file does not exist: openssl fails and its stderr contains
+            "No such file".
 
         Raises:
             CommandFailed: openssl fails for another reason, for example no read access.
@@ -602,8 +642,8 @@ class NodeGroup(builtins.list[Node]):
             The results of fn, in the order of the nodes.
 
         Raises:
-            The first exception of fn, in the order of the nodes. Its notes tell the other nodes that
-            failed."""
+            The first exception of fn, in the order of the nodes, after all calls end. It can be of any
+            class. Its notes tell the other nodes that failed."""
         if not self:
             return []
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(self), thread_name_prefix="ktest-run") as pool:
@@ -649,7 +689,7 @@ class Nodes:
     A node command runs as the SSH user. With sudo=True, it runs under sudo (not for the user root).
 
     Raises NotFound if the inventory does not exist. Raises AnsibleError if ansible-inventory cannot
-    read it."""
+    read it (see __init__)."""
 
     def __init__(
         self,
@@ -662,6 +702,12 @@ class Nodes:
         k8s_nodes: "Sequence[K8sNode] | None" = None,
         share_connections: bool = False,
     ) -> None:
+        """Read the hosts of the inventory with ansible-inventory. It connects to no node.
+
+        Raises NotFound if the inventory file does not exist. Raises AnsibleError if ansible-inventory is
+        not found or fails, WaitTimeout if it does not end in 300 seconds, and JSONError if its output has
+        a wrong form or has no group "all". Raises Error if share_connections cannot make its local
+        directory."""
         path = abs_path(inventory)
         if not os.path.exists(path):
             raise NotFound(f"no inventory at {inventory}")
@@ -679,7 +725,10 @@ class Nodes:
         )
         self._sockets = ""
         if share_connections:
-            self._sockets = tempfile.mkdtemp(prefix="ktest-api-")
+            try:
+                self._sockets = tempfile.mkdtemp(prefix="ktest-api-")
+            except OSError as e:
+                raise Error(f"share_connections: cannot make a local directory: {e}") from e
             self._ssh.multiplex(self._sockets)
             atexit.register(self.close)
 
@@ -692,7 +741,7 @@ class Nodes:
 
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
-            JSONError: the output of ansible-inventory is not a JSON object.
+            JSONError: the output of ansible-inventory has a wrong form.
             WaitTimeout: ansible-inventory does not end in 300 seconds."""
         with self._lock:  # the nodes can ask from many threads at the same time
             if self._inventory_data is None:
@@ -714,18 +763,24 @@ class Nodes:
             self._sockets = ""
 
     def __enter__(self) -> "Nodes":
+        """Returns the Nodes. Raises nothing."""
         return self
 
     def __exit__(self, kind: type[BaseException] | None, value: BaseException | None, tb: TracebackType | None) -> None:
+        """Call close(). Raises nothing."""
         self.close()
 
     def __iter__(self) -> Iterator[Node]:
+        """Returns an iterator over the nodes, sorted by name. Raises nothing."""
         return iter(self._nodes)
 
     def __len__(self) -> int:
+        """Returns the count of the nodes. Raises nothing."""
         return len(self._nodes)
 
     def __getitem__(self, index: int) -> Node:
+        """Returns the node at the index, in the order of the names. Raises IndexError if there is no node
+        at the index, as a list."""
         return self._nodes[index]
 
     def run(self, fn: Callable[[Node], T]) -> builtins.list[T]:
@@ -755,7 +810,7 @@ class Nodes:
             The other nodes, as a NodeGroup.
 
         Raises:
-            InvalidValue: no node has the name or the address."""
+            InvalidValue: no node has the name or the address. The name is a value of the caller."""
         this = self.get(name_of(node))
         if this is None:
             raise InvalidValue(f"no node {name_of(node)!r}; nodes: {[n.name for n in self._nodes]}")
@@ -771,7 +826,7 @@ class Nodes:
 
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
-            JSONError: the output of ansible-inventory is not a JSON object.
+            JSONError: the output of ansible-inventory has a wrong form.
             WaitTimeout: ansible-inventory does not end in 300 seconds."""
         with self._lock:
             if self._group_vars is None:
@@ -787,6 +842,6 @@ class Nodes:
 
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
-            JSONError: the output of ansible-inventory is not a JSON object.
+            JSONError: the output of ansible-inventory has a wrong form.
             WaitTimeout: ansible-inventory does not end in 300 seconds."""
         return NodeGroup(sorted((n for n in self._nodes if name in n.inventory.groups), key=lambda n: n.name))

@@ -14,15 +14,34 @@ class Handle:
     is lost."""
 
     def __init__(self, restore: Callable[[], None] | None = None) -> None:
+        """Keep the function that restores the old state. None makes a Handle whose undo() does nothing.
+        Raises nothing."""
         self._restore = restore
 
     def undo(self) -> None:
-        """Restore the state from before the change. A second undo() does nothing.
+        """Restore the state from before the change. After an undo() that succeeds, a second undo() does
+        nothing. If an undo() fails, the next undo() tries the whole restore again. The action that made
+        the Handle tells what its undo() does:
+
+        - k8s.apply(), k8s.namespace(): for each object, the newest first, apply the old object again, or
+          delete an object that did not exist and wait up to 600 s until it is gone. An object that is
+          gone already is not an error.
+        - k8s.label(), k8s.annotate(), k8s.patch() (merge or strategic), k8s.scale(), k8s.cordon(),
+          k8s.uncordon(): set the old values of the changed keys with a merge patch.
+        - k8s.patch(type="json"): raises Error, because a json patch has no undo.
+        - node.replace_file(): node.restore_file(path) moves the saved original back.
+        - A Handle of an action with ignore_not_found=True that found no object: nothing.
 
         Raises:
-            Error: the restore fails. Then a second undo() tries again. The subclass tells the cause:
-                NotFound (the object or the original is gone), KubeError, CommandFailed, Unreachable or
-                WaitTimeout."""
+            NotFound: the object to restore is gone (KubeNotFound: the patched object, or the namespace
+                of an object to apply again), or the saved original of replace_file() is gone.
+            KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
+            CommandFailed: the move of restore_file() fails.
+            Unreachable: the API or SSH does not answer.
+            WaitTimeout: the API or the command does not answer in time, or a deleted object is still
+                there after 600 s.
+            Error: the Handle is of a json patch."""
         if self._restore is not None:
             self._restore()
             self._restore = None
@@ -37,7 +56,7 @@ class Result:
 
     @property
     def ok(self) -> bool:
-        """Tells if the command succeeded.
+        """Tells if the command succeeds.
 
         Returns:
             True if the exit code is 0.
@@ -98,4 +117,5 @@ class WaitResult:
     state: Any
 
     def __bool__(self) -> bool:
+        """Returns ok: a WaitResult is true if the wait reached its condition. Raises nothing."""
         return self.ok

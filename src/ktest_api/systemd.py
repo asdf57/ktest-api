@@ -59,6 +59,8 @@ class BootTimeline:
 
 
 def _props(text: str) -> dict[str, str]:
+    """Returns the Key=value lines of systemctl show as a dict. Lines with no "=" are left out. Raises
+    nothing."""
     out: dict[str, str] = {}
     for line in text.splitlines():
         key, sep, value = line.partition("=")
@@ -75,8 +77,8 @@ _UNIT_PROPS = (
 
 
 def _units(out: str) -> dict[str, Unit | None]:
-    """The units in the output of `systemctl show -p _UNIT_PROPS`, by their Id. A unit that is not found
-    has None. Raises JSONError for a number of a wrong form."""
+    """Returns the units in the output of `systemctl show -p _UNIT_PROPS`, by their Id. A unit that is not
+    found has None. A block with no Id is left out. Raises JSONError for a number of a wrong form."""
     found: dict[str, Unit | None] = {}
     for block in out.split("\n\n"):
         p = _props(block)
@@ -94,6 +96,8 @@ def _units(out: str) -> dict[str, Unit | None]:
 
 
 def _unit(name: str, p: dict[str, str]) -> Unit:
+    """Returns the Unit of the properties p. Raises ValueError for a number of a wrong form: _units turns
+    it into JSONError."""
     return Unit(
         name=name,
         active_state=p.get("ActiveState", ""),
@@ -110,16 +114,19 @@ def _unit(name: str, p: dict[str, str]) -> Unit:
 
 
 def _props_args(raw: bool) -> list[str]:
-    """The arguments of systemctl show: all properties with raw, else only the ones that Unit reads."""
+    """Returns the arguments of systemctl show: none (all properties) with raw, else -p with the ones that
+    Unit reads. Raises nothing."""
     return [] if raw else ["-p", _UNIT_PROPS]
 
 
 def _first(*values: float | None) -> float:
-    """The first value that is not None, or 0."""
+    """Returns the first value that is not None, or 0.0 if all are None. Raises nothing."""
     return next((v for v in values if v is not None), 0.0)
 
 
 def _usec(value: str | None) -> float | None:
+    """Returns microseconds as seconds, or None for None, "" or "0" (never). Raises ValueError if the
+    value is not an integer."""
     if not value or value == "0":
         return None
     return round(int(value) / 1e6, 3)
@@ -129,6 +136,7 @@ class Systemd:
     """systemd on a node (node.systemd): the boot milestones and the start of each unit."""
 
     def __init__(self, node: Node) -> None:
+        """Keep the node. It runs nothing. Raises nothing."""
         self._node = node
 
     def boot_timeline(
@@ -144,11 +152,13 @@ class Systemd:
 
         Returns:
             The BootTimeline. A unit, a file or a process that is not there has None. A unit has the name
-            that systemd gives it: "kubelet" gives the key "kubelet.service".
+            that systemd gives it: "kubelet" gives the key "kubelet.service". userspace and boot_finished
+            are None if systemd does not tell them (boot_finished: the boot is not finished).
 
         Raises:
-            InvalidValue: a unit name has a wrong form.
-            CommandFailed: systemctl, stat, pgrep or the read of /proc fails.
+            InvalidValue: a unit name has a wrong form. Nothing runs then.
+            CommandFailed: systemctl, stat, pgrep or the read of /proc fails, for example without sudo
+                rights. A file that does not exist and a process that is not there are not failures.
             JSONError: a value of systemctl or /proc has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -188,7 +198,9 @@ class Systemd:
         return timeline
 
     def _file_time(self, path: str, btime: int) -> float | None:
-        """The mtime of the file in seconds since the boot, or None if the file does not exist."""
+        """Returns the mtime of the file in seconds since the boot (btime), or None if stat reports "No such
+        file". Raises CommandFailed if stat fails for another cause, JSONError if the mtime is not a number,
+        and Unreachable or WaitTimeout from the command."""
         res = self._node.run(["stat", "-c", "%Y", "--", path], check=False, sudo=True)
         if not res.ok and "No such file" in res.stderr:
             return None
@@ -200,7 +212,9 @@ class Systemd:
             raise JSONError(f"{self._node.name}: stat -c %Y {path}: not a number: {res.stdout!r}") from e
 
     def _process_start(self, name: str) -> float | None:
-        """The start of the oldest process with the name, in seconds since the boot, or None if there is none."""
+        """Returns the start of the oldest process with the exact name, in seconds since the boot, or None if
+        pgrep finds none (exit code 3 with no stderr). Raises CommandFailed if pgrep or awk fails, JSONError
+        if the start is not a number, and Unreachable or WaitTimeout from the command."""
         cmd = f"pid=$(pgrep -xo -- {shlex.quote(name)}) || exit 3\nawk '{{print $22}}' /proc/$pid/stat"
         res = self._node.run(cmd, check=False, sudo=True)
         if res.rc == 3 and not res.stderr.strip():
@@ -222,7 +236,8 @@ class Systemd:
         for each unit).
 
         Returns:
-            The units.
+            The units that started, sorted by their start, then by name. Units that are not found are
+            left out.
 
         Raises:
             CommandFailed: systemctl fails.

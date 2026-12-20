@@ -35,6 +35,8 @@ class CommandFailed(Error):
     """A node command exits with a code other than 0, and check=True. .result holds rc, stdout and stderr."""
 
     def __init__(self, node: str, cmd: str, result: "Result") -> None:
+        """The message has the node, the command, the exit code and the cause: stderr, else stdout, else
+        "no output" (at most 500 characters). Raises nothing."""
         cause = result.stderr.strip() or result.stdout.strip() or "no output"  # mstflint writes errors to stdout
         super().__init__(f"{node}: `{cmd}` exited {result.rc}: {cause[:500]}")
         self.result = result
@@ -46,6 +48,8 @@ class WaitTimeout(Error, TimeoutError):
     state that the call saw."""
 
     def __init__(self, what: str, result: "WaitResult") -> None:
+        """The message has what the call waited for, the seconds, and the last state as JSON (at most 1000
+        characters). Raises nothing."""
         super().__init__(
             f"{what} not reached after {result.elapsed:.0f}s; last state: {json.dumps(result.state)[:1000]}"
         )
@@ -64,6 +68,8 @@ class StatusError(KubeError):
     """An error response of the API. str() is the Status message."""
 
     def __init__(self, code: int, reason: str, message: str) -> None:
+        """Keep the HTTP code and the reason of the API. The message is the Status message. Raises
+        nothing."""
         super().__init__(message)
         self.code = code
         self.reason = reason
@@ -83,6 +89,7 @@ class RegistryError(Error):
     `code` is the HTTP status of a refusal, or 0 if there is none."""
 
     def __init__(self, message: str, image: str, code: int = 0) -> None:
+        """Keep the image and the HTTP status of a refusal (0 if there is none). Raises nothing."""
         super().__init__(message)
         self.image = image
         self.code = code
@@ -93,6 +100,7 @@ class DebError(Error):
     status of a refusal, or 0 if there is none."""
 
     def __init__(self, message: str, code: int = 0) -> None:
+        """Keep the HTTP status of a refusal (0 if there is none). Raises nothing."""
         super().__init__(message)
         self.code = code
 
@@ -102,6 +110,7 @@ class OsbError(Error):
     refusal, or 0 if there is none."""
 
     def __init__(self, message: str, code: int = 0) -> None:
+        """Keep the HTTP status of a refusal (0 if there is none). Raises nothing."""
         super().__init__(message)
         self.code = code
 
@@ -111,5 +120,6 @@ class ConcourseError(Error):
     refusal, or 0 if there is none."""
 
     def __init__(self, message: str, code: int = 0) -> None:
+        """Keep the HTTP status of a refusal (0 if there is none). Raises nothing."""
         super().__init__(message)
         self.code = code

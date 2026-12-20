@@ -103,8 +103,14 @@ PRESSURE = ("cpu", "memory", "io")
 
 
 def ask(fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
-    """Call a ktest-api method for a tool, and log the call to stderr. A ktest-api error becomes a
-    ToolError: the agent gets its message."""
+    """Call a ktest-api method for a tool, and log the call to stderr.
+
+    Returns:
+        The result of fn, as fn returns it.
+
+    Raises:
+        ToolError: fn raises a ktest_api.Error. The agent gets its message. Other exceptions of fn
+            pass through unchanged."""
     owner = getattr(fn, "__self__", None)
     where = f" on {owner.name}" if isinstance(owner, Node) else ""
     print(f"call {getattr(fn, '__qualname__', fn)}{where} {args} {kwargs}", file=sys.stderr, flush=True)
@@ -115,19 +121,37 @@ def ask(fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
 
 
 def as_dicts(items: list[Any]) -> list[dict[str, Any]]:
-    """Dataclass objects as dicts."""
+    """Convert dataclass objects to dicts.
+
+    Returns:
+        One dict for each item, in the same order.
+
+    Raises:
+        Nothing."""
     return [dataclasses.asdict(i) for i in items]
 
 
 def at_most(limit: int, value: int, what: str) -> int:
-    """The value, if it is from 1 to limit. Raises ToolError if not."""
+    """Check that a limit of the agent is from 1 to limit.
+
+    Returns:
+        The value, unchanged.
+
+    Raises:
+        ToolError: the value is less than 1 or more than limit."""
     if not 1 <= value <= limit:
         raise ToolError(f"{what} must be from 1 to {limit}")
     return value
 
 
 def file_refusal(path: str) -> str | None:
-    """Why node_file does not read the path, or None if it reads it."""
+    """Tell why node_file does not read the path.
+
+    Returns:
+        The reason as text, or None if node_file reads the path.
+
+    Raises:
+        Nothing."""
     if not path.startswith("/") or posixpath.normpath(path) != path:
         return "give an absolute path without '.', '..' or '//'"
     if not path.startswith(FILE_DIRS):
@@ -138,7 +162,13 @@ def file_refusal(path: str) -> str | None:
 
 
 def not_secret(kind: str) -> str:
-    """The kind, if k8s_get and k8s_list may read it. Raises ToolError for a Secret."""
+    """Check that k8s_get and k8s_list may read the kind.
+
+    Returns:
+        The kind, unchanged.
+
+    Raises:
+        ToolError: the kind is Secret (the case does not matter)."""
     if kind.lower() in SECRET_KINDS:
         raise ToolError(f"the tools do not read the kind {kind}")
     return kind
@@ -148,11 +178,13 @@ class ReadTools:
     """The tools that only read. Each public method is a tool, and the server always offers it."""
 
     def __init__(self, api: Platform, ci: Concourse | None = None) -> None:
+        """Keep the Platform, and the Concourse for ci_build_log (None: the server has no CI tool).
+        Raises nothing."""
         self.api = api
         self.ci = ci  # None: the server has no CI tool
 
     def _node(self, name: str) -> Node:
-        """The node with this name. A wrong name goes to the agent as a ToolError."""
+        """Returns the node with this name or address. Raises ToolError if the site has no such node."""
         node = ask(self.api.node, name)
         if node is None:
             raise ToolError(f"no node {name!r}; nodes: {[n.name for n in self.api.nodes]}")
@@ -160,7 +192,13 @@ class ReadTools:
 
     def nodes(self) -> list[dict[str, Any]]:
         """The nodes of the site: the name to give the other tools, the address, the inventory groups,
-        and if the node is in the cluster."""
+        and if the node is in the cluster.
+
+        Returns:
+            One row for each node of the inventory.
+
+        Raises:
+            Nothing."""
         return [
             {"name": n.name, "address": n.address, "groups": n.inventory.groups, "in_cluster": n.in_cluster}
             for n in self.api.nodes
@@ -182,7 +220,16 @@ class ReadTools:
         since/until: a journalctl time ("-10m", "2026-12-15 10:00:00"). text: only the entries whose
         message contains this text (literal, case-sensitive, at most 200 characters). priority: for
         example "err" or "0..3". kernel=true gives the kernel messages (as dmesg). t is the seconds
-        since the boot."""
+        since the boot.
+
+        Returns:
+            matched (the count of entries that match) and the entries. The entries are empty if nothing
+            matches or the boot is not in the journal.
+
+        Raises:
+            ToolError: the node is not in the site; text has a wrong length; max_entries is not from 1 to
+                1000; a unit, a priority or a time has a wrong form. A failure of ktest-api (SSH, a command,
+                the API, the time) also gives a ToolError with its message."""
         if text is not None and not 1 <= len(text) <= TEXT_LIMIT:
             raise ToolError(f"text must have 1 to {TEXT_LIMIT} characters")
         j = ask(
@@ -201,7 +248,16 @@ class ReadTools:
     def node_file(self, node: str, path: str) -> dict[str, Any]:
         """The content of a file on a node under /etc, /proc, /sys or /var/log. A sysctl is also a file.
         The tool refuses files that can hold a secret (keys, kubeconfigs, /etc/shadow, ...). The
-        answer has at most 65536 characters: truncated tells if the file is longer."""
+        answer has at most 65536 characters: truncated tells if the file is longer.
+
+        Returns:
+            exists=false if the file does not exist. Else exists=true, the real path, truncated and
+            the content.
+
+        Raises:
+            ToolError: the node is not in the site; the tool refuses the path or the real path after
+                the symlinks. A failure of ktest-api (SSH, a command, the API, the time) also gives a
+                ToolError with its message."""
         n = self._node(node)
         why = file_refusal(path)
         if why:
@@ -219,21 +275,43 @@ class ReadTools:
 
     def node_processes(self, node: str, name: str = "") -> list[dict[str, Any]]:
         """The processes on a node whose command name contains name (literal; empty: all). Each has
-        its state as the STAT column of ps (R, S, D, Z, ...), its age in seconds and its command line."""
+        its state as the STAT column of ps (R, S, D, Z, ...), its age in seconds and its command line.
+
+        Returns:
+            The processes. The list is empty if no process matches.
+
+        Raises:
+            ToolError: the node is not in the site; name has more than 200 characters. A failure of ktest-api
+                (SSH, a command, the API, the time) also gives a ToolError with its message."""
         if len(name) > TEXT_LIMIT:
             raise ToolError(f"name must have at most {TEXT_LIMIT} characters")
         return as_dicts(ask(self._node(node).processes, re.escape(name)))
 
     def node_packages(self, node: str, pattern: str = "*") -> list[dict[str, Any]]:
         """The dpkg packages on a node whose names match pattern: a package name with the glob
-        characters *, ? and [...], for example "kube*"."""
+        characters *, ? and [...], for example "kube*".
+
+        Returns:
+            The packages. The list is empty if none matches.
+
+        Raises:
+            ToolError: the node is not in the site; the pattern has a wrong form. A failure of ktest-api (SSH,
+                a command, the API, the time) also gives a ToolError with its message."""
         return as_dicts(ask(self._node(node).dpkg.packages, pattern))
 
     def node_kernel_problems(self, node: str, boot: int | None = 0, max_entries: int = 200) -> dict[str, Any]:
         """A short form for common kernel problems: hung tasks, OOM kills, Oops and BUG, lockups,
         segfaults, disk I/O errors, a full conntrack table. boot: 0 is the current boot, -1 the previous,
         null all boots. For other messages, or the messages around one, use node_journal with kernel=true
-        and since/until."""
+        and since/until.
+
+        Returns:
+            matched (the count of entries that match) and the entries. The entries are empty if there
+            is no problem.
+
+        Raises:
+            ToolError: the node is not in the site; max_entries is not from 1 to 1000. A failure of ktest-api
+                (SSH, a command, the API, the time) also gives a ToolError with its message."""
         j = ask(
             self._node(node).journal.kernel_problems,
             boot=boot,
@@ -244,12 +322,27 @@ class ReadTools:
     def node_journal_boots(self, node: str) -> list[dict[str, Any]]:
         """The boots in the journal of a node, oldest first. index is the boot for node_journal. The
         times of the first and last entry are Unix seconds; the last entry before a crash is the last
-        sign of life."""
+        sign of life.
+
+        Returns:
+            The boots.
+
+        Raises:
+            ToolError: the node is not in the site. A failure of ktest-api (SSH, a command, the API, the time)
+                also gives a ToolError with its message."""
         return as_dicts(ask(self._node(node).journal.boots))
 
     def node_resources(self, node: str) -> dict[str, Any]:
         """The memory (in MiB), the load average and the pressure (PSI) of a node. The pressure is the
-        text of /proc/pressure/<x>, or null if the kernel has no PSI."""
+        text of /proc/pressure/<x>, or null if the kernel has no PSI.
+
+        Returns:
+            memory_mib, load, cpus_online and pressure. A memory value is null if /proc/meminfo does
+            not have it.
+
+        Raises:
+            ToolError: the node is not in the site. A failure of ktest-api (SSH, a command, the API, the time)
+                also gives a ToolError with its message."""
         n = self._node(node)
         meminfo = ask(n.file, "/proc/meminfo") or ""
         mem = {k: int(v.split()[0]) // 1024 for k, v in (line.split(":", 1) for line in meminfo.splitlines())}
@@ -264,7 +357,14 @@ class ReadTools:
 
     def node_filesystems(self, node: str, pseudo: bool = False) -> list[dict[str, Any]]:
         """The mounted filesystems of a node with their size, use and inodes, in bytes. all=false leaves
-        out tmpfs, overlay and the other filesystems that use no disk; pseudo=true keeps them."""
+        out tmpfs, overlay and the other filesystems that use no disk; pseudo=true keeps them.
+
+        Returns:
+            One row for each mount, with used_percent (0 if the size is 0).
+
+        Raises:
+            ToolError: the node is not in the site. A failure of ktest-api (SSH, a command, the API, the time)
+                also gives a ToolError with its message."""
         found = ask(self._node(node).filesystems)
         return [
             dict(dataclasses.asdict(f), used_percent=round(100 * f.used / f.size) if f.size else 0)
@@ -274,7 +374,14 @@ class ReadTools:
 
     def node_certificates(self, node: str) -> list[dict[str, Any]]:
         """The Kubernetes certificates of a node (the kubeadm paths) with their end date and the days
-        that are left. A path that does not exist on the node is not in the list."""
+        that are left. A path that does not exist on the node is not in the list.
+
+        Returns:
+            The certificates. The list is empty if the node has none of the paths.
+
+        Raises:
+            ToolError: the node is not in the site. A failure of ktest-api (SSH, a command, the API, the time)
+                also gives a ToolError with its message."""
         n = self._node(node)
         now = time.time()
         found = []
@@ -288,7 +395,16 @@ class ReadTools:
         self, node: str, table: Table = "filter", chain: str | None = None, max_rules: int = 200
     ) -> dict[str, Any]:
         """The IPv4 iptables rules of a node. table: filter, nat, mangle, raw or security. Without chain: each chain
-        and its number of rules. With chain: the first max_rules rules of that chain."""
+        and its number of rules. With chain: the first max_rules rules of that chain.
+
+        Returns:
+            Without chain: the count of rules and the count for each chain. With chain: rules_total
+            and the first max_rules rules.
+
+        Raises:
+            ToolError: the node is not in the site; max_rules is not from 1 to 500; the table has no
+                such chain. A failure of ktest-api (SSH, a command, the API, the time) also gives a ToolError
+                with its message."""
         at_most(MAX_ITEMS, max_rules, "max_rules")
         chains = ask(self._node(node).netns.iptables, table)
         if chain is None:
@@ -304,20 +420,49 @@ class ReadTools:
 
     def node_containers(self, node: str, state: str | None = None) -> list[dict[str, Any]]:
         """The containers of the container runtime on a node, also the exited ones, oldest first.
-        state: created, running, exited or unknown. It works also when the API server is down."""
+        state: created, running, exited or unknown. It works also when the API server is down.
+
+        Returns:
+            The containers. The list is empty if none matches.
+
+        Raises:
+            ToolError: the node is not in the site. A failure of ktest-api (SSH, a command, the API, the time)
+                also gives a ToolError with its message."""
         return as_dicts(ask(self._node(node).cri.containers, state=state))
 
     def node_interfaces(self, node: str) -> list[dict[str, Any]]:
-        """The network interfaces of a node: the name, the kind, the MTU, up or down, the addresses."""
+        """The network interfaces of a node: the name, the kind, the MTU, up or down, the addresses.
+
+        Returns:
+            The interfaces.
+
+        Raises:
+            ToolError: the node is not in the site. A failure of ktest-api (SSH, a command, the API, the time)
+                also gives a ToolError with its message."""
         return as_dicts(ask(self._node(node).netns.interfaces))
 
     def node_units(self, node: str) -> list[dict[str, Any]]:
         """The systemd units that started in the current boot of a node, in the order of their start,
-        with their state, result and restarts. The times are seconds since the boot."""
+        with their state, result and restarts. The times are seconds since the boot.
+
+        Returns:
+            The units.
+
+        Raises:
+            ToolError: the node is not in the site. A failure of ktest-api (SSH, a command, the API, the time)
+                also gives a ToolError with its message."""
         return as_dicts(ask(self._node(node).systemd.unit_timeline))
 
     def k8s_get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> dict[str, Any] | None:
-        """One Kubernetes object, or null if it does not exist. The tool does not read Secrets."""
+        """One Kubernetes object. The tool does not read Secrets.
+
+        Returns:
+            The object, or null if it does not exist.
+
+        Raises:
+            ToolError: the kind is Secret; a name has a wrong form; the API does not know the kind or
+                refuses the call. A failure of ktest-api (SSH, a command, the API, the time) also gives a
+                ToolError with its message."""
         return ask(self.api.k8s.get, api_version, not_secret(kind), name, namespace)
 
     def k8s_list(
@@ -331,7 +476,15 @@ class ReadTools:
         max_items: int = 100,
     ) -> dict[str, Any]:
         """The Kubernetes objects of a kind, in one namespace or in all namespaces: the first max_items,
-        and the total. The tool does not read Secrets."""
+        and the total. The tool does not read Secrets.
+
+        Returns:
+            total and the first max_items items. The items are empty if none matches.
+
+        Raises:
+            ToolError: the kind is Secret; max_items is not from 1 to 500; the API does not know the
+                kind or refuses the call. A failure of ktest-api (SSH, a command, the API, the time) also
+                gives a ToolError with its message."""
         limit = at_most(MAX_ITEMS, max_items, "max_items")
         found = ask(
             self.api.k8s.list,
@@ -347,8 +500,17 @@ class ReadTools:
     def k8s_logs(
         self, namespace: str, pod: str, container: str | None = None, tail: int = 200, previous: bool = False
     ) -> str | None:
-        """The log of a container of a pod (null if the pod does not exist). previous=true gives the log of
-        the container before its last restart."""
+        """The log of a container of a pod. previous=true gives the log of the container before its last
+        restart.
+
+        Returns:
+            The log, or null if the pod or the container does not exist, or (previous=true) if the
+            container has no earlier run.
+
+        Raises:
+            ToolError: tail is not from 1 to 2000; a name has a wrong form; the API refuses the call. A
+                failure of ktest-api (SSH, a command, the API, the time) also gives a ToolError with its
+                message."""
         tail = at_most(MAX_LINES, tail, "tail")
         return ask(self.api.k8s.logs, namespace, pod, container=container, tail=tail, previous=previous)
 
@@ -356,19 +518,41 @@ class ReadTools:
         self, namespace: str | None = None, object_name: str | None = None, warnings_only: bool = False
     ) -> list[dict[str, Any]]:
         """The Kubernetes events, oldest first: the reason why a pod does not start, is killed or
-        restarts. namespace: null for all namespaces. object_name: only the events of that object."""
+        restarts. namespace: null for all namespaces. object_name: only the events of that object.
+
+        Returns:
+            The events. The list is empty if none matches.
+
+        Raises:
+            ToolError: a name has a wrong form; the API refuses the call. A failure of ktest-api (SSH, a
+                command, the API, the time) also gives a ToolError with its message."""
         events = ask(self.api.k8s.events, namespace=namespace, object_name=object_name, warnings_only=warnings_only)
         return [event_row(e) for e in events]
 
     def k8s_nodes(self) -> list[dict[str, Any]]:
         """The nodes as the API sees them: the conditions (Ready, MemoryPressure, DiskPressure, ...),
-        the taints, if they are cordoned, the allocatable resources and the versions."""
+        the taints, if they are cordoned, the allocatable resources and the versions.
+
+        Returns:
+            One row for each Node object.
+
+        Raises:
+            ToolError: the API refuses the call. A failure of ktest-api (SSH, a command, the API, the time)
+                also gives a ToolError with its message."""
         return [node_row(n) for n in ask(self.api.k8s.list, "v1", "Node")]
 
     def k8s_pods(
         self, namespace: str | None = None, selector: str | None = None, node: str | None = None
     ) -> list[dict[str, Any]]:
-        """The pods, with the state as the STATUS column of kubectl, ready, restarts and the node."""
+        """The pods, with the state as the STATUS column of kubectl, ready, restarts and the node.
+
+        Returns:
+            The pods. The list is empty if none matches.
+
+        Raises:
+            ToolError: a namespace, a selector or a node name has a wrong form; the API refuses the
+                call. A failure of ktest-api (SSH, a command, the API, the time) also gives a ToolError with
+                its message."""
         pods = ask(self.api.k8s.pods, namespace=namespace, selector=selector, node=node)
         return [{k: v for k, v in dataclasses.asdict(p).items() if k != "raw"} for p in pods]
 
@@ -388,7 +572,15 @@ class ReadTools:
           the tool stops reading there, so this is quick for a large log.
         - match: only the lines that contain this text (plain text, not a pattern). Each line then starts
           with its line number.
-        The tool reads at most 200 MB of a log; "truncated" is then true. "read" is the number of lines read."""
+        The tool reads at most 200 MB of a log; "truncated" is then true. "read" is the number of lines read.
+
+        Returns:
+            found=false if the build does not exist. Else found=true, read, truncated and the log.
+
+        Raises:
+            ToolError: the server has no Concourse; lines is not from 1 to 2000; start is less than 1;
+                Concourse refuses the call or the log stream breaks. A failure of ktest-api (SSH, a command,
+                the API, the time) also gives a ToolError with its message."""
         if self.ci is None:
             raise ToolError("the server has no Concourse")
         lines = at_most(MAX_LINES, lines, "lines")
@@ -426,7 +618,13 @@ ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")  # a color or cursor code in a termi
 
 
 def event_row(e: Event) -> dict[str, Any]:
-    """The fields of an event that tell what happened."""
+    """Get the fields of an event that tell what happened.
+
+    Returns:
+        The time, the type, the reason, the object, the message and the count.
+
+    Raises:
+        Nothing."""
     return {
         "time": e.time,
         "type": e.type,
@@ -438,7 +636,14 @@ def event_row(e: Event) -> dict[str, Any]:
 
 
 def node_row(n: dict[str, Any]) -> dict[str, Any]:
-    """The fields of a Node object that tell its health."""
+    """Get the fields of a Node object that tell its health.
+
+    Returns:
+        The name, the conditions, unschedulable, the taints, allocatable and the versions. A missing
+        field gives "", [] or {}.
+
+    Raises:
+        Nothing."""
     status, spec = n.get("status") or {}, n.get("spec") or {}
     info = status.get("nodeInfo") or {}
     return {
@@ -476,17 +681,32 @@ class WriteTools:
     --allow-write names it. A write tool does one narrow change."""
 
     def __init__(self, api: Platform) -> None:
+        """Keep the Platform. Raises nothing."""
         self.api = api
 
     def k8s_rollout_restart(self, kind: RestartKind, name: str, namespace: str) -> dict[str, str]:
         """Restart the pods of a Deployment, StatefulSet or DaemonSet, as `kubectl rollout restart`
-        does: the controller replaces each pod in turn. A restart has no undo."""
+        does: the controller replaces each pod in turn. A restart has no undo.
+
+        Returns:
+            The restarted object as kind/namespace/name.
+
+        Raises:
+            ToolError: the object does not exist; a name has a wrong form; the API refuses the call.
+                A failure of ktest-api (SSH, a command, the API, the time) also gives a ToolError with its
+                message."""
         ask(self.api.k8s.rollout_restart, kind, name, namespace)
         return {"restarted": f"{kind}/{namespace}/{name}"}
 
 
 def tool_names(cls: type) -> list[str]:
-    """The names of the tools of a tool class: its public methods."""
+    """Get the names of the tools of a tool class: its public methods.
+
+    Returns:
+        The names, in the order of the class.
+
+    Raises:
+        Nothing."""
     return [name for name in vars(cls) if not name.startswith("_")]
 
 
@@ -495,17 +715,24 @@ WRITE_HINT = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempo
 
 
 def check_write_tools(names: list[str]) -> None:
-    """Raises ValueError if a name is not a tool of WriteTools."""
+    """Check that each name is a tool of WriteTools.
+
+    Raises:
+        ValueError: a name is not a tool of WriteTools. The message lists the write tools."""
     unknown = sorted(set(names) - set(tool_names(WriteTools)))
     if unknown:
         raise ValueError(f"no write tool {', '.join(unknown)}; the write tools: {', '.join(tool_names(WriteTools))}")
 
 
 def build(read: ReadTools, write: WriteTools, allow_write: list[str] | None = None) -> MCPServer:
-    """The server with each tool of ReadTools, and the tools of WriteTools in allow_write. Without a
+    """Make the server with each tool of ReadTools, and the tools of WriteTools in allow_write. Without a
     Concourse: no ci_build_log.
 
-    Raises ValueError if allow_write has a name that is not a write tool."""
+    Returns:
+        The MCPServer. It does not run yet.
+
+    Raises:
+        ValueError: allow_write has a name that is not a write tool."""
     allowed = allow_write or []
     check_write_tools(allowed)
     server = MCPServer("ktest-api", instructions=INSTRUCTIONS)
@@ -518,6 +745,15 @@ def build(read: ReadTools, write: WriteTools, allow_write: list[str] | None = No
 
 
 def main() -> None:
+    """Read the command line and run the server on stdio until the agent closes it. A wrong argument
+    stops the program with the usage text (exit code 2).
+
+    Raises:
+        NotFound: the kubeconfig or the inventory does not exist.
+        KubeError: the kubeconfig is not valid.
+        AnsibleError: the inventory is not valid.
+        Unreachable: the cluster does not answer.
+        WaitTimeout: the cluster does not answer in time."""
     parser = argparse.ArgumentParser(
         prog="python -m ktest_api.mcp_server", description=__doc__.split("\n\n", maxsplit=1)[0]
     )

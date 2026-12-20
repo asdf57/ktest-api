@@ -14,23 +14,26 @@ class Deadline:
     """The time by which a call must end. Deadline() has no limit. Deadline(30) ends 30 seconds from now."""
 
     def __init__(self, seconds: float | None = None) -> None:
+        """Start the deadline: `seconds` from now, or no limit for None. Raises nothing."""
         self.at = None if seconds is None else time.monotonic() + seconds
 
     def remaining(self) -> float | None:
-        """The seconds left, or None if there is no limit."""
+        """Returns the seconds left (0.0 after the deadline), or None if there is no limit. Raises nothing."""
         return None if self.at is None else max(0.0, self.at - time.monotonic())
 
     def expired(self) -> bool:
+        """Returns True if the deadline is past, False before it or with no limit. Raises nothing."""
         return self.at is not None and time.monotonic() >= self.at
 
     def sleep(self, seconds: float) -> None:
-        """Sleep for `seconds`, but not past the deadline."""
+        """Sleep for `seconds`, but not past the deadline. Raises nothing."""
         rem = self.remaining()
         time.sleep(seconds if rem is None else min(seconds, rem))
 
 
 class Completed:
     def __init__(self, rc: int, stdout: bytes, stderr: bytes, duration: float, killed: bool) -> None:
+        """The result of run_command. killed is True if the deadline killed the command. Raises nothing."""
         self.rc = rc
         self.stdout = stdout
         self.stderr = stderr
@@ -39,8 +42,8 @@ class Completed:
 
 
 def _kill(proc: subprocess.Popen[bytes]) -> None:
-    """Kill the process group of the command. A child that holds the pipes open also stops, so the
-    readers get EOF."""
+    """Kill the process group of the command, and wait for the command. A child that holds the pipes open
+    also stops, so the readers get EOF. A group that has no process is not an error. Raises nothing."""
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -49,7 +52,8 @@ def _kill(proc: subprocess.Popen[bytes]) -> None:
 
 
 def _pump(stream: Any, sink: list[bytes], on_line: Callable[[str], None] | None) -> None:
-    """Read the stream to its end into `sink`. With on_line, also give each line to on_line."""
+    """Read the stream to its end into `sink`. With on_line, also give each line to on_line. Raises
+    nothing of its own: an exception of on_line stops the read in its thread."""
     if on_line is None:
         sink.append(stream.read())
         return
@@ -68,7 +72,8 @@ def _pump(stream: Any, sink: list[bytes], on_line: Callable[[str], None] | None)
 
 
 def _feed(pipe: Any, data: bytes) -> None:
-    """Write the data to the stdin pipe of a child, then close it. A child that stopped is not an error."""
+    """Write the data to the stdin pipe of a child, then close it. A child that stopped is not an error.
+    Raises nothing."""
     try:
         pipe.write(data)
         pipe.close()
@@ -87,7 +92,12 @@ def run_command(
     merge_stderr: bool = False,
 ) -> Completed:
     """Run a command until it ends. The command is killed at the deadline. With on_line, each line of
-    stdout and stderr goes to on_line when it arrives. The result also contains the lines."""
+    stdout and stderr goes to on_line when it arrives. The result also contains the lines.
+
+    Returns the Completed result. A command that the deadline killed has killed=True. A command that a
+    signal stopped has a negative rc. Raises OSError if the program cannot start (for example, it does
+    not exist): each caller turns it into its own error. An exception during the wait (for example
+    KeyboardInterrupt) kills the command and goes to the caller."""
     start = time.monotonic()
     proc = subprocess.Popen(
         args,
@@ -134,5 +144,5 @@ def run_command(
 
 def timestamp(fraction: bool = True) -> str:
     """Returns the current time as an RFC 3339 UTC time: 2026-12-07T10:00:00.123456Z. With
-    fraction=False, the time has whole seconds."""
+    fraction=False, the time has whole seconds. Raises nothing."""
     return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ" if fraction else "%Y-%m-%dT%H:%M:%SZ")

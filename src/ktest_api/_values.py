@@ -24,14 +24,14 @@ DEVICE_ADDRESS = re.compile(r"[A-Za-z0-9:._-]{1,64}")  # a sysfs device name: "0
 
 
 def unit_name(name: str) -> str:
-    """The name, if it is a systemd unit name or a glob of names. Raises InvalidValue if not."""
+    """Returns the name if it is a systemd unit name or a glob of names. Raises InvalidValue if not."""
     if not UNIT.fullmatch(name) or name.startswith("-"):
         raise InvalidValue(f"{name!r} is not a systemd unit name")
     return name
 
 
 def priority(value: str) -> str:
-    """The value, if it is a journal priority ("err", "3") or a range ("0..3"). Raises InvalidValue if
+    """Returns the value if it is a journal priority ("err", "3") or a range ("0..3"). Raises InvalidValue if
     not."""
     if not all(part in PRIORITY for part in value.split("..", 1)):
         raise InvalidValue(
@@ -41,49 +41,49 @@ def priority(value: str) -> str:
 
 
 def journal_time(value: str) -> str:
-    """The value, if it has the form of a journalctl time. Raises InvalidValue if not."""
+    """Returns the value if it has the form of a journalctl time. Raises InvalidValue if not."""
     if not JOURNAL_TIME.fullmatch(value):
         raise InvalidValue(f"{value!r} is not a journalctl time, for example -10m or 2026-12-15 10:00:00")
     return value
 
 
 def package_name(name: str) -> str:
-    """The name, if it is a dpkg package name (also name:arch). Raises InvalidValue if not."""
+    """Returns the name if it is a dpkg package name (also name:arch). Raises InvalidValue if not."""
     if not PACKAGE.fullmatch(name):
         raise InvalidValue(f"{name!r} is not a dpkg package name")
     return name
 
 
 def package_pattern(pattern: str) -> str:
-    """The pattern, if it is a dpkg name with glob characters (*, ?, [...]). Raises InvalidValue if not."""
+    """Returns the pattern if it is a dpkg name with glob characters (*, ?, [...]). Raises InvalidValue if not."""
     if not PACKAGE_PATTERN.fullmatch(pattern) or pattern.startswith("-"):
         raise InvalidValue(f"{pattern!r} is not a dpkg package name or glob")
     return pattern
 
 
 def table(name: str) -> Table:
-    """The name, if it is an iptables table. Raises InvalidValue if not."""
+    """Returns the name if it is an iptables table. Raises InvalidValue if not."""
     if name in TABLES:
         return cast(Table, name)
     raise InvalidValue(f"{name!r} is not an iptables table: give one of {', '.join(TABLES)}")
 
 
 def namespace(name: str) -> str:
-    """The name, if it is a Kubernetes namespace name (a DNS label). Raises InvalidValue if not."""
+    """Returns the name if it is a Kubernetes namespace name (a DNS label). Raises InvalidValue if not."""
     if not DNS_LABEL.fullmatch(name):
         raise InvalidValue(f"{name!r} is not a Kubernetes namespace name")
     return name
 
 
 def container(name: str) -> str:
-    """The name, if it is a container name (a DNS label). Raises InvalidValue if not."""
+    """Returns the name if it is a container name (a DNS label). Raises InvalidValue if not."""
     if not DNS_LABEL.fullmatch(name):
         raise InvalidValue(f"{name!r} is not a container name")
     return name
 
 
 def object_name(name: str) -> str:
-    """The name, if it can be the name of a Kubernetes object: 1 to 253 characters, no "/" or "%", and
+    """Returns the name if it can be the name of a Kubernetes object: 1 to 253 characters, no "/" or "%", and
     not "." or "..". The API checks the rules of each kind. Raises InvalidValue if not."""
     if not 1 <= len(name) <= 253 or "/" in name or "%" in name or name in (".", ".."):
         raise InvalidValue(f"{name!r} is not a Kubernetes object name")
@@ -91,28 +91,29 @@ def object_name(name: str) -> str:
 
 
 def api_version(value: str) -> str:
-    """The value, if it has the form of an apiVersion ("v1", "apps/v1"). Raises InvalidValue if not."""
+    """Returns the value if it has the form of an apiVersion ("v1", "apps/v1"). Raises InvalidValue if not."""
     if not API_VERSION.fullmatch(value):
         raise InvalidValue(f"{value!r} is not an apiVersion, for example v1 or apps/v1")
     return value
 
 
 def kind(name: str) -> str:
-    """The name, if it has the form of a Kubernetes kind ("Pod"). Raises InvalidValue if not."""
+    """Returns the name if it has the form of a Kubernetes kind ("Pod"). Raises InvalidValue if not."""
     if not KIND.fullmatch(name):
         raise InvalidValue(f"{name!r} is not a Kubernetes kind, for example Pod")
     return name
 
 
 def one_of(value: str, allowed: tuple[str, ...], what: str) -> str:
-    """The value, if it is in allowed. Raises InvalidValue if not."""
+    """Returns the value if it is in allowed. Raises InvalidValue if not."""
     if value not in allowed:
         raise InvalidValue(f"{value!r} is not a {what}: give one of {', '.join(allowed)}")
     return value
 
 
 def object_ref(api: str, kind_: str, name: str | None, ns: str | None) -> None:
-    """Check the parts of a reference to a Kubernetes object. Raises InvalidValue for a part of a wrong
+    """Check the parts of a reference to a Kubernetes object. A name or a namespace of None is not
+    checked. Raises InvalidValue for a part of a wrong
     form."""
     api_version(api)
     kind(kind_)
@@ -123,14 +124,14 @@ def object_ref(api: str, kind_: str, name: str | None, ns: str | None) -> None:
 
 
 def ifname(name: str) -> str:
-    """The name, if it is a Linux interface name. Raises InvalidValue if not."""
+    """Returns the name if it is a Linux interface name. Raises InvalidValue if not."""
     if not IFNAME.fullmatch(name) or name.startswith("-") or name in (".", ".."):
         raise InvalidValue(f"{name!r} is not an interface name")
     return name
 
 
 def device_address(address: str) -> str:
-    """The address, if it is a sysfs device name ("0000:3b:00.0"). Raises InvalidValue if not."""
+    """Returns the address if it is a sysfs device name ("0000:3b:00.0"). Raises InvalidValue if not."""
     if not DEVICE_ADDRESS.fullmatch(address) or address.startswith("-") or address in (".", ".."):
         raise InvalidValue(f"{address!r} is not a device address")
     return address

@@ -41,18 +41,20 @@ def seconds(value: Duration) -> float:
 
 
 def name_of(node: "Node | str") -> str:
+    """Returns the name of a node: the str as it is, or node.name. Raises nothing."""
     if isinstance(node, str):
         return node
     return node.name
 
 
 def abs_path(p: str) -> str:
-    """The absolute path, with ~ expanded."""
+    """Returns the absolute local path, with ~ expanded. Raises nothing."""
     return os.path.abspath(os.path.expanduser(p))
 
 
 def utc_seconds(text: str, fmt: str) -> float:
-    """The Unix time of a UTC time in the format fmt. Raises JSONError if the text does not have the format."""
+    """Returns the Unix time of a UTC time in the format fmt. Raises JSONError if the text does not have
+    the format."""
     try:
         return datetime.datetime.strptime(text, fmt).replace(tzinfo=datetime.UTC).timestamp()
     except ValueError as e:
@@ -63,14 +65,15 @@ PROGRESS_EVERY = 60.0  # seconds between the "still waiting" lines of a wait
 
 
 def progress_line(what: str, elapsed: float, timeout: float, status: object = None) -> str:
-    """The "still waiting" line of a long wait."""
+    """Returns the "still waiting" line of a long wait, with the status if it is not None. Raises nothing."""
     line = f"still waiting: {what} ({elapsed:.0f}s of {timeout:.0f}s)"
     return f"{line}: {status}" if status is not None else line
 
 
 def no_answer(what: str, e: OSError, timeout: float) -> Error:
-    """The error for an HTTP request with no HTTP answer: WaitTimeout if the time ran out, Unreachable for
-    each other cause (connection, DNS, TLS). urllib puts the cause of a URLError in its reason."""
+    """Returns the error for an HTTP request with no HTTP answer: WaitTimeout if the time ran out,
+    Unreachable for each other cause (connection, DNS, TLS). urllib puts the cause of a URLError in its
+    reason. Raises nothing: the caller raises the returned error."""
     if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
         return WaitTimeout(f"{what}: an answer", WaitResult(False, timeout, str(e)))
     return Unreachable(f"{what}: {e}")

@@ -19,8 +19,8 @@ from kubernetes.client.exceptions import ApiException
 from kubernetes.config.config_exception import ConfigException
 
 from ._util import PROGRESS_EVERY, progress_line
-from .errors import Error, InvalidValue, KubeError, KubeNotFound, StatusError, Unreachable, WaitTimeout
-from ._json import loads
+from .errors import Error, InvalidValue, JSONError, KubeError, KubeNotFound, StatusError, Unreachable, WaitTimeout
+from ._json import loads_dict
 from .result import WaitResult
 from ._proc import Deadline
 
@@ -28,12 +28,13 @@ JSON = dict[str, Any]
 
 
 def is_not_found(e: BaseException) -> bool:
+    """Returns True if e is a KubeNotFound (the API answered 404). Raises nothing."""
     return isinstance(e, KubeNotFound)
 
 
 def _within(e: Error, what: str) -> Error:
-    """The same error with `what` before its message. A StatusError keeps its class, code and reason. A
-    WaitTimeout keeps its result."""
+    """Returns the same error with `what` before its message. A StatusError keeps its class, code and
+    reason. A WaitTimeout is returned as it is. Raises nothing."""
     if isinstance(e, StatusError):
         return type(e)(e.code, e.reason, f"{what}: {e}")
     if isinstance(e, WaitTimeout):
@@ -50,24 +51,10 @@ class Ref:
 
     @override
     def __str__(self) -> str:
+        """Returns "Kind/name", or "Kind/namespace/name" for a namespaced object. Raises nothing."""
         if not self.namespace:
             return f"{self.kind}/{self.name}"
         return f"{self.kind}/{self.namespace}/{self.name}"
-
-    def to_json(self) -> JSON:
-        out: JSON = {"api_version": self.api_version, "kind": self.kind, "name": self.name}
-        if self.namespace:
-            out["namespace"] = self.namespace
-        return out
-
-    @classmethod
-    def from_json(cls, raw: JSON) -> "Ref":
-        return cls(
-            str(raw.get("api_version") or ""),
-            str(raw.get("kind") or ""),
-            str(raw.get("name") or ""),
-            str(raw.get("namespace") or ""),
-        )
 
 
 # --- the client --------------------------------------------------------------------------------
@@ -98,12 +85,14 @@ class PodState:
     settled: bool
 
     def to_json(self) -> JSON:
+        """Returns the fields as a dict, for the state of a wait. Raises nothing."""
         return {"namespace": self.namespace, "name": self.name, "state": self.state, "settled": self.settled}
 
 
 class Client:
     def __init__(self, kubeconfig: str, context: str = "") -> None:
-        """Raises KubeError if the kubeconfig cannot be read or has no such context."""
+        """Read the kubeconfig. Sends no request. Raises KubeError if the kubeconfig cannot be read, is
+        not valid, or has no such context."""
         try:
             self._api = kube_config.new_client_from_config(config_file=kubeconfig, context=context or None)
         except (ConfigException, OSError, yaml.YAMLError) as e:
@@ -124,13 +113,14 @@ class Client:
         body: Any = None,
         content_type: str = "application/json",
     ) -> Any:
-        """Do one API call, with JSON in and out.
+        """Do one API call, with JSON in and out. Returns the JSON object of the answer, or None if the
+        answer has no body.
 
         Raises StatusError if the API returns an error, KubeNotFound for the code 404. Raises Unreachable
         if the API does not answer, WaitTimeout if the deadline ends, and JSONError if the answer is not
-        JSON."""
+        a JSON object."""
         data = self.request_bytes(deadline, method, path, query, body, content_type)
-        return loads(data.decode(errors="replace"), f"{method} {path}") if data else None
+        return loads_dict(data.decode(errors="replace"), f"{method} {path}") if data else None
 
     def request_bytes(
         self,
@@ -141,11 +131,12 @@ class Client:
         body: Any = None,
         content_type: str = "application/json",
     ) -> bytes:
-        """Do one API call, and return the body of the response as it is (for example a pod log).
-        body is a JSON value: the client encodes it.
+        """Do one API call. Returns the body of the answer as it is (for example a pod log), b"" if
+        it has none. body is a JSON value: the client encodes it.
 
-        Raises StatusError if the API returns an error, KubeNotFound for the code 404. Raises Unreachable
-        if the API does not answer, and WaitTimeout if the deadline ends."""
+        Raises StatusError if the API answers with a code of 400 or more, KubeNotFound for the code 404.
+        Raises Unreachable if the API does not answer (connection, DNS, TLS), and WaitTimeout if the
+        deadline ends before or during the call."""
         start = time.monotonic()
         if deadline.expired():
             raise WaitTimeout(f'{method.title()} "{self.host}{path}": an answer', WaitResult(False, 0.0, None))
@@ -187,6 +178,10 @@ class Client:
     # --- discovery ---
 
     def _resources(self, deadline: Deadline, api_version: str, reset: bool = False) -> dict[str, _Mapping]:
+        """Returns the resources of an API group version by kind, from the cache or from discovery. A
+        group version that the API does not have (404) gives {}. reset=True reads discovery again.
+        Raises StatusError (not 404), Unreachable, WaitTimeout or JSONError as request() does, and
+        JSONError if a resource in the answer is not an object."""
         group, _, version = api_version.rpartition("/")
         key = (group, version)
         with self._lock:
@@ -204,6 +199,8 @@ class Client:
                 raise
             listing = {}
         for r in listing.get("resources") or []:
+            if not isinstance(r, dict):
+                raise JSONError(f"GET {path}: a resource is not a JSON object: {str(r)[:200]}")
             name = str(r.get("name") or "")
             if "/" in name:
                 continue
@@ -213,6 +210,9 @@ class Client:
         return found
 
     def _mapping(self, deadline: Deadline, api_version: str, kind: str, retry: bool = True) -> _Mapping:
+        """Returns the resource of a kind. With retry, a kind that is not in the cache reads discovery
+        again. Raises InvalidValue if api_version has more than one "/". Raises KubeError if the API does
+        not have the kind. Raises the errors of _resources()."""
         if api_version.count("/") > 1:
             raise InvalidValue(f"unexpected GroupVersion string: {api_version}")
         found = self._resources(deadline, api_version).get(kind)
@@ -224,6 +224,8 @@ class Client:
         return found
 
     def _url(self, m: _Mapping, namespace: str | None, name: str = "", sub: str = "") -> str:
+        """Returns the API path of the resource, the namespace ("" is "default", None is all namespaces),
+        the name and the subresource. Raises nothing."""
         url = m.path
         if m.namespaced and namespace is not None:
             url += "/namespaces/" + urllib.parse.quote(namespace or "default", safe="")
@@ -237,6 +239,8 @@ class Client:
     # --- objects ---
 
     def ref_of(self, deadline: Deadline, obj: JSON) -> Ref:
+        """Returns the Ref of an object. A namespaced kind with no namespace gets "default". Raises
+        InvalidValue, KubeError and the errors of request() as _mapping() does."""
         api_version, kind, meta = (
             str(obj.get("apiVersion") or ""),
             str(obj.get("kind") or ""),
@@ -249,7 +253,10 @@ class Client:
         return Ref(api_version, kind, str(meta.get("name") or ""), namespace)
 
     def apply(self, deadline: Deadline, obj: JSON) -> Ref:
-        """Server-side apply one object, as it is."""
+        """Server-side apply one object, as it is. Returns its Ref. Raises InvalidValue or KubeError (an
+        unknown kind) as _mapping() does. Raises StatusError if the API refuses the apply, KubeNotFound
+        (404) for example if its namespace does not exist. Raises Unreachable, WaitTimeout and
+        JSONError as request() does."""
         ref = self.ref_of(deadline, obj)
         meta = obj.setdefault("metadata", {})
         if ref.namespace:
@@ -271,6 +278,9 @@ class Client:
         return ref
 
     def get(self, deadline: Deadline, ref: Ref) -> JSON | None:
+        """Returns the object, or None if the API answers 404 (no object, or no namespace). Raises
+        InvalidValue or KubeError (an unknown kind) as _mapping() does. Raises StatusError for each other
+        error answer, and Unreachable, WaitTimeout and JSONError as request() does."""
         m = self._mapping(deadline, ref.api_version, ref.kind)
         try:
             obj: JSON = self.request(deadline, "GET", self._url(m, ref.namespace, ref.name))
@@ -281,6 +291,11 @@ class Client:
             raise _within(e, f"get {ref}") from e
 
     def list(self, deadline: Deadline, o: ListOptions) -> list[JSON]:
+        """Returns the objects of a kind, each with apiVersion and kind. [] if there is none. A
+        namespace that does not exist has no objects: []. Raises InvalidValue or KubeError (an unknown
+        kind, no discovery retry) as _mapping() does. Raises StatusError if the API refuses the list,
+        Unreachable, WaitTimeout and JSONError as request() does, and JSONError if an item is not an
+        object."""
         m = self._mapping(deadline, o.api_version, o.kind, retry=False)
         namespace = None if o.all_namespaces else (o.namespace or "default")
         query = {}
@@ -295,6 +310,8 @@ class Client:
         items: list[JSON] = []
         kind = o.kind
         for item in listing.get("items") or []:
+            if not isinstance(item, dict):
+                raise JSONError(f"list {o.kind}: an item is not a JSON object: {str(item)[:200]}")
             # As in the dynamic client, set apiVersion and kind of each item from the list.
             item.setdefault("apiVersion", listing.get("apiVersion", o.api_version))
             item.setdefault("kind", kind)
@@ -302,6 +319,10 @@ class Client:
         return items
 
     def patch(self, deadline: Deadline, ref: Ref, patch_type: str, patch: Any) -> None:
+        """Patch an object with a merge, strategic or json patch. Raises InvalidValue for another patch
+        type. Raises InvalidValue or KubeError (an unknown kind) as _mapping() does. Raises KubeNotFound if
+        the object does not exist, StatusError if the API refuses the patch, and Unreachable,
+        WaitTimeout and JSONError as request() does."""
         content = {
             "merge": "application/merge-patch+json",
             "strategic": "application/strategic-merge-patch+json",
@@ -323,11 +344,14 @@ class Client:
             raise _within(e, f"patch {ref}") from e
 
     def delete(self, deadline: Deadline, ref: Ref, wait: float, progress: Callable[[str], None] | None = None) -> None:
-        """Delete an object. When wait > 0, wait until the object is gone. `progress` gets a "still
-        waiting" line each PROGRESS_EVERY seconds.
+        """Delete an object, with foreground propagation. When wait > 0, wait until the object is gone.
+        An API error during the wait does not stop the wait. `progress` gets a "still waiting" line each
+        PROGRESS_EVERY seconds. Returns nothing.
 
-        Raises KubeNotFound if the object does not exist. Raises WaitTimeout if the object is still
-        present after `wait` seconds."""
+        Raises InvalidValue or KubeError (an unknown kind) as _mapping() does. Raises KubeNotFound if the
+        object does not exist, StatusError if the API refuses the delete, and Unreachable, WaitTimeout
+        and JSONError as request() does. Raises WaitTimeout if the object is still present after `wait`
+        seconds."""
         m = self._mapping(deadline, ref.api_version, ref.kind)
         body = {"kind": "DeleteOptions", "apiVersion": "v1", "propagationPolicy": "Foreground"}
         try:
@@ -354,12 +378,15 @@ class Client:
     # --- typed reads ---
 
     def server_version(self, deadline: Deadline) -> str:
+        """Returns the gitVersion of the API server, or "" if the answer has none. Raises StatusError,
+        Unreachable, WaitTimeout and JSONError as request() does."""
         info = self.request(deadline, "GET", "/version") or {}
         return str(info.get("gitVersion") or "")
 
 
 def pod_states(items: Iterable[JSON]) -> list[PodState]:
-    """The short state of each pod object, as in the STATUS column of kubectl."""
+    """Returns the short state of each pod object, as in the STATUS column of kubectl. Raises nothing
+    for objects of the API (a field of another type raises AttributeError)."""
     out = []
     for p in items:
         state, settled = pod_state(p)
@@ -370,7 +397,8 @@ def pod_states(items: Iterable[JSON]) -> list[PodState]:
 
 def pod_state(p: JSON) -> tuple[str, bool]:
     """Returns a short state as in the STATUS column of kubectl, and True if the pod is settled. A
-    settled pod is running and ready, or finished, and is not being deleted."""
+    settled pod is running and ready, or finished, and is not being deleted. Raises nothing for an
+    object of the API (a field of another type raises AttributeError)."""
     meta, status = p.get("metadata") or {}, p.get("status") or {}
     if meta.get("deletionTimestamp"):
         return "Terminating", False
@@ -391,6 +419,7 @@ def pod_state(p: JSON) -> tuple[str, bool]:
 
 
 def count_states(states: list[PodState]) -> dict[str, int]:
+    """Returns the count of the pods in each state. Raises nothing."""
     counts: dict[str, int] = {}
     for s in states:
         counts[s.state] = counts.get(s.state, 0) + 1
@@ -398,11 +427,14 @@ def count_states(states: list[PodState]) -> dict[str, int]:
 
 
 def format_counts(counts: dict[str, int]) -> str:
-    """Returns the counts as text, sorted: "ContainerCreating=3 Running=80"."""
+    """Returns the counts as text, sorted: "ContainerCreating=3 Running=80". Raises nothing."""
     return " ".join(f"{k}={counts[k]}" for k in sorted(counts))
 
 
 def _status_error(code: int, data: bytes) -> StatusError:
+    """Returns the error for an error answer of the API: KubeNotFound for 404, StatusError for each other
+    code. The message is the message of a Status object, or else the start of the body. Raises
+    nothing."""
     try:
         status = json.loads(data)
     except ValueError:
@@ -424,7 +456,8 @@ _ManifestLoader.add_constructor("tag:yaml.org,2002:timestamp", lambda loader, no
 
 
 def decode(manifest: str) -> list[JSON]:
-    """Returns the objects of a YAML (or JSON) manifest with one or more documents.
+    """Returns the objects of a YAML (or JSON) manifest with one or more documents. Empty documents are
+    left out: a manifest with no objects gives [].
 
     Raises InvalidValue if the manifest is not valid, or an object has no apiVersion, kind or metadata.name."""
     try:
@@ -462,7 +495,7 @@ SERVER_FIELDS = (
 
 def applyable(obj: JSON) -> JSON:
     """Returns a copy of an object from the API that can be applied again: without the status and
-    the metadata that the API server sets."""
+    the metadata that the API server sets. Raises nothing."""
     out = copy.deepcopy(obj)
     out.pop("status", None)
     meta = out.get("metadata")

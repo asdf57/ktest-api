@@ -137,13 +137,14 @@ class Cri:
     """The container runtime of the node, through crictl. Use node.cri to get it."""
 
     def __init__(self, node: "Node") -> None:
+        """Keep the node. The constructor runs no command. Raises nothing."""
         self.node = node
 
     def version(self) -> RuntimeVersion:
         """The versions of crictl, of the runtime and of the CRI API. crictl runs under sudo.
 
         Returns:
-            The RuntimeVersion.
+            The RuntimeVersion. A field that crictl does not print is "".
 
         Raises:
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
@@ -160,8 +161,10 @@ class Cri:
             The sandboxes. The list is empty if none matches.
 
         Raises:
-            CommandFailed: crictl fails, for example when it cannot reach the runtime.
-            JSONError: the output of crictl is not JSON or has an item with no ID.
+            CommandFailed: crictl fails, for example when it cannot reach the runtime, or the command that
+                reads the clock of the node fails.
+            JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
+                node gives no time and uptime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         boot, out = self._crictl(["pods", "-o", "json"])
@@ -177,8 +180,10 @@ class Cri:
             for the pod.
 
         Raises:
-            CommandFailed: crictl fails, for example when it cannot reach the runtime.
-            JSONError: the output of crictl is not JSON or has an item with no ID.
+            CommandFailed: crictl fails, for example when it cannot reach the runtime, or the command that
+                reads the clock of the node fails.
+            JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
+                node gives no time and uptime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         mine = [s for s in self.sandboxes() if s.pod_uid == pod.runtime_uid]
@@ -193,8 +198,10 @@ class Cri:
             The containers. The list is empty if none matches.
 
         Raises:
-            CommandFailed: crictl fails, for example when it cannot reach the runtime.
-            JSONError: the output of crictl is not JSON or has an item with no ID.
+            CommandFailed: crictl fails, for example when it cannot reach the runtime, or the command that
+                reads the clock of the node fails.
+            JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
+                node gives no time and uptime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         boot, out = self._crictl(["ps", "-a", "-o", "json"])
@@ -206,11 +213,14 @@ class Cri:
         for each container. crictl runs under sudo.
 
         Returns:
-            The ContainerStatus, or None if the runtime has no container with that ID.
+            The ContainerStatus, or None if the runtime has no container with that ID (crictl reports
+            "code = NotFound"). A time that is not set yet is None.
 
         Raises:
-            CommandFailed: crictl fails, for example when it cannot reach the runtime.
-            JSONError: the output of crictl is not JSON or has an item with no ID.
+            CommandFailed: crictl fails, for example when it cannot reach the runtime, or the command that
+                reads the clock of the node fails.
+            JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
+                node gives no time and uptime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cid = _cid(container)
@@ -223,11 +233,14 @@ class Cri:
         ...). crictl runs under sudo.
 
         Returns:
-            The Inspect, or None if the ID does not exist.
+            The Inspect, or None if the runtime has no container or sandbox with that ID (crictl reports
+            "code = NotFound"). .pid is None if the runtime shows no process.
 
         Raises:
-            CommandFailed: crictl fails, for example when it cannot reach the runtime.
-            JSONError: the output of crictl is not JSON.
+            CommandFailed: crictl fails, for example when it cannot reach the runtime, or the command that
+                reads the clock of the node fails.
+            JSONError: the output of crictl is not a JSON object or has no status ID, or the clock of the
+                node gives no time and uptime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         command = "inspectp" if sandbox or isinstance(item, Sandbox) else "inspect"
@@ -240,7 +253,8 @@ class Cri:
         lines. crictl runs under sudo.
 
         Returns:
-            The log, or None if the ID does not exist.
+            The log, or None if the runtime has no container with that ID (crictl reports "code =
+            NotFound"). A container with no output gives "".
 
         Raises:
             CommandFailed: crictl fails for another reason.
@@ -259,11 +273,13 @@ class Cri:
         """The images on the node. crictl runs under sudo.
 
         Returns:
-            The images.
+            The images. The list is empty if the node has none.
 
         Raises:
-            CommandFailed: crictl fails, for example when it cannot reach the runtime.
-            JSONError: the output of crictl is not JSON or has an item with no ID.
+            CommandFailed: crictl fails, for example when it cannot reach the runtime, or the command that
+                reads the clock of the node fails.
+            JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
+                node gives no time and uptime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         _, out = self._crictl(["images", "-o", "json"])
@@ -274,11 +290,14 @@ class Cri:
         example, containerd 2 gives no CPU and memory values for some containers. crictl runs under sudo.
 
         Returns:
-            One ContainerStats for each running container.
+            One ContainerStats for each running container. The list is empty if no container runs. A
+            value is None if the runtime does not give it.
 
         Raises:
-            CommandFailed: crictl fails, for example when it cannot reach the runtime.
-            JSONError: the output of crictl is not JSON or has an item with no ID.
+            CommandFailed: crictl fails, for example when it cannot reach the runtime, or the command that
+                reads the clock of the node fails.
+            JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
+                node gives no time and uptime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         _, out = self._crictl(["stats", "-o", "json"])
@@ -289,17 +308,20 @@ class Cri:
         container. The kubelet can start the container again. crictl runs under sudo.
 
         Raises:
-            NotFound: the runtime has no container with that ID (not with ignore_not_found=True).
+            NotFound: the runtime has no container with that ID. With ignore_not_found=True, the call skips
+                only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         self._act(["stop", "--timeout", str(int(timeout)), _cid(container)], ignore_not_found)
 
     def remove(self, container: "Container | str", timeout: int = 10, ignore_not_found: bool = False) -> None:
-        """Stop a container, then remove it. The method runs crictl stop, then crictl rm, under sudo.
+        """Stop a container, then remove it. The method runs crictl stop, then crictl rm, under sudo. If the
+        stop finds no container and ignore_not_found=True, the method does not run crictl rm.
 
         Raises:
-            NotFound: the runtime has no container with that ID (not with ignore_not_found=True).
+            NotFound: the runtime has no container with that ID. With ignore_not_found=True, the call skips
+                only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -310,7 +332,8 @@ class Cri:
         """Stop a pod sandbox and its containers. crictl runs under sudo.
 
         Raises:
-            NotFound: the runtime has no sandbox with that ID (not with ignore_not_found=True).
+            NotFound: the runtime has no sandbox with that ID. With ignore_not_found=True, the call skips
+                only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -318,10 +341,12 @@ class Cri:
 
     def remove_sandbox(self, sandbox: "Sandbox | str", ignore_not_found: bool = False) -> None:
         """Stop a pod sandbox, then remove it with its containers. The method runs crictl stopp, then crictl
-        rmp, under sudo.
+        rmp, under sudo. If the stop finds no sandbox and ignore_not_found=True, the method does not run
+        crictl rmp.
 
         Raises:
-            NotFound: the runtime has no sandbox with that ID (not with ignore_not_found=True).
+            NotFound: the runtime has no sandbox with that ID. With ignore_not_found=True, the call skips
+                only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -338,11 +363,14 @@ class Cri:
         - From crictl v1.24, the stdout of a failed command is lost.
 
         Returns:
-            The Result: the exit code, the stdout and the stderr of the command.
+            The Result: the exit code, the stdout and the stderr of the command. With check=False, a
+            command that exits with a code other than 0 also gives the Result.
 
         Raises:
-            NotFound: the runtime has no container with that ID.
-            CommandFailed: crictl cannot run the command, or check=True and the exit code is not 0.
+            NotFound: the runtime has no container with that ID (crictl reports "code = NotFound"). Also
+                with check=False.
+            CommandFailed: crictl cannot run the command (also with check=False), or check=True and the
+                exit code is not 0.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cmd = f"crictl exec {shlex.quote(_cid(container))} {shlex.join(argv)}"
@@ -363,7 +391,7 @@ class Cri:
         """Pull an image from its registry. crictl runs under sudo.
 
         Returns:
-            The image ID.
+            The image ID: the last word of the output of crictl.
 
         Raises:
             CommandFailed: crictl fails, for example when it cannot reach the runtime or the registry.
@@ -379,9 +407,10 @@ class Cri:
         """Run the exact command crictl <args> under sudo, so that a sudoers rule can allow exactly
         that command. The boot time comes from the clock of the node, read with no sudo.
 
-        Returns the boot time, in seconds since 1970, and the output. If missing_ok is True and the ID does not
-        exist, the output is None.
-        """
+        Returns the boot time, in seconds since 1970, and the output. If missing_ok is True and crictl
+        reports "code = NotFound", returns (0.0, None). Raises CommandFailed if crictl fails for another
+        cause or the clock command fails; JSONError if the clock gives no time and uptime; Unreachable and
+        WaitTimeout from node.run."""
         res = self.node.run(["crictl", *args], check=False, sudo=True)
         if res.rc != 0:
             if missing_ok and _not_found(res.stderr):
@@ -398,7 +427,8 @@ class Cri:
         """Run the exact command crictl <args> under sudo, for an action on an ID.
 
         Returns True if the ID exists, False if it does not exist and ignore_not_found is True.
-        Raises NotFound if the ID does not exist, and CommandFailed for another failure."""
+        Raises NotFound if the ID does not exist (not with ignore_not_found=True), CommandFailed for another
+        failure of crictl, and Unreachable or WaitTimeout from node.run."""
         res = self.node.run(["crictl", *args], check=False, sudo=True)
         if res.ok:
             return True
@@ -410,7 +440,13 @@ class Cri:
 
 
 def parse_version(out: str) -> RuntimeVersion:
-    """Read the output of `crictl --version && crictl version`."""
+    """Read the output of `crictl --version && crictl version`.
+
+    Returns:
+        The RuntimeVersion. A missing field is "".
+
+    Raises:
+        Nothing."""
     lines = out.splitlines()
     fields = dict(line.split(":", 1) for line in lines[1:] if ":" in line)
     fields = {k.strip(): v.strip() for k, v in fields.items()}
@@ -425,7 +461,13 @@ def parse_version(out: str) -> RuntimeVersion:
 
 
 def parse_sandboxes(out: str, boot: float) -> list[Sandbox]:
-    """Read the output of `crictl pods -o json`. boot is the boot time of the node, in seconds since 1970."""
+    """Read the output of `crictl pods -o json`. boot is the boot time of the node, in seconds since 1970.
+
+    Returns:
+        The sandboxes, oldest first. The list is empty if the output has no items.
+
+    Raises:
+        JSONError: the output is not a JSON object, or an item has no id."""
     found = []
     for raw in _items(out, "items", "pods"):
         meta = raw.get("metadata") or {}
@@ -448,7 +490,13 @@ def parse_sandboxes(out: str, boot: float) -> list[Sandbox]:
 
 
 def parse_containers(out: str, boot: float) -> list[Container]:
-    """Read the output of `crictl ps -a -o json`. boot is the boot time of the node, in seconds since 1970."""
+    """Read the output of `crictl ps -a -o json`. boot is the boot time of the node, in seconds since 1970.
+
+    Returns:
+        The containers, oldest first. The list is empty if the output has no items.
+
+    Raises:
+        JSONError: the output is not a JSON object, or an item has no id."""
     found = []
     for raw in _items(out, "containers", "ps"):
         labels = _strings(raw.get("labels"))
@@ -474,7 +522,13 @@ def parse_containers(out: str, boot: float) -> list[Container]:
 
 
 def parse_inspect(out: str, sandbox: bool) -> Inspect:
-    """Read the output of `crictl inspect -o json <id>`, or of inspectp for a sandbox."""
+    """Read the output of `crictl inspect -o json <id>`, or of inspectp for a sandbox.
+
+    Returns:
+        The Inspect. .pid is None if info.pid is not a positive number.
+
+    Raises:
+        JSONError: the output is not a JSON object, or the status has no id."""
     raw = loads_dict(out, "crictl inspect")
     st = raw.get("status") or {}
     pid = dig(raw, "info", "pid")
@@ -491,7 +545,13 @@ def parse_inspect(out: str, sandbox: bool) -> Inspect:
 
 
 def parse_status(out: str, boot: float) -> ContainerStatus:
-    """Read the output of `crictl inspect -o json <id>`. boot is the boot time of the node, in seconds since 1970."""
+    """Read the output of `crictl inspect -o json <id>`. boot is the boot time of the node, in seconds since 1970.
+
+    Returns:
+        The ContainerStatus. A time that is not set is None.
+
+    Raises:
+        JSONError: the output is not a JSON object, or the status has no id."""
     raw = loads_dict(out, "crictl inspect")
     st = raw.get("status") or {}
     return ContainerStatus(
@@ -508,7 +568,13 @@ def parse_status(out: str, boot: float) -> ContainerStatus:
 
 
 def parse_images(out: str) -> list[Image]:
-    """Read the output of `crictl images -o json`."""
+    """Read the output of `crictl images -o json`.
+
+    Returns:
+        The images. The list is empty if the output has no items.
+
+    Raises:
+        JSONError: the output is not a JSON object, or an item has no id."""
     return [
         Image(
             id=_id(raw, "images"),
@@ -523,7 +589,13 @@ def parse_images(out: str) -> list[Image]:
 
 
 def parse_stats(out: str) -> list[ContainerStats]:
-    """Read the output of `crictl stats -o json`."""
+    """Read the output of `crictl stats -o json`.
+
+    Returns:
+        One ContainerStats for each item. The list is empty if the output has no items.
+
+    Raises:
+        JSONError: the output is not a JSON object, or an item has no attributes.id."""
     return [
         ContainerStats(
             container_id=_id(raw.get("attributes") or {}, "stats"),
@@ -540,12 +612,15 @@ _EXEC_EXIT = re.compile(r"command terminated with exit code (\d+)")
 
 
 def exec_status(stderr: str) -> tuple[int | None, str]:
-    """Read the stderr of a failed `crictl exec` without --sync.
+    """Read the stderr of a failed `crictl exec` without --sync. crictl writes its message on the last
+    line. Each version from v1.11 does this.
 
-    Returns the exit code of the command and the stderr of the command. crictl writes its message on the last line.
-    Each version from v1.11 does this. The exit code is None when crictl itself failed, for example when the
-    container does not exist.
-    """
+    Returns:
+        The exit code of the command and the stderr of the command. The exit code is None when crictl
+        itself failed, for example when the container does not exist: then the stderr is all the input.
+
+    Raises:
+        Nothing."""
     lines = stderr.rstrip("\n").split("\n")
     match = _EXEC_EXIT.search(lines[-1])
     if match is None:
@@ -555,28 +630,31 @@ def exec_status(stderr: str) -> tuple[int | None, str]:
 
 
 def _bool_or_none(value: Any) -> bool | None:
+    """Returns the value if it is a bool, or None. Raises nothing."""
     return value if isinstance(value, bool) else None
 
 
 def _cid(item: "Container | Sandbox | str") -> str:
+    """Returns the ID of a container or a sandbox, or the str as it is. Raises nothing."""
     return item if isinstance(item, str) else item.id
 
 
 def _not_found(text: str) -> bool:
-    """Find the gRPC code NotFound in a crictl message. Each version from v1.11 uses it for a missing ID."""
+    """Find the gRPC code NotFound in a crictl message. Each version from v1.11 uses it for a missing ID.
+    Returns True if the text has "code = NotFound". It is a text match. Raises nothing."""
     return "code = NotFound" in text
 
 
 def _since_or_none(value: Any, boot: float) -> float | None:
-    """Change a CRI time to seconds since the boot. Returns None if the time is not set."""
+    """Change a CRI time to seconds since the boot. Returns None if the time is not set or cannot be read.
+    Raises nothing."""
     seconds = _epoch(value)
     return round(seconds - boot, 3) if seconds is not None else None
 
 
 def _value(stats: Any, key: str) -> int | None:
     """Read a UInt64Value of the CRI stats, for example {"key": {"value": "123"}}. Returns None if the runtime does not
-    give it.
-    """
+    give it. A value that is not a number gives 0. Raises nothing."""
     if not isinstance(stats, dict) or not isinstance(stats.get(key), dict):
         return None
     inner = stats[key]
@@ -584,11 +662,14 @@ def _value(stats: Any, key: str) -> int | None:
 
 
 def _items(out: str, key: str, command: str) -> list[dict[str, Any]]:
+    """Returns the objects of the list `key` in the JSON output. A missing list gives []. Raises JSONError
+    if the output is not a JSON object."""
     data = loads_dict(out, f"crictl {command}")
     return [item for item in data.get(key) or [] if isinstance(item, dict)]
 
 
 def _id(raw: dict[str, Any], command: str) -> str:
+    """Returns the id of an item. Raises JSONError if the id is missing or empty."""
     value = _str(raw, "id")
     if not value:
         raise JSONError(f"crictl {command}: an item has no id: {json.dumps(raw)[:300]}")
@@ -596,20 +677,22 @@ def _id(raw: dict[str, Any], command: str) -> str:
 
 
 def _str(raw: Any, *path: str) -> str:
-    """The string at the path, or "" if it is missing or not a string."""
+    """Returns the string at the path, or "" if it is missing or not a string. Raises nothing."""
     value = dig(raw, *path)
     return value if isinstance(value, str) else ""
 
 
 def _state(value: Any, prefix: str, numbers: dict[int, str]) -> str:
-    """Change a CRI state to a short name. "CONTAINER_RUNNING", "RUNNING" and 1 all give "running"."""
+    """Change a CRI state to a short name. "CONTAINER_RUNNING", "RUNNING" and 1 all give "running". Returns
+    the name. An unknown number or a missing value gives "unknown". Raises nothing."""
     if isinstance(value, int):
         return numbers.get(value, "unknown")
     return str(value or "unknown").removeprefix(prefix).lower()
 
 
 def _int(value: Any) -> int:
-    """Read an int64 of the CRI. The JSON has a string or a number."""
+    """Read an int64 of the CRI. The JSON has a string or a number. Returns the int, or 0 if the value is
+    missing or not a number. Raises nothing."""
     try:
         return int(value) if isinstance(value, (int, str)) else 0
     except ValueError:
@@ -620,8 +703,8 @@ def _epoch(value: Any) -> float | None:
     """Change a CRI time to seconds since 1970.
 
     The lists give nanoseconds since 1970, as a string or a number. inspect gives RFC 3339 text. Returns None if the
-    time is not set. A time that is not set is 0, 1970-01-01 or 0001-01-01.
-    """
+    time is not set or cannot be read. A time that is not set is 0, 1970-01-01 or 0001-01-01. Raises
+    nothing."""
     if isinstance(value, str) and not value.isdigit():
         try:
             seconds = datetime.datetime.fromisoformat(value).timestamp()
@@ -633,9 +716,11 @@ def _epoch(value: Any) -> float | None:
 
 
 def _since(value: Any, boot: float) -> float:
-    """Change a CRI time to seconds since the boot. A time that is not set gives -boot."""
+    """Change a CRI time to seconds since the boot. Returns the seconds. A time that is not set gives
+    -boot. Raises nothing."""
     return round((_epoch(value) or 0.0) - boot, 3)
 
 
 def _strings(value: Any) -> dict[str, str]:
+    """Returns a dict as a dict of strings, or {} if the value is not a dict. Raises nothing."""
     return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}

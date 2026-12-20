@@ -37,8 +37,15 @@ RESTORE_DELETE_WAIT = 600.0  # seconds: the longest time that an undo waits unti
 
 
 def inverse_merge(old: Any, patch: Any) -> Any:
-    """Returns the JSON merge patch that sets the values that `patch` changes back to their values in
-    `old` (RFC 7386). A key that was not in `old` gets null: the merge patch removes it."""
+    """The JSON merge patch that sets the values that `patch` changes back to their values in `old` (RFC
+    7386). The undo of k8s.patch() uses it.
+
+    Returns:
+        The inverse merge patch. A key that was not in `old` gets null: the merge patch removes it. If
+        `patch` is not an object, a copy of `old`.
+
+    Raises:
+        Nothing."""
     if not isinstance(patch, dict):
         return copy.deepcopy(old)
     before = old if isinstance(old, dict) else {}
@@ -92,7 +99,8 @@ class K8sNode:
             The K8sNode.
 
         Raises:
-            Nothing."""
+            Nothing for an object of the API. A field of another type (for example a condition that is
+            not an object) raises AttributeError or TypeError."""
         meta, spec, status = raw.get("metadata") or {}, raw.get("spec") or {}, raw.get("status") or {}
         info = status.get("nodeInfo") or {}
         conditions = {str(c.get("type")): str(c.get("status")) for c in status.get("conditions") or [] if c.get("type")}
@@ -167,7 +175,8 @@ class Workload:
             The Workload.
 
         Raises:
-            Nothing."""
+            Nothing for an object of the API. A count that is not a number raises ValueError or
+            TypeError."""
         meta, spec, status = raw.get("metadata") or {}, raw.get("spec") or {}, raw.get("status") or {}
         kind = str(raw.get("kind") or "")
         if kind == "DaemonSet":
@@ -212,7 +221,8 @@ class Event:
             The Event.
 
         Raises:
-            Nothing."""
+            Nothing for an object of the API. A count that is not a number raises ValueError or
+            TypeError."""
         obj = raw.get("involvedObject") or {}
         when = raw.get("lastTimestamp") or raw.get("eventTime") or (raw.get("metadata") or {}).get("creationTimestamp")
         return cls(
@@ -252,7 +262,8 @@ class Pod:
             The Pod.
 
         Raises:
-            Nothing."""
+            Nothing for an object of the API. A restart count that is not a number raises ValueError or
+            TypeError."""
         main = items(raw, "status", "containerStatuses")
         statuses = items(raw, "status", "initContainerStatuses") + main
         deleting = bool(dig(raw, "metadata", "deletionTimestamp"))
@@ -327,6 +338,11 @@ class Kubernetes:
     Raises NotFound if there is no kubeconfig. Raises KubeError if it is not valid."""
 
     def __init__(self, kubeconfig: str | None = None, *, context: str | None = None) -> None:
+        """Read the kubeconfig. Sends no request to the API.
+
+        Raises:
+            NotFound: the kubeconfig file does not exist.
+            KubeError: the kubeconfig cannot be read, is not valid, or has no such context."""
         path = kubeconfig or os.environ.get("KUBECONFIG") or "~/.kube/config"
         if not os.path.exists(os.path.expanduser(path)):
             raise NotFound(f"no kubeconfig at {path}: give kubeconfig or set KUBECONFIG")
@@ -337,27 +353,35 @@ class Kubernetes:
         """The version of the API server, for example "v1.31.2".
 
         Returns:
-            The version.
+            The version, or "" if the answer has no gitVersion.
 
         Raises:
-            KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            KubeError: the API refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 30 s."""
         return self._api.server_version(Deadline(30))
 
     def apply(self, manifest: str | Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> Handle:
         """Server-side apply YAML or JSON text, a dict, or a list of dicts, as it is.
 
+        The objects are applied in order. If one fails, the objects before it stay applied, and no Handle
+        comes back.
+
         Returns:
             A Handle. Its undo() restores each object, newest first: it applies the old object again, or
-            deletes an object that did not exist before.
+            deletes an object that did not exist before and waits up to 600 s until it is gone. An object
+            that is gone already is not an error. The undo() raises the errors of Handle.undo().
 
         Raises:
-            InvalidValue: the manifest is not valid YAML or JSON, or an object has no apiVersion, kind or
-                metadata.name.
+            InvalidValue: the manifest has a value that is not JSON, or is not valid YAML or JSON. Or an
+                object has no apiVersion, kind or metadata.name, or an apiVersion has more than one "/".
+            KubeNotFound: the API answers 404, for example because the namespace of an object does not
+                exist.
             KubeError: the API does not know the kind, or refuses the apply (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         if isinstance(manifest, Mapping):
             text = json.dumps(plain(manifest))
         elif isinstance(manifest, str):
@@ -375,7 +399,10 @@ class Kubernetes:
 
     def _restore(self, changes: builtins.list[tuple[Ref, dict[str, Any] | None]]) -> None:
         """Restore the objects of one apply, the last one first: apply the old object again, or delete
-        an object that did not exist (and wait until it is gone)."""
+        an object that did not exist (and wait until it is gone). Returns nothing. A KubeNotFound of the
+        delete is skipped. Raises KubeNotFound if the namespace of an object to apply again is gone,
+        KubeError if the API refuses a call, JSONError, Unreachable and WaitTimeout (no answer in 60 s,
+        or a deleted object still there after RESTORE_DELETE_WAIT)."""
         for ref, old in reversed(changes):
             if old is None:
                 try:
@@ -389,13 +416,15 @@ class Kubernetes:
         """Read one object.
 
         Returns:
-            The object, or None if it does not exist.
+            The object, or None if it does not exist or its namespace does not exist (the API answers
+            404).
 
         Raises:
             InvalidValue: an apiVersion, a kind, a name or a namespace has a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         _values.object_ref(api_version, kind, name, namespace)
         return self._api.get(Deadline(), Ref(api_version, kind, name, namespace or ""))
 
@@ -407,14 +436,20 @@ class Kubernetes:
         the log of the last container that ended, for example before a restart.
 
         Returns:
-            The log, or None if the pod or the container does not exist, or (previous=True) if the
-            container has no earlier run.
+            The log ("" if the container wrote nothing), or None in these cases:
+            - The API answers 404, and a second read finds no pod (the pod or the namespace does not
+              exist).
+            - The API answers 400, and its message contains "is not valid for pod" (the pod has no such
+              container) or "not found" (previous=True and the container has no earlier run). This is
+              a match of the message text: a 400 with another message raises StatusError.
 
         Raises:
             InvalidValue: a namespace, a pod or a container name has a wrong form.
+            KubeNotFound: the API answers 404, but the pod exists.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         _values.object_ref("v1", "Pod", pod, namespace)
         if container is not None:
             _values.container(container)
@@ -445,13 +480,14 @@ class Kubernetes:
         """The objects of a kind, in one namespace or in all namespaces.
 
         Returns:
-            The objects. The list is empty if there is none.
+            The objects. The list is empty if there is none, also if the namespace does not exist.
 
         Raises:
             InvalidValue: an apiVersion, a kind or a namespace has a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         _values.object_ref(api_version, kind, None, namespace)
         opts = ListOptions(
             api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector or ""
@@ -473,8 +509,9 @@ class Kubernetes:
         Raises:
             InvalidValue: the namespace has a wrong form, or `name` is not a valid regexp.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         try:
             pattern = re.compile(name) if name else None
         except re.error as e:
@@ -511,20 +548,25 @@ class Kubernetes:
         Raises:
             InvalidValue: the namespace has a wrong form, or `name` is not a valid regexp.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         return [p for p in self.pods(namespace, selector, node, name) if p.running]
 
     def namespace(self, name: str, labels: Mapping[str, str] | None = None) -> Handle:
         """Create the namespace `name` (apply).
 
         Returns:
-            A Handle. Its undo() deletes the namespace and all objects in it, if this call made it.
+            A Handle, as apply() gives. If this call made the namespace, its undo() deletes the namespace
+            and all objects in it, and waits up to 600 s until it is gone. If the namespace existed, its
+            undo() applies the old namespace again (for example its old labels).
 
         Raises:
+            InvalidValue: the name is empty.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         metadata: dict[str, Any] = {"name": name}
         if labels:
             metadata["labels"] = dict(labels)
@@ -543,15 +585,17 @@ class Kubernetes:
         api.k8s.label("v1", "Node", "beelink", {"lab/flannel": None}).
 
         Returns:
-            A Handle. Its undo() sets the old values again. With ignore_not_found=True and no object, a
-            Handle whose undo() does nothing.
+            A Handle. Its undo() sets the old values again with a merge patch. It raises KubeNotFound if
+            the object is gone, and the other errors of Handle.undo(). With ignore_not_found=True and no
+            object, a Handle whose undo() does nothing.
 
         Raises:
             InvalidValue: an apiVersion, a kind, a name or a namespace has a wrong form.
-            KubeNotFound: the object does not exist (not with ignore_not_found=True).
+            KubeNotFound: the object does not exist. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         patch = {"metadata": {"labels": dict(labels)}}
         return self.patch(api_version, kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
 
@@ -567,15 +611,17 @@ class Kubernetes:
         """Set annotations on an object, as label() sets labels.
 
         Returns:
-            A Handle. Its undo() sets the old values again. With ignore_not_found=True and no object, a
-            Handle whose undo() does nothing.
+            A Handle. Its undo() sets the old values again with a merge patch. It raises KubeNotFound if
+            the object is gone, and the other errors of Handle.undo(). With ignore_not_found=True and no
+            object, a Handle whose undo() does nothing.
 
         Raises:
             InvalidValue: an apiVersion, a kind, a name or a namespace has a wrong form.
-            KubeNotFound: the object does not exist (not with ignore_not_found=True).
+            KubeNotFound: the object does not exist. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         patch = {"metadata": {"annotations": dict(annotations)}}
         return self.patch(api_version, kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
 
@@ -590,19 +636,23 @@ class Kubernetes:
         ignore_not_found: bool = False,
     ) -> Handle:
         """Patch an object (type "merge", "strategic" or "json"). With ignore_not_found=True, an object that
-        does not exist is not an error: the call changes nothing.
+        does not exist is not an error: the call changes nothing. It reads the object before the patch,
+        for the undo.
 
         Returns:
             A Handle. For a merge or a strategic patch, its undo() sets the old values of the changed keys
-            again, with a merge patch. For a json patch, its undo() raises Error: a json patch has no undo.
-            With ignore_not_found=True and no object, a Handle whose undo() does nothing.
+            again, with a merge patch. It raises KubeNotFound if the object is gone, and the other errors
+            of Handle.undo(). For a json patch, its undo() raises Error: a json patch has no undo. With
+            ignore_not_found=True and no object, a Handle whose undo() does nothing.
 
         Raises:
-            InvalidValue: a reference or the type has a wrong form.
-            KubeNotFound: the object does not exist (not with ignore_not_found=True).
+            InvalidValue: a reference or the type has a wrong form, or the patch has a value that is not
+                JSON.
+            KubeNotFound: the object does not exist. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         _values.object_ref(api_version, kind, name, namespace)
         _values.one_of(type, ("merge", "strategic", "json"), "patch type")
         body = plain(patch)
@@ -619,7 +669,9 @@ class Kubernetes:
         return Handle(lambda: self._unpatch(ref, type, old, body))
 
     def _unpatch(self, ref: Ref, type: str, old: Any, body: Any) -> None:
-        """Set the old values of the keys that a patch changed, with a merge patch."""
+        """Set the old values of the keys that a patch changed, with a merge patch. Returns nothing.
+        Raises Error for a json patch: it has no undo. Raises KubeNotFound if the object is gone, and
+        KubeError, JSONError, Unreachable and WaitTimeout as the patch does."""
         if type == "json":
             raise Error(f"{ref.kind} {ref.name}: a json patch has no undo")
         self._api.patch(Deadline(), ref, "merge", inverse_merge(old, body))
@@ -633,16 +685,17 @@ class Kubernetes:
         wait: Duration = 0,
         ignore_not_found: bool = False,
     ) -> None:
-        """Delete the object. With wait, wait until it is gone. With ignore_not_found=True, an object that
-        does not exist is not an error, as kubectl delete --ignore-not-found. A cleanup uses it.
+        """Delete the object, with foreground propagation. With wait, wait until it is gone: an API error
+        during the wait does not stop the wait. With ignore_not_found=True, an object that does not exist
+        is not an error, as kubectl delete --ignore-not-found: the call does nothing. A cleanup uses it.
 
         Raises:
-            InvalidValue: an apiVersion, a kind, a name or a namespace has a wrong form.
-            KubeNotFound: the object does not exist (not with ignore_not_found=True).
-            WaitTimeout: the object is still there after `wait`.
+            InvalidValue: an apiVersion, a kind, a name, a namespace or `wait` has a wrong form.
+            KubeNotFound: the object does not exist. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the delete (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s, or the object is still there after `wait`."""
         _values.object_ref(api_version, kind, name, namespace)
         try:
             self._api.delete(Deadline(), Ref(api_version, kind, name, namespace or ""), seconds(wait), log.info)
@@ -656,15 +709,17 @@ class Kubernetes:
         """Set the replicas of a Deployment, StatefulSet or ReplicaSet.
 
         Returns:
-            A Handle. Its undo() sets the old count again. With ignore_not_found=True and no object, a
-            Handle whose undo() does nothing.
+            A Handle. Its undo() sets the old count again with a merge patch. It raises KubeNotFound if
+            the object is gone, and the other errors of Handle.undo(). With ignore_not_found=True and no
+            object, a Handle whose undo() does nothing.
 
         Raises:
             InvalidValue: another kind, a negative count, or a name or namespace of a wrong form.
-            KubeNotFound: the object does not exist (not with ignore_not_found=True).
+            KubeNotFound: the object does not exist. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         _values.one_of(kind, get_args(ScaleKind), "kind that scale() changes")
         if replicas < 0:
             raise InvalidValue(f"replicas {replicas}: give 0 or more")
@@ -673,14 +728,16 @@ class Kubernetes:
 
     def rollout_restart(self, kind: RestartKind, name: str, namespace: str, ignore_not_found: bool = False) -> None:
         """Do what `kubectl rollout restart` does: put a time stamp on the pod template. Then the controller
-        replaces each pod. A restart has no undo.
+        replaces each pod. A restart has no undo. With ignore_not_found=True and no object, the call does
+        nothing.
 
         Raises:
             InvalidValue: another kind, or a name or namespace of a wrong form.
-            KubeNotFound: the object does not exist (not with ignore_not_found=True).
+            KubeNotFound: the object does not exist. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         _values.one_of(kind, get_args(RestartKind), "kind that rollout_restart() restarts")
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         patch = {"spec": {"template": {"metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": stamp}}}}}
@@ -697,8 +754,9 @@ class Kubernetes:
         Raises:
             InvalidValue: the node name has a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         raw = self.get("v1", "Node", name_of(node))
         return K8sNode.from_raw(raw) if raw is not None else None
 
@@ -706,27 +764,30 @@ class Kubernetes:
         """The Node objects of each node in the API.
 
         Returns:
-            The K8sNode of each node.
+            The K8sNode of each node. The list is empty if the API has no node.
 
         Raises:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         return [K8sNode.from_raw(raw) for raw in self.list("v1", "Node")]
 
     def cordon(self, node: "Node | str", ignore_not_found: bool = False) -> Handle:
         """Stop new pods on the node (spec.unschedulable).
 
         Returns:
-            A Handle. Its undo() sets the old value again. With ignore_not_found=True and no node in the
-            API, a Handle whose undo() does nothing.
+            A Handle. Its undo() sets the old value of spec.unschedulable again with a merge patch. It
+            raises KubeNotFound if the node is gone from the API, and the other errors of Handle.undo().
+            With ignore_not_found=True and no node in the API, a Handle whose undo() does nothing.
 
         Raises:
             InvalidValue: the node name has a wrong form.
-            KubeNotFound: the node is not in the API (not with ignore_not_found=True).
+            KubeNotFound: the node is not in the API. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         patch = {"spec": {"unschedulable": True}}
         return self.patch("v1", "Node", name_of(node), patch, ignore_not_found=ignore_not_found)
 
@@ -735,15 +796,17 @@ class Kubernetes:
         can call it in each case.
 
         Returns:
-            A Handle. Its undo() sets the old value again. With ignore_not_found=True and no node in the
-            API, a Handle whose undo() does nothing.
+            A Handle. Its undo() sets the old value of spec.unschedulable again with a merge patch. It
+            raises KubeNotFound if the node is gone from the API, and the other errors of Handle.undo().
+            With ignore_not_found=True and no node in the API, a Handle whose undo() does nothing.
 
         Raises:
             InvalidValue: the node name has a wrong form.
-            KubeNotFound: the node is not in the API (not with ignore_not_found=True).
+            KubeNotFound: the node is not in the API. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         patch = {"spec": {"unschedulable": False}}
         return self.patch("v1", "Node", name_of(node), patch, ignore_not_found=ignore_not_found)
 
@@ -756,8 +819,9 @@ class Kubernetes:
         Raises:
             InvalidValue: another kind, or a name or namespace of a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         _values.one_of(kind, get_args(RestartKind), "kind of workload")
         raw = self.get("apps/v1", kind, name, namespace=namespace)
         return Workload.from_raw(raw) if raw is not None else None
@@ -774,8 +838,9 @@ class Kubernetes:
         Raises:
             InvalidValue: another kind, or a namespace of a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         _values.one_of(kind, get_args(RestartKind), "kind of workload")
         objs = self.list(
             "apps/v1", kind, namespace=namespace, all_namespaces=namespace is None, label_selector=selector
@@ -794,8 +859,9 @@ class Kubernetes:
         Raises:
             InvalidValue: the namespace or the object name has a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time."""
+            WaitTimeout: the API does not answer in 60 s."""
         selectors = []
         if object_name:
             selectors.append(f"involvedObject.name={_values.object_name(object_name)}")

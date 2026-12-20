@@ -32,10 +32,15 @@ class Wait:
     line to the log each minute."""
 
     def __init__(self, kubernetes: Kubernetes) -> None:
+        """Keep the Kubernetes client of the waits. Sends no request.
+
+        Raises:
+            Nothing."""
         self._k8s = kubernetes
 
     @staticmethod
     def _finish(what: str, result: WaitResult, check: bool) -> WaitResult:
+        """Returns the result. Raises WaitTimeout if the result is not ok and check is true."""
         if not result.ok and check:
             raise WaitTimeout(what, result)
         return result
@@ -43,15 +48,18 @@ class Wait:
     def node_ready(
         self, node: "Node | str", boot_id: str | None = None, timeout: Duration = "10m", check: bool = True
     ) -> WaitResult:
-        """Wait until the node is Ready in the API, and reports boot_id if it is given. An API error does not
-        stop the wait: it goes into the state.
+        """Wait until the node is Ready in the API, and reports boot_id if it is given. It asks each 2 s. An
+        API error (KubeError, JSONError, Unreachable, WaitTimeout) does not stop the wait: it goes into
+        the state. A node that is not in the API is not Ready: the wait continues.
 
         Returns:
-            The WaitResult. With check=False, a false WaitResult if the time runs out.
+            A true WaitResult when the node is Ready; its state has ready, boot_id and unschedulable. With
+            check=False, a false WaitResult if the time runs out; its state is the last state, or the
+            last API error.
 
         Raises:
             WaitTimeout: the time runs out (check=True).
-            InvalidValue: `timeout` is not a duration."""
+            InvalidValue: `timeout` is not a duration, or the node name has a wrong form."""
         name, limit = name_of(node), seconds(timeout)
         start = reported = time.monotonic()
         while True:
@@ -84,14 +92,17 @@ class Wait:
         check: bool = True,
     ) -> WaitResult:
         """Wait until each pod on the node is Running and Ready, or finished, and no pod is Terminating. An API
-        error does not stop the wait: it goes into the state.
+        error (KubeError, JSONError, Unreachable, WaitTimeout) does not stop the wait: it goes into the
+        state. A node with no pods is settled.
 
         Returns:
-            The WaitResult. With check=False, a false WaitResult if the time runs out.
+            A true WaitResult when the pods are settled. Its state has counts, summary, unsettled (at most
+            20) and pods. With check=False, a false WaitResult if the time runs out; its state is the last
+            state, or {"error": ...} with the last API error.
 
         Raises:
             WaitTimeout: the time runs out (check=True).
-            InvalidValue: `timeout` or `interval` is not a duration."""
+            InvalidValue: `timeout` or `interval` is not a duration, or the namespace has a wrong form."""
         name, limit, step = name_of(node), seconds(timeout), seconds(interval)
         start = reported = time.monotonic()
         while True:
@@ -138,15 +149,16 @@ class Wait:
         interval: Duration = 1,
         stopping: threading.Event | None = None,
     ) -> bool:
-        """Wait until the API reports a boot ID other than old_boot_id for the node. An API error does not stop
-        the wait.
+        """Wait until the API reports a boot ID other than old_boot_id for the node. An API error (KubeError,
+        JSONError, Unreachable, WaitTimeout), a node that is not in the API, or an empty boot ID does not
+        stop the wait.
 
         Returns:
             True when the boot ID changes. False if `stopping` is set first.
 
         Raises:
             WaitTimeout: the time runs out.
-            InvalidValue: `timeout` or `interval` is not a duration."""
+            InvalidValue: `timeout` or `interval` is not a duration, or the node name has a wrong form."""
         return (
             self.until(
                 lambda: self._boot_changed(node, old_boot_id),
@@ -159,7 +171,9 @@ class Wait:
         )
 
     def _boot_changed(self, node: "Node | str", old_boot_id: str) -> bool:
-        """True if the API reports a boot ID other than old_boot_id."""
+        """Returns True if the API reports a boot ID that is not empty and not old_boot_id. An API error
+        (KubeError, JSONError, Unreachable, WaitTimeout) or no node in the API returns False. Raises
+        InvalidValue if the node name has a wrong form."""
         try:
             status = self._k8s.node(node)
             current = status.boot_id if status is not None else ""
@@ -214,9 +228,10 @@ class Wait:
             check=False.
 
         Raises:
-            WaitTimeout: the time runs out (check=True).
+            WaitTimeout: the time runs out (check=True). Its result has ok False, the elapsed seconds and
+                the state None.
             InvalidValue: a duration param is not a duration.
-            An exception of fn() or status() goes to the caller as it is."""
+            An exception of fn() or status() stops the wait and goes to the caller as it is."""
         limit, step, every = seconds(timeout), seconds(interval), seconds(report_every)
         started = time.monotonic()
         reported = started
