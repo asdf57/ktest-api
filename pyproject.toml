@@ -7,7 +7,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "ansible-core>=2.18",
+    "httpx>=0.28",
     "kubernetes>=37",
+    "python-debian>=1.0",
     "pyyaml>=6",
 ]
 

@@ -14,14 +14,13 @@ import json
 import shlex
 import ssl
 import subprocess
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass, field
 
 from typing import Any
 
-from ktest_api import Duration, JSONError, Node, NotFound, OsbError, Unreachable, WaitResult, WaitTimeout, seconds
+from ktest_api import Duration, JSONError, Node, NotFound, OsbError, WaitResult, WaitTimeout, seconds
+from ktest_api import _http
 
 
 @dataclass(frozen=True)
@@ -61,26 +60,17 @@ class Osb:
         url = f"{self.url}/nodes/{urllib.parse.quote(node.name)}"
         what = f"OSB entry of {node.name}: GET {url}"
         try:
-            context = None
-            if url.startswith("https:"):
-                context = ssl.create_default_context(cafile=self.ca or None)
-                if self.cert:
-                    context.load_cert_chain(self.cert, self.key or None)
+            context = ssl.create_default_context(cafile=self.ca or None)
+            if self.cert:
+                context.load_cert_chain(self.cert, self.key or None)
         except (OSError, ssl.SSLError) as e:
             raise OsbError(f"{what}: the certificate, the key or the CA: {e}") from e
-        try:
-            with urllib.request.urlopen(url, timeout=timeout, context=context) as response:
-                text = response.read().decode(errors="replace")
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
+        with _http.errors(what, timeout, OsbError), _http.client(timeout, context) as client:
+            response = client.get(url)
+            if response.status_code == 404:
                 return None
-            raise OsbError(f"{what}: {e.code} {e.reason}", e.code) from e
-        except TimeoutError as e:
-            raise WaitTimeout(f"{what}: an answer", WaitResult(False, timeout, str(e))) from e
-        except OSError as e:  # URLError is an OSError
-            if isinstance(getattr(e, "reason", None), TimeoutError):
-                raise WaitTimeout(f"{what}: an answer", WaitResult(False, timeout, str(e))) from e
-            raise Unreachable(f"{what}: {e}") from e
+            _http.check(response)
+            text = response.text
         try:
             found = json.loads(text)
         except ValueError as e:
