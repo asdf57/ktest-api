@@ -1,0 +1,117 @@
+# Limits
+
+Back to the [README](../README.md).
+
+ktest-api has no guards by itself.
+A caller turns guards on with `ktest_api.Limits`.
+The caller selects the values.
+ktest-api enforces them.
+
+## The fields
+
+`Limits()` is no limit: each field is off.
+
+`None` (or `False`, or `()`) is no limit for one field.
+
+```python
+limits = ktest_api.Limits(
+    read_only=True,
+    kinds=frozenset({"Pod", "Node", "Event"}),
+    allowed_file_paths=("/etc/hosts", "/var/log/*", "/proc/meminfo"),
+    max_file_bytes=65536,
+    max_items=500,
+    max_entries=1000,
+    max_log_bytes=1 << 20,
+    max_seconds=30,
+)
+api = ktest_api.Platform(limits=limits)
+```
+
+| Field | Where | Effect |
+|-------|-------|--------|
+| `read_only` | each Kubernetes request | Refuses each method other than GET. Refuses a GET of `exec`, `attach`, `portforward` and `proxy`. |
+| `kinds` | each Kubernetes request for an object | Refuses each other kind. A pod log is of the kind `Pod`. |
+| `allowed_file_paths` | `node.file()` | Reads only a path that matches a pattern (see below). |
+| `max_file_bytes` | `node.file()` | Reads at most this many bytes. `.truncated` tells if the file is longer. |
+| `max_items` | each Kubernetes list (`list`, `pods`, `nodes`, `events`, ...) | The API limit is the smaller of the `limit` of the call and `max_items`. |
+| `max_entries` | `node.journal.entries()`, `kernel_problems()` | `journalctl -n` is the smaller of the `limit` of `entries()` and `max_entries`. |
+| `max_log_bytes` | `k8s.logs()` | `limitBytes` is the smaller of `limit_bytes` and `max_log_bytes`. |
+| `max_seconds` | each node command (also `node.run()`), each Kubernetes request | The timeout is the smaller of the timeout of the call and `max_seconds`. |
+
+The constructor checks the values:
+
+- Each pattern of `allowed_file_paths` must start with `/`.
+- Each `max_` value must be 1 or more (`max_seconds`: more than 0).
+- A wrong value raises `InvalidValue`.
+
+## Which client
+
+`Kubernetes(limits=...)` enforces `read_only`, `kinds`, `max_items`, `max_log_bytes` and `max_seconds`.
+
+`Nodes(limits=...)` enforces `allowed_file_paths`, `max_file_bytes`, `max_entries` and `max_seconds`.
+
+`Platform(limits=...)` gives the limits to both.
+
+`Platform` lists the nodes of the API at its start.
+Thus with `kinds`, a `Platform` needs the kind `Node`.
+Without it, `Platform()` raises `Refused`.
+
+## A refused call
+
+A refused call raises `Refused`.
+The refused request does not go out.
+
+An action can send a read before its change.
+Example: `k8s.cordon()` reads the node, then it sends the patch.
+With `read_only`, the read goes out, and the patch raises `Refused`.
+
+A value of the caller over a limit is not an error.
+ktest-api uses the limit.
+
+## File paths
+
+An entry of `allowed_file_paths` is an fnmatch glob pattern.
+In a pattern, `*` also matches `/`.
+The match is case-sensitive.
+`None` is no file limit.
+`()` allows no file.
+
+With `allowed_file_paths`, `node.file()` does these steps:
+
+1. The path must be absolute and normalized: no `.`, `..`, `//` or `/` at the end.
+2. The path must match a pattern.
+3. `realpath -e -- <path>` resolves the path on the node.
+4. The real path must also match a pattern. Thus a symlink cannot lead to a path that the limits refuse.
+
+If the path does not exist, `node.file()` returns `None`.
+
+## Sizes and time
+
+With `max_file_bytes`, the read is `timeout -k 2 <timeout> head -c <max_file_bytes + 1> -- <path>`.
+
+- `<timeout>` is the `timeout` of `node.file()`, at most `max_seconds`.
+- `-k 2` is the time between SIGTERM and SIGKILL on the node.
+- Thus the node ends a read that blocks, for example a FIFO.
+
+`max_seconds` caps the local timeout of the other node commands.
+ktest-api does not wrap them in `timeout` on the node.
+When the local timeout ends, ktest-api kills the local ssh client.
+The readers of the output stop at most 2 s later, also if the SSH master holds the pipe open.
+
+## What Limits does not do
+
+Limits does not make `node.run()` safe.
+ktest-api cannot judge an arbitrary command.
+A consumer that must be safe never gives `node.run()` to its users.
+
+This is the line between ktest-api and a consumer such as ktest-mcp:
+
+- ktest-api guards the Kubernetes requests, the file reads, the sizes and the time.
+- The consumer decides which methods its users can call.
+
+Limits has no effect on Ansible.
+
+On a node, only `max_seconds` applies to the other methods (for example `node.certificate()`).
+Each of them runs a fixed command.
+
+`python demos/limits.py` shows a client with limits.

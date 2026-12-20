@@ -1,0 +1,152 @@
+# Results, not found and errors
+
+Back to the [README](../README.md).
+
+These rules apply to each public function and method of ktest-api.
+
+## Questions
+
+A question asks about the state and changes nothing.
+
+The name of a question is a noun, an adjective, or a name with `is_` or `has_`.
+Examples: `node.file()`, `k8s.get()`, `node.reachable()`.
+
+A question never raises for "not there".
+It returns one of these answers:
+
+| The question        | It returns |
+|---------------------|------------|
+| finds no object     | `None`     |
+| finds no items      | `[]`       |
+| has the answer "no" | `False`    |
+
+A question raises for each other failure.
+Examples:
+
+- SSH does not reach the node.
+- A command fails for a different cause (permission denied, a missing tool).
+- The API refuses the call (403, 500).
+- The output has a wrong form.
+- The time runs out.
+
+Thus `None` always means "not there".
+It never means "unknown".
+
+A returned object is a typed class.
+Its `.raw` field has the source data (the API object, the output).
+
+## Actions
+
+The name of an action is a verb: `k8s.delete()`, `node.reboot()`.
+
+If an action cannot do its work, it raises a subclass of `ktest_api.Error`.
+
+An object that does not exist gives `NotFound`.
+
+## Two keywords
+
+`ignore_not_found=True`:
+
+- An action on an object that must exist skips only `NotFound`.
+- It works as `kubectl delete --ignore-not-found`.
+- Each other failure still raises.
+
+`check=False`:
+
+- It is the one form that returns the result in place of an exception.
+- These calls have it: `node.run()`, `netns.run()`, `cri.exec()`, `wait.node_ready()`,
+  `wait.pods_settled()` and `wait.until()`.
+
+## None or NotFound
+
+`None` tells that the thing that you ask about is not there.
+
+`NotFound` tells that the object that you call is not there:
+
+```python
+eth = node.netns.interface("eth1")  # None: there is no eth1
+eth.rings()                         # None: the driver shows no ring sizes
+eth.rings()                         # NotFound: eth1 was deleted after the first call
+```
+
+## One result for each situation
+
+| Situation | Question | Action |
+|---|---|---|
+| The object or the name does not exist | `None`, `[]` or `False` | `NotFound`, unless `ignore_not_found=True` |
+| The object that you call is gone (a pod namespace, an interface, an image) | `NotFound` | `NotFound` |
+| A value of the caller has a wrong form | `InvalidValue`, before anything runs | `InvalidValue`, before anything runs |
+| The `Limits` of the client refuse the call | `Refused`, before the request goes out | `Refused`, before the request goes out |
+| A command fails | `CommandFailed` | `CommandFailed` (`check=False`: the result) |
+| SSH, the API or an HTTP server does not answer | `Unreachable` | `Unreachable` |
+| The time runs out | `WaitTimeout` | `WaitTimeout` (a wait with `check=False`: the result) |
+| The API refuses the call | `StatusError` (`.code`) | `StatusError` (`.code`) |
+| The output has a wrong form | `JSONError`, or the class of the client | `JSONError`, or the class of the client |
+
+A wrong output never gives a bare `ValueError`, `KeyError`, `TypeError` or `IndexError`.
+
+A wrong output never gives an empty result.
+
+## The exceptions
+
+| Exception | When | Data |
+|---|---|---|
+| `Error` | The base of all. Also: a local file or directory that ktest-api cannot write (`node.pull()`, `extract()`, `share_connections`), and a failure of the tcpdump thread of a probe. | |
+| `NotFound` | An action, or a call on an object, finds no object. | |
+| `InvalidValue` | A value of the caller has a wrong form. Nothing runs. | |
+| `Refused` | The `Limits` of a client refuse a call. The refused request does not go out. | |
+| `CommandFailed` | A command on a node fails (`check=True`). | `.result`: rc, stdout, stderr |
+| `Unreachable` | SSH, the API or an HTTP server does not answer. | |
+| `WaitTimeout` | A wait, a command or a request runs out of time. | `.result`: ok, elapsed, state |
+| `JSONError` | The output of a command or an API has a wrong form. | |
+| `KubeError` | The kubeconfig is not valid, or the Kubernetes API does not know the kind. | |
+| `StatusError` | A `KubeError` with an error answer of the API. | `.code`, `.reason` |
+| `KubeNotFound` | A `StatusError` with the code 404. It is also a `NotFound`. | `.code`, `.reason` |
+| `AnsibleError` | `ansible-playbook` or `ansible-inventory` is not found or fails. | |
+| `RegistryError` | A registry refuses a request, or an image layer has a wrong form. | `.code`: the HTTP status, or 0 |
+| `DebError` | An apt repository refuses a request, or a .deb package or an index has a wrong form. | `.code`: the HTTP status, or 0 |
+| `OsbError` | The OSB API refuses a request, or the cold boot script fails. | `.code`: the HTTP status, or 0 |
+| `ConcourseError` | Concourse refuses the login or a request, or an answer has a wrong form. | `.code`: the HTTP status, or 0 |
+
+`except ktest_api.Error` catches each failure of ktest-api and nothing else.
+
+All the classes are in `ktest_api.errors`.
+The package exports each class.
+
+Some classes have a second base class:
+
+- `WaitTimeout` is also a `TimeoutError`.
+- `JSONError` is also a `LookupError`.
+- `InvalidValue` is also a `ValueError`.
+
+Each exception keeps its cause in `__cause__`.
+
+The `Raises:` section of each docstring lists each class that the method raises.
+Example: `help(node.file)`.
+
+## Example
+
+```python
+from ktest_api import NotFound, StatusError
+
+api.k8s.delete("v1", "Pod", "web", "demo", ignore_not_found=True)   # a cleanup: gone is good
+node.restore_file("/etc/hosts", ignore_not_found=True)
+
+res = api.wait.node_ready("w1", timeout="5m", check=False)          # no exception on a timeout
+if not res.ok:
+    print("not ready:", res.state)
+
+try:
+    api.k8s.patch("v1", "Node", "w1", {"metadata": {"labels": {"a": "b"}}})
+except NotFound:
+    ...                                                             # no node w1
+except StatusError as e:
+    print(e.code, e.reason)                                         # 403 Forbidden
+```
+
+## How the tests check this
+
+`tests/test_contract.py` checks these rules for each public method.
+
+`tests/test_docs.py` checks that each function has a docstring that tells its returns and its raises.
+It also checks that the docstring names each class of a `raise` statement in the function.
