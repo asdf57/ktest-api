@@ -46,7 +46,7 @@ If yes, the feature is policy. Put it in the consumer.
 ## 3. Parts
 
 ```
-consumer (ktest, a script, the MCP server)
+consumer (ktest, ktest-mcp, a script)
    │
    ├─ Kubernetes(kubeconfig)          ─► _kube.py      a small REST client for the API server
    ├─ Nodes(inventory, k8s_nodes=)    ─► _ssh.py       OpenSSH; optional master connections

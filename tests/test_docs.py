@@ -29,7 +29,7 @@ from ktest_api import (
 )
 
 # The public modules. A user also gets their classes from a call, for example node.cri (Cri) or
-# netns.probe() (Probe). The MCP server is not in the list: its tools are for an agent.
+# netns.probe() (Probe).
 MODULES = (
     ansible,
     concourse,
