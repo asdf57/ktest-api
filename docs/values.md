@@ -15,5 +15,4 @@ a command. ktest-api checks these values:
 - interface names (the `Interface` questions) and device addresses (the `Device` questions).
 
 A value of a wrong form raises `InvalidValue`, and the node gets nothing. A value goes to the node
-as one argument of an exact command. The `Interface` questions also run in a pod. Thus they send
-one fixed shell command, with the checked name in quotes.
+as one argument of an exact command.

@@ -164,16 +164,20 @@ class Systemd:
             WaitTimeout: the command does not end in time."""
         names = [_values.unit_name(u) for u in units or []]
         head = self._node.run(
-            "cat /proc/sys/kernel/random/boot_id; cut -d' ' -f1 /proc/uptime; awk '/^btime/ {print $2}' /proc/stat; "
-            "systemctl show -p UserspaceTimestampMonotonic -p FinishTimestampMonotonic",
-            check=True,
-            sudo=True,
+            ["cat", "/proc/sys/kernel/random/boot_id", "/proc/uptime", "/proc/stat"], check=True, sudo=True
         ).stdout.splitlines()
+        btimes = [line.split()[1:2] for line in head if line.startswith("btime ")]
         try:
-            boot_id, uptime, btime = head[0], float(head[1]), int(head[2])
+            boot_id, uptime, btime = head[0], float(head[1].split()[0]), int(btimes[0][0])
         except (IndexError, ValueError) as e:
-            raise JSONError(f"{self._node.name}: the boot ID, the uptime and btime: {head[:3]}") from e
-        manager = _props("\n".join(head[3:]))
+            raise JSONError(f"{self._node.name}: the boot ID, the uptime and btime: {head[:2]} {btimes}") from e
+        manager = _props(
+            self._node.run(
+                ["systemctl", "show", "-p", "UserspaceTimestampMonotonic", "-p", "FinishTimestampMonotonic"],
+                check=True,
+                sudo=True,
+            ).stdout
+        )
         timeline = BootTimeline(
             boot_id=boot_id,
             uptime=uptime,
@@ -213,18 +217,29 @@ class Systemd:
 
     def _process_start(self, name: str) -> float | None:
         """Returns the start of the oldest process with the exact name, in seconds since the boot, or None if
-        pgrep finds none (exit code 3 with no stderr). Raises CommandFailed if pgrep or awk fails, JSONError
-        if the start is not a number, and Unreachable or WaitTimeout from the command."""
-        cmd = f"pid=$(pgrep -xo -- {shlex.quote(name)}) || exit 3\nawk '{{print $22}}' /proc/$pid/stat"
-        res = self._node.run(cmd, check=False, sudo=True)
-        if res.rc == 3 and not res.stderr.strip():
+        pgrep finds none (exit code 1 with no stderr) or the process ends before cat reads its stat file.
+        Raises CommandFailed if pgrep or cat fails, JSONError if the pid or the start is not a number, and
+        Unreachable or WaitTimeout from the command."""
+        found = self._node.run(["pgrep", "-xo", "--", name], check=False, sudo=True)
+        if found.rc == 1 and not found.stderr.strip():
             return None  # pgrep finds no process
+        if not found.ok:
+            raise CommandFailed(self._node.name, shlex.join(["pgrep", "-xo", "--", name]), found)
+        if not found.stdout.strip().isdigit():
+            raise JSONError(f"{self._node.name}: pgrep -xo {name}: not a pid: {found.stdout!r}")
+        path = f"/proc/{found.stdout.strip()}/stat"
+        res = self._node.run(["cat", "--", path], check=False, sudo=True)
+        if not res.ok and "No such file" in res.stderr:
+            return None  # the process ended
         if not res.ok:
-            raise CommandFailed(self._node.name, f"pgrep -xo {name}", res)
+            raise CommandFailed(self._node.name, f"cat -- {path}", res)
+        # The second field is the name in parentheses, and the name can have spaces. The start time is the
+        # 22nd field: the 20th after the name.
+        fields = res.stdout.rpartition(")")[2].split()
         try:
-            return int(res.stdout) / 100  # from clock ticks (USER_HZ 100) to seconds
-        except ValueError as e:
-            raise JSONError(f"{self._node.name}: /proc/<pid>/stat of {name}: {res.stdout!r}") from e
+            return int(fields[19]) / 100  # from clock ticks (USER_HZ 100) to seconds
+        except (IndexError, ValueError) as e:
+            raise JSONError(f"{self._node.name}: {path} of {name}: {res.stdout!r}") from e
 
     def unit_timeline(self, raw: bool = False) -> list[Unit]:
         """Every unit that started in the current boot, from the start of the boot to now, in the order of the

@@ -118,13 +118,12 @@ class ReplaceFileTest(SDKTestCase):
         self.assertEqual(self.path.read_text(encoding="utf-8"), "old\n")
 
 
-def _run_here(cmd: str | list[str], stdin: str | None = None, **_: object) -> Result:
-    """Run the command on this machine with sh."""
+def _run_here(cmd: str | list[str], stdin: str | bytes | None = None, **_: object) -> Result:
+    """Run the command on this machine: a list as it is, a str with sh."""
     done = subprocess.run(
         cmd if isinstance(cmd, list) else ["sh", "-c", cmd],
-        input=stdin or "",
+        input=stdin.encode() if isinstance(stdin, str) else stdin or b"",
         capture_output=True,
-        text=True,
         check=False,
     )
-    return Result(done.returncode, done.stdout, done.stderr, 0.0)
+    return Result(done.returncode, done.stdout.decode(), done.stderr.decode(), 0.0)

@@ -94,13 +94,13 @@ class Client:
         """Returns the boot ID of the node, from /proc/sys/kernel/random/boot_id. Raises CommandFailed if
         cat fails, JSONError if the boot ID is empty, Unreachable if ssh does not reach the node, and
         WaitTimeout if the deadline ends."""
-        cmd = "cat /proc/sys/kernel/random/boot_id"
+        cmd = ["cat", "/proc/sys/kernel/random/boot_id"]
         res = self.run(deadline, n, cmd, False)
         if res.rc != 0:
-            raise CommandFailed(n.name, cmd, CommandResult(res.rc, res.stdout, res.stderr, res.duration))
+            raise CommandFailed(n.name, shlex.join(cmd), CommandResult(res.rc, res.stdout, res.stderr, res.duration))
         bid = res.stdout.strip()
         if not bid:
-            raise JSONError(f"{n.name}: {cmd} gives an empty boot ID")
+            raise JSONError(f"{n.name}: {shlex.join(cmd)} gives an empty boot ID")
         return bid
 
     def _args(self, n: Node) -> list[str]:

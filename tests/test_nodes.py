@@ -262,7 +262,7 @@ class RebootTest(SDKTestCase):
     def test_the_default_is_systemctl_reboot_over_ssh_with_sudo(self) -> None:
         boot = self.node.reboot()
         self.assertEqual(self.methods(), ["node_list", "boot_id", "exec", "boot_id"])
-        self.assertIn("systemctl reboot", self.calls[2][1]["cmd"])
+        self.assertEqual(self.calls[2][1]["cmd"][-2:], ["systemctl", "reboot"])
         self.assertTrue(self.calls[2][1]["sudo"])
         self.assertEqual((boot.old_boot_id, boot.new_boot_id), ("boot-1", "boot-2"))
 

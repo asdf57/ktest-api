@@ -30,12 +30,30 @@ ETHTOOL_C = (
 )
 ETHTOOL_A = "Pause parameters for enp59s0f0:\nAutonegotiate:\toff\nRX:\t\ton\nTX:\t\ton\n"
 ETHTOOL_S = "NIC statistics:\n     rx_packets: 123\n     rx_discards_phy: 0\n     ch0_arm: -\n"
-DEVICES = (
-    "address=0000:3b:00.0\nbus=pci\ndriver=mlx5_core\nsriov=1\nnuma=0\n\n"
-    "address=0000:3b:00.0\nbus=pci\ndriver=mlx5_core\nsriov=1\nnuma=0\n\n"
-    "address=0000:3b:00.2\nbus=pci\ndriver=mlx5_core\nphysfn=0000:3b:00.0\nnuma=0\n\n"
-    "address=virtio0\nbus=virtio\ndriver=virtio_net\nnuma=-1\n\n"
-)
+# The sysfs device paths of the node: the target of the device link, the bus, the driver, the PF (a VF
+# only), sriov_totalvfs (a PF only) and numa_node. Two ports of one function share one device.
+SYSFS = {
+    "/sys/class/net/enp59s0f0/device": ("0000:3b:00.0", "pci", "mlx5_core", "", True, "0"),
+    "/sys/class/net/enp59s0f1/device": ("0000:3b:00.0", "pci", "mlx5_core", "", True, "0"),
+    "/sys/class/net/enp59s0f0v0/device": ("0000:3b:00.2", "pci", "mlx5_core", "0000:3b:00.0", False, "0"),
+    "/sys/class/net/eth0/device": ("virtio0", "virtio", "virtio_net", "", False, "-1"),
+    "/sys/bus/pci/devices/0000:3b:00.2/physfn": ("0000:3b:00.0", "pci", "mlx5_core", "", True, "0"),
+}
+
+
+def find_output() -> str:
+    """The output of find -printf '%p\\t%l\\n' for each path of SYSFS."""
+    lines: list[str] = []
+    for path, (address, bus, driver, physfn, sriov, _) in SYSFS.items():
+        lines += [f"{path}\t../../../{address}", f"{path}/subsystem\t../../bus/{bus}"]
+        lines.append(f"{path}/driver\t../../bus/{bus}/drivers/{driver}")
+        lines += [f"{path}/physfn\t../{physfn}"] if physfn else []
+        lines += [f"{path}/sriov_totalvfs\t"] if sriov else []
+    return "".join(line + "\n" for line in lines)
+
+
+NUMA = "".join(f"{path}/numa_node:{fields[5]}\n" for path, fields in SYSFS.items())
+NO_DEVICE = Result(1, "", "find: '/sys/class/net/x/device': No such file or directory\n", 0.0)
 IP_LINK_VFS = json.dumps(
     [
         {
@@ -131,10 +149,11 @@ class NicTest(SDKTestCase):
                 "ethtool -l ": Result(1, "", "netlink error: Operation not supported", 0.0),
                 "ethtool -m ": Result(1, "", "netlink error: Input/output error", 0.0),
                 "ethtool enp59s0f0": ok(ETHTOOL),
-                "set -- /sys/class/net": ok(DEVICES),
-                "sh -c 'for p in": ok(DEVICES.split("\n\n", maxsplit=1)[0] + "\n\n"),
+                "ls -1 -- /sys/class/net": ok("enp59s0f0\nenp59s0f1\nenp59s0f0v0\neth0\nlo\n"),
+                "virtfn": ok("virtfn0\t../0000:3b:00.2\nvirtfn1\t../0000:3b:00.3\n"),
+                "find ": ok(find_output()),
+                "grep -s -H": ok(NUMA),
                 "sriov_numvfs": ok("8\n64\n"),
-                "virtfn": ok("0 0000:3b:00.2\n1 0000:3b:00.3\n"),
                 "ls -1": ok("enp59s0f0\n"),
                 "ip -j -d link": ok(IP_LINK_VFS),
                 "devlink -j dev show": ok(DEVLINK_SHOW),
@@ -253,7 +272,7 @@ class NicTest(SDKTestCase):
         self.exec.table = {
             "ip -j -d addr": ok(IP_ADDR),
             "test -e": Result(1, "", "", 0.0),
-            "sh -c 'for p in": ok(""),
+            "find ": NO_DEVICE,
             "ls -1": Result(2, "", "ls: cannot access: No such file or directory", 0.0),
             "sriov_numvfs": no_file,
             "devlink": Result(1, "", "devlink answers: No such device", 0.0),
@@ -283,7 +302,7 @@ class NicTest(SDKTestCase):
         self.exec.table = {
             "ip -j -d addr": ok(IP_ADDR),
             "test -e": ok(""),
-            "sh -c 'for p in": ok(""),
+            "find ": NO_DEVICE,
             "ls -1": Result(2, "", "ls: cannot access: No such file or directory", 0.0),
             "devlink": Result(1, "", "devlink: Operation not permitted", 0.0),
         }

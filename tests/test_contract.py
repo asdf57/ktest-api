@@ -110,7 +110,7 @@ CRI_NOT_FOUND = fails("rpc error: code = NotFound desc = an error occurred when 
 CLOCK = {"date +%s.%N": ok("1000.0\n"), "cat /proc/uptime": ok("10.0 20.0\n")}
 IP_ADDR = json.dumps([{"ifname": "eth0", "mtu": 1500, "flags": ["UP"], "addr_info": []}])
 NO_IPV4 = json.dumps([{"ifname": "lo", "addr_info": []}])
-HEAD = ok("b1\n10.0\n1000\nUserspaceTimestampMonotonic=1\nFinishTimestampMonotonic=2\n")
+HEAD = ok("b1\n10.0 20.0\ncpu 1 2 3\nbtime 1000\n")
 POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "spec": {"nodeName": "w1"}})
 LOST_POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "spec": {"nodeName": "gone"}})
 PENDING = {"metadata": {"name": "a", "namespace": "n"}, "status": {"phase": "Pending"}}
@@ -341,7 +341,7 @@ CONTRACT: dict[str, Entry] = {
         "question",
         missing=Case(lambda e: device(e, "pf").pf(), expect=None),
         gone=Case(lambda e: device(e, "vf").pf(), run(NO_PATH), NotFound),
-        failure=Case(lambda e: device(e, "vf").pf(), run({"readlink": DENIED}), CommandFailed),
+        failure=Case(lambda e: device(e, "vf").pf(), run({"find": DENIED}), CommandFailed),
     ),
     "Device.vf_count": Entry(
         "question",
@@ -442,7 +442,7 @@ CONTRACT: dict[str, Entry] = {
         "question",
         missing=Case(lambda e: eth(e).device(), run({"ip -j -d addr": ok(IP_ADDR)}), None),
         gone=Case(lambda e: eth(e).device(), run({"ip -j -d addr": ok(IP_ADDR), **NO_PATH}), NotFound),
-        failure=Case(lambda e: eth(e).device(), run({"ip -j -d addr": ok(IP_ADDR), "readlink": DENIED}), CommandFailed),
+        failure=Case(lambda e: eth(e).device(), run({"ip -j -d addr": ok(IP_ADDR), "find": DENIED}), CommandFailed),
     ),
     # The inventory
     "InventoryHost.host": Entry(
@@ -683,7 +683,17 @@ CONTRACT: dict[str, Entry] = {
         "question",
         missing=Case(lambda e: w1(e).devices(), expect=[]),
         failure=Case(lambda e: w1(e).devices(), run({"/sys/class/net": DENIED}), CommandFailed),
-        corrupt=Case(lambda e: w1(e).devices(), run({"/sys/class/net": ok("address=a\nnuma=x\n\n")}), JSONError),
+        corrupt=Case(
+            lambda e: w1(e).devices(),
+            run(
+                {
+                    "ls -1": ok("eth0\n"),
+                    "find": ok("/sys/class/net/eth0/device\t../a\n"),
+                    "grep": ok("/sys/class/net/eth0/device/numa_node:x\n"),
+                }
+            ),
+            JSONError,
+        ),
     ),
     "Node.ofed_version": Entry(
         "question",
@@ -728,23 +738,21 @@ CONTRACT: dict[str, Entry] = {
         "action",
         missing=Case(
             lambda e: w1(e).replace_file("/x", b"new"),
-            run({"mountinfo": fails("ktest-api: /x does not exist on w1")}),
+            run({"test -e /x": fails("", 1)}),
             NotFound,
         ),
-        failure=Case(lambda e: w1(e).replace_file("/x", b"new"), run({"mountinfo": DENIED}), CommandFailed),
+        failure=Case(lambda e: w1(e).replace_file("/x", b"new"), run({"mountinfo": fails("denied", 2)}), CommandFailed),
         bad=Case(lambda e: w1(e).replace_file("/x", b"new", mode="rw-r--r--"), expect=InvalidValue),
     ),
     "Node.restore_file": Entry(
         "action",
-        missing=Case(
-            lambda e: w1(e).restore_file("/x"), run({"rm -f": fails("ktest-api: no original of /x")}), NotFound
-        ),
+        missing=Case(lambda e: w1(e).restore_file("/x"), run({"test -e": fails("", 1)}), NotFound),
         ignored=Case(
             lambda e: w1(e).restore_file("/x", ignore_not_found=True),
-            run({"rm -f": fails("ktest-api: no original of /x")}),
+            run({"test -e": fails("", 1)}),
             None,
         ),
-        failure=Case(lambda e: w1(e).restore_file("/x"), run({"rm -f": DENIED}), CommandFailed),
+        failure=Case(lambda e: w1(e).restore_file("/x"), run({"mv -f": DENIED}), CommandFailed),
     ),
     "Node.file": Entry(
         "question",
@@ -814,7 +822,7 @@ CONTRACT: dict[str, Entry] = {
                     "random/boot_id": HEAD,
                     "-- nosuch": ok("Id=nosuch.service\nLoadState=not-found\n"),
                     "stat -c": fails("stat: cannot statx '/x': No such file or directory"),
-                    "pgrep": fails("", 3),
+                    "pgrep": fails("", 1),
                 }
             ),
             ({"nosuch.service": None}, {"/x": None}, {"p": None}),
@@ -906,10 +914,8 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Cri.logs": Entry(
         "question",
-        missing=Case(lambda e: w1(e).cri.logs("c1"), run({"crictl": fails("", stdout=CRI_NOT_FOUND.stderr)}), None),
-        failure=Case(
-            lambda e: w1(e).cri.logs("c1"), run({"crictl": fails("", stdout="permission denied")}), CommandFailed
-        ),
+        missing=Case(lambda e: w1(e).cri.logs("c1"), run({"crictl": CRI_NOT_FOUND}), None),
+        failure=Case(lambda e: w1(e).cri.logs("c1"), run({"crictl": DENIED}), CommandFailed),
     ),
     **{
         f"Cri.{a}": Entry(

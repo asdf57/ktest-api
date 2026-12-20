@@ -35,6 +35,16 @@ if TYPE_CHECKING:
 
 # Echo requests ping sends 0.2 s apart; a reply is waited for at most this long.
 REPLY_WAIT = 2
+# Runs one tcpdump on each interface that is up, all at the same time, and writes each line with its
+# interface first. "$1" is the seconds to listen, "$2" the count of packets, "$3" the filter. This is
+# the one command of ktest-api that needs a shell: the listeners must run in parallel, and one SSH
+# session for each interface can go over the MaxSessions limit of sshd. The text is fixed: the values
+# are arguments, not parts of the script.
+TCPDUMP_EACH = r"""command -v tcpdump > /dev/null || { echo 'tcpdump is not installed'; exit 0; }
+for i in $(ip -o link show up | awk -F': ' '{print $2}' | cut -d@ -f1); do
+  timeout "$1" tcpdump -i "$i" -nn -l -q -c "$2" "$3" 2>&1 | sed -u "s/^/$i /" &
+done
+wait"""
 
 
 @dataclass
@@ -351,7 +361,7 @@ class Interface:
         Raises:
             NotFound: the interface does not exist any more: /sys/class/net/<name> is not there.
             InvalidValue: the interface name has a wrong form. Nothing runs.
-            CommandFailed: the shell command that reads /sys fails, or `test -e` fails.
+            CommandFailed: find or grep fails when it reads /sys, or `test -e` fails.
             JSONError: the numa_node of the device is not a number.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -788,14 +798,8 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         # One tcpdump on each interface that is up. Thus each line has its interface with each version
         # of tcpdump (only tcpdump 4.99 and later writes the interface with -i any).
         packets = f"icmp[icmptype] = icmp-echo and dst host {target.address}"
-        cmd = (
-            "command -v tcpdump > /dev/null || { echo 'tcpdump is not installed'; exit 0; }\n"
-            "for i in $(ip -o link show up | awk -F': ' '{print $2}' | cut -d@ -f1); do\n"
-            f'  timeout {listen} tcpdump -i "$i" -nn -l -q -c {self.probe._count} {shlex.quote(packets)} 2>&1'
-            ' | sed -u "s/^/$i /" &\n'
-            "done\nwait"
-        )
-        out = target.netns.run(["sh", "-c", cmd], timeout=listen + 30, check=False, sudo=True)
+        argv = ["sh", "-c", TCPDUMP_EACH, "sh", str(listen), str(self.probe._count), packets]
+        out = target.netns.run(argv, timeout=listen + 30, check=False, sudo=True)
         if not out.ok:
             self.errors.append(f"tcpdump on {target.netns.node.name}: {_why(out)}")
         for line in out.stdout.splitlines():

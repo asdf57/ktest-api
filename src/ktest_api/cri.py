@@ -19,6 +19,7 @@ For example, an exited container of the last boot has a negative time.
 
 import dataclasses
 import datetime
+import heapq
 import json
 import re
 import shlex
@@ -149,8 +150,9 @@ class Cri:
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        out = self.node.run("crictl --version && crictl version", check=True, sudo=True).stdout
-        return parse_version(out)
+        client = self.node.run(["crictl", "--version"], check=True, sudo=True).stdout
+        runtime = self.node.run(["crictl", "version"], check=True, sudo=True).stdout
+        return parse_version(client + runtime)
 
     def sandboxes(self, namespace: str | None = None, state: str | None = None) -> list[Sandbox]:
         """The pod sandboxes on the node, oldest first. namespace and state ("ready", "notready") select the
@@ -248,8 +250,9 @@ class Cri:
 
     def logs(self, container: "Container | str", tail: int | None = None) -> str | None:
         """The log of a container. The method also works for an exited container and when the API server is
-        down. The text includes the stdout and the stderr of the container. tail gives only the last
-        lines. crictl runs under sudo.
+        down. The text includes the stdout and the stderr of the container, in the order of their times.
+        tail gives only the last lines. crictl runs under sudo, with --timestamps: the method puts the
+        lines of the two streams in order and removes the times.
 
         Returns:
             The log, or None if the runtime has no container with that ID (crictl reports "code =
@@ -259,14 +262,16 @@ class Cri:
             CommandFailed: crictl fails for another reason.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        flags = f"--tail {int(tail)} " if tail is not None else ""
-        cmd = f"crictl logs {flags}{shlex.quote(_cid(container))} 2>&1"
-        res = self.node.run(cmd, check=False, sudo=True)
+        argv = ["crictl", "logs", "--timestamps"]
+        if tail is not None:
+            argv += ["--tail", str(int(tail))]
+        argv.append(_cid(container))
+        res = self.node.run(argv, check=False, sudo=True)
         if res.rc == 0:
-            return res.stdout
-        if _not_found(res.stdout):
+            return merge_logs(res.stdout, res.stderr)
+        if _not_found(res.stderr):
             return None
-        raise CommandFailed(self.node.name, cmd, res)
+        raise CommandFailed(self.node.name, shlex.join(argv), res)
 
     def images(self) -> list[Image]:
         """The images on the node. crictl runs under sudo.
@@ -372,8 +377,9 @@ class Cri:
                 exit code is not 0.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        cmd = f"crictl exec {shlex.quote(_cid(container))} {shlex.join(argv)}"
-        res = self.node.run(cmd, check=False, sudo=True, timeout=timeout)
+        full = ["crictl", "exec", _cid(container), *argv]
+        cmd = shlex.join(full)
+        res = self.node.run(full, check=False, sudo=True, timeout=timeout)
         if res.rc == 0:
             return res
         code, stderr = exec_status(res.stderr)
@@ -441,8 +447,53 @@ class Cri:
         raise CommandFailed(self.node.name, shlex.join(["crictl", *args]), res)
 
 
+def merge_logs(stdout: str, stderr: str) -> str:
+    """Put the lines of `crictl logs --timestamps` in the order of their times, and remove the times. crictl
+    writes the stdout of the container to its stdout, and the stderr to its stderr. A line with no time
+    (for example a warning of crictl) keeps its place after the line before it in the same stream.
+
+    Returns:
+        The lines of the two streams, without the times.
+
+    Raises:
+        Nothing."""
+    return "".join(text for _, text in heapq.merge(_timed(stdout), _timed(stderr), key=lambda line: line[0]))
+
+
+def _timed(stream: str) -> list[tuple[int, str]]:
+    """Returns each line of a stream of `crictl logs --timestamps` with its time in nanoseconds since 1970
+    and its text. A line with no time gets the time of the line before it. Raises nothing."""
+    found: list[tuple[int, str]] = []
+    last = 0
+    for line in stream.splitlines(keepends=True):
+        stamp, _, text = line.partition(" ")
+        nanos = _log_time(stamp)
+        if nanos is None:
+            text = line
+        else:
+            last = nanos
+        found.append((last, text))
+    return found
+
+
+_LOG_TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)")
+
+
+def _log_time(stamp: str) -> int | None:
+    """Returns a RFC 3339 time with up to nine digits of the second (the time of crictl logs) in nanoseconds
+    since 1970, or None if the text is not such a time. Raises nothing."""
+    match = _LOG_TIME.fullmatch(stamp)
+    if match is None:
+        return None
+    try:
+        second = datetime.datetime.fromisoformat(match.group(1) + match.group(3).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return int(second.timestamp()) * 1_000_000_000 + int((match.group(2) or "").ljust(9, "0"))
+
+
 def parse_version(out: str) -> RuntimeVersion:
-    """Read the output of `crictl --version && crictl version`.
+    """Read the output of `crictl --version`, then the output of `crictl version`.
 
     Returns:
         The RuntimeVersion. A missing field is "".

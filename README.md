@@ -218,6 +218,12 @@ Thus the SSH user needs a sudoers rule without a password for each command that 
 
 A list command is an exact argv. Thus a sudoers rule can allow exactly that command.
 
+The methods of ktest-api send only list commands, with one exception.
+`Probe.run()` starts tcpdump on each interface of the target namespace at the same time.
+It sends one fixed shell script (`net.TCPDUMP_EACH`) with `sh -c`.
+The values go to the script as arguments, not as parts of the text.
+One SSH session for each interface can go over the `MaxSessions` limit of sshd.
+
 ### The methods that use sudo
 
 ktest-api adds sudo only when the caller asks for it, or in these methods:

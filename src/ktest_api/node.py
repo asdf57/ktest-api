@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import atexit
-import base64
 import builtins
 import concurrent.futures
 import dataclasses
@@ -26,7 +25,7 @@ from typing import TYPE_CHECKING, Any, override, TypeVar
 
 from .cri import Cri
 from .errors import CommandFailed, Error, InvalidValue, JSONError, NotFound, Unreachable, WaitTimeout
-from .device import ALL_DEVICES, Device, parse_devices
+from .device import Device, read_devices
 from . import _inventory as inv
 from . import _values
 from .ansible import Ansible, InventoryEntry
@@ -48,10 +47,10 @@ T = TypeVar("T")
 
 
 def _replace_paths(path: str) -> tuple[str, str]:
-    """Returns the quoted paths of the new file and of the original that replace_file uses for `path`.
-    Raises nothing."""
+    """Returns the paths of the new file and of the original that replace_file uses for `path`. Raises
+    nothing."""
     d, base = os.path.split(path)
-    return shlex.quote(os.path.join(d, f".{base}.ktest-new")), shlex.quote(os.path.join(d, f".{base}.ktest-orig"))
+    return os.path.join(d, f".{base}.ktest-new"), os.path.join(d, f".{base}.ktest-orig")
 
 
 def _is_local(path: str) -> bool:
@@ -151,7 +150,7 @@ def _write_member(tar: tarfile.TarFile, member: tarfile.TarInfo, local: str) -> 
 
 # The default start of node.reboot(): systemctl reboot over SSH. The reboot starts two seconds later,
 # so that the SSH session ends first.
-SSH_REBOOT = "systemd-run --quiet --on-active=2 --timer-property=AccuracySec=1s systemctl reboot"
+SSH_REBOOT = ["systemd-run", "--quiet", "--on-active=2", "--timer-property=AccuracySec=1s", "systemctl", "reboot"]
 
 
 def _start_name(fn: Callable[[], object]) -> str:
@@ -261,11 +260,12 @@ class Node:
             The devices. The list is empty if no interface has a device.
 
         Raises:
-            CommandFailed: the shell command that reads /sys fails.
+            CommandFailed: ls, find or grep fails (see read_devices).
             JSONError: a numa_node of a device is not a number.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
-        return parse_devices(self, self.run(["sh", "-c", ALL_DEVICES, "sh"]).stdout)
+            WaitTimeout: a command does not end in time."""
+        names = self.run(["ls", "-1", "--", "/sys/class/net"]).lines()
+        return read_devices(self, [f"/sys/class/net/{name}/device" for name in names])
 
     def ofed_version(self) -> str | None:
         """The version of the installed Mellanox OFED (ofed_info -s), for example
@@ -355,13 +355,13 @@ class Node:
         """Tells if the node answers over SSH now.
 
         Returns:
-            True if `true` runs on the node and exits with 0. False if SSH does not reach the node, or
+            True if the exact command `true` runs on the node and exits with 0. False if SSH does not reach the node, or
             the command does not end in `timeout`: for example, the node is down or reboots.
 
         Raises:
             InvalidValue: `timeout` is not a duration."""
         try:
-            return self.run("true", sudo=False, timeout=timeout, check=False).ok
+            return self.run(["true"], sudo=False, timeout=timeout, check=False).ok
         except (Unreachable, WaitTimeout):
             return False
 
@@ -468,35 +468,30 @@ class Node:
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time (60 seconds; 300 seconds for the write)."""
         _values.file_mode(mode)
-        q = shlex.quote(path)
         new, orig = _replace_paths(path)
-        missing = f"ktest-api: {path} does not exist on {self.name}"
-        mounted = f"a file is mounted over {path}"
-        restore = f"an earlier replace_file of {path} is not restored (call restore_file)"
-        res = self.run(
-            f"if [ ! -e {q} ]; then echo {shlex.quote(missing)} >&2; exit 1; fi\n"
-            f"if grep -qF -- {shlex.quote(f' {path} ')} /proc/self/mountinfo; then"
-            f" echo {shlex.quote(mounted)} >&2; exit 3; fi\n"
-            f"if [ -e {orig} ]; then echo {shlex.quote(restore)} >&2; exit 3; fi",
-            sudo=True,
-            check=False,
-        )
-        if res.rc == 1 and res.stderr.strip() == missing:
-            raise NotFound(missing.removeprefix("ktest-api: "))
-        if not res.ok:
-            raise CommandFailed(self.name, f"replace_file {path}: the checks", res)
-        sha = hashlib.sha256(content).hexdigest()
+        self._expect_file(path)
+        mounted = self.run(["grep", "-qF", "--", f" {path} ", "/proc/self/mountinfo"], sudo=True, check=False)
+        if mounted.rc != 1:  # 0: grep finds the path; 2: grep fails
+            cause = f"a file is mounted over {path}" if mounted.ok else mounted.stderr
+            mounted = Result(mounted.rc, mounted.stdout, cause, mounted.duration)
+            raise CommandFailed(self.name, f"grep -qF -- ' {path} ' /proc/self/mountinfo", mounted)
+        earlier = self.run(["test", "-e", orig], sudo=True, check=False)
+        if earlier.rc != 1:  # 0: the original of an earlier replace_file is there; 2: test fails
+            cause = f"an earlier replace_file of {path} is not restored (call restore_file)"
+            earlier = Result(earlier.rc, earlier.stdout, cause if earlier.ok else earlier.stderr, earlier.duration)
+            raise CommandFailed(self.name, shlex.join(["test", "-e", orig]), earlier)
         try:
-            self.run(
-                f"set -e\nbase64 -d > {new}\nchmod {mode} -- {new}\n"
-                f"printf '%s  %s\\n' {sha} {new} | sha256sum -c >/dev/null",
-                stdin=base64.b64encode(content).decode(),
-                timeout=300,
-                sudo=True,
-            )
-            self.run(f"set -e\nln -- {q} {orig}\nmv -f -- {new} {q}", sudo=True)
+            self.run(["dd", f"of={new}", "bs=1M", "status=none"], stdin=content, timeout=300, sudo=True)
+            self.run(["chmod", mode, "--", new], sudo=True)
+            written = self.run(["sha256sum", "--", new], sudo=True)
+            sha = hashlib.sha256(content).hexdigest()
+            if written.stdout.split()[:1] != [sha]:
+                cause = f"the checksum of {new} is not {sha}: {written.stdout.strip()}"
+                raise CommandFailed(self.name, f"sha256sum -- {new}", Result(1, written.stdout, cause, 0.0))
+            self.run(["ln", "--", path, orig], sudo=True)
+            self.run(["mv", "-f", "--", new, path], sudo=True)
         finally:
-            self.run(f"rm -f -- {new}", sudo=True, check=False)
+            self.run(["rm", "-f", "--", new], sudo=True, check=False)
         return Handle(lambda: self.restore_file(path))
 
     def restore_file(self, path: str, ignore_not_found: bool = False) -> None:
@@ -506,23 +501,29 @@ class Node:
 
         Raises:
             NotFound: there is no original of an earlier replace_file (not with ignore_not_found=True).
-            CommandFailed: the move fails, also with ignore_not_found=True.
+            CommandFailed: the check or the move fails, also with ignore_not_found=True.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: a command does not end in time."""
         new, orig = _replace_paths(path)
-        marker = f"ktest-api: no original of {path}"
-        res = self.run(
-            f"rm -f {new}\nif [ ! -e {orig} ]; then echo {shlex.quote(marker)} >&2; exit 1; fi\n"
-            f"mv -f {orig} {shlex.quote(path)}",
-            sudo=True,
-            check=False,
-        )
-        if res.rc == 1 and res.stderr.strip() == marker:
+        self.run(["rm", "-f", "--", new], sudo=True, check=False)
+        found = self.run(["test", "-e", orig], sudo=True, check=False)
+        if found.rc == 1:
             if ignore_not_found:
                 return
             raise NotFound(f"{self.name}: no original of {path} to restore (no earlier replace_file)")
+        if not found.ok:
+            raise CommandFailed(self.name, shlex.join(["test", "-e", orig]), found)
+        self.run(["mv", "-f", "--", orig, path], sudo=True)
+
+    def _expect_file(self, path: str) -> None:
+        """Check that `path` exists, with `test -e` under sudo. Returns nothing. Raises NotFound if the path
+        does not exist (test gives 1), CommandFailed if test fails (exit code 2 or more), and Unreachable or
+        WaitTimeout from SSH."""
+        res = self.run(["test", "-e", path], sudo=True, check=False)
+        if res.rc == 1:
+            raise NotFound(f"{path} does not exist on {self.name}")
         if not res.ok:
-            raise CommandFailed(self.name, f"restore_file {path}", res)
+            raise CommandFailed(self.name, shlex.join(["test", "-e", path]), res)
 
     def file(self, path: str, sudo: bool = True) -> str | None:
         """Read a file. It changes nothing. A sysctl is also a file:

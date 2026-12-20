@@ -5,6 +5,7 @@ import unittest
 
 from ktest_api import Error, Pod
 from ktest_api.cri import (
+    merge_logs,
     exec_status,
     parse_containers,
     parse_images,
@@ -145,6 +146,12 @@ class TestEncodings(unittest.TestCase):
         self.assertEqual(exec_status('level=error msg="...: command terminated with exit code 1"'), (1, ""))
         missing = 'level=fatal msg="execing command in container: rpc error: code = NotFound desc = not found"\n'
         self.assertEqual(exec_status(missing), (None, missing))
+
+    def test_merge_logs_puts_the_two_streams_in_time_order(self) -> None:
+        stdout = "2026-12-20T10:00:00.5Z one\n2026-12-20T10:00:02Z three\n"
+        stderr = "WARN no config\n2026-12-20T11:00:00.75+01:00 two\n2026-12-20T10:00:02.000000001Z four"
+        self.assertEqual(merge_logs(stdout, stderr), "WARN no config\none\ntwo\nthree\nfour")
+        self.assertEqual(merge_logs("", ""), "")
 
     def test_runtime_uid_of_a_static_pod(self) -> None:
         mirror = Pod.from_raw({"metadata": {"uid": "1c8b", "annotations": {"kubernetes.io/config.mirror": "43c5"}}})

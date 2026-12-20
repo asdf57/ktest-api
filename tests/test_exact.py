@@ -40,6 +40,18 @@ def remote_command(cmd: str | list[str], sudo: bool) -> str:
     return str(run.call_args.args[1][-1])
 
 
+# The stat file of a process whose name has a space: the start time (field 22) is 1234 clock ticks.
+STAT = "42 (kube apiserver) S " + " ".join(str(n) for n in range(4, 22)) + " 1234 0 0\n"
+INTERNAL = {"pgrep": "42\n", "cat": "b1\n10.0 20.0\nbtime 1000\n", "crictl": "crictl version v1.30.0\n"}
+
+
+def _internal_answer(cmd: Any, **_: object) -> Result:
+    """The answer of the node for the internal commands of the methods."""
+    if cmd[:2] == ["cat", "--"]:
+        return Result(0, STAT, "", 0.0)
+    return Result(0, INTERNAL.get(cmd[0], ""), "", 0.0)
+
+
 class ExactCommandTest(unittest.TestCase):
     def test_a_list_has_no_shell(self) -> None:
         self.assertEqual(remote_command(["iptables-save", "-t", "nat"], sudo=True), "sudo -n -- iptables-save -t nat")
@@ -119,6 +131,19 @@ class NodeReadTest(SDKTestCase):
                 (["cat", "/proc/uptime"], False),
             ],
         )
+
+    def test_the_internal_commands_have_no_shell(self) -> None:
+        self.answer("exec", _internal_answer)
+        node = self.node_named("w1")
+        self.assertTrue(node.reachable())
+        node.cri.version()
+        node.cri.exec("c1", ["ls", "-l"])
+        timeline = node.systemd.boot_timeline(processes=["kube apiserver"])
+        self.assertEqual(timeline.processes, {"kube apiserver": 12.34})
+        sent = [c["cmd"] for m, c in self.calls if m == "exec"]
+        self.assertTrue(all(isinstance(c, list) for c in sent), sent)
+        self.assertIn(["crictl", "exec", "c1", "ls", "-l"], sent)
+        self.assertIn(["cat", "--", "/proc/42/stat"], sent)
 
     def test_processes_have_their_state_and_command_line(self) -> None:
         line = f"{os.getpid()}     1   12 Sl   kube-apiserver  kube-apiserver --secure-port=6443 --v=2\n"

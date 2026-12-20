@@ -7,10 +7,11 @@
     if dev and (mlx := dev.mlx()):      # None if the card is not Mellanox
         print(mlx.firmware().version)
 
-Each method runs one exact command on the node. The Mellanox methods need the mstflint and mlxconfig
-tools (from mstflint or MFT) on the node.
+Each method runs exact commands on the node, with no shell. The Mellanox methods need the mstflint and
+mlxconfig tools (from mstflint or MFT) on the node.
 """
 
+import posixpath
 import shlex
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
@@ -27,23 +28,8 @@ if TYPE_CHECKING:
 Role = Literal["pf", "vf", "device"]
 MLX_DRIVERS = ("mlx5_core", "mlx4_core")
 
-# Prints "key=value" lines for each sysfs device path in "$@", and an empty line after each device.
-DEVICE_FIELDS = r"""for p in "$@"; do
-  d=$(readlink -e -- "$p") || continue
-  printf 'address=%s\n' "${d##*/}"
-  t=$(readlink -e -- "$d/subsystem") && printf 'bus=%s\n' "${t##*/}"
-  t=$(readlink -e -- "$d/driver") && printf 'driver=%s\n' "${t##*/}"
-  t=$(readlink -e -- "$d/physfn") && printf 'physfn=%s\n' "${t##*/}"
-  [ -e "$d/sriov_totalvfs" ] && echo sriov=1
-  [ -r "$d/numa_node" ] && printf 'numa=%s\n' "$(cat -- "$d/numa_node")"
-  echo
-done"""
-ALL_DEVICES = "set -- /sys/class/net/*/device\n" + DEVICE_FIELDS
-# Prints "<index> <address>" for each VF of the PF at "$1".
-VF_ADDRESSES = r"""for f in "$1"/virtfn*; do
-  t=$(readlink -e -- "$f") || continue
-  printf '%s %s\n' "${f##*virtfn}" "${t##*/}"
-done"""
+# The links and files that read_devices looks for under each sysfs device path.
+DEVICE_PARTS = ("", "/subsystem", "/driver", "/physfn", "/sriov_totalvfs")
 
 
 @dataclass(frozen=True)
@@ -192,7 +178,7 @@ class Device:
         Raises:
             NotFound: the VF does not exist any more: its sysfs path is not there.
             InvalidValue: the bus or the address has a wrong form. Nothing runs.
-            CommandFailed: the shell command that reads /sys fails, or `test -e` fails.
+            CommandFailed: find or grep fails when it reads /sys, or `test -e` fails.
             JSONError: the numa_node of the PF is not a number.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -234,7 +220,7 @@ class Device:
 
         Raises:
             InvalidValue: the bus or the address, or the name of the interface, has a wrong form.
-            CommandFailed: ls, sh or ip fails, for example when the interface is deleted during the call.
+            CommandFailed: ls, find or ip fails, for example when the interface is deleted during the call.
             JSONError: the output of ip is not JSON or has an unexpected form, for example a VF with no
                 index.
             Unreachable: SSH does not reach the node.
@@ -244,10 +230,14 @@ class Device:
         names = self.interfaces()
         if not names:
             return []
-        lines = self.node.run(["sh", "-c", VF_ADDRESSES, "sh", self._path()]).lines()
+        argv = ["find", "-H", self._path(), "-mindepth", "1", "-maxdepth", "1", "-name", "virtfn*"]
+        lines = self.node.run([*argv, "-printf", "%f\t%l\n"]).lines()
         links = self.node.run(["ip", "-j", "-d", "link", "show", "dev", _values.ifname(names[0])]).json_list()
         try:
-            addresses = {int(index): address for index, _, address in (line.partition(" ") for line in lines)}
+            addresses = {
+                int(name.removeprefix("virtfn")): posixpath.basename(target)
+                for name, _, target in (line.partition("\t") for line in lines)
+            }
             return [_vf(vf, addresses) for link in links for vf in items(link, "vfinfo_list")]
         except (KeyError, TypeError, ValueError) as e:
             raise JSONError(f"{self.node.name}: ip -j -d link: unexpected output: {e!r}") from e
@@ -441,47 +431,84 @@ def run_on_device(
 
 
 def device_at(node: "Node", path: str) -> Device | None:
-    """Read the device at a sysfs path, for example /sys/class/net/eth0/device. A shell script runs as the
-    SSH user.
+    """Read the device at a sysfs path, for example /sys/class/net/eth0/device, as read_devices does.
 
     Returns:
         The Device, or None if the path does not exist.
 
     Raises:
-        CommandFailed: the shell script fails.
+        CommandFailed: find or grep fails.
         JSONError: the numa_node of the device is not a number.
         Unreachable: SSH does not reach the node.
-        WaitTimeout: the command does not end in time."""
-    found = parse_devices(node, node.run(["sh", "-c", DEVICE_FIELDS, "sh", path]).stdout)
+        WaitTimeout: a command does not end in time."""
+    found = read_devices(node, [path])
     return found[0] if found else None
 
 
-def parse_devices(node: "Node", text: str) -> list[Device]:
-    """Read the devices in the output of DEVICE_FIELDS, without duplicates.
+def read_devices(node: "Node", paths: list[str]) -> list[Device]:
+    """Read the devices at sysfs device paths, without duplicates. Two exact commands run as the SSH user:
+    find prints each link and file of DEVICE_PARTS that exists, with its target, and grep prints each
+    numa_node. A path that does not exist adds no device.
 
     Returns:
-        The devices. A block with no address is left out.
+        The devices, in the order of the paths. The list is empty if no path exists.
+
+    Raises:
+        CommandFailed: find fails for a cause other than a path that does not exist, or grep fails (an exit
+            code above 2).
+        JSONError: the numa_node of a device is not a number.
+        Unreachable: SSH does not reach the node.
+        WaitTimeout: a command does not end in time."""
+    if not paths:
+        return []
+    argv = ["find", *[p + part for p in paths for part in DEVICE_PARTS], "-maxdepth", "0", "-printf", "%p\t%l\n"]
+    links = node.run(argv, check=False)
+    missing_only = all("No such file" in line for line in links.stderr.splitlines())
+    if links.rc not in (0, 1) or not missing_only:
+        raise CommandFailed(node.name, f"find <{len(argv) - 4} sysfs paths> -maxdepth 0", links)
+    found = [p for p in paths if f"{p}\t" in links.stdout]
+    if not found:
+        return []
+    argv = ["grep", "-s", "-H", "-e", "", "--", *[f"{p}/numa_node" for p in found]]
+    numa = node.run(argv, check=False)
+    if numa.rc > 2:  # 1: no line; 2: a file is not there or cannot be read (the -s option hides the message)
+        raise CommandFailed(node.name, f"grep -s -H -e '' -- <{len(found)} numa_node files>", numa)
+    return parse_devices(node, found, links.stdout, numa.stdout)
+
+
+def parse_devices(node: "Node", paths: list[str], links: str, numa: str) -> list[Device]:
+    """Read the devices at sysfs device paths, without duplicates. links is the output of find in
+    read_devices (a path and its link target on each line). numa is the output of grep -H (a path, ":" and
+    the value on each line).
+
+    Returns:
+        The devices, in the order of the paths. A path that is not in links adds no device.
 
     Raises:
         JSONError: the numa_node of a device is not a number."""
+    targets = dict(line.split("\t", 1) for line in links.splitlines() if "\t" in line)
+    values = numa.splitlines()
     found: dict[str, Device] = {}
-    for block in text.split("\n\n"):
-        fields = dict(line.partition("=")[::2] for line in block.splitlines() if "=" in line)
-        address = fields.get("address")
+    for path in paths:
+        if path not in targets:
+            continue
+        address = posixpath.basename(targets[path] or path)
         if not address or address in found:
             continue
-        role: Role = "vf" if "physfn" in fields else "pf" if "sriov" in fields else "device"
+        role: Role = "vf" if f"{path}/physfn" in targets else "pf" if f"{path}/sriov_totalvfs" in targets else "device"
+        prefix = f"{path}/numa_node:"
+        text = next((v.removeprefix(prefix) for v in values if v.startswith(prefix)), "-1")
         try:
-            numa = int(fields.get("numa", "-1"))
+            numa_node = int(text)
         except ValueError as e:
-            raise JSONError(f"{node.name}: {address}: numa_node is not a number: {fields.get('numa')!r}") from e
+            raise JSONError(f"{node.name}: {address}: numa_node is not a number: {text!r}") from e
         found[address] = Device(
             node=node,
             address=address,
-            bus=fields.get("bus", ""),
-            driver=fields.get("driver", ""),
+            bus=posixpath.basename(targets.get(f"{path}/subsystem", "")),
+            driver=posixpath.basename(targets.get(f"{path}/driver", "")),
             role=role,
-            numa_node=numa if numa >= 0 else None,
+            numa_node=numa_node if numa_node >= 0 else None,
         )
     return list(found.values())
 
