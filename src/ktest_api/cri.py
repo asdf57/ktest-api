@@ -126,70 +126,104 @@ class Cri:
         self.node = node
 
     def version(self) -> RuntimeVersion:
-        """Returns the versions of crictl, of the runtime and of the CRI API. Raises CommandFailed if crictl cannot
-        reach the runtime.
-        """
+        """The versions of crictl, of the runtime and of the CRI API.
+
+        Returns:
+            The RuntimeVersion.
+
+        Raises:
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            Error: SSH does not reach the node, or the command does not end in time."""
         out = self.node.run("crictl --version && crictl version", check=True, sudo=True).stdout
         return parse_version(out)
 
     def sandboxes(self, namespace: str | None = None, state: str | None = None) -> list[Sandbox]:
-        """Returns the pod sandboxes on the node, oldest first.
+        """The pod sandboxes on the node, oldest first. namespace and state ("ready", "notready") select the
+        sandboxes.
 
-        namespace and state ("ready", "notready") select the sandboxes. Raises CommandFailed if crictl fails.
-        """
+        Returns:
+            The sandboxes. The list is empty if none matches.
+
+        Raises:
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            Error: the output of crictl is not JSON or has an item with no ID. Also: SSH does not
+                reach the node, or the command does not end in time."""
         boot, out = self._crictl(["pods", "-o", "json"])
         found = parse_sandboxes(out or "{}", boot)
         return [s for s in found if namespace in (None, s.namespace) and state in (None, s.state)]
 
     def sandbox(self, pod: "Pod") -> Sandbox | None:
-        """Returns the sandbox of the Kubernetes pod.
+        """The sandbox of the Kubernetes pod. The method finds the sandbox by pod.runtime_uid. Thus it also
+        finds the sandbox of a static pod.
 
-        The method finds the sandbox by pod.runtime_uid. Thus it also finds the sandbox of a static pod. It returns
-        the ready sandbox. If no sandbox is ready, it returns the newest one. Returns None if the runtime has no
-        sandbox for the pod.
-        """
+        Returns:
+            The ready sandbox. If no sandbox is ready, the newest one. None if the runtime has no sandbox
+            for the pod.
+
+        Raises:
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            Error: the output of crictl is not JSON or has an item with no ID. Also: SSH does not
+                reach the node, or the command does not end in time."""
         mine = [s for s in self.sandboxes() if s.pod_uid == pod.runtime_uid]
         ready = [s for s in mine if s.state == "ready"]
         return (ready or mine)[-1] if mine else None
 
     def containers(self, pod: "Pod | None" = None, state: str | None = None) -> list[Container]:
-        """Returns the containers on the node, oldest first. The list includes the exited containers.
+        """The containers on the node, oldest first. The list includes the exited containers. pod and state
+        ("created", "running", "exited", "unknown") select the containers.
 
-        pod and state ("created", "running", "exited", "unknown") select the containers. Raises CommandFailed if
-        crictl fails.
-        """
+        Returns:
+            The containers. The list is empty if none matches.
+
+        Raises:
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            Error: the output of crictl is not JSON or has an item with no ID. Also: SSH does not
+                reach the node, or the command does not end in time."""
         boot, out = self._crictl(["ps", "-a", "-o", "json"])
         found = parse_containers(out or "{}", boot)
         return [c for c in found if (pod is None or c.pod_uid == pod.runtime_uid) and state in (None, c.state)]
 
     def status(self, container: "Container | str") -> ContainerStatus | None:
-        """Returns the status of a container: the exit code, the reason and the times.
+        """The status of a container: the exit code, the reason and the times. The method runs crictl one time
+        for each container.
 
-        The method runs crictl one time for each container. Returns None if the runtime has no container with that
-        ID. Raises CommandFailed if crictl fails.
-        """
+        Returns:
+            The ContainerStatus, or None if the runtime has no container with that ID.
+
+        Raises:
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            Error: the output of crictl is not JSON or has an item with no ID. Also: SSH does not
+                reach the node, or the command does not end in time."""
         cid = _cid(container)
         boot, out = self._crictl(["inspect", "-o", "json", cid], missing_ok=True)
         return parse_status(out, boot) if out is not None else None
 
     def inspect(self, item: "Container | Sandbox | str", sandbox: bool = False) -> Json | None:
-        """Returns all the output of crictl inspect.
+        """All the output of crictl inspect. The method uses crictl inspectp for a Sandbox, or when
+        sandbox=True. The output includes the "info" of the runtime, for example the pid, the cgroup and
+        the mounts. The "info" differs between runtimes.
 
-        The method uses crictl inspectp for a Sandbox, or when sandbox=True. The output includes the "info" of the
-        runtime, for example the pid, the cgroup and the mounts. The "info" differs between runtimes. Returns None
-        if the ID does not exist. Raises CommandFailed if crictl fails.
-        """
+        Returns:
+            The output, or None if the ID does not exist.
+
+        Raises:
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            ValueError: the output of crictl is not JSON.
+            Error: SSH does not reach the node, or the command does not end in time."""
         command = "inspectp" if sandbox or isinstance(item, Sandbox) else "inspect"
         _, out = self._crictl([command, "-o", "json", _cid(item)], missing_ok=True)
         return Json(json.loads(out)) if out is not None else None
 
     def logs(self, container: "Container | str", tail: int | None = None) -> str | None:
-        """Returns the log of a container.
+        """The log of a container. The method also works for an exited container and when the API server is
+        down. The text includes the stdout and the stderr of the container. tail gives only the last
+        lines.
 
-        The method also works for an exited container and when the API server is down. The text includes the stdout
-        and the stderr of the container. tail gives only the last lines. Returns None if the ID does not exist.
-        Raises Error if crictl fails.
-        """
+        Returns:
+            The log, or None if the ID does not exist.
+
+        Raises:
+            Error: crictl fails. Also: SSH does not reach the node, or the command does not end in time."""
         flags = f"--tail {int(tail)} " if tail is not None else ""
         cmd = f"crictl logs {flags}{shlex.quote(_cid(container))} 2>&1"
         res = self.node.run(cmd, check=False, sudo=True)
@@ -200,58 +234,83 @@ class Cri:
         raise Error(f"{self.node.name}: `{cmd}` exited {res.rc}: {res.stdout.strip()[-500:]}")
 
     def images(self) -> list[Image]:
-        """Returns the images on the node. Raises CommandFailed if crictl fails."""
+        """The images on the node.
+
+        Returns:
+            The images.
+
+        Raises:
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            Error: the output of crictl is not JSON or has an item with no ID. Also: SSH does not
+                reach the node, or the command does not end in time."""
         _, out = self._crictl(["images", "-o", "json"])
         return parse_images(out or "{}")
 
     def stats(self) -> list[ContainerStats]:
-        """Returns the resource use of the running containers.
+        """The resource use of the running containers. A value is None when the runtime does not give it. For
+        example, containerd 2 gives no CPU and memory values for some containers.
 
-        A value is None when the runtime does not give it. For example, containerd 2 gives no CPU and memory values
-        for some containers. Raises CommandFailed if crictl fails.
-        """
+        Returns:
+            One ContainerStats for each running container.
+
+        Raises:
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            Error: the output of crictl is not JSON or has an item with no ID. Also: SSH does not
+                reach the node, or the command does not end in time."""
         _, out = self._crictl(["stats", "-o", "json"])
         return parse_stats(out or "{}")
 
     def stop(self, container: "Container | str", timeout: int = 10) -> None:
-        """Stop a container.
+        """Stop a container. The runtime sends the stop signal. After `timeout` seconds, the runtime kills the
+        container. The kubelet can start the container again.
 
-        The runtime sends the stop signal. After `timeout` seconds, the runtime kills the container. The kubelet can
-        start the container again. Raises CommandFailed if crictl fails.
-        """
+        Raises:
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            Error: SSH does not reach the node, or the command does not end in time."""
         self.node.run(f"crictl stop --timeout {int(timeout)} {shlex.quote(_cid(container))}", check=True, sudo=True)
 
     def remove(self, container: "Container | str", timeout: int = 10) -> None:
-        """Stop a container, then remove it. The method runs crictl stop, then crictl rm. Raises CommandFailed if
-        crictl fails.
-        """
+        """Stop a container, then remove it. The method runs crictl stop, then crictl rm.
+
+        Raises:
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            Error: SSH does not reach the node, or the command does not end in time."""
         cid = shlex.quote(_cid(container))
         self.node.run(f"crictl stop --timeout {int(timeout)} {cid} && crictl rm {cid}", check=True, sudo=True)
 
     def stop_sandbox(self, sandbox: "Sandbox | str") -> None:
-        """Stop a pod sandbox and its containers. Raises CommandFailed if crictl fails."""
+        """Stop a pod sandbox and its containers.
+
+        Raises:
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            Error: SSH does not reach the node, or the command does not end in time."""
         self.node.run(f"crictl stopp {shlex.quote(_cid(sandbox))}", check=True, sudo=True)
 
     def remove_sandbox(self, sandbox: "Sandbox | str") -> None:
-        """Stop a pod sandbox, then remove it with its containers.
+        """Stop a pod sandbox, then remove it with its containers. The method runs crictl stopp, then crictl
+        rmp.
 
-        The method runs crictl stopp, then crictl rmp. Raises CommandFailed if crictl fails.
-        """
+        Raises:
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            Error: SSH does not reach the node, or the command does not end in time."""
         sid = shlex.quote(_cid(sandbox))
         self.node.run(f"crictl stopp {sid} && crictl rmp {sid}", check=True, sudo=True)
 
     def exec(self, container: "Container | str", argv: list[str], timeout: int = 60, check: bool = True) -> "Result":
         """Run argv in a running container, with no shell.
 
-        Returns the Result: the exit code, the stdout and the stderr of the command. Raises CommandFailed if crictl
-        cannot run the command. Also raises CommandFailed if check=True and the exit code is not 0.
-
-        The method runs crictl exec without --sync. This form gives the same result in each crictl version.
-        The --sync form differs between versions:
+        The method runs crictl exec without --sync. This form gives the same result in each crictl
+        version. The --sync form differs between versions:
         - crictl v1.11 to v1.13 exit 0.
         - crictl v1.14 to v1.23 put the stderr into the stdout.
         - From crictl v1.24, the stdout of a failed command is lost.
-        """
+
+        Returns:
+            The Result: the exit code, the stdout and the stderr of the command.
+
+        Raises:
+            CommandFailed: crictl cannot run the command, or check=True and the exit code is not 0.
+            Error: SSH does not reach the node, or the command does not end in time."""
         cmd = f"crictl exec {shlex.quote(_cid(container))} {shlex.join(argv)}"
         res = self.node.run(cmd, check=False, sudo=True, timeout=timeout)
         if res.rc == 0:
@@ -265,7 +324,14 @@ class Cri:
         return res
 
     def pull(self, image: str) -> str:
-        """Pull an image from its registry. Returns the image ID. Raises CommandFailed if crictl fails."""
+        """Pull an image from its registry.
+
+        Returns:
+            The image ID, or "" if crictl prints nothing.
+
+        Raises:
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            Error: SSH does not reach the node, or the command does not end in time."""
         out = self.node.run(f"crictl pull {shlex.quote(image)}", check=True, sudo=True).stdout
         return out.split()[-1] if out.split() else ""
 

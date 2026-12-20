@@ -35,8 +35,10 @@ from ._current import CommandFailed
 from ._current import InvalidValue, Error
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
 from ._ansible import AnsibleError
+from ._kube import KubeError, StatusError
 from ._values import RestartKind, ScaleKind, Table
-from .deb import Dpkg
+from .deb import DebError, Dpkg
+from .registry import RegistryError
 from .device import Device, Mlx, MlxFirmware, MlxParam, Vf, VfCount
 from .net import DriverInfo, Expectation, Feature, Interface, Limit, LinkInfo, NetNS, ProbeResult
 from .platform import Platform
@@ -48,10 +50,12 @@ __all__ = [
     "BootTimeline",
     "Certificate",
     "CommandFailed",
+    "DebError",
     "Device",
     "Dpkg",
     "DriverInfo",
     "Duration",
+    "Error",
     "Expectation",
     "Feature",
     "Filesystem",
@@ -68,7 +72,7 @@ __all__ = [
     "JournalEntry",
     "Json",
     "KERNEL_PROBLEMS",
-    "Error",
+    "KubeError",
     "Kubernetes",
     "Limit",
     "LinkInfo",
@@ -84,9 +88,11 @@ __all__ = [
     "Pod",
     "ProbeResult",
     "Process",
+    "RegistryError",
     "RestartKind",
     "Result",
     "ScaleKind",
+    "StatusError",
     "Systemd",
     "Table",
     "Unit",

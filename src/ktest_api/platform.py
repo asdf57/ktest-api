@@ -64,11 +64,18 @@ class Platform:
     def node(self, name: str) -> Node:
         """The node by its Kubernetes name, its inventory name or its address.
 
-        Raises KeyError if there is no such node."""
+        Returns:
+            The Node.
+
+        Raises:
+            KeyError: no node has the name or the address."""
         return self.nodes.get(name)
 
     def close(self) -> None:
-        """Stop the local SSH master processes of share_connections. It changes nothing on the site."""
+        """Stop the local SSH master processes of share_connections. It changes nothing on the site.
+
+        Raises:
+            Nothing."""
         self.nodes.close()
 
     def __enter__(self) -> "Platform":

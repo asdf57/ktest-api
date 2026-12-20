@@ -45,7 +45,12 @@ class Osb:
     def entry(self, node: Node, timeout: float = 30) -> OsbEntry:
         """The entry of the node: GET <url>/nodes/<node name>.
 
-        Raises Error if the API does not answer, or if the answer is not a JSON object."""
+        Returns:
+            The OsbEntry.
+
+        Raises:
+            Error: the API does not answer, or the answer is not a JSON object.
+            JSONError: the entry has no lom."""
         url = f"{self.url}/nodes/{urllib.parse.quote(node.name)}"
         context = None
         if url.startswith("https:"):
@@ -63,11 +68,13 @@ class Osb:
         return OsbEntry(lom=raw.str("lom"), raw=raw)
 
     def cold_boot(self, node: Node, timeout: Duration = "10m") -> None:
-        """Start a cold boot of the node through its LOM: run cold_boot_script <LOM address> on this
-        machine. It returns when the script ends. It does not wait for the new boot:
+        """Start a cold boot of the node through its LOM: run cold_boot_script <LOM address> on this machine.
+        It returns when the script ends. It does not wait for the new boot:
         node.reboot(via=lambda: o.cold_boot(node)) does.
 
-        Raises Error if the entry is not available, or if the script fails."""
+        Raises:
+            Error: the entry is not available, or the script fails or does not end in `timeout`.
+            JSONError: the entry has no lom."""
         cmd = [self.cold_boot_script, self.entry(node).lom]
         try:
             done = subprocess.run(cmd, capture_output=True, text=True, timeout=seconds(timeout), check=False)

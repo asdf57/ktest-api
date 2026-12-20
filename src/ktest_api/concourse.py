@@ -38,10 +38,15 @@ class Concourse:
         self._token = ""
 
     def build_log(self, pipeline: str, job: str, build: int, attempt: int = 0) -> str | None:
-        """The log text of a build of a job, or None if the build does not exist. attempt 0 is the
-        build itself. attempt N is its Nth rerun (Concourse names it build.N).
+        """The log text of a build of a job. attempt 0 is the build itself. attempt N is its Nth rerun
+        (Concourse names it build.N).
 
-        Raises Error if the login fails or Concourse does not answer."""
+        Returns:
+            The log text, or None if the build does not exist.
+
+        Raises:
+            Error: the login fails, or Concourse does not answer or refuses the call.
+            JSONError: the build has no id."""
         name = str(build) if attempt == 0 else f"{build}.{attempt}"
         team, pipeline, job, name = (urllib.parse.quote(p, safe="") for p in (self.team, pipeline, job, name))
         path = f"/api/v1/teams/{team}/pipelines/{pipeline}/jobs/{job}/builds/{name}"

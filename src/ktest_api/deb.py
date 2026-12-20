@@ -108,12 +108,25 @@ class Package:
             return Json(_fields(f.read().decode(errors="replace")))
 
     def files(self) -> list[str]:
-        """The paths of the files in the package (no directories), sorted."""
+        """The paths of the files in the package (no directories), sorted.
+
+        Returns:
+            The paths.
+
+        Raises:
+            DebError: the package cannot be read: the file or the URL fails, the sha256 is not correct,
+                or the data is not a .deb file."""
         return sorted(p for p, m in self._files.items() if not m.isdir())
 
     def file(self, path: str) -> bytes | None:
-        """The content of a file in the package, or None if the package does not have it. A link
-        inside the package gives the file that it points to."""
+        """The content of a file in the package. A link inside the package gives the file that it points to.
+
+        Returns:
+            The content, or None if the package does not have the file.
+
+        Raises:
+            DebError: the package cannot be read: the file or the URL fails, the sha256 is not correct,
+                or the data is not a .deb file."""
         path = _path(path)
         for _ in range(16):
             member = self._files.get(path)
@@ -132,7 +145,9 @@ class Package:
     def extract(self, path: str, dest: str) -> None:
         """Write a file of the package to dest, with the mode of the file.
 
-        Raises DebError if the package does not have the file."""
+        Raises:
+            DebError: the package does not have the file. Also: the package cannot be read.
+            OSError: dest cannot be written."""
         data = self.file(path)
         if data is None:
             raise DebError(f"{self.source}: the package has no file {path}")
@@ -162,13 +177,25 @@ class Repository:
         return self._index[arch]
 
     def versions(self, name: str, arch: str = "amd64") -> list[str]:
-        """The versions of a package in the repository, the newest first. Empty if there is none."""
+        """The versions of a package in the repository, the newest first.
+
+        Returns:
+            The versions. The list is empty if the repository does not have the package.
+
+        Raises:
+            DebError: the repository gives no Packages index."""
         found = {e["Version"] for e in self._entries(arch) if _matches(e, name, arch)}
         return sorted(found, key=Version, reverse=True)
 
     def package(self, name: str, version: str = "", arch: str = "amd64") -> Package | None:
-        """The package with this name, version and architecture, or None if the repository does not
-        have it. Without a version: the newest version."""
+        """The package with this name, version and architecture. Without a version: the newest version.
+        Nothing is downloaded until a method of the Package needs the data.
+
+        Returns:
+            The Package, or None if the repository does not have it.
+
+        Raises:
+            DebError: the repository gives no Packages index."""
         versions = [version] if version else self.versions(name, arch)
         for e in self._entries(arch):
             if versions and _matches(e, name, arch) and e["Version"] == versions[0]:
@@ -312,10 +339,15 @@ class Dpkg:
 
     def packages(self, pattern: str = "*") -> "list[InstalledPackage]":
         """The packages that dpkg has installed on the node, whose names match the glob pattern (as
-        dpkg-query -W takes it, for example "kube*"). Empty if none match. Needs no sudo.
+        dpkg-query -W takes it, for example "kube*"). Needs no sudo.
 
-        Raises InvalidValue if the pattern is not a package name or glob. Raises CommandFailed if
-        dpkg-query fails, for example if the node has no dpkg."""
+        Returns:
+            The installed packages. The list is empty if none match.
+
+        Raises:
+            InvalidValue: the pattern is not a package name or glob.
+            CommandFailed: dpkg-query fails, for example if the node has no dpkg.
+            Error: SSH does not reach the node, or the command does not end in time."""
         cmd = ["dpkg-query", "-W", "-f", DPKG_FORMAT, "--", _values.package_pattern(pattern)]
         res = self._node.run(cmd, check=False)
         if res.rc not in (0, 1):  # 1: no package matches the pattern
@@ -323,19 +355,28 @@ class Dpkg:
         return parse_installed(res.stdout)
 
     def package(self, name: str) -> "InstalledPackage | None":
-        """The installed package with this name (or name:arch), or None if it is not installed.
+        """The installed package with this name (or name:arch).
 
-        Raises InvalidValue if name is not a package name. Raises CommandFailed if dpkg-query fails,
-        for example if the node has no dpkg."""
+        Returns:
+            The InstalledPackage, or None if it is not installed.
+
+        Raises:
+            InvalidValue: name is not a package name.
+            CommandFailed: dpkg-query fails, for example if the node has no dpkg.
+            Error: SSH does not reach the node, or the command does not end in time."""
         found = self.packages(_values.package_name(name))
         return next((p for p in found if name in (p.name, f"{p.name}:{p.arch}")), None)
 
     def package_of(self, path: str) -> str | None:
-        """The name of the installed package that has the file at path, or None if no package has
-        it. dpkg knows the path as the package lists it: with a merged /usr, ask for /usr/bin/x, not
-        /bin/x.
+        """The name of the installed package that has the file at path. dpkg knows the path as the package
+        lists it: with a merged /usr, ask for /usr/bin/x, not /bin/x.
 
-        Raises CommandFailed if dpkg-query fails for another reason than "no package"."""
+        Returns:
+            The package name, or None if no package has the file.
+
+        Raises:
+            CommandFailed: dpkg-query fails for another reason than "no package".
+            Error: SSH does not reach the node, or the command does not end in time."""
         cmd = ["dpkg-query", "-S", "--", path]
         res = self._node.run(cmd, check=False)
         if res.rc not in (0, 1):
@@ -347,11 +388,15 @@ class Dpkg:
         return None
 
     def files(self, name: str) -> "list[str] | None":
-        """The paths that the installed package has, as dpkg lists them (directories included), or
-        None if the package is not installed.
+        """The paths that the installed package has, as dpkg lists them (directories included).
 
-        Raises InvalidValue if name is not a package name. Raises CommandFailed if dpkg-query fails
-        for another reason than "not installed"."""
+        Returns:
+            The paths, or None if the package is not installed.
+
+        Raises:
+            InvalidValue: name is not a package name.
+            CommandFailed: dpkg-query fails for another reason than "not installed".
+            Error: SSH does not reach the node, or the command does not end in time."""
         cmd = ["dpkg-query", "-L", "--", _values.package_name(name)]
         res = self._node.run(cmd, check=False)
         if res.rc == 1:

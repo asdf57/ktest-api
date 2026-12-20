@@ -17,7 +17,13 @@ _UNIT_SECONDS = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
 
 
 def seconds(value: Duration) -> float:
-    """Returns a duration param in seconds. The param is "1h30m", "90s", "250ms" or a number of seconds."""
+    """Convert a duration param to seconds. The param is "1h30m", "90s", "250ms" or a number of seconds.
+
+    Returns:
+        The seconds.
+
+    Raises:
+        ValueError: the text is not a duration."""
     if isinstance(value, (int, float)):
         return float(value)
     text = value.strip()

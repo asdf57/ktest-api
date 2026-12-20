@@ -100,26 +100,54 @@ class Device:
             raise InvalidValue(f"{self.node.name}: {self.address} is a {self.role}, not a PF, so it has no {what}")
 
     def interfaces(self) -> list[str]:
-        """The names of the interfaces of the device (one for most devices, more for a multi-port
-        function)."""
+        """The names of the interfaces of the device (one for most devices, more for a multi-port function).
+
+        Returns:
+            The interface names. The list is empty if the device has no interface.
+
+        Raises:
+            Error: SSH does not reach the node, or the command does not end in time."""
         res = self.node.run(["ls", "-1", "--", f"{self._path()}/net"], check=False)
         return res.lines() if res.ok else []
 
     def pf(self) -> "Device | None":
-        """The PF of a VF. Returns None if the device is not a VF."""
+        """The PF of a VF.
+
+        Returns:
+            The PF, or None if the device is not a VF.
+
+        Raises:
+            CommandFailed: the shell command that reads /sys fails.
+            Error: SSH does not reach the node, or the command does not end in time."""
         if self.role != "vf":
             return None
         return device_at(self.node, f"{self._path()}/physfn")
 
     def vf_count(self) -> VfCount:
-        """The enabled and the most VFs of a PF. Raises InvalidValue if the device is not a PF."""
+        """The enabled and the most VFs of a PF.
+
+        Returns:
+            The VfCount.
+
+        Raises:
+            InvalidValue: the device is not a PF.
+            CommandFailed: the sysfs files cannot be read.
+            Error: SSH does not reach the node, or the command does not end in time."""
         self._pf_only("VFs")
         lines = self.node.run(["cat", "--", f"{self._path()}/sriov_numvfs", f"{self._path()}/sriov_totalvfs"]).lines()
         return VfCount(enabled=int(lines[0]), total=int(lines[1]))
 
     def vfs(self) -> list[Vf]:
-        """The VFs of a PF, with their settings from ip -j -d link. Raises InvalidValue if the device is
-        not a PF or has no interface."""
+        """The VFs of a PF, with their settings from ip -j -d link.
+
+        Returns:
+            The VFs. The list is empty if no VF is enabled.
+
+        Raises:
+            InvalidValue: the device is not a PF, or it has no interface.
+            CommandFailed: a command fails.
+            JSONError: the output of ip has an unexpected form.
+            Error: SSH does not reach the node, or the command does not end in time."""
         self._pf_only("VFs")
         names = self.interfaces()
         if not names:
@@ -148,21 +176,43 @@ class Device:
         return found
 
     def devlink_info(self) -> Json:
-        """The devlink information of the device (devlink -j dev info): the driver, the serial number, and
-        the running and stored firmware versions. Raises InvalidValue if the device is not on the PCI
-        bus."""
+        """The devlink information of the device (devlink -j dev info): the driver, the serial number, and the
+        running and stored firmware versions.
+
+        Returns:
+            The information, as devlink gives it.
+
+        Raises:
+            InvalidValue: the device is not on the PCI bus.
+            CommandFailed: devlink fails or is not installed.
+            JSONError: the output of devlink has an unexpected form.
+            Error: SSH does not reach the node, or the command does not end in time."""
         handle = f"pci/{self._pci('devlink handle')}"
         return self.node.run(["devlink", "-j", "dev", "info", handle]).json().obj("info", handle)
 
     def devlink_params(self) -> list[Json]:
-        """The devlink parameters of the device (devlink -j dev param show). Raises InvalidValue if the
-        device is not on the PCI bus."""
+        """The devlink parameters of the device (devlink -j dev param show).
+
+        Returns:
+            The parameters, as devlink gives them.
+
+        Raises:
+            InvalidValue: the device is not on the PCI bus.
+            CommandFailed: devlink fails or is not installed.
+            JSONError: the output of devlink has an unexpected form.
+            Error: SSH does not reach the node, or the command does not end in time."""
         handle = f"pci/{self._pci('devlink handle')}"
         return self.node.run(["devlink", "-j", "dev", "param", "show", handle]).json().objs("param", handle)
 
     def mlx(self) -> "Mlx | None":
-        """The Mellanox questions of the device. Returns None if the driver is not a Mellanox driver.
-        Raises InvalidValue for a VF: the firmware belongs to the card, so use device.pf().mlx()."""
+        """The Mellanox questions of the device.
+
+        Returns:
+            The Mlx, or None if the driver is not a Mellanox driver.
+
+        Raises:
+            InvalidValue: the device is a VF (the firmware belongs to the card: use device.pf().mlx()), or
+                it is not on the PCI bus."""
         if self.driver not in MLX_DRIVERS:
             return None
         if self.role == "vf":
@@ -179,8 +229,15 @@ class Mlx:
     address: str  # the PCI address of the card
 
     def firmware(self) -> MlxFirmware:
-        """The firmware of the card (sudo mstflint -d <address> query). Raises CommandFailed if mstflint
-        fails or is not installed."""
+        """The firmware of the card (sudo mstflint -d <address> query).
+
+        Returns:
+            The MlxFirmware.
+
+        Raises:
+            InvalidValue: the address has a wrong form.
+            CommandFailed: mstflint fails or is not installed.
+            Error: SSH does not reach the node, or the command does not end in time."""
         address = _values.device_address(self.address)
         fields = colon_pairs(self.node.run(["mstflint", "-d", address, "query"], sudo=True, timeout=60).stdout)
         return MlxFirmware(
@@ -192,8 +249,15 @@ class Mlx:
 
     def config(self) -> dict[str, MlxParam]:
         """The firmware settings of the card (sudo mlxconfig -d <address> -e query), for example
-        {"SRIOV_EN": MlxParam("False(0)", "True(1)", "True(1)")}. Raises CommandFailed if mlxconfig fails
-        or is not installed."""
+        {"SRIOV_EN": MlxParam("False(0)", "True(1)", "True(1)")}.
+
+        Returns:
+            The settings by name.
+
+        Raises:
+            InvalidValue: the address has a wrong form.
+            CommandFailed: mlxconfig fails or is not installed.
+            Error: SSH does not reach the node, or the command does not end in time."""
         address = _values.device_address(self.address)
         out = self.node.run(["mlxconfig", "-d", address, "-e", "query"], sudo=True, timeout=120).stdout
         return parse_mlxconfig(out)

@@ -131,9 +131,15 @@ class InventoryHost:
 
     @property
     def host(self) -> str | None:
-        """The name of this node in the Ansible inventory, or None if the inventory does not have it.
-        The inventory host is the one with the inventory name, the Kubernetes name or the address of
-        the node, or with an ansible_host that is the name or the address."""
+        """The name of this node in the Ansible inventory. The inventory host is the one with the inventory
+        name, the Kubernetes name or the address of the node, or with an ansible_host that is the name or
+        the address.
+
+        Returns:
+            The inventory host name, or None if the inventory does not have the node.
+
+        Raises:
+            AnsibleError: ansible-inventory cannot read the inventory."""
         hosts = self._nodes.inventory_data().obj("hosts")
         for key in (self._node.inventory_name, self._node.name, self._node.address):
             if key in hosts:
@@ -145,17 +151,27 @@ class InventoryHost:
 
     @property
     def groups(self) -> list[str]:
-        """The inventory groups of this node, also through child groups. The list does not contain
-        "all". The list is empty if the node is not in the inventory."""
+        """The inventory groups of this node, also through child groups. The list does not contain "all".
+
+        Returns:
+            The group names. The list is empty if the node is not in the inventory.
+
+        Raises:
+            AnsibleError: ansible-inventory cannot read the inventory."""
         host = self.host
         return self._nodes.inventory_data().obj("hosts", host).strs("groups") if host else []
 
     @property
     def hostvars(self) -> Json:
-        """The variables of the node, as a play sees hostvars[node]. The variables of the node replace
-        those of its groups and of "all".
+        """The variables of the node, as a play sees hostvars[node]. The variables of the node replace those
+        of its groups and of "all".
 
-        Raises KeyError if the node is not in the inventory."""
+        Returns:
+            A copy of the variables.
+
+        Raises:
+            KeyError: the node is not in the inventory.
+            AnsibleError: ansible-inventory cannot read the inventory."""
         host = self.host
         if host is None:
             raise KeyError(f"node {self._node.name} is not in the Ansible inventory")
@@ -199,13 +215,27 @@ class Node:
     # ktest-api reads the inventory one time, when a caller first asks.
 
     def devices(self) -> builtins.list[Device]:
-        """The devices behind the interfaces of the node (from /sys/class/net/*/device), one entry for
-        each device. Interfaces with no device (veth, bridge, vxlan, lo) add nothing."""
+        """The devices behind the interfaces of the node (from /sys/class/net/*/device), one entry for each
+        device. Interfaces with no device (veth, bridge, vxlan, lo) add nothing.
+
+        Returns:
+            The devices. The list is empty if no interface has a device.
+
+        Raises:
+            CommandFailed: the shell command that reads /sys fails.
+            Error: SSH does not reach the node, or the command does not end in time."""
         return parse_devices(self, self.run(["sh", "-c", ALL_DEVICES, "sh"]).stdout)
 
     def ofed_version(self) -> str | None:
         """The version of the installed Mellanox OFED (ofed_info -s), for example
-        "MLNX_OFED_LINUX-5.8-1.1.2.1". Returns None if OFED is not installed."""
+        "MLNX_OFED_LINUX-5.8-1.1.2.1".
+
+        Returns:
+            The version, or None if OFED is not installed.
+
+        Raises:
+            CommandFailed: ofed_info is installed but fails.
+            Error: SSH does not reach the node, or the command does not end in time."""
         res = self.run(["ofed_info", "-s"], check=False)
         if res.ok:
             return res.stdout.strip().rstrip(":")
@@ -222,15 +252,20 @@ class Node:
         check: bool = True,
         cwd: str = "",
     ) -> Result:
-        """Run a command on the node over SSH, as it is: as the SSH user, or under sudo with
-        sudo=True. A str runs in sh. A list is an exact command with no shell, for example
-        ["iptables-save", "-t", "nat"]: under sudo, a sudoers rule can allow exactly that command.
-        With cwd, the command runs in that directory of the node. A relative cwd, and "~" or
-        "~/...", is relative to the home directory of the SSH user (also with sudo=True).
-        With check=False, the caller examines .rc.
+        """Run a command on the node over SSH, as it is: as the SSH user, or under sudo with sudo=True. A str
+        runs in sh. A list is an exact command with no shell, for example ["iptables-save", "-t", "nat"]:
+        under sudo, a sudoers rule can allow exactly that command. With cwd, the command runs in that
+        directory of the node. A relative cwd, and "~" or "~/...", is relative to the home directory of the
+        SSH user (also with sudo=True). With check=False, the caller examines .rc.
 
-        Raises ValueError for a list with cwd. Raises Error if cwd is not a directory on the
-        node. Raises CommandFailed if check=True and the exit code is not 0."""
+        Returns:
+            The Result: rc, stdout, stderr and the duration.
+
+        Raises:
+            ValueError: cmd is a list and cwd is given.
+            CommandFailed: check=True and the exit code is not 0.
+            Error: cwd is not a directory on the node. Also: SSH does not reach the node, or the command
+                does not end in `timeout`."""
         if isinstance(cmd, list):
             if cwd:
                 raise ValueError("an exact command (a list) has no cwd: it runs with no shell")
@@ -257,11 +292,21 @@ class Node:
     def boot_id(self) -> str:
         """The boot ID of the node, from /proc/sys/kernel/random/boot_id.
 
-        Raises Error if the node does not answer."""
+        Returns:
+            The boot ID.
+
+        Raises:
+            Error: the node does not answer, or the boot ID cannot be read."""
         return self._ssh.boot_id(background().with_timeout(30), self._spec)
 
     def reachable(self, timeout: Duration = 30) -> bool:
-        """True if the node answers over SSH now. False while the node is down or reboots."""
+        """Tells if the node answers over SSH now.
+
+        Returns:
+            True if `true` runs on the node. False while the node is down or reboots.
+
+        Raises:
+            Nothing."""
         try:
             return self.run("true", sudo=False, timeout=timeout, check=False).ok
         except Error:
@@ -270,16 +315,21 @@ class Node:
     def reboot(self, via: Callable[[], object] | None = None, timeout: Duration = "15m") -> Boot:
         """Reboot the node in three steps:
         1. ktest-api reads the boot ID.
-        2. via() starts the reboot. It returns when the reboot is started, and raises an exception
-           if the reboot did not start. Default: systemctl reboot over SSH, under sudo.
+        2. via() starts the reboot. It returns when the reboot is started, and raises an exception if
+           the reboot did not start. Default: systemctl reboot over SSH, under sudo.
         3. ktest-api waits for a new boot ID.
-        Returns the Boot when the node answers with a new boot ID. It does not ask for a
-        confirmation, and it does not check the other nodes. For example:
+        It does not ask for a confirmation, and it does not check the other nodes. For example:
             node.reboot(via=lambda: osb.cold_boot(node))
             node.reboot(via=lambda: subprocess.run(["./bmc-cycle.sh", node.address], check=True))
 
-        Raises Error if the boot ID cannot be read before the reboot, or if the node does not come
-        back with a new boot ID in `timeout`. An exception of via() goes to the caller."""
+        Returns:
+            The Boot, when the node answers with a new boot ID.
+
+        Raises:
+            Error: the boot ID cannot be read before the reboot, or the node does not come back with a
+                new boot ID in `timeout`.
+            CommandFailed: the default start (systemctl reboot) fails.
+            An exception of via() goes to the caller as it is."""
         name = _start_name(via) if via else "ssh"
         try:
             old = self.boot_id()
@@ -314,10 +364,13 @@ class Node:
             time.sleep(3)
 
     def pull(self, remote: str, local: str, timeout: Duration = 300) -> None:
-        """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH,
-        as root). Only regular files inside `remote` are copied.
+        """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH, as
+        root). Only regular files inside `remote` are copied.
 
-        Raises CommandFailed if tar fails on the node."""
+        Raises:
+            CommandFailed: tar fails on the node.
+            Error: SSH does not reach the node, or the command does not end in time.
+            OSError: a local file cannot be written."""
         res = self._ssh.run(
             background().with_timeout(seconds(timeout)), self._spec, ["tar", "-C", remote, "-cf", "-", "."], True
         )
@@ -336,13 +389,18 @@ class Node:
                     out.write(f.read())
 
     def replace_file(self, path: str, content: bytes, mode: str = "0644") -> Handle:
-        """Replace the file at `path` with `content`, as root. ktest-api writes the new file next to
-        `path` and renames it to `path`. Thus a running program does not change ("Text file busy"),
-        and no reader sees a partial file. The original file stays on the node as a hard link
-        (.<name>.ktest-orig). handle.undo() and restore_file(path) move it back.
+        """Replace the file at `path` with `content`, as root. ktest-api writes the new file next to `path`
+        and renames it to `path`. Thus a running program does not change ("Text file busy"), and no reader
+        sees a partial file. The original file stays on the node as a hard link (.<name>.ktest-orig).
+        handle.undo() and restore_file(path) move it back.
 
-        Raises CommandFailed if a file is mounted over `path`, or if the original of an earlier
-        replace_file is still there (call restore_file first)."""
+        Returns:
+            A Handle. Its undo() calls restore_file(path).
+
+        Raises:
+            CommandFailed: a file is mounted over `path`, the original of an earlier replace_file is still
+                there (call restore_file first), or a write, check or rename fails.
+            Error: SSH does not reach the node, or the command does not end in time."""
         q = shlex.quote(path)
         new, orig = _replace_paths(path)
         self.run(
@@ -365,19 +423,26 @@ class Node:
         return Handle(lambda: self.restore_file(path))
 
     def restore_file(self, path: str) -> None:
-        """Move the original of an earlier replace_file back to `path`, as root. If there is no
-        original, do nothing. Thus a cleanup can call it in each case.
+        """Move the original of an earlier replace_file back to `path`, as root. If there is no original, do
+        nothing. Thus a cleanup can call it in each case.
 
-        Raises CommandFailed if the move fails."""
+        Raises:
+            CommandFailed: the move fails.
+            Error: SSH does not reach the node, or the command does not end in time."""
         new, orig = _replace_paths(path)
         self.run(f"rm -f {new}\nif [ -e {orig} ]; then mv -f {orig} {shlex.quote(path)}; fi", sudo=True)
 
     def file(self, path: str, sudo: bool = True) -> str | None:
-        """The content of the file, or None if the file does not exist. It changes nothing. A sysctl
-        is also a file: node.file("/proc/sys/net/ipv4/ip_forward"). It reads under sudo. With
-        sudo=False, it reads as the SSH user.
+        """Read a file. It changes nothing. A sysctl is also a file:
+        node.file("/proc/sys/net/ipv4/ip_forward"). It reads under sudo. With sudo=False, it reads as the
+        SSH user.
 
-        Raises CommandFailed if the file exists but ktest-api cannot read it."""
+        Returns:
+            The content of the file, or None if the file does not exist.
+
+        Raises:
+            CommandFailed: the file exists but ktest-api cannot read it.
+            Error: SSH does not reach the node, or the command does not end in time."""
         res = self.run(["cat", "--", path], check=False, sudo=sudo)
         if res.ok:
             return res.stdout
@@ -386,19 +451,29 @@ class Node:
         raise CommandFailed(self.name, f"cat {path}", res)
 
     def has_file(self, path: str) -> bool:
-        """True if the path exists on the node (a file, a directory or a different type).
+        """Tells if the path exists on the node (a file, a directory or a different type). It runs under sudo.
 
-        Raises CommandFailed if `test -e` itself fails (exit code 2 or more)."""
+        Returns:
+            True if the path exists, False if not.
+
+        Raises:
+            CommandFailed: `test -e` itself fails (exit code 2 or more).
+            Error: SSH does not reach the node, or the command does not end in time."""
         res = self.run(["test", "-e", path], check=False, sudo=True)
         if res.rc not in (0, 1):
             raise CommandFailed(self.name, f"test -e {path}", res)
         return res.ok
 
     def real_path(self, path: str, sudo: bool = True) -> str | None:
-        """The absolute path with no symlinks, "." or "..", or None if the path does not exist. It runs
-        the exact command `realpath -e -- <path>` under sudo. With sudo=False, it runs as the SSH user.
+        """The absolute path with no symlinks, "." or "..". It runs the exact command
+        `realpath -e -- <path>` under sudo. With sudo=False, it runs as the SSH user.
 
-        Raises CommandFailed if realpath fails for another reason, for example no access."""
+        Returns:
+            The real path, or None if the path does not exist.
+
+        Raises:
+            CommandFailed: realpath fails for another reason, for example no access.
+            Error: SSH does not reach the node, or the command does not end in time."""
         res = self.run(["realpath", "-e", "--", path], check=False, sudo=sudo)
         if res.ok:
             return res.stdout.strip()
@@ -407,8 +482,16 @@ class Node:
         raise CommandFailed(self.name, f"realpath -e -- {path}", res)
 
     def processes(self, comm: str) -> "builtins.list[Process]":
-        """The processes whose command name (comm, at most 15 characters) matches the regexp `comm`.
-        For example: node.processes(r"^(iptables|ip6tables|portmap)$")."""
+        """The processes whose command name (comm, at most 15 characters) matches the regexp `comm`. For
+        example: node.processes(r"^(iptables|ip6tables|portmap)$").
+
+        Returns:
+            The matching processes. The list is empty if no process matches.
+
+        Raises:
+            re.error: `comm` is not a valid regexp.
+            CommandFailed: ps fails.
+            Error: SSH does not reach the node, or the command does not end in time."""
         pattern = re.compile(comm)
         found: builtins.list[Process] = []
         # comm has at most 15 characters, but it can contain spaces: ps pads it to 15.
@@ -422,15 +505,25 @@ class Node:
     def filesystems(self) -> "builtins.list[Filesystem]":
         """The mounted filesystems of the node, with their size and inodes (GNU df). Needs no sudo.
 
-        Raises CommandFailed if df fails, for example if a mount does not answer."""
+        Returns:
+            One Filesystem for each mount.
+
+        Raises:
+            CommandFailed: df fails, for example if a mount does not answer.
+            Error: SSH does not reach the node, or the command does not end in time."""
         return parse_df(self.run(["df", "-B1", f"--output={DF_FIELDS}"], sudo=False).stdout)
 
     def certificate(self, path: str, sudo: bool = True) -> Certificate | None:
-        """The X.509 certificate in the file at path (PEM), or None if the file does not exist. It runs
-        the exact command `openssl x509 -noout -subject -issuer -enddate -in <path>`. It reads under
-        sudo, as file(). With sudo=False, it reads as the SSH user.
+        """The X.509 certificate in the file at path (PEM). It runs the exact command
+        `openssl x509 -noout -subject -issuer -enddate -in <path>`. It reads under sudo, as file(). With
+        sudo=False, it reads as the SSH user.
 
-        Raises CommandFailed if openssl fails for another reason, for example no read access."""
+        Returns:
+            The Certificate, or None if the file does not exist.
+
+        Raises:
+            CommandFailed: openssl fails for another reason, for example no read access.
+            Error: SSH does not reach the node, or the command does not end in time."""
         cmd = ["openssl", "x509", "-noout", "-subject", "-issuer", "-enddate", "-in", path]
         res = self.run(cmd, check=False, sudo=sudo)
         if not res.ok and "No such file" in res.stderr:
@@ -440,20 +533,48 @@ class Node:
         return parse_x509(path, res.stdout)
 
     def pods(self) -> "builtins.list[Pod]":
-        """The pods that the API schedules on this node, in all namespaces."""
+        """The pods that the API schedules on this node, in all namespaces.
+
+        Returns:
+            The pods. The list is empty if no pod is on the node.
+
+        Raises:
+            Error: the nodes have no Kubernetes cluster (Nodes without kubernetes=).
+            KubeError: the Kubernetes API refuses the call or does not answer."""
         return self._k8s().pods(node=self)
 
     def k8s_object(self) -> Json | None:
-        """The Node object of the API for this node, or None if the node is not in the cluster."""
+        """The Node object of the API for this node.
+
+        Returns:
+            The Node object, or None if the node is not in the cluster.
+
+        Raises:
+            Error: the nodes have no Kubernetes cluster (Nodes without kubernetes=).
+            KubeError: the Kubernetes API refuses the call or does not answer."""
         return self._k8s().get("v1", "Node", self.name)
 
     def cordon(self) -> Handle:
-        """Stop new pods on the node (spec.unschedulable). handle.undo() sets the old value again."""
+        """Stop new pods on the node (spec.unschedulable).
+
+        Returns:
+            A Handle. Its undo() sets the old value again.
+
+        Raises:
+            Error: the nodes have no Kubernetes cluster (Nodes without kubernetes=).
+            KubeError: the Kubernetes API refuses the call or does not answer."""
         return self._k8s().patch("v1", "Node", self.name, {"spec": {"unschedulable": True}})
 
     def uncordon(self) -> Handle:
-        """Let new pods run on the node again. It does nothing if the node is not cordoned. Thus a
-        cleanup can call it in each case. handle.undo() sets the old value again."""
+        """Let new pods run on the node again. It does nothing if the node is not cordoned. Thus a cleanup
+        can call it in each case.
+
+        Returns:
+            A Handle. Its undo() sets the old value again.
+
+        Raises:
+            Error: the nodes have no Kubernetes cluster (Nodes without kubernetes=).
+            KubeError: the Kubernetes API refuses the call or does not answer."""
         return self._k8s().patch("v1", "Node", self.name, {"spec": {"unschedulable": False}})
 
 
@@ -461,11 +582,14 @@ class NodeGroup(builtins.list[Node]):
     """A list of nodes that can run a function on all of them at the same time."""
 
     def run(self, fn: Callable[[Node], T]) -> builtins.list[T]:
-        """Call fn(node) on each node at the same time, in one thread for each node. Return the
-        results in the order of the nodes. Wait for all calls.
+        """Call fn(node) on each node at the same time, in one thread for each node. Wait for all calls.
 
-        If a call raises, raises the first exception in the order of the nodes. Its notes tell the
-        other nodes that failed."""
+        Returns:
+            The results of fn, in the order of the nodes.
+
+        Raises:
+            The first exception of fn, in the order of the nodes. Its notes tell the other nodes that
+            failed."""
         if not self:
             return []
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(self), thread_name_prefix="ktest-run") as pool:
@@ -551,7 +675,11 @@ class Nodes:
         """The hosts of the inventory with their groups and hostvars: {"hosts": {host: {"groups",
         "hostvars"}}}. ansible-inventory runs one time, at the first call.
 
-        Raises Error if ansible-inventory fails."""
+        Returns:
+            The inventory data.
+
+        Raises:
+            AnsibleError: ansible-inventory cannot read the inventory."""
         with self._lock:  # the nodes can ask from many threads at the same time
             if self._inventory_data is None:
                 self._inventory_data = Json(self._runner.inventory())
@@ -559,7 +687,10 @@ class Nodes:
 
     def close(self) -> None:
         """Stop the local SSH master processes of share_connections. It changes nothing on the nodes.
-        Without share_connections, and at a second call, it does nothing."""
+        Without share_connections, and at a second call, it does nothing.
+
+        Raises:
+            Nothing."""
         if not self._sockets:
             return
         try:
@@ -584,28 +715,48 @@ class Nodes:
         return self._nodes[index]
 
     def run(self, fn: Callable[[Node], T]) -> builtins.list[T]:
-        """Call fn(node) on each node at the same time (see NodeGroup.run)."""
+        """Call fn(node) on each node at the same time (see NodeGroup.run).
+
+        Returns:
+            The results of fn, in the order of the nodes.
+
+        Raises:
+            The first exception of fn, in the order of the nodes (see NodeGroup.run)."""
         return NodeGroup(self._nodes).run(fn)
 
     def get(self, name: str) -> Node:
         """The node with this Kubernetes name, inventory name or address.
 
-        Raises KeyError if no node has it."""
+        Returns:
+            The Node.
+
+        Raises:
+            KeyError: no node has the name or the address."""
         for n in self._nodes:
             if name in (n.name, n.inventory_name, n.address):
                 return n
         raise KeyError(f"no node {name!r}; nodes: {[n.name for n in self._nodes]}")
 
     def others(self, node: "Node | str") -> NodeGroup:
-        """All nodes, except this one."""
+        """All nodes, except this one.
+
+        Returns:
+            The other nodes, as a NodeGroup.
+
+        Raises:
+            Nothing."""
         return NodeGroup(n for n in self._nodes if n.name != name_of(node))
 
     def group_vars(self, name: str) -> Json | None:
-        """Returns the vars of the inventory group `name`, as group_vars/<name>.yml and the inventory set them.
+        """The vars of the inventory group `name`, as group_vars/<name>.yml and the inventory set them. The
+        vars of the hosts and of other groups are not merged in. "all" gives the vars for each host.
+        Templates are not rendered. node.inventory.hostvars gives the merged vars of one node.
 
-        The vars of the hosts and of other groups are not merged in. "all" gives the vars for each host.
-        Templates are not rendered. Returns None if the inventory has no group with that name.
-        node.inventory.hostvars gives the merged vars of one node."""
+        Returns:
+            A copy of the vars, or None if the inventory has no group with that name.
+
+        Raises:
+            AnsibleError: ansible-inventory cannot read the inventory."""
         with self._lock:
             if self._group_vars is None:
                 self._group_vars = Json(self._runner.group_vars())
@@ -613,10 +764,14 @@ class Nodes:
         return copy.deepcopy(found.obj(name)) if name in found else None
 
     def group(self, name: str) -> NodeGroup:
-        """The nodes in an inventory group, sorted by name. t.nodes.group("workers")[0] selects one
-        node.
+        """The nodes in an inventory group, sorted by name. nodes.group("workers")[0] selects one node.
 
-        Raises Error if the group has no node."""
+        Returns:
+            The nodes, as a NodeGroup.
+
+        Raises:
+            Error: the group has no node.
+            AnsibleError: ansible-inventory cannot read the inventory."""
         found = NodeGroup(sorted((n for n in self._nodes if name in n.inventory.groups), key=lambda n: n.name))
         if not found:
             groups = sorted({g for n in self._nodes for g in n.inventory.groups})

@@ -42,6 +42,13 @@ class BootTimeline:
     processes: dict[str, float | None]
 
     def since(self, start: float | None, end: float | None) -> float | None:
+        """The time from `start` to `end`, in seconds.
+
+        Returns:
+            end - start, or None if one of them is None.
+
+        Raises:
+            Nothing."""
         if start is None or end is None:
             return None
         return end - start
@@ -107,8 +114,17 @@ class Systemd:
     def boot_timeline(
         self, units: list[str] | None = None, files: list[str] | None = None, processes: list[str] | None = None
     ) -> BootTimeline:
-        """The boot milestones: from systemd (the start of a unit, the active state, the failed
-        units), the time when a file appeared (mtime), and the start of the oldest process for each name."""
+        """The boot milestones: from systemd (the start of a unit, the active state, the failed units), the
+        time when a file appeared (mtime), and the start of the oldest process for each name. It runs
+        under sudo.
+
+        Returns:
+            The BootTimeline. A file or a process that is not there has None.
+
+        Raises:
+            InvalidValue: a unit name has a wrong form.
+            CommandFailed: systemctl or the read of /proc fails.
+            Error: SSH does not reach the node, or the command does not end in time."""
         names = [_values.unit_name(u) for u in units or []]
         head = self._node.run(
             "cat /proc/sys/kernel/random/boot_id; cut -d' ' -f1 /proc/uptime; awk '/^btime/ {print $2}' /proc/stat; "
@@ -150,12 +166,18 @@ class Systemd:
         return timeline
 
     def unit_timeline(self) -> list[Unit]:
-        """Every unit that started in the current boot, from the start of the boot to now, in the order of
-        the start of its activation. These are the units of `systemd-analyze plot`, also the units that
-        started after the boot finished (the plot stops there). Also the units that ran and stopped. The
-        times are seconds since the boot. A unit that started more than one time shows its last start.
-        systemd forgets a stopped unit that nothing needs, so that unit is not in the list. It needs
-        no root."""
+        """Every unit that started in the current boot, from the start of the boot to now, in the order of the
+        start of its activation. These are the units of `systemd-analyze plot`, also the units that started
+        after the boot finished (the plot stops there). Also the units that ran and stopped. The times are
+        seconds since the boot. A unit that started more than one time shows its last start. systemd
+        forgets a stopped unit that nothing needs, so that unit is not in the list. It needs no root.
+
+        Returns:
+            The units.
+
+        Raises:
+            CommandFailed: systemctl fails.
+            Error: SSH does not reach the node, or the command does not end in time."""
         listed = self._node.run(["systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager"]).lines()
         names = [line.split()[0] for line in listed if line.strip()]
         out = self._node.run(["systemctl", "show", "-p", _UNIT_PROPS, "--", *names]).stdout

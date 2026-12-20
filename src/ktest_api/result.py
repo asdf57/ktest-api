@@ -28,9 +28,11 @@ class Handle:
         self._restore = restore
 
     def undo(self) -> None:
-        """Restore the state from before the change.
+        """Restore the state from before the change. A second undo() does nothing.
 
-        Raises Error if the restore fails. Then a second undo() tries again."""
+        Raises:
+            Error: the restore fails. Then a second undo() tries again. A KubeError or a CommandFailed
+                tells the cause."""
         if self._restore is not None:
             self._restore()
             self._restore = None
@@ -45,21 +47,46 @@ class Result:
 
     @property
     def ok(self) -> bool:
+        """Tells if the command succeeded.
+
+        Returns:
+            True if the exit code is 0.
+
+        Raises:
+            Nothing."""
         return self.rc == 0
 
     def json(self) -> Json:
-        """Returns stdout as a JSON object with typed reads, for example .json().objs("items"). Use it
-        for crictl -o json, kubectl -o json and similar commands.
+        """Read stdout as a JSON object with typed reads, for example .json().objs("items"). Use it for
+        crictl -o json, kubectl -o json and similar commands.
 
-        Raises ValueError if stdout is not JSON. Raises JSONError if stdout is not a JSON object."""
+        Returns:
+            The object, as a Json.
+
+        Raises:
+            ValueError: stdout is not JSON.
+            JSONError: stdout is not a JSON object."""
         return Json(get_dict(loads(self.stdout)))
 
     def json_list(self) -> "builtins.list[Json]":
-        """Returns stdout as a JSON list of objects (ip -j, tc -j, nft -j). Empty output gives []."""
+        """Read stdout as a JSON list of objects (ip -j, tc -j, nft -j).
+
+        Returns:
+            The objects. Empty output gives [].
+
+        Raises:
+            ValueError: stdout is not JSON.
+            JSONError: stdout is not a list of objects."""
         return [Json(get_dict(item)) for item in get_list(loads(self.stdout or "[]"))]
 
     def lines(self) -> list[str]:
-        """Returns the lines of stdout that are not empty, without the leading and trailing spaces."""
+        """The lines of stdout that are not empty, without the leading and trailing spaces.
+
+        Returns:
+            The lines.
+
+        Raises:
+            Nothing."""
         return [line.strip() for line in self.stdout.splitlines() if line.strip()]
 
 

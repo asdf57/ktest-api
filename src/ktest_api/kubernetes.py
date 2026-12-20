@@ -72,7 +72,13 @@ class Pod:
 
     @classmethod
     def from_raw(cls, raw: Json, nodes: "Nodes | None" = None) -> "Pod":
-        """The pod of an API object. Without nodes, run() raises Error."""
+        """The pod of an API object. Without nodes, pod.netns raises Error.
+
+        Returns:
+            The Pod.
+
+        Raises:
+            JSONError: a field of the object has a wrong type."""
         main = raw.objs("status", "containerStatuses")
         statuses = raw.objs("status", "initContainerStatuses") + main
         deleting = bool(raw.str("metadata", "deletionTimestamp", default=""))
@@ -101,15 +107,26 @@ class Pod:
 
     @property
     def label(self) -> str:
-        """The name in the form namespace/name."""
+        """The name in the form namespace/name.
+
+        Returns:
+            "namespace/name".
+
+        Raises:
+            Nothing."""
         return f"{self.namespace}/{self.name}"
 
     @property
     def netns(self) -> NetNS:
         """The network namespace of the pod, on its node. ktest-api enters it with nsenter, as root.
 
-        Raises Error if the pod is not on a node yet, or if it came from a Kubernetes client without
-        Nodes (use a Platform)."""
+        Returns:
+            The NetNS of the pod.
+
+        Raises:
+            Error: the pod is not on a node yet, or it came from a Kubernetes client without Nodes (use a
+                Platform).
+            KeyError: the node of the pod is not in the inventory."""
         if self._nodes is None:
             raise Error(f"pod {self.label}: no SSH access to its node: get it from Platform.k8s.pods()")
         if not self.node:
@@ -118,15 +135,26 @@ class Pod:
 
     @property
     def runtime_uid(self) -> str:
-        """The UID of the pod in the container runtime (node.cri).
+        """The UID of the pod in the container runtime (node.cri). For a static pod, the API shows a mirror
+        pod with a different UID. The runtime UID is in the annotation kubernetes.io/config.mirror of the
+        mirror pod. For other pods, the two UIDs are equal.
 
-        For a static pod, the API shows a mirror pod with a different UID. The runtime UID is in the
-        annotation kubernetes.io/config.mirror of the mirror pod. For other pods, the two UIDs are equal."""
+        Returns:
+            The runtime UID.
+
+        Raises:
+            JSONError: the annotation is not a string."""
         return self.raw.str("metadata", "annotations", "kubernetes.io/config.mirror", default=self.uid)
 
     @property
     def running(self) -> bool:
-        """True if the phase is Running, each container is ready, and the pod is not being deleted."""
+        """Tells if the pod runs.
+
+        Returns:
+            True if the phase is Running, each container is ready, and the pod is not being deleted.
+
+        Raises:
+            Nothing."""
         return self.phase == "Running" and self.ready and not self.deleting
 
 
@@ -152,19 +180,33 @@ class Kubernetes:
     def version(self) -> str:
         """The version of the API server, for example "v1.31.2".
 
-        Raises Error if the API does not answer."""
+        Returns:
+            The version.
+
+        Raises:
+            KubeError: the API refuses the call or does not answer."""
         return self._api.server_version(background().with_timeout(30))
 
     def discover(self) -> builtins.list[inv.Discovered]:
         """The nodes of the cluster, with their addresses (for Nodes(kubernetes=...)).
 
-        Raises Error if the API does not answer."""
+        Returns:
+            One entry for each node.
+
+        Raises:
+            KubeError: the API refuses the call or does not answer."""
         return self._api.discover_nodes(background().with_timeout(60))
 
     def apply(self, manifest: str | Mapping[str, JSONInput] | Sequence[Mapping[str, JSONInput]]) -> Handle:
-        """Server-side apply YAML or JSON text, a dict, or a list of dicts, as it is. handle.undo()
-        restores each object: it applies the old object again, or deletes an object that did not
-        exist before (newest first)."""
+        """Server-side apply YAML or JSON text, a dict, or a list of dicts, as it is.
+
+        Returns:
+            A Handle. Its undo() restores each object, newest first: it applies the old object again, or
+            deletes an object that did not exist before.
+
+        Raises:
+            KubeError: the manifest is not valid YAML or JSON, an object has no apiVersion, kind or
+                metadata.name, the API does not know the kind, or the API refuses the apply."""
         if isinstance(manifest, Mapping):
             text = json.dumps(plain(manifest))
         elif isinstance(manifest, str):
@@ -190,9 +232,14 @@ class Kubernetes:
                 self._api.apply(background(), applyable(old))
 
     def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> Json | None:
-        """The object, or None if it does not exist.
+        """Read one object.
 
-        Raises InvalidValue for an apiVersion, a kind, a name or a namespace of a wrong form."""
+        Returns:
+            The object, or None if it does not exist.
+
+        Raises:
+            InvalidValue: an apiVersion, a kind, a name or a namespace has a wrong form.
+            KubeError: the API refuses the call or does not answer."""
         _values.object_ref(api_version, kind, name, namespace)
         found = self._api.get(background(), Ref(api_version, kind, name, namespace or ""))
         return Json(found) if found is not None else None
@@ -200,13 +247,17 @@ class Kubernetes:
     def logs(
         self, namespace: str, pod: str, container: str | None = None, tail: int | None = None, previous: bool = False
     ) -> str | None:
-        """The log of a container of a pod, from the API: the stdout and the stderr in order. container
-        is needed for a pod with more than one container. tail gives only the last lines. previous=True
-        gives the log of the last container that ended, for example before a restart. None if the pod
-        does not exist.
+        """The log of a container of a pod, from the API: the stdout and the stderr in order. container is
+        needed for a pod with more than one container. tail gives only the last lines. previous=True gives
+        the log of the last container that ended, for example before a restart.
 
-        Raises InvalidValue for a namespace, a pod or a container name of a wrong form. Raises Error
-        if the API refuses, for example when there is no earlier container."""
+        Returns:
+            The log, or None if the pod does not exist.
+
+        Raises:
+            InvalidValue: a namespace, a pod or a container name has a wrong form.
+            KubeError: the API refuses, for example when there is no earlier container, or does not
+                answer."""
         _values.object_ref("v1", "Pod", pod, namespace)
         if container is not None:
             _values.container(container)
@@ -234,7 +285,12 @@ class Kubernetes:
     ) -> builtins.list[Json]:
         """The objects of a kind, in one namespace or in all namespaces.
 
-        Raises InvalidValue for an apiVersion, a kind or a namespace of a wrong form."""
+        Returns:
+            The objects. The list is empty if there is none.
+
+        Raises:
+            InvalidValue: an apiVersion, a kind or a namespace has a wrong form.
+            KubeError: the API refuses the call or does not answer."""
         _values.object_ref(api_version, kind, None, namespace)
         opts = ListOptions(
             api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector or ""
@@ -248,7 +304,15 @@ class Kubernetes:
         node: "Node | str | None" = None,
         name: str | None = None,
     ) -> builtins.list[Pod]:
-        """The pods by namespace (None: all namespaces), label selector, node, and name regexp."""
+        """The pods by namespace (None: all namespaces), label selector, node, and name regexp.
+
+        Returns:
+            The pods. The list is empty if no pod matches.
+
+        Raises:
+            InvalidValue: the namespace has a wrong form.
+            re.error: `name` is not a valid regexp.
+            KubeError: the API refuses the call or does not answer."""
         fields = None
         if node:
             fields = f"spec.nodeName={name_of(node)}"
@@ -274,12 +338,25 @@ class Kubernetes:
         name: str | None = None,
     ) -> builtins.list[Pod]:
         """The pods() that run: the phase is Running, each container is ready, and the pod is not being
-        deleted."""
+        deleted.
+
+        Returns:
+            The running pods. The list is empty if no pod matches.
+
+        Raises:
+            InvalidValue: the namespace has a wrong form.
+            re.error: `name` is not a valid regexp.
+            KubeError: the API refuses the call or does not answer."""
         return [p for p in self.pods(namespace, selector, node, name) if p.running]
 
     def namespace(self, name: str, labels: Mapping[str, str] | None = None) -> Handle:
-        """Create the namespace `name` (apply). handle.undo() deletes the namespace and all objects in
-        it, if this call made it."""
+        """Create the namespace `name` (apply).
+
+        Returns:
+            A Handle. Its undo() deletes the namespace and all objects in it, if this call made it.
+
+        Raises:
+            KubeError: the API refuses the call or does not answer."""
         metadata: dict[str, JSONInput] = {"name": name}
         if labels:
             metadata["labels"] = dict(labels)
@@ -288,8 +365,15 @@ class Kubernetes:
     def label(
         self, api_version: str, kind: str, name: str, labels: Mapping[str, str | None], namespace: str | None = None
     ) -> Handle:
-        """Set labels on an object. None removes a label. handle.undo() sets the old values again. For
-        example: api.k8s.label("v1", "Node", "beelink", {"lab/flannel": None})."""
+        """Set labels on an object. None removes a label. For example:
+        api.k8s.label("v1", "Node", "beelink", {"lab/flannel": None}).
+
+        Returns:
+            A Handle. Its undo() sets the old values again.
+
+        Raises:
+            InvalidValue: an apiVersion, a kind, a name or a namespace has a wrong form.
+            KubeError: the API refuses the call or does not answer."""
         return self.patch(api_version, kind, name, {"metadata": {"labels": dict(labels)}}, namespace=namespace)
 
     def annotate(
@@ -300,7 +384,14 @@ class Kubernetes:
         annotations: Mapping[str, str | None],
         namespace: str | None = None,
     ) -> Handle:
-        """Set annotations on an object, as label() sets labels."""
+        """Set annotations on an object, as label() sets labels.
+
+        Returns:
+            A Handle. Its undo() sets the old values again.
+
+        Raises:
+            InvalidValue: an apiVersion, a kind, a name or a namespace has a wrong form.
+            KubeError: the API refuses the call or does not answer."""
         return self.patch(
             api_version, kind, name, {"metadata": {"annotations": dict(annotations)}}, namespace=namespace
         )
@@ -314,11 +405,15 @@ class Kubernetes:
         namespace: str | None = None,
         type: str = "merge",
     ) -> Handle:
-        """Patch an object (type "merge", "strategic" or "json"). For a merge or a strategic patch,
-        handle.undo() sets the old values of the changed keys again, with a merge patch.
+        """Patch an object (type "merge", "strategic" or "json").
 
-        Raises InvalidValue for a reference or a type of a wrong form. Raises Error from
-        handle.undo() for a json patch: it has no undo."""
+        Returns:
+            A Handle. For a merge or a strategic patch, its undo() sets the old values of the changed keys
+            again, with a merge patch. For a json patch, its undo() raises Error: a json patch has no undo.
+
+        Raises:
+            InvalidValue: a reference or the type has a wrong form.
+            KubeError: the API refuses the call or does not answer."""
         _values.object_ref(api_version, kind, name, namespace)
         _values.one_of(type, ("merge", "strategic", "json"), "patch type")
         body = plain(patch)
@@ -336,31 +431,47 @@ class Kubernetes:
     def delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Duration = 0) -> None:
         """Delete the object. With wait, wait until it is gone.
 
-        Raises InvalidValue for an apiVersion, a kind, a name or a namespace of a wrong form."""
+        Raises:
+            InvalidValue: an apiVersion, a kind, a name or a namespace has a wrong form.
+            KubeError: the API refuses the delete or does not answer, or the object is still there after
+                `wait`."""
         _values.object_ref(api_version, kind, name, namespace)
         self._api.delete(background(), Ref(api_version, kind, name, namespace or ""), seconds(wait))
 
     def scale(self, kind: ScaleKind, name: str, namespace: str, replicas: int) -> Handle:
-        """Set the replicas of a Deployment, StatefulSet or ReplicaSet. handle.undo() sets the old
-        count again.
+        """Set the replicas of a Deployment, StatefulSet or ReplicaSet.
 
-        Raises InvalidValue for another kind or a negative count."""
+        Returns:
+            A Handle. Its undo() sets the old count again.
+
+        Raises:
+            InvalidValue: another kind, a negative count, or a name or namespace of a wrong form.
+            KubeError: the API refuses the call or does not answer."""
         _values.one_of(kind, get_args(ScaleKind), "kind that scale() changes")
         if replicas < 0:
             raise InvalidValue(f"replicas {replicas}: give 0 or more")
         return self.patch("apps/v1", kind, name, {"spec": {"replicas": replicas}}, namespace=namespace)
 
     def rollout_restart(self, kind: RestartKind, name: str, namespace: str) -> None:
-        """Do what `kubectl rollout restart` does: put a time stamp on the pod template. Then the
-        controller replaces each pod. A restart has no undo.
+        """Do what `kubectl rollout restart` does: put a time stamp on the pod template. Then the controller
+        replaces each pod. A restart has no undo.
 
-        Raises InvalidValue for another kind."""
+        Raises:
+            InvalidValue: another kind, or a name or namespace of a wrong form.
+            KubeError: the API refuses the call or does not answer."""
         _values.one_of(kind, get_args(RestartKind), "kind that rollout_restart() restarts")
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         patch = {"spec": {"template": {"metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": stamp}}}}}
         self.patch("apps/v1", kind, name, patch, namespace=namespace, type="strategic")
 
     def boot_id(self, node: "Node | str") -> str:
-        """The boot ID that the API reports for the node (status.nodeInfo.bootID)."""
+        """The boot ID that the API reports for the node (status.nodeInfo.bootID).
+
+        Returns:
+            The boot ID, or "" if the node does not exist or reports none.
+
+        Raises:
+            InvalidValue: the node name has a wrong form.
+            KubeError: the API refuses the call or does not answer."""
         obj = self.get("v1", "Node", name_of(node)) or Json()
         return obj.str("status", "nodeInfo", "bootID", default="")

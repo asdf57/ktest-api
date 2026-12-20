@@ -51,10 +51,11 @@ class Ansible:
         vars: Mapping[str, JSONInput] | None = None,
         env: dict[str, str] | None = None,
     ) -> None:
-        """Run an Ansible play. A relative path is relative to project_dir. A play has no undo: to
-        undo a play, run a play that undoes it.
+        """Run an Ansible play. A relative path is relative to project_dir. A play has no undo: to undo a play,
+        run a play that undoes it.
 
-        Raises AnsibleError if ansible-playbook is not found, if the play does not exist, or if it fails."""
+        Raises:
+            AnsibleError: ansible-playbook is not found, the play does not exist, or the play fails."""
         self._runner.available()
         path = self._runner.resolve(play)
         if not os.path.exists(path):

@@ -42,9 +42,15 @@ class Wait:
     def node_ready(
         self, node: "Node | str", boot_id: str | None = None, timeout: Duration = "10m", on_timeout: OnTimeout = "raise"
     ) -> WaitResult:
-        """Wait until the node is Ready in the API, and reports boot_id if it is given.
+        """Wait until the node is Ready in the API, and reports boot_id if it is given. An API error does not
+        stop the wait: it goes into the state.
 
-        Raises WaitTimeout after `timeout`. With on_timeout="return", returns a false WaitResult."""
+        Returns:
+            The WaitResult. With on_timeout="return", a false WaitResult if the time runs out.
+
+        Raises:
+            WaitTimeout: the time runs out (on_timeout="raise").
+            ValueError: `timeout` is not a duration."""
         name, limit = name_of(node), seconds(timeout)
         start = reported = time.monotonic()
         while True:
@@ -76,9 +82,15 @@ class Wait:
         interval: Duration = "5s",
         on_timeout: OnTimeout = "raise",
     ) -> WaitResult:
-        """Wait until each pod on the node is Running and Ready, or finished, and no pod is Terminating.
+        """Wait until each pod on the node is Running and Ready, or finished, and no pod is Terminating. An API
+        error does not stop the wait: it goes into the state.
 
-        Raises WaitTimeout after `timeout`. With on_timeout="return", returns a false WaitResult."""
+        Returns:
+            The WaitResult. With on_timeout="return", a false WaitResult if the time runs out.
+
+        Raises:
+            WaitTimeout: the time runs out (on_timeout="raise").
+            ValueError: `timeout` or `interval` is not a duration."""
         name, limit = name_of(node), seconds(timeout)
         start = reported = time.monotonic()
         while True:
@@ -125,10 +137,15 @@ class Wait:
         interval: Duration = 1,
         stopping: threading.Event | None = None,
     ) -> bool:
-        """Wait until the API reports a boot ID other than old_boot_id for the node. Returns False if
-        `stopping` is set first.
+        """Wait until the API reports a boot ID other than old_boot_id for the node. An API error does not stop
+        the wait.
 
-        Raises WaitTimeout after `timeout`."""
+        Returns:
+            True when the boot ID changes. False if `stopping` is set first.
+
+        Raises:
+            WaitTimeout: the time runs out.
+            ValueError: `timeout` or `interval` is not a duration."""
         return (
             self.until(
                 lambda: self._boot_changed(node, old_boot_id),
@@ -186,13 +203,19 @@ class Wait:
         status: Callable[[], object] | None = None,
         report_every: Duration = PROGRESS_EVERY,
     ) -> T | None:
-        """Call fn() each `interval` until it returns a true value, and return that value. If
-        `stopping` is set first, return None. Each `report_every` seconds (default 60), the log shows
-        that the wait continues, with status() if it is given (for example "40 of 99 pods run"). The
-        wait checks this after each call of fn(), so the lines come at most once in each `interval`.
-        A wait with `stopping` runs in a background task and does not write these lines.
+        """Call fn() each `interval` until it returns a true value. Each `report_every` seconds (default 60),
+        the log shows that the wait continues, with status() if it is given (for example "40 of 99 pods
+        run"). The wait checks this after each call of fn(), so the lines come at most once in each
+        `interval`. A wait with `stopping` runs in a background task and does not write these lines.
 
-        Raises WaitTimeout after `timeout`. With on_timeout="return", returns None."""
+        Returns:
+            The first true value of fn(). None if `stopping` is set first, or if the time runs out with
+            on_timeout="return".
+
+        Raises:
+            WaitTimeout: the time runs out (on_timeout="raise").
+            ValueError: a duration param is not a duration.
+            An exception of fn() or status() goes to the caller as it is."""
         started = time.monotonic()
         reported = started
         stop = stopping or threading.Event()

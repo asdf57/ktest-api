@@ -116,7 +116,16 @@ class Interface:
         raise CommandFailed(self.netns.node.name, cmd, res)
 
     def driver(self) -> DriverInfo:
-        """The driver of the interface (ethtool -i). Raises CommandFailed if ethtool fails."""
+        """The driver of the interface (ethtool -i).
+
+        Returns:
+            The DriverInfo.
+
+        Raises:
+            InvalidValue: the interface name has a wrong form.
+            CommandFailed: ethtool fails.
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         fields = colon_pairs(self._ethtool("-i"))
         return DriverInfo(
             fields.get("driver", ""),
@@ -126,7 +135,16 @@ class Interface:
         )
 
     def link(self) -> LinkInfo:
-        """The link state (ethtool). Raises CommandFailed if ethtool fails."""
+        """The link state (ethtool).
+
+        Returns:
+            The LinkInfo. A field is None if ethtool does not report it.
+
+        Raises:
+            InvalidValue: the interface name has a wrong form.
+            CommandFailed: ethtool fails.
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         fields = colon_pairs(self._ethtool())
         speed = re.match(r"(\d+)Mb/s", fields.get("Speed", ""))
         duplex = fields.get("Duplex", "").split(" ")[0].lower()
@@ -140,7 +158,16 @@ class Interface:
 
     def features(self) -> dict[str, Feature]:
         """The offload features (ethtool -k), for example {"tcp-segmentation-offload": Feature(on=True,
-        fixed=False)}. Raises CommandFailed if ethtool fails."""
+        fixed=False)}.
+
+        Returns:
+            The features by name.
+
+        Raises:
+            InvalidValue: the interface name has a wrong form.
+            CommandFailed: ethtool fails.
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         found: dict[str, Feature] = {}
         for line in self._ethtool("-k").splitlines()[1:]:
             name, sep, rest = line.strip().partition(": ")
@@ -150,20 +177,45 @@ class Interface:
 
     def rings(self) -> dict[str, Limit] | None:
         """The ring sizes (ethtool -g), for example {"rx": Limit(current=1024, max=8192)}. A name with spaces
-        gets "-" ("rx-mini"). Returns None if
-        the driver does not support it."""
+        gets "-" ("rx-mini").
+
+        Returns:
+            The ring sizes, or None if the driver does not support the question.
+
+        Raises:
+            InvalidValue: the interface name has a wrong form.
+            CommandFailed: ethtool fails for a cause other than "not supported".
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         out = self._ethtool_optional("-g")
         return None if out is None else _limits(out)
 
     def channels(self) -> dict[str, Limit] | None:
-        """The queue counts (ethtool -l), for example {"combined": Limit(current=8, max=63)}. Returns None
-        if the driver does not support it."""
+        """The queue counts (ethtool -l), for example {"combined": Limit(current=8, max=63)}.
+
+        Returns:
+            The queue counts, or None if the driver does not support the question.
+
+        Raises:
+            InvalidValue: the interface name has a wrong form.
+            CommandFailed: ethtool fails for a cause other than "not supported".
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         out = self._ethtool_optional("-l")
         return None if out is None else _limits(out)
 
     def coalesce(self) -> dict[str, str] | None:
-        """The interrupt coalescing settings (ethtool -c), for example {"rx-usecs": "8", "adaptive-rx":
-        "on", "cqe-mode-rx": "on"}. Returns None if the driver does not support it."""
+        """The interrupt coalescing settings (ethtool -c), for example {"rx-usecs": "8", "adaptive-rx": "on",
+        "cqe-mode-rx": "on"}.
+
+        Returns:
+            The settings, or None if the driver does not support the question.
+
+        Raises:
+            InvalidValue: the interface name has a wrong form.
+            CommandFailed: ethtool fails for a cause other than "not supported".
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         out = self._ethtool_optional("-c")
         if out is None:
             return None
@@ -180,25 +232,49 @@ class Interface:
         return found
 
     def pause(self) -> dict[str, bool] | None:
-        """The pause frame settings (ethtool -a), for example {"autonegotiate": False, "rx": True, "tx":
-        True}. Returns None if the driver does not support it."""
+        """The pause frame settings (ethtool -a), for example {"autonegotiate": False, "rx": True, "tx": True}.
+
+        Returns:
+            The settings, or None if the driver does not support the question.
+
+        Raises:
+            InvalidValue: the interface name has a wrong form.
+            CommandFailed: ethtool fails for a cause other than "not supported".
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         out = self._ethtool_optional("-a")
         if out is None:
             return None
         return {k.lower(): v == "on" for k, v in colon_pairs(out).items() if v in ("on", "off")}
 
     def stats(self) -> dict[str, int] | None:
-        """The driver counters (ethtool -S), for example {"rx_packets": 123}. Returns None if the driver
-        does not support it."""
+        """The driver counters (ethtool -S), for example {"rx_packets": 123}.
+
+        Returns:
+            The counters, or None if the driver does not support the question.
+
+        Raises:
+            InvalidValue: the interface name has a wrong form.
+            CommandFailed: ethtool fails for a cause other than "not supported".
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         out = self._ethtool_optional("-S")
         if out is None:
             return None
         return {k: int(v) for k, v in colon_pairs(out).items() if v.lstrip("-").isdigit()}
 
     def module(self) -> dict[str, str] | None:
-        """The data of the plugged transceiver module (ethtool -m, under sudo). Returns None if the
-        interface has no module or the driver does not support it. Raises CommandFailed on another
-        failure."""
+        """The data of the plugged transceiver module (ethtool -m, under sudo).
+
+        Returns:
+            The module data, or None if the interface has no module or the driver does not support the
+            question.
+
+        Raises:
+            InvalidValue: the interface name has a wrong form.
+            CommandFailed: ethtool fails for another cause.
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         argv = ["ethtool", "-m", _values.ifname(self.name)]
         cmd = shlex.join(argv)
         res = self.netns.run(argv, sudo=True, timeout=30, check=False)
@@ -209,8 +285,16 @@ class Interface:
         raise CommandFailed(self.netns.node.name, cmd, res)
 
     def device(self) -> Device | None:
-        """The hardware behind the interface: its PCI function (or other bus device). Returns None for
-        an interface with no device (veth, bridge, vxlan, lo) and for an interface in a pod."""
+        """The hardware behind the interface: its PCI function (or other bus device).
+
+        Returns:
+            The Device, or None for an interface with no device (veth, bridge, vxlan, lo) and for an
+            interface in a pod.
+
+        Raises:
+            InvalidValue: the interface name has a wrong form.
+            CommandFailed: the shell command that reads /sys fails.
+            Error: SSH does not reach the node, or the command does not end in time."""
         if self.netns.pod is not None:
             return None
         return device_at(self.netns.node, f"/sys/class/net/{_values.ifname(self.name)}/device")
@@ -268,13 +352,17 @@ class NetNS:
         stdin: str | None = None,
         check: bool = True,
     ) -> "Result":
-        """Run argv in the namespace, as exact arguments. A shell is ["sh", "-c", script].
+        """Run argv in the namespace, as exact arguments. A shell is ["sh", "-c", script]. In the namespace of
+        a pod, the command runs as root, because nsenter needs root. The method finds the ready sandbox of
+        the pod and its pid on each call. Thus it follows a new sandbox and never uses an old pid.
 
-        In the namespace of a pod, the command runs as root, because nsenter needs root. The method finds the
-        ready sandbox of the pod and its pid on each call. Thus it follows a new sandbox and never uses an old pid.
+        Returns:
+            The Result: rc, stdout, stderr and the duration.
 
-        Raises Error if the pod has no ready sandbox. Raises CommandFailed if check=True and the exit code
-        is not 0."""
+        Raises:
+            CommandFailed: check=True and the exit code is not 0.
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         if self.pod is None:
             return self.node.run(argv, sudo=sudo, timeout=timeout, stdin=stdin, check=check)
         res = self.node.run(_nsenter(self.node, self.pod, argv), sudo=True, timeout=timeout, stdin=stdin, check=False)
@@ -283,16 +371,31 @@ class NetNS:
         return res
 
     def iptables(self, table: _values.Table = "filter") -> dict[str, list[str]]:
-        """The IPv4 iptables rules of one table in the namespace, by chain, in the order of
-        iptables-save. A chain without rules has an empty list. A rule is the text after
-        "-A <chain> ". It runs the exact command `iptables-save -t <table>` under sudo.
+        """The IPv4 iptables rules of one table in the namespace, by chain, in the order of iptables-save. A
+        chain without rules has an empty list. A rule is the text after "-A <chain> ". It runs the exact
+        command `iptables-save -t <table>` under sudo.
 
-        Raises InvalidValue if table is not an iptables table. Raises CommandFailed if iptables-save
-        fails."""
+        Returns:
+            The rules by chain.
+
+        Raises:
+            InvalidValue: table is not an iptables table.
+            CommandFailed: iptables-save fails.
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         return parse_iptables_save(self.run(["iptables-save", "-t", _values.table(table)], sudo=True).stdout)
 
     def interfaces(self) -> list[Interface]:
-        """The interfaces of the namespace (ip -j -d addr). In the host namespace, ip runs as the SSH user."""
+        """The interfaces of the namespace (ip -j -d addr). In the host namespace, ip runs as the SSH user.
+
+        Returns:
+            The interfaces. The list is empty if ip fails or gives no output.
+
+        Raises:
+            ValueError: the output of ip is not JSON.
+            JSONError: the output of ip has an unexpected form.
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         found: list[Interface] = []
         for link in self.run(["ip", "-j", "-d", "addr", "show"], timeout=30, check=False).json_list():
             kind = link.str("linkinfo", "info_kind", default="")
@@ -311,12 +414,29 @@ class NetNS:
         return found
 
     def interface(self, name: str) -> Interface | None:
-        """Returns the interface `name`, from ip -j -d addr. Returns None if the interface does not exist."""
+        """One interface of the namespace, from ip -j -d addr.
+
+        Returns:
+            The Interface, or None if the interface does not exist.
+
+        Raises:
+            ValueError: the output of ip is not JSON.
+            JSONError: the output of ip has an unexpected form.
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         return next((i for i in self.interfaces() if i.name == name), None)
 
     def address_of(self, ifname: str | None = None) -> str:
         """The first IPv4 address of interface `ifname`, or by default of the first interface that has one
-        (eth0 for a pod)."""
+        (eth0 for a pod).
+
+        Returns:
+            The address.
+
+        Raises:
+            LookupError: the interface has no IPv4 address, or no interface has one.
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         for interface in self.interfaces():
             if ifname is not None and interface.name != ifname:
                 continue
@@ -326,16 +446,40 @@ class NetNS:
         raise LookupError(f"{self.label}: no IPv4 address on {ifname or 'any interface'}")
 
     def at(self, ifname: str) -> "Target":
-        """This namespace, addressed through one of its interfaces: probe(other.netns.at("eth0.100"))."""
+        """This namespace, addressed through one of its interfaces: probe(other.netns.at("eth0.100")).
+
+        Returns:
+            The Target.
+
+        Raises:
+            LookupError: the interface has no IPv4 address.
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         return Target(self, self.address_of(ifname), ifname)
 
     def probe(self, destination: "NetNS | Target | str") -> "Probe":
-        """Start building a probe from this namespace. Its run() sends it. The destination is a
-        namespace (its first IPv4 address), a Target (other.at(ifname)) or an address."""
+        """Start building a probe from this namespace. Its run() sends it. The destination is a namespace (its
+        first IPv4 address), a Target (other.at(ifname)) or an address.
+
+        Returns:
+            The Probe. Nothing is sent yet.
+
+        Raises:
+            LookupError: the destination is a namespace with no IPv4 address.
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         return Probe(self, _target(destination))
 
     def tc(self, dev: str) -> "TcState":
-        """The tc qdiscs and filters on one device in this namespace (tc -j -s -d)."""
+        """The tc qdiscs and filters on one device in this namespace (tc -j -s -d), under sudo.
+
+        Returns:
+            The TcState. Its lists are empty if tc fails.
+
+        Raises:
+            ValueError: the output of tc is not JSON.
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         qdiscs = self.run(["tc", "-j", "-s", "-d", "qdisc", "show", "dev", dev], timeout=30, check=False, sudo=True)
         qdiscs = qdiscs.json_list()
         filters: dict[str, list[Json]] = {}
@@ -373,15 +517,35 @@ class Probe:
         self._count = 3
 
     def via(self, ifname: str) -> "Probe":
-        """Send through this interface of the source (ping -I)."""
+        """Send through this interface of the source (ping -I).
+
+        Returns:
+            The same Probe.
+
+        Raises:
+            Nothing."""
         self._via = ifname
         return self
 
     def count(self, n: int) -> "Probe":
+        """Set the number of echo requests (default 3).
+
+        Returns:
+            The same Probe.
+
+        Raises:
+            Nothing."""
         self._count = n
         return self
 
     def describe(self) -> str:
+        """The probe in words, for check names: "source -> destination (address) via interface".
+
+        Returns:
+            The text.
+
+        Raises:
+            Nothing."""
         text = f"{self.source.label} -> {self.target.address}"
         if self.target.netns is not None:
             text = f"{self.source.label} -> {self.target.netns.label} ({self.target.address})"
@@ -402,6 +566,15 @@ class Probe:
         return res.stdout + res.stderr
 
     def run(self) -> "ProbeResult":
+        """Send the probe: ip route get, then ping. If the target is a namespace, tcpdump there records the
+        interface that each echo request arrives on. A failed ip or tcpdump goes into result.errors.
+
+        Returns:
+            The ProbeResult. It is a measurement: a probe with no replies is a result, not an exception.
+
+        Raises:
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         result = ProbeResult(self)
         route_cmd = ["ip", "-j", "route", "get", self.target.address]
         if self._via:
@@ -508,13 +681,25 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         return evidence
 
     def expect_reachable(self) -> Expectation:
-        """At least one echo came back."""
+        """Judge: at least one echo came back.
+
+        Returns:
+            The Expectation.
+
+        Raises:
+            Nothing."""
         return _expect(
             f"reachable: {self.probe.describe()}", self.received > 0, self.probe.source.node.name, self._evidence()
         )
 
     def expect_unreachable(self) -> Expectation:
-        """Nothing came back (for paths that must stay isolated, e.g. across VLANs)."""
+        """Judge: nothing came back (for paths that must stay isolated, for example across VLANs).
+
+        Returns:
+            The Expectation.
+
+        Raises:
+            Nothing."""
         return _expect(
             f"not reachable: {self.probe.describe()}",
             self.sent > 0 and self.received == 0,
@@ -523,7 +708,13 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         )
 
     def expect_loss(self, below: float) -> Expectation:
-        """Less than `below` percent of the echoes were lost."""
+        """Judge: less than `below` percent of the echoes were lost.
+
+        Returns:
+            The Expectation.
+
+        Raises:
+            Nothing."""
         loss = 100.0
         if self.sent:
             loss = 100.0 * (self.sent - self.received) / self.sent
@@ -535,7 +726,13 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         )
 
     def expect_latency(self, max_below_ms: float) -> Expectation:
-        """Every echo came back within `max_below_ms` milliseconds."""
+        """Judge: each echo came back in `max_below_ms` milliseconds.
+
+        Returns:
+            The Expectation.
+
+        Raises:
+            Nothing."""
         ok = self.rtt_max is not None and self.rtt_max < max_below_ms
         name = f"latency under {max_below_ms:g} ms: {self.probe.describe()}"
         return _expect(name, ok, self.probe.source.node.name, self._evidence())
@@ -543,8 +740,15 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
     def expect_path(
         self, out: str | None = None, source: str | None = None, arrives_on: str | None = None
     ) -> Expectation:
-        """The probe left through interface `out` with source address `source` (the source's route), and its
-        echo requests arrived on interface `arrives_on` at the far end (seen there by tcpdump)."""
+        """Judge: the probe left through interface `out` with source address `source` (the route of the
+        source), and its echo requests arrived on interface `arrives_on` at the far end (seen there by
+        tcpdump).
+
+        Returns:
+            The Expectation.
+
+        Raises:
+            Nothing."""
         problems = []
         if out is not None and self.out_interface != out:
             problems.append(f"left through {self.out_interface or '?'}, not {out}")
@@ -559,7 +763,15 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         return _expect(f"path: {self.probe.describe()}", not problems, self.probe.source.node.name, evidence)
 
     def expect_mtu(self, mtu: int) -> Expectation:
-        """The path carries packets of exactly `mtu` bytes with Don't Fragment set, and nothing larger."""
+        """Judge: the path carries packets of exactly `mtu` bytes with Don't Fragment set, and nothing larger.
+        It sends two more pings: one of `mtu` bytes and one of `mtu` + 1 bytes.
+
+        Returns:
+            The Expectation.
+
+        Raises:
+            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
+                has no ready sandbox."""
         fits = self._resend(mtu)
         too_big = self._resend(mtu + 1)
         ok = fits.received > 0 and too_big.received == 0
@@ -604,8 +816,14 @@ class TcState:
     filters: dict[str, list[Json]]  # "ingress" / "egress" -> filter entries with options
 
     def find(self, direction: str, kind: str | None = None, match: Mapping[str, JSONInput] | None = None) -> list[Json]:
-        """The filters in `direction` of this kind whose options contain `match`
-        (e.g. {"keys": {"ip_proto": "icmp"}})."""
+        """The filters in `direction` of this kind whose options contain `match` (for example
+        {"keys": {"ip_proto": "icmp"}}).
+
+        Returns:
+            The filters. The list is empty if none matches.
+
+        Raises:
+            JSONError: the options of a filter are not an object."""
         found: list[Json] = []
         for entry in self.filters.get(direction, []):
             if kind is not None and entry.get("kind") != kind:
@@ -616,6 +834,13 @@ class TcState:
         return found
 
     def expect_qdisc(self, kind: str) -> Expectation:
+        """Judge: the device has a qdisc of this kind.
+
+        Returns:
+            The Expectation.
+
+        Raises:
+            JSONError: the kind of a qdisc is not a string."""
         kinds = [q.str("kind", default="") for q in self.qdiscs]
         return _expect(
             f"tc qdisc {kind} on {self.netns.label} {self.dev}", kind in kinds, self.netns.node.name, {"qdiscs": kinds}
@@ -624,8 +849,14 @@ class TcState:
     def expect_filter(
         self, direction: str, kind: str, match: Mapping[str, JSONInput] | None = None, offloaded: bool | None = None
     ) -> Expectation:
-        """A filter of this kind in `direction` whose options contain `match`. With offloaded=True it must be in
-        hardware (in_hw); with offloaded=False it must not be."""
+        """Judge: a filter of this kind in `direction` whose options contain `match`. With offloaded=True it
+        must be in hardware (in_hw). With offloaded=False it must not be.
+
+        Returns:
+            The Expectation.
+
+        Raises:
+            JSONError: the options of a filter are not an object."""
         found = self.find(direction, kind, match)
         if offloaded is not None:
             found = [entry for entry in found if _offloaded(entry) == offloaded]
@@ -639,7 +870,13 @@ class TcState:
         return _expect(name, found, self.netns.node.name, {"filters": list(self.filters.get(direction, []))})
 
     def packets(self, direction: str, kind: str | None = None, match: Mapping[str, JSONInput] | None = None) -> int:
-        """Packets the matching filters' actions have seen (read tc again for a newer count)."""
+        """The packets that the actions of the matching filters have seen. Read tc again for a newer count.
+
+        Returns:
+            The number of packets.
+
+        Raises:
+            JSONError: an action has a wrong form."""
         total = 0
         for entry in self.find(direction, kind, match):
             for action in entry.objs("options", "actions"):

@@ -59,6 +59,13 @@ class Reference:
 
     @staticmethod
     def parse(name: str) -> "Reference":
+        """Parse an image name. For example, nginx gives docker.io, library/nginx, latest.
+
+        Returns:
+            The Reference.
+
+        Raises:
+            Nothing."""
         rest, digest = name.split("@", 1) if "@" in name else (name, "")
         first, _, after = rest.partition("/")
         if after and ("." in first or ":" in first or first == "localhost"):
@@ -88,21 +95,34 @@ class Image:
 
     @property
     def digest(self) -> str:
-        """The digest of the image manifest for the platform. Raises RegistryError if the registry
-        does not have the image or the platform."""
+        """The digest of the image manifest for the platform.
+
+        Returns:
+            The digest, for example "sha256:...".
+
+        Raises:
+            RegistryError: the registry does not give the image, the manifest or a layer, the image has
+                no manifest for the platform, or the data is not correct."""
         return self._manifest[0]
 
     def file(self, path: str) -> bytes | None:
-        """The content of the file at the path in the image, or None if the image does not have a
-        regular file there. Raises RegistryError if the registry does not give the image."""
+        """The content of the file at the path in the image.
+
+        Returns:
+            The content, or None if the image does not have a regular file there.
+
+        Raises:
+            RegistryError: the registry does not give the image, the manifest or a layer, the image has
+                no manifest for the platform, or the data is not correct."""
         found = self._find(path)
         return found[0] if found else None
 
     def extract(self, path: str, dest: str) -> None:
         """Write the file at the path in the image to dest, with the mode of the file in the image.
 
-        Raises RegistryError if the image does not have the file, or if the registry does not give the
-        image."""
+        Raises:
+            RegistryError: the image does not have the file. Also: the registry does not give the image.
+            OSError: dest cannot be written."""
         found = self._find(path)
         if found is None:
             raise RegistryError(f"{self.name} ({self.platform}): no file {path}", self.name)

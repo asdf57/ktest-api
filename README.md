@@ -595,16 +595,25 @@ A method is a question or an action:
 - Some actions have a form that does not raise: `run(check=False)` and
   `wait.node_ready(on_timeout="return")`.
 
-Each exception of ktest-api is a subclass of `ktest_api.Error`:
+Each exception of ktest-api is a subclass of `ktest_api.Error`. `except ktest_api.Error` catches
+each failure of ktest-api and nothing else:
 
-| Exception       | When                                                     | Data                            |
-|-----------------|----------------------------------------------------------|---------------------------------|
-| `CommandFailed` | A command exits with a code other than 0 (`check=True`). | `.result`: rc, stdout, stderr   |
-| `InvalidValue`  | A method refuses a value before it sends anything.       |                                 |
-| `WaitTimeout`   | A wait runs out of time.                                 | `.result.state`: the last state |
-| `AnsibleError`  | `ansible-playbook` or `ansible-inventory` fails.         |                                 |
-| `JSONError`     | A JSON path is missing or has another type.              |                                 |
-| `RegistryError` | A registry does not give an image or a file.             | `.status`: the HTTP status      |
+| Exception       | When                                                                  | Data                            |
+|-----------------|-----------------------------------------------------------------------|---------------------------------|
+| `Error`         | The base. Also: SSH does not reach a node, or a command times out.    |                                 |
+| `CommandFailed` | A command exits with a code other than 0 (`check=True`).              | `.result`: rc, stdout, stderr   |
+| `InvalidValue`  | A method refuses a value before it sends anything.                    |                                 |
+| `WaitTimeout`   | A wait runs out of time.                                              | `.result.state`: the last state |
+| `KubeError`     | The Kubernetes API refuses a call or does not answer.                 |                                 |
+| `StatusError`   | A `KubeError` with an error answer of the API.                        | `.code`, `.reason`              |
+| `AnsibleError`  | `ansible-playbook` or `ansible-inventory` fails.                      |                                 |
+| `JSONError`     | A JSON path is missing or has another type.                           |                                 |
+| `RegistryError` | A registry does not give an image or a file.                          | `.status`: the HTTP status      |
+| `DebError`      | An apt repository or a .deb package cannot be read.                   |                                 |
+
+The docstring of each public function and method lists what it returns and each exception that it
+raises, in `Returns:` and `Raises:` sections. `help(node.file)` and the hover of an IDE show them. A
+duration param of a wrong form (`timeout="5x"`) raises `ValueError`.
 
 `WaitTimeout` is also a `TimeoutError`. `JSONError` is also a `LookupError`. `InvalidValue` is
 also a `ValueError`.

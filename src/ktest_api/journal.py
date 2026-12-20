@@ -116,6 +116,13 @@ class Journal:
 
     @property
     def first(self) -> float | None:
+        """The time of the first entry, in seconds since the boot.
+
+        Returns:
+            The time, or None if there is no entry.
+
+        Raises:
+            Nothing."""
         if not self.entries:
             return None
         return self.entries[0].t
@@ -151,25 +158,34 @@ class NodeJournal:
         max_entries: int = 500,
         sudo: bool = True,
     ) -> Journal:
-        """The journal entries of a boot (0: the current boot, -1: the previous boot, None: all boots).
-        The times are in seconds since that boot. journalctl runs under sudo. With sudo=False, it runs
-        as the SSH user: that user sees the whole journal only in the group systemd-journal or adm.
+        """The journal entries of a boot (0: the current boot, -1: the previous boot, None: all boots). The
+        times are in seconds since that boot. journalctl runs under sudo. With sudo=False, it runs as the
+        SSH user: that user sees the whole journal only in the group systemd-journal or adm.
 
         journalctl applies the filters on the node, so only the matching entries come back:
         - units (-u), kernel (-k), identifiers (-t).
         - priority (-p), for example "err" or "0..3".
         - fields: {"_PID": "1234"} gives the match FIELD=value.
-        - grep (-g). Python checks the regexp again. A journalctl without pattern support returns
-          all entries, and Python applies the filter.
+        - grep (-g). Python checks the regexp again. A journalctl without pattern support returns all
+          entries, and Python applies the filter.
         since/until is one of these:
         - The seconds since that boot. The cut is exact. It needs a boot.
         - A datetime. The cut is exact. A datetime without a time zone is the local time of this machine.
         - A journalctl time string ("-5m", "2026-12-08 10:00:00"). It is the local time of the node,
           unless it ends in UTC.
-        `group` counts the matches by the first capture group. `matched` counts all matches.
-        `entries` holds the first max_entries.
+        `group` counts the matches by the first capture group. `matched` counts all matches. `entries`
+        holds the first max_entries.
 
-        Raises ValueError if since/until is in seconds and boot is None."""
+        Returns:
+            The Journal. It is empty if journalctl fails or nothing matches: a failed journalctl does not
+            raise.
+
+        Raises:
+            ValueError: since/until is in seconds and boot is None.
+            InvalidValue: a unit name, a priority or a time string has a wrong form.
+            re.error: grep or group is not a valid regexp.
+            CommandFailed: with since/until in seconds, journalctl cannot read the start of the boot.
+            Error: SSH does not reach the node, or the command does not end in time."""
         base = None
         if isinstance(since, (int, float)) or isinstance(until, (int, float)):
             if boot is None:
@@ -239,20 +255,28 @@ class NodeJournal:
         return out
 
     def boots(self, sudo: bool = True) -> "builtins.list[JournalBoot]":
-        """The boots in the journal of the node, oldest first, as `journalctl --list-boots`. The index
-        of a boot is the value for entries(boot=...). It reads under sudo, as entries(). With
-        sudo=False, a user in the group systemd-journal can read it.
+        """The boots in the journal of the node, oldest first, as `journalctl --list-boots`. The index 0 is
+        the current boot.
 
-        Raises CommandFailed if journalctl fails."""
+        Returns:
+            The boots.
+
+        Raises:
+            CommandFailed: journalctl fails.
+            Error: SSH does not reach the node, or the command does not end in time."""
         cmd = ["env", "TZ=UTC", "journalctl", "--list-boots", "--no-pager"]
         return parse_journal_boots(self._node.run(cmd, sudo=sudo).stdout)
 
     def kernel_problems(self, boot: int | None = 0, max_entries: int = 500, sudo: bool = True) -> "Journal":
         """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
-        entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, ...). Use entries() for other messages
-        or for a time range around a problem.
+        entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, ...). Use entries() for other messages or for
+        a time range around a problem.
 
-        Raises CommandFailed if journalctl fails."""
+        Returns:
+            The Journal. It is empty if journalctl fails or nothing matches.
+
+        Raises:
+            Error: SSH does not reach the node, or the command does not end in time."""
         return self.entries(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, max_entries=max_entries, sudo=sudo)
 
     def _boot_wall(self, boot: int, sudo: bool) -> float:
