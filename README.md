@@ -111,6 +111,22 @@ logging.getLogger("ktest_api.ansible").setLevel(logging.WARNING)  # no play outp
 The progress lines (reboots, waits, the "still waiting" lines) and the play output are at `INFO`.
 Without a logging configuration, Python prints only the warnings, to stderr.
 
+`logging.getLogger("ktest_api")` in your program gives the same logger object that ktest-api uses.
+Python keeps one logger for each name in a process. Thus each change to this object also changes
+the log of ktest-api:
+
+```python
+import logging
+
+lg = logging.getLogger("ktest_api")
+lg.setLevel(logging.INFO)                          # the lowest level that goes out
+lg.addHandler(logging.FileHandler("ktest.log"))    # also write the log to a file
+lg.propagate = False                               # do not send the log to the root logger
+```
+
+A child logger (`ktest_api.ansible`) uses the settings of `ktest_api`. Set a level on the child to
+change only the child. ktest-api does not change the settings of a logger.
+
 `node.run(cmd)` runs `cmd` as the SSH user. `node.run(cmd, sudo=True)` runs it
 under sudo. A str runs in `sh`. A list is an exact command with no shell:
 `node.run(["iptables-save", "-t", "nat"], sudo=True)` sends
