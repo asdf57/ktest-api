@@ -170,7 +170,7 @@ Each object that ktest-api understands is a typed class (`Pod`, `Sandbox`, `Cont
 and `nodes.group_vars()`. Read raw data with `.get()`, not with `[]` chains, and check the
 result: `pod.raw.get("spec", {}).get("nodeName")` gives `None` if a level is missing.
 A class has `.raw` when its source has more data than its typed fields: `Pod`, `NodeStatus`, the
-crictl classes, `Interface`, `Vf`, `MlxFirmware` and `OsbEntry`. `.raw` is the source as it came,
+crictl classes, `Interface`, `Vf`, `DriverInfo`, `LinkInfo`, `MlxFirmware` and `OsbEntry`. `.raw` is the source as it came,
 and it is not part of `==`, `hash()` or `repr()`.
 
 - `api.nodes`, `api.node(name)`: the nodes. `node.run(cmd, sudo=..., cwd=...)`, `node.reboot(via=...)`,

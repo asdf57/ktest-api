@@ -62,6 +62,7 @@ class DriverInfo:
     version: str
     firmware: str  # "" if the driver reports none
     bus: str  # the device address, for example "0000:3b:00.0"; "" for a virtual interface
+    raw: dict[str, str] = field(compare=False, repr=False)  # all the "key: value" lines of ethtool -i
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,7 @@ class LinkInfo:
     duplex: str | None  # "full", "half", or None if unknown
     autoneg: bool | None
     up: bool  # "Link detected: yes"
+    raw: dict[str, str] = field(compare=False, repr=False)  # all the "key: value" lines of ethtool
 
 
 @dataclass(frozen=True)
@@ -134,6 +136,7 @@ class Interface:
             fields.get("version", ""),
             fields.get("firmware-version", ""),
             fields.get("bus-info", ""),
+            raw=fields,
         )
 
     def link(self) -> LinkInfo:
@@ -156,6 +159,7 @@ class Interface:
             duplex=duplex if duplex in ("full", "half") else None,
             autoneg=None if autoneg is None else autoneg == "on",
             up=fields.get("Link detected") == "yes",
+            raw=fields,
         )
 
     def features(self) -> dict[str, Feature]:
