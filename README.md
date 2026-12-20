@@ -169,9 +169,11 @@ Each object that ktest-api understands is a typed class (`Pod`, `Sandbox`, `Cont
 `.raw` field of a class, `k8s.get()` and `k8s.list()`, `result.json()`, `node.inventory.hostvars`
 and `nodes.group_vars()`. Read raw data with `.get()`, not with `[]` chains, and check the
 result: `pod.raw.get("spec", {}).get("nodeName")` gives `None` if a level is missing.
-A class has `.raw` when its source has more data than its typed fields: `Pod`, `NodeStatus`, the
-crictl classes, `Interface`, `Vf`, `DriverInfo`, `LinkInfo`, `MlxFirmware` and `OsbEntry`. `.raw` is the source as it came,
-and it is not part of `==`, `hash()` or `repr()`.
+Each class that ktest-api builds from the output of a command or an API has `.raw`: the source as
+it came (the JSON object, or the fields of the text line). A field that the class does not have yet
+is always in `.raw`. `.raw` is not part of `==`, `hash()` or `repr()`. `Unit` and `JournalEntry` keep
+only what was read; `raw=True` on `unit_timeline()`, `boot_timeline()` and `journal.entries()` reads
+all properties or fields (more data).
 
 - `api.nodes`, `api.node(name)`: the nodes. `node.run(cmd, sudo=..., cwd=...)`, `node.reboot(via=...)`,
   `node.journal.entries()`, `node.systemd.boot_timeline()`, `node.systemd.unit_timeline()` (every unit that started in
