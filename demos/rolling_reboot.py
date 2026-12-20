@@ -1,27 +1,27 @@
 """Reboot the nodes of an inventory group one at a time, for example after a kernel update. Before
-each reboot, the script checks that the other nodes are Ready. ktest-api has no such guard: the
-policy is in this script, where you can read it.
+each reboot, the demo checks that the other nodes are Ready. ktest-api has no such guard: the
+policy is in this demo, where you can read it.
 
-Ctrl-C stops the script at once (KeyboardInterrupt), as in any Python program. A reboot that was
-running can be half done: run the script again.
+Ctrl-C stops the demo at once (KeyboardInterrupt), as in any Python program. A reboot that was
+running can be half done: run the demo again.
 
-    python3 rolling_reboot.py --inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519 --group workers
+    python demos/rolling_reboot.py           # reboots the nodes at once, with no question
 """
 
-import argparse
 import logging
-import sys
+import os
 
 import ktest_api
 
-parser = argparse.ArgumentParser()
-parser.add_argument("--inventory", required=True)
-parser.add_argument("--ssh-key", default="", help="the SSH key; empty: the SSH agent")
-parser.add_argument("--group", default="workers")
-args = parser.parse_args()
+INVENTORY = os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml")
+SSH_KEY = os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None
+GROUP = "workers"  # the inventory group to reboot
+
+log = logging.getLogger("rolling_reboot")
 
 
-def not_ready(nodes: list[ktest_api.Node]) -> list[str]:
+def not_ready(nodes: ktest_api.NodeGroup) -> list[str]:
+    """The names of the nodes that are not Ready in the API."""
     names = []
     for n in nodes:
         status = n.status()
@@ -30,15 +30,20 @@ def not_ready(nodes: list[ktest_api.Node]) -> list[str]:
     return names
 
 
-logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
-with ktest_api.Platform(inventory=args.inventory, ssh_key=args.ssh_key) as api:
-    for node in api.nodes.group(args.group):
-        down = not_ready(api.nodes.others(node))
-        if down:
-            sys.exit(f"not rebooting {node.name}: these nodes are not Ready: {', '.join(down)}")
-        # One action: read the boot ID, start the reboot (default: systemctl reboot over SSH),
-        # wait for a new boot ID. No prompt, no guard.
-        boot = node.reboot(timeout="15m")
-        api.wait.node_ready(node, boot_id=boot.new_boot_id, timeout="10m")
-        api.wait.pods_settled(node, timeout="10m")
-        print(f"{node.name}: rebooted, down at {boot.down_at}, up at {boot.up_at}")
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
+        for node in api.nodes.group(GROUP):
+            down = not_ready(api.nodes.others(node))
+            if down:
+                raise SystemExit(f"not rebooting {node.name}: these nodes are not Ready: {', '.join(down)}")
+            # One action: read the boot ID, start the reboot (default: systemctl reboot over SSH),
+            # wait for a new boot ID. No prompt, no guard.
+            boot = node.reboot(timeout="15m")
+            api.wait.node_ready(node, boot_id=boot.new_boot_id, timeout="10m")
+            api.wait.pods_settled(node, timeout="10m")
+            log.info("%s: rebooted, down at %s, up at %s", node.name, boot.down_at, boot.up_at)
+
+
+if __name__ == "__main__":
+    main()

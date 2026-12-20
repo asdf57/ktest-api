@@ -343,16 +343,24 @@ node.ofed_version()                       # "MLNX_OFED_LINUX-5.8-1.1.2.1", or No
 
 ## Demos
 
-`demos/` has short programs. Each one opens a platform and prints a result line
-for each check (`report()` in `demos/lab.py`). Run a demo from the root of the
-checkout, for example `uv run python demos/tour_node.py`.
+`demos/` has short programs. Each demo is a complete example in one file. It makes its own
+`Platform` in its code, and it reports with a logger (`logging`), not with `print`. The log
+lines of ktest-api (the logger "ktest_api") show in the same output. A demo has no
+command-line options. Run a demo from the root of the checkout, for example
+`uv run python demos/tour_node.py`.
 
-The defaults are the reboot lab. For a different cluster, set
-`KTEST_INVENTORY`, `KTEST_SSH_KEY`, `KUBECONFIG` and `KTEST_NODE`.
-`demos/lab.py` describes each variable.
-The scripts `node_facts.py`, `deploy_and_probe.py`, `label_nodes.py` and
-`rolling_reboot.py` do not use `lab.py`. They take `--inventory` and `--ssh-key`.
-Each is a plain program that acts on a site.
+The settings are constants at the top of each demo. The defaults are the reboot lab. For a
+different cluster, set these environment variables:
+
+- `KTEST_INVENTORY`: the Ansible inventory.
+- `KTEST_SSH_KEY`: the SSH key. An empty value selects the SSH agent.
+- `KTEST_NODE`: the node that the demo uses.
+- `KUBECONFIG`: the kubeconfig.
+- `KTEST_REBOOT_COMMAND`: a reboot command on this machine (only `reboot.py` and
+  `reboot_timeline.py`). If it is not set, the demo uses the operator script of the lab if it
+  exists, if not `systemctl reboot` over SSH.
+- `CONCOURSE_URL`, `CONCOURSE_USER`, `CONCOURSE_PASSWORD`, `CONCOURSE_TEAM`, `CONCOURSE_PIPELINE`,
+  `CONCOURSE_JOB`, `CONCOURSE_BUILD`, `CONCOURSE_ATTEMPT`: the build for `concourse_log.py`.
 
 | Demo | Shows |
 |---|---|
@@ -365,7 +373,7 @@ Each is a plain program that acts on a site.
 | `reboot_methods.py` | the start of a reboot (`via=`), and a start that fails |
 | `reboot_timeline.py` | a reboot and the recovery times |
 | `unit_timeline.py` | every unit that started in this boot, in the order of its start |
-| `extension.py` | a small client for a system on the node |
+| `write_client.py` | a client for a system: a plain class whose methods take the node |
 | `crd_extension.py` | a client for a product on the cluster: Shields (it must be installed) |
 | `k8s_objects.py` | a namespace, labels, annotations and scale, with `handle.undo()` |
 | `image_file.py` | a file from a container image (no platform) |
@@ -375,7 +383,7 @@ Each is a plain program that acts on a site.
 | `packages.py` | the Kubernetes packages on each node against the newest in the repository (read-only) |
 | `node_facts.py` | reads only: SSH, the API and the journal of each node; commands run as the SSH user |
 | `deploy_and_probe.py` | a change and its cleanup in the script's own `try/finally`, with `handle.undo()`; the script's own labels |
-| `label_nodes.py` | a change that stays: ktest-api does not undo it |
+| `label_nodes.py` | a change that stays: ktest-api does not undo it (`DRY_RUN` is `True` by default) |
 | `rolling_reboot.py` | a reboot policy in the script (the other nodes are Ready) |
 
 ## Concourse build logs
@@ -428,8 +436,8 @@ img.extract("/flannel", "./flannel")  # writes the file with its mode
 - Not supported: credentials (private images), zstd layers, and plain HTTP
   (except for localhost).
 
-`python demos/image_file.py [IMAGE] [PATH]` gets the Flannel CNI plugin, runs
-it and shows its version.
+`python demos/image_file.py` gets the Flannel CNI plugin, runs it and shows its
+version.
 
 ## Files from Debian packages
 
@@ -461,8 +469,8 @@ pkg.extract("/opt/cni/bin/portmap", "./portmap")   # writes the file with its mo
 - `kubernetes-cni` 1.2 and later has no flannel plugin. The flannel plugin comes
   from its image (`ktest_api.registry`).
 
-`python demos/deb_file.py [REPOSITORY] [PACKAGE] [PATH]` gets the portmap plugin
-of kubernetes-cni, runs it and shows its version.
+`python demos/deb_file.py` gets the portmap plugin of kubernetes-cni, runs it
+and shows its version.
 
 ## Installed packages on a node
 
@@ -491,8 +499,8 @@ pkg.version == newest                         # the installed version against th
   without dpkg.
 - Not supported: RPM (rpm) nodes.
 
-`python demos/packages.py --inventory hosts.yaml` shows the Kubernetes packages
-on each node against the newest in the repository.
+`python demos/packages.py` shows the Kubernetes packages on each node against the
+newest in the repository.
 
 ## Read-only access for an agent
 

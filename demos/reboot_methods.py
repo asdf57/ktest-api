@@ -9,26 +9,51 @@ after it. Without via, the node reboots with systemctl reboot over SSH. For exam
 This demo does not reboot the node. It shows what occurs when the start fails: node.reboot() raises
 the error of the start, and the node stays in its boot.
 
-    python3 demos/reboot_methods.py
+    python demos/reboot_methods.py
 """
 
+import logging
+import os
 import subprocess
 
-from lab import NODE, session
+import ktest_api
 
-with session() as api:
-    target = api.node(NODE)
-    before = target.boot_id()
+INVENTORY = os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml")
+SSH_KEY = os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None
+NODE = os.environ.get("KTEST_NODE", "beelink")
 
-    def dry_run() -> None:
-        """A start that writes what a real start does, and then fails, so that the node does not reboot."""
-        print(f"would power-cycle {target.name} at {target.address}")
-        raise RuntimeError("dry run: the reboot did not start")
+log = logging.getLogger("reboot_methods")
 
-    for start in (dry_run, lambda: subprocess.run(["sh", "-c", "exit 3"], check=True)):
-        try:
-            target.reboot(via=start)
-        except (RuntimeError, subprocess.CalledProcessError) as e:
-            print(f"{start.__name__}: {type(e).__name__}: {e}")
 
-    print(f"{target.name}: the boot ID did not change: {target.boot_id() == before}")
+def dry_run(node: ktest_api.Node) -> None:
+    """A start that logs what a real start does, and then fails, so that the node does not reboot.
+
+    Raises RuntimeError always."""
+    log.info("would power-cycle %s at %s", node.name, node.address)
+    raise RuntimeError("dry run: the reboot did not start")
+
+
+def failing_command() -> None:
+    """A start command that fails with exit code 3.
+
+    Raises subprocess.CalledProcessError always."""
+    subprocess.run(["sh", "-c", "exit 3"], check=True)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
+        node = api.node(NODE)
+        before = node.boot_id()
+
+        for name, start in (("dry_run", lambda: dry_run(node)), ("failing_command", failing_command)):
+            try:
+                node.reboot(via=start)
+            except (RuntimeError, subprocess.CalledProcessError) as e:
+                log.info("%s: %s: %s", name, type(e).__name__, e)
+
+        log.info("%s: the boot ID did not change: %s", node.name, node.boot_id() == before)
+
+
+if __name__ == "__main__":
+    main()

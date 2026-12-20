@@ -4,59 +4,94 @@ The demo compares them with the pods that the Kubernetes API schedules on the no
 containers that restart. It shows the pods where the two sources do not agree. The demo changes
 nothing.
 
-    python3 demos/tour_containers.py
+    python demos/tour_containers.py
 """
+
+import logging
+import os
 
 from collections import Counter
 
-from lab import NODE, session, report
+import ktest_api
+
+INVENTORY = os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml")
+SSH_KEY = os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None
+NODE = os.environ.get("KTEST_NODE", "beelink")
+
+log = logging.getLogger("tour_containers")
 
 
-with session() as api:
-    node = api.node(NODE)
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
+        node = api.node(NODE)
 
-    # Get the data of the container runtime, through crictl. The methods return Sandbox and Container objects.
-    version = node.cri.version()
-    print(f"crictl {version.crictl}, {version.runtime_name} {version.runtime_version}, CRI {version.cri_api_version}")
-    sandboxes = node.cri.sandboxes()
-    containers = node.cri.containers()
-    print(
-        f"runtime: {len(sandboxes)} sandboxes ({dict(Counter(s.state for s in sandboxes))}), "
-        f"{len(containers)} containers ({dict(Counter(c.state for c in containers))})"
-    )
-
-    # Show the containers with the most restarts. The runtime counts the restarts in `attempt`.
-    for c in sorted(containers, key=lambda c: -c.attempt)[:5]:
-        print(f"  attempt {c.attempt:>4}  {c.state:<8} {c.pod_namespace}/{c.pod_name} [{c.name}]")
-
-    # Show why the last run of the most restarted container ended. Show its last log lines.
-    if containers:
-        worst = max(containers, key=lambda c: c.attempt)
-        status = node.cri.status(worst)
-        if status is not None:
-            print(f"{worst.pod_name} [{worst.name}]: {status.state}, exit {status.exit_code}, {status.reason!r}")
-        print("  last log lines:", (node.cri.logs(worst, tail=3) or "").strip().splitlines())
-
-    # Get the pods of the same node from the API.
-    pods = node.pods()
-    print(f"API: {len(pods)} pods scheduled here ({dict(Counter(p.state for p in pods))})")
-
-    # Find the pods where the two sources do not agree. Compare the runtime UIDs.
-    # The runtime UID is also correct for static pods.
-    ready = {s.pod_uid for s in sandboxes if s.state == "ready"}
-    no_sandbox = [p for p in pods if p.running and p.runtime_uid not in ready]
-    orphans = ready - {p.runtime_uid for p in pods}
-    print(f"running in the API without a ready sandbox: {[p.label for p in no_sandbox] or 'none'}")
-    print(f"ready sandboxes the API does not know: {len(orphans)}")
-    report("every running pod has a ready sandbox", not no_sandbox, node=node, evidence=[p.label for p in no_sandbox])
-
-    # Show the sandbox and the containers of one pod.
-    if pods:
-        pod = pods[0]
-        box = node.cri.sandbox(pod)
-        print(
-            f"{pod.label}: sandbox {box.id[:13] if box else None} ({box.state if box else '-'}), "
-            f"created {box.created if box else '-'} s after the boot"
+        # Get the data of the container runtime, through crictl. The methods return Sandbox and Container objects.
+        version = node.cri.version()
+        log.info(
+            "crictl %s, %s %s, CRI %s",
+            version.crictl,
+            version.runtime_name,
+            version.runtime_version,
+            version.cri_api_version,
         )
-        for c in node.cri.containers(pod=pod):
-            print(f"  [{c.name}] {c.state}, attempt {c.attempt}, image {c.image}")
+        sandboxes = node.cri.sandboxes()
+        containers = node.cri.containers()
+        log.info(
+            "runtime: %d sandboxes (%s), %d containers (%s)",
+            len(sandboxes),
+            dict(Counter(s.state for s in sandboxes)),
+            len(containers),
+            dict(Counter(c.state for c in containers)),
+        )
+
+        # Show the containers with the most restarts. The runtime counts the restarts in `attempt`.
+        for c in sorted(containers, key=lambda c: -c.attempt)[:5]:
+            log.info("  attempt %4d  %-8s %s/%s [%s]", c.attempt, c.state, c.pod_namespace, c.pod_name, c.name)
+
+        # Show why the last run of the most restarted container ended. Show its last log lines.
+        if containers:
+            worst = max(containers, key=lambda c: c.attempt)
+            status = node.cri.status(worst)
+            if status is not None:
+                log.info(
+                    "%s [%s]: %s, exit %s, %r",
+                    worst.pod_name,
+                    worst.name,
+                    status.state,
+                    status.exit_code,
+                    status.reason,
+                )
+            log.info("  last log lines: %s", (node.cri.logs(worst, tail=3) or "").strip().splitlines())
+
+        # Get the pods of the same node from the API.
+        pods = node.pods()
+        log.info("API: %d pods scheduled here (%s)", len(pods), dict(Counter(p.state for p in pods)))
+
+        # Find the pods where the two sources do not agree. Compare the runtime UIDs.
+        # The runtime UID is also correct for static pods.
+        ready = {s.pod_uid for s in sandboxes if s.state == "ready"}
+        no_sandbox = [p.label for p in pods if p.running and p.runtime_uid not in ready]
+        orphans = ready - {p.runtime_uid for p in pods}
+        log.info("ready sandboxes that the API does not know: %d", len(orphans))
+        if no_sandbox:
+            log.error("FAIL: running pods without a ready sandbox [%s]: %s", node.name, no_sandbox)
+        else:
+            log.info("ok: each running pod has a ready sandbox [%s]", node.name)
+
+        # Show the sandbox and the containers of one pod.
+        if pods:
+            pod = pods[0]
+            box = node.cri.sandbox(pod)
+            if box is not None:
+                log.info(
+                    "%s: sandbox %s (%s), created %s s after the boot", pod.label, box.id[:13], box.state, box.created
+                )
+            else:
+                log.info("%s: no sandbox", pod.label)
+            for c in node.cri.containers(pod=pod):
+                log.info("  [%s] %s, attempt %d, image %s", c.name, c.state, c.attempt, c.image)
+
+
+if __name__ == "__main__":
+    main()

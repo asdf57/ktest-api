@@ -2,74 +2,92 @@
 scale a Deployment. Each change returns a Handle. At the end, the demo calls undo() on each: it
 deletes the namespace and sets the old labels and annotations again.
 
-    python3 demos/k8s_objects.py
+    python demos/k8s_objects.py
 """
 
+import logging
+import os
 import sys
 
-from lab import NODE, session
+import ktest_api
 
-from ktest_api import Platform
-
+INVENTORY = os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml")
+SSH_KEY = os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None
+NODE = os.environ.get("KTEST_NODE", "beelink")
 NAMESPACE = "ktest-api-demo-objects"
 LABEL, NOTE = "ktest-demo/role", "ktest-demo/note"
 
+log = logging.getLogger("k8s_objects")
 
-def node_values(platform: Platform, node: str) -> tuple[str | None, str | None]:
+
+def node_values(api: ktest_api.Platform, node: str) -> tuple[str | None, str | None]:
     """The values of the demo label and annotation on the node. None: the key is not there."""
-    metadata = (platform.k8s.get("v1", "Node", node) or {}).get("metadata", {})
-    labels, notes = metadata.get("labels", {}), metadata.get("annotations", {})
-    return (str(labels[LABEL]) if LABEL in labels else None), (str(notes[NOTE]) if NOTE in notes else None)
+    status = api.node(node).status()
+    metadata = status.raw.get("metadata", {}) if status else {}
+    label, note = metadata.get("labels", {}).get(LABEL), metadata.get("annotations", {}).get(NOTE)
+    return (None if label is None else str(label)), (None if note is None else str(note))
 
 
-with session() as api:
-    api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")  # the rest of an earlier run
-    namespace = api.k8s.namespace(NAMESPACE)  # a Handle: undo() deletes the namespace and its objects
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
+        api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")  # the rest of an earlier run
+        namespace = api.k8s.namespace(NAMESPACE)  # a Handle: undo() deletes the namespace and its objects
 
-    # Any object can go to apply() as a full manifest.
-    api.k8s.apply(
-        {
-            "apiVersion": "apps/v1",
-            "kind": "Deployment",
-            "metadata": {"name": "web", "namespace": NAMESPACE},
-            "spec": {
-                "replicas": 2,
-                "selector": {"matchLabels": {"app": "web"}},
-                "template": {
-                    "metadata": {"labels": {"app": "web"}},
-                    "spec": {"containers": [{"name": "pause", "image": "registry.k8s.io/pause:3.10"}]},
+        # Any object can go to apply() as a full manifest.
+        api.k8s.apply(
+            {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "metadata": {"name": "web", "namespace": NAMESPACE},
+                "spec": {
+                    "replicas": 2,
+                    "selector": {"matchLabels": {"app": "web"}},
+                    "template": {
+                        "metadata": {"labels": {"app": "web"}},
+                        "spec": {"containers": [{"name": "pause", "image": "registry.k8s.io/pause:3.10"}]},
+                    },
                 },
-            },
-        }
-    )
-    api.wait.until(
-        lambda: len(api.k8s.running_pods(NAMESPACE, selector="app=web")) == 2,
-        timeout="3m",
-        what="2 web pods run",
-        status=lambda: f"{len(api.k8s.running_pods(NAMESPACE, selector='app=web'))} run",
-    )
-    print("2 web pods run")
+            }
+        )
+        api.wait.until(
+            lambda: len(api.k8s.running_pods(NAMESPACE, selector="app=web")) == 2,
+            timeout="3m",
+            what="2 web pods run",
+            status=lambda: f"{len(api.k8s.running_pods(NAMESPACE, selector='app=web'))} run",
+        )
+        log.info("2 web pods run")
 
-    # Scale to 0 and wait until the pods are gone.
-    api.k8s.scale("Deployment", "web", NAMESPACE, 0)
-    api.wait.until(lambda: not api.k8s.pods(NAMESPACE, selector="app=web"), timeout="3m", what="the web pods stop")
-    print("the web pods are gone")
+        # Scale to 0 and wait until the pods are gone.
+        api.k8s.scale("Deployment", "web", NAMESPACE, 0)
+        api.wait.until(lambda: not api.k8s.pods(NAMESPACE, selector="app=web"), timeout="3m", what="the web pods stop")
+        log.info("the web pods are gone")
 
-    # Labels and annotations on the node. None removes a label. undo() sets the old values again.
-    before = node_values(api, NODE)
-    label = api.k8s.label("v1", "Node", NODE, {LABEL: "test"})
-    note = api.k8s.annotate("v1", "Node", NODE, {NOTE: "a demo ran here"})
-    print("label and annotation:", node_values(api, NODE))
+        # Labels and annotations on the node. None removes a label. undo() sets the old values again.
+        before = node_values(api, NODE)
+        label = api.k8s.label("v1", "Node", NODE, {LABEL: "test"})
+        note = api.k8s.annotate("v1", "Node", NODE, {NOTE: "a demo ran here"})
+        log.info("label and annotation: %s", node_values(api, NODE))
 
-    # The cleanup: the caller decides what to undo, and when.
-    note.undo()
-    label.undo()
-    namespace.undo()  # it waits until the namespace is gone
+        # The cleanup: the caller decides what to undo, and when.
+        note.undo()
+        label.undo()
+        namespace.undo()  # it waits until the namespace is gone
 
-    # Check that each undo brought the old state back.
-    after = node_values(api, NODE)
-    gone = api.k8s.get("v1", "Namespace", NAMESPACE) is None
-    print(f"label and annotation: {after} (before: {before}): {'ok' if after == before else 'NOT REVERTED'}")
-    print(f"namespace {NAMESPACE} is gone: {'ok' if gone else 'NOT REVERTED'}")
-    if after != before or not gone:
-        sys.exit(1)
+        # Check that each undo brought the old state back.
+        after = node_values(api, NODE)
+        gone = api.k8s.get("v1", "Namespace", NAMESPACE) is None
+        if after == before:
+            log.info("ok: the label and the annotation have their old values: %s", after)
+        else:
+            log.error("FAIL: the label and the annotation are %s, before: %s", after, before)
+        if gone:
+            log.info("ok: namespace %s is gone", NAMESPACE)
+        else:
+            log.error("FAIL: namespace %s is still there", NAMESPACE)
+        if after != before or not gone:
+            sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

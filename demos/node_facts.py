@@ -1,34 +1,43 @@
-"""Print the facts of each node: the kernel, the uptime, the kubelet version, the conditions, the
-pods that restart, and the errors of the kubelet in the last hour. It changes nothing.
+"""Show the facts of each node: the kernel, the uptime, the kubelet version, the conditions, the pods
+that restart, and the errors of the kubelet in the last hour. The demo changes nothing.
 
-    python3 node_facts.py --inventory hosts.yaml --ssh-key ~/.ssh/id_ed25519
+    python demos/node_facts.py
 """
 
-import argparse
+import logging
+import os
+
 from collections import Counter
 
 import ktest_api
 
-parser = argparse.ArgumentParser()
-parser.add_argument("--inventory", required=True)
-parser.add_argument("--ssh-key", default="")
-args = parser.parse_args()
+INVENTORY = os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml")
+SSH_KEY = os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None
 
-# Platform() opens SSH master connections and reads the inventory. It records nothing and changes
-# nothing. close() at the end of the block stops the local ssh processes.
-with ktest_api.Platform(inventory=args.inventory, ssh_key=args.ssh_key) as api:
-    for node in api.nodes:
-        # A command runs as the SSH user, exactly as written. These commands need no root.
-        kernel, uptime = node.run("uname -r; cut -d' ' -f1 /proc/uptime").stdout.split()
-        status = node.status()  # a typed NodeStatus, or None if the node is not in the cluster
-        kubelet = status.kubelet_version if status else "?"
-        conditions = status.conditions if status else {}
-        pods = node.pods()
-        restarts = Counter({p.name: p.restarts for p in pods if p.restarts})
-        # node.journal.entries() needs root for its own work, so it uses sudo itself. Its docstring tells this.
-        errors = node.journal.entries(units=["kubelet"], priority="err", since="-1h")
+log = logging.getLogger("node_facts")
 
-        print(f"{node.name}: kernel {kernel}, up {float(uptime) / 3600:.1f}h, kubelet {kubelet}")
-        print(f"  conditions: {conditions}")
-        print(f"  pods: {len(pods)}, most restarts: {restarts.most_common(3)}")
-        print(f"  kubelet errors in the last hour: {len(errors.entries)}")
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    # Platform() reads the kubeconfig and the inventory. It records nothing and changes nothing. The
+    # end of the with block stops the local SSH processes.
+    with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
+        for node in api.nodes:
+            # A command runs as the SSH user, exactly as written. These commands need no root.
+            kernel, uptime = node.run("uname -r; cut -d' ' -f1 /proc/uptime").stdout.split()
+            status = node.status()  # a typed NodeStatus, or None if the node is not in the cluster
+            kubelet = status.kubelet_version if status else "?"
+            conditions = status.conditions if status else {}
+            pods = node.pods()
+            restarts = Counter({p.name: p.restarts for p in pods if p.restarts})
+            # node.journal.entries() needs root for its own work, so it uses sudo. Its docstring tells this.
+            errors = node.journal.entries(units=["kubelet"], priority="err", since="-1h")
+
+            log.info("%s: kernel %s, up %.1f h, kubelet %s", node.name, kernel, float(uptime) / 3600, kubelet)
+            log.info("  conditions: %s", conditions)
+            log.info("  pods: %d, most restarts: %s", len(pods), restarts.most_common(3))
+            log.info("  kubelet errors in the last hour: %d", len(errors.entries))
+
+
+if __name__ == "__main__":
+    main()
