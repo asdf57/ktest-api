@@ -1,0 +1,87 @@
+# Kubernetes, Nodes and Platform
+
+Back to the [README](../README.md).
+
+ktest-api has three clients. Each takes its settings as keywords and reads no configuration file.
+The [quick start](../README.md#quick-start) shows the three clients.
+
+`Kubernetes(kubeconfig=None, context=None)` reaches the cluster through its API:
+
+- `kubeconfig`: the kubeconfig file. The default is `$KUBECONFIG`, then `~/.kube/config`.
+- `context`: the context of the kubeconfig. The default is its `current-context`.
+
+`Nodes(inventory, ssh_key=None, user=None, ssh_options=(), project_dir=None, k8s_nodes=None,
+share_connections=False)`
+reaches the hosts of an Ansible inventory over SSH:
+
+- `inventory`: an Ansible inventory file, INI or YAML. Its hosts are the nodes, with
+  `ansible_host`, `ansible_port`, `ansible_user`, `ansible_ssh_common_args` and
+  `ansible_ssh_private_key_file`. ktest-api reads it with `ansible-inventory` of ansible-core (a
+  dependency), so `group_vars/` and `host_vars/` also apply. A host with no `ansible_host` uses
+  its name as its SSH address, as in Ansible. A host with `ansible_connection: local` (for example
+  `localhost`) is not a node.
+- `ssh_key`: the private key for each node. Without it, SSH uses the agent and `~/.ssh/config`.
+- `user`: the SSH user for each node. It replaces `ansible_user`. Without both, SSH selects the
+  user: first `~/.ssh/config`, then the local login name.
+- `ssh_options`: `ssh -o` options, for example `["ProxyJump=bastion", "StrictHostKeyChecking=yes"]`.
+  They replace the defaults. Without `StrictHostKeyChecking` or `UserKnownHostsFile`, ktest-api
+  does not check the SSH host keys and does not record them.
+- `project_dir`: the directory where `ansible-inventory` runs. The default is the directory of the
+  inventory.
+- `k8s_nodes`: the nodes of a cluster, from `Kubernetes.nodes()`. It is data: `Nodes` keeps no link
+  to the cluster. An inventory host is a Kubernetes node if its name or its `ansible_host` is the
+  name or one of the addresses of the node (InternalIP, ExternalIP or Hostname). Then `node.name`
+  is the Kubernetes name, `node.address` is the address for SSH, and `node.inventory_name` is the
+  name in the inventory. `nodes.get()` accepts each of the three. It returns `None` for an unknown
+  name.
+- `share_connections`: keep one local SSH master process for each node. All commands to the node
+  go through it, so a command needs no new SSH login (about 5 ms in place of 100 to 300 ms). Use
+  it for a program that runs many commands. Stop the processes with `with` or `close()`. Python
+  also calls `close()` at exit. Without it, each command opens its own SSH connection, unless
+  `~/.ssh/config` sets `ControlMaster`.
+
+`Kubernetes`, `Nodes`, `Wait` and `Ansible` each stand alone: none of them holds another.
+`Platform(inventory=..., kubeconfig=..., ...)` builds the four for one site (`api.k8s`,
+`api.nodes`, `api.wait`, `api.ansible`), and it has the calls that need two of them:
+`api.pod_netns(pod)` (a pod in the API, entered over SSH on its node). It takes the keywords of all.
+
+Each client is independent, so a program can open one for each site:
+
+```python
+lab = ktest_api.Platform(inventory="lab.yaml", ssh_key="~/.ssh/lab")
+prod = ktest_api.Platform(inventory="prod.yaml", kubeconfig="~/.kube/prod")
+lab.node("beelink").run("uname -r")
+prod.k8s.pods("kube-system")
+```
+
+`node.run(cmd)` runs `cmd` as the SSH user. `node.run(cmd, sudo=True)` runs it
+under sudo. A str runs in `sh`. A list is an exact command with no shell:
+`node.run(["iptables-save", "-t", "nat"], sudo=True)` sends
+`sudo -n -- iptables-save -t nat`. [Who runs the commands on a node](../README.md#who-runs-the-commands-on-a-node)
+tells the rules. ktest-api does not check the SSH host keys and does not record them.
+
+`netns.run(argv)` runs an exact command in a network namespace. A shell is
+`["sh", "-c", script]`. For a pod, ktest-api finds the ready sandbox and its pid on each
+call, then runs `nsenter --net=/proc/<pid>/ns/net -- argv` as root. This also works
+for static pods.
+
+Relative paths are relative to the current directory.
+
+A program with its own configuration file (ktest has a site file) reads the
+file itself, and gives the values to the keywords.
+
+## Try it
+
+Use IPython to try the API with a live platform. IPython is a dev dependency.
+It completes the method names. `node.cri.status?` shows the docstring.
+
+```sh
+uv run ipython
+```
+
+```python
+from ktest_api import Platform
+api = Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519")
+node = api.node("beelink")                # None if the inventory has no host beelink
+node.cri.containers(state="exited")
+```

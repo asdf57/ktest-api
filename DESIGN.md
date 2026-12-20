@@ -202,7 +202,7 @@ consumer that must not have two nodes down checks this before it calls `reboot()
 - **Clients for other systems** (`net.py`, `registry.py`, `osb.py`, `shields.py`): one module for
   each system, at the top of `ktest_api`. A client is a plain class over the public API of
   `ktest_api`. Its constructor takes its settings. Its methods take the node or the object, and
-  follow sections 2 and 4. ktest-api calls no code of a client. The README tells how to write one.
+  follow sections 2 and 4. ktest-api calls no code of a client. docs/clients.md tells how to write one.
 
 **Gap:** `osb.py` has placeholder paths (`/nodes/<name>`, `./ilo_reboot.sh`).
 

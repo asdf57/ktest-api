@@ -24,6 +24,30 @@ ktest-api needs a kubeconfig, SSH access to the nodes, and Python 3.12.
 uv add "ktest-api @ git+https://github.com/asdf57/ktest-api"
 ```
 
+## Quick start
+
+```python
+import ktest_api
+
+k8s = ktest_api.Kubernetes("~/.kube/prod")                            # the cluster only
+k8s.pods("kube-system")
+
+with ktest_api.Nodes("hosts.yaml", ssh_key="~/.ssh/id_ed25519") as hosts:  # the hosts only, over SSH
+    worker = hosts.get("worker-1")           # None if the inventory has no host worker-1
+    worker.run("uname -r")
+
+with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as api:  # both, linked
+    node = api.node("worker-1")              # None if the inventory has no host worker-1
+    print(node.run("uname -r").stdout)
+    node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", sudo=True)
+    demo = api.k8s.namespace("demo")       # a Handle with the old state
+    try:
+        api.wait.pods_settled(node, timeout="5m")
+    finally:
+        demo.undo()                        # deletes the namespace, because this call made it
+        node.run("sysctl -w net.ipv4.tcp_keepalive_time=7200", sudo=True)
+```
+
 ## Results, not found and errors
 
 These rules apply to each public function and method of ktest-api:
@@ -140,82 +164,7 @@ root without a password. A list command is an exact argv, so a sudoers rule can 
 command. ktest-api never adds sudo that the caller did not ask for, other than in the methods above.
 It logs in as root only if `user=` or the inventory gives `root`.
 
-## Kubernetes, Nodes and Platform
-
-ktest-api has three clients. Each takes its settings as keywords and reads no configuration file.
-
-```python
-import ktest_api
-
-k8s = ktest_api.Kubernetes("~/.kube/prod")                            # the cluster only
-k8s.pods("kube-system")
-
-with ktest_api.Nodes("hosts.yaml", ssh_key="~/.ssh/id_ed25519") as hosts:  # the hosts only, over SSH
-    worker = hosts.get("worker-1")           # None if the inventory has no host worker-1
-    worker.run("uname -r")
-
-with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as api:  # both, linked
-    node = api.node("worker-1")              # None if the inventory has no host worker-1
-    print(node.run("uname -r").stdout)
-    node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", sudo=True)
-    demo = api.k8s.namespace("demo")       # a Handle with the old state
-    try:
-        api.wait.pods_settled(node, timeout="5m")
-    finally:
-        demo.undo()                        # deletes the namespace, because this call made it
-        node.run("sysctl -w net.ipv4.tcp_keepalive_time=7200", sudo=True)
-```
-
-`Kubernetes(kubeconfig=None, context=None)` reaches the cluster through its API:
-
-- `kubeconfig`: the kubeconfig file. The default is `$KUBECONFIG`, then `~/.kube/config`.
-- `context`: the context of the kubeconfig. The default is its `current-context`.
-
-`Nodes(inventory, ssh_key=None, user=None, ssh_options=(), project_dir=None, k8s_nodes=None,
-share_connections=False)`
-reaches the hosts of an Ansible inventory over SSH:
-
-- `inventory`: an Ansible inventory file, INI or YAML. Its hosts are the nodes, with
-  `ansible_host`, `ansible_port`, `ansible_user`, `ansible_ssh_common_args` and
-  `ansible_ssh_private_key_file`. ktest-api reads it with `ansible-inventory` of ansible-core (a
-  dependency), so `group_vars/` and `host_vars/` also apply. A host with no `ansible_host` uses
-  its name as its SSH address, as in Ansible. A host with `ansible_connection: local` (for example
-  `localhost`) is not a node.
-- `ssh_key`: the private key for each node. Without it, SSH uses the agent and `~/.ssh/config`.
-- `user`: the SSH user for each node. It replaces `ansible_user`. Without both, SSH selects the
-  user: first `~/.ssh/config`, then the local login name.
-- `ssh_options`: `ssh -o` options, for example `["ProxyJump=bastion", "StrictHostKeyChecking=yes"]`.
-  They replace the defaults. Without `StrictHostKeyChecking` or `UserKnownHostsFile`, ktest-api
-  does not check the SSH host keys and does not record them.
-- `project_dir`: the directory where `ansible-inventory` runs. The default is the directory of the
-  inventory.
-- `k8s_nodes`: the nodes of a cluster, from `Kubernetes.nodes()`. It is data: `Nodes` keeps no link
-  to the cluster. An inventory host is a Kubernetes node if its name or its `ansible_host` is the
-  name or one of the addresses of the node (InternalIP, ExternalIP or Hostname). Then `node.name`
-  is the Kubernetes name, `node.address` is the address for SSH, and `node.inventory_name` is the
-  name in the inventory. `nodes.get()` accepts each of the three. It returns `None` for an unknown
-  name.
-- `share_connections`: keep one local SSH master process for each node. All commands to the node
-  go through it, so a command needs no new SSH login (about 5 ms in place of 100 to 300 ms). Use
-  it for a program that runs many commands. Stop the processes with `with` or `close()`. Python
-  also calls `close()` at exit. Without it, each command opens its own SSH connection, unless
-  `~/.ssh/config` sets `ControlMaster`.
-
-`Kubernetes`, `Nodes`, `Wait` and `Ansible` each stand alone: none of them holds another.
-`Platform(inventory=..., kubeconfig=..., ...)` builds the four for one site (`api.k8s`,
-`api.nodes`, `api.wait`, `api.ansible`), and it has the calls that need two of them:
-`api.pod_netns(pod)` (a pod in the API, entered over SSH on its node). It takes the keywords of all.
-
-Each client is independent, so a program can open one for each site:
-
-```python
-lab = ktest_api.Platform(inventory="lab.yaml", ssh_key="~/.ssh/lab")
-prod = ktest_api.Platform(inventory="prod.yaml", kubeconfig="~/.kube/prod")
-lab.node("beelink").run("uname -r")
-prod.k8s.pods("kube-system")
-```
-
-### Logging
+## Logging
 
 ktest-api logs with the `logging` module of Python, to the logger `ktest_api` and its children
 (`ktest_api.ansible`). It configures no handler, so the program decides where the log goes:
@@ -245,41 +194,6 @@ lg.propagate = False                               # do not send the log to the 
 A child logger (`ktest_api.ansible`) uses the settings of `ktest_api`. Set a level on the child to
 change only the child. ktest-api does not change the settings of a logger.
 
-`node.run(cmd)` runs `cmd` as the SSH user. `node.run(cmd, sudo=True)` runs it
-under sudo. A str runs in `sh`. A list is an exact command with no shell:
-`node.run(["iptables-save", "-t", "nat"], sudo=True)` sends
-`sudo -n -- iptables-save -t nat`. [Who runs the commands on a node](#who-runs-the-commands-on-a-node)
-tells the rules. ktest-api does not check the SSH host keys and does not record them.
-
-`netns.run(argv)` runs an exact command in a network namespace. A shell is
-`["sh", "-c", script]`. For a pod, ktest-api finds the ready sandbox and its pid on each
-call, then runs `nsenter --net=/proc/<pid>/ns/net -- argv` as root. This also works
-for static pods.
-
-Relative paths are relative to the current directory.
-
-## Changes and undo
-
-A change returns a `Handle`. The handle keeps the old state in memory:
-
-| Change | `handle.undo()` |
-|---|---|
-| `k8s.apply(manifest)` | applies each old object again, or deletes an object that did not exist |
-| `k8s.namespace(name)` | deletes the namespace, if the call made it |
-| `k8s.label`, `k8s.annotate`, `k8s.patch` (merge or strategic), `k8s.scale` | sets the old values of the changed keys |
-| `k8s.cordon(node)`, `k8s.uncordon(node)` | sets the old value of `spec.unschedulable` |
-| `node.replace_file(path, content)` | moves the original file back (also `node.restore_file(path)`) |
-
-Nothing calls `undo()` unless the caller calls it. If the process stops, the
-handles are lost. A program that must clean up after a crash cleans up at its
-start: it deletes its own objects by their names, and it sets known good
-values. `k8s.delete()`, `node.restore_file()` and the other actions raise `NotFound`
-if there is nothing to remove. A cleanup passes `ignore_not_found=True`: then it can call them
-in each case.
-
-`node.run()` and `ansible.play()` return no handle: the caller knows how to
-undo its own command or play.
-
 ## Ctrl-C
 
 ktest-api installs no signal handler. Ctrl-C raises `KeyboardInterrupt` in the
@@ -289,407 +203,10 @@ command also stops. The `with` and `finally` blocks of the program run, and
 later calls work. A change that was running can be half done: a program that
 must clean up does it at its next start.
 
-A program with its own configuration file (ktest has a site file) reads the
-file itself, and gives the values to the keywords.
-
-## The objects
-
-A part that a node has is an attribute of the node, with its own methods: `node.netns` (the host
-network namespace), `node.cri` (the container runtime), `node.journal` (the systemd journal),
-`node.systemd`, `node.dpkg` (the installed packages) and `node.inventory` (its entry in the Ansible
-inventory). A `Node` is the machine over SSH. Its view in Kubernetes is `api.k8s.node(node)`.
-
-Each object that ktest-api understands is a typed class (`Pod`, `Sandbox`, `Container`,
-`Interface`, `Unit`, `Process`, ...). Use its fields first. Raw data is a plain `dict`: the
-`.raw` field of a class, `k8s.get()` and `k8s.list()`, `result.json()`, `node.inventory.hostvars`
-and `nodes.group_vars()`. Read raw data with `.get()`, not with `[]` chains, and check the
-result: `pod.raw.get("spec", {}).get("nodeName")` gives `None` if a level is missing.
-Each class that ktest-api builds from the output of a command or an API has `.raw`: the source as
-it came (the JSON object, or the fields of the text line). A field that the class does not have yet
-is always in `.raw`. `.raw` is not part of `==`, `hash()` or `repr()`. `Unit` and `JournalEntry` keep
-only what was read; `raw=True` on `unit_timeline()`, `boot_timeline()` and `journal.entries()` reads
-all properties or fields (more data).
-
-- `api.nodes`, `api.node(name)`: the nodes. `node.run(cmd, sudo=..., cwd=...)`, `node.reboot(via=...)`,
-  `node.journal.entries()`, `node.systemd.boot_timeline()`, `node.systemd.unit_timeline()` (every unit that started in
-  this boot, in order, as `systemd-analyze plot`), `node.processes(comm)` (with the state and the
-  command line), `node.netns.iptables(table)` (the rules by chain), `node.journal.boots()` (the boots
-  in the journal, for `entries(boot=...)`), `node.journal.kernel_problems(boot)` (a short form of `entries()`
-  for common kernel problems: hung tasks, OOM kills, Oops), `node.filesystems()` (size, use and inodes, as `df`),
-  `node.certificate(path)` (the subject and the end date), `node.real_path(path)` (the path after the
-  symlinks, or None), the network methods (`ktest_api.net`).
-- `api.k8s.node(node)` and `api.k8s.nodes()`: the Node object of the API as a typed `K8sNode`, or
-  `None` if the node is not in the cluster. It is the whole object, as `kubectl get node -o yaml`:
-  `labels`, `annotations`, `unschedulable`, `taints`, `pod_cidrs`, `ready`, `conditions`
-  (`{"Ready": "True", ...}`), `internal_ip`, `addresses`, `capacity` and `allocatable`
-  (`{"pods": "110", ...}`), `boot_id`, `kubelet_version`, `kernel_version`, `container_runtime`, and
-  `raw`. It has only fields that each Kubernetes version since 1.23 has. A field that the kubelet has
-  not reported yet is empty. `api.k8s.pods(node=node)` gives the pods on a node.
-  `api.k8s.cordon(node)` and `uncordon(node)` return a `Handle`.
-- `api.k8s.logs(namespace, pod, container=None, tail=None, previous=False)`: the log of a container
-  from the API, also the log before a restart.
-- The inventory: `api.ansible.inventory()` gives each host as an `InventoryEntry` (`name`, `groups`,
-  `hostvars`). `node.inventory.groups` and `node.inventory.hostvars` give the groups and the merged vars of one
-  node, as a play sees them. `api.nodes.group(name)` gives the nodes of a group.
-  `api.nodes.group_vars(name)` gives the vars of the group itself, as `group_vars/<name>.yml` and the
-  inventory set them. The values are not rendered: `{{ ... }}` stays as text.
-- The packages that dpkg installed on a node: `node.dpkg.packages()`, `node.dpkg.package(name)`,
-  `node.dpkg.package_of(path)`, `node.dpkg.files(name)` (see "Installed packages on a node").
-- `node.cri`: the container runtime, through crictl (`ktest_api.cri`). It works with each crictl
-  version from v1.11 to v1.37. It also works when the API server is down.
-  - Questions: `version()`, `sandboxes()`, `sandbox(pod)`, `containers(pod=...)`, `status(c)`,
-    `inspect(c)`, `logs(c, tail=...)`, `images()`, `stats()`. `status()` gives the exit code, the
-    reason and the times. `inspect()` gives an `Inspect`: the ID, the state and the pid, and `.raw`
-    with the "info" of the runtime.
-  - Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c, argv)`,
-    `pull(image)`.
-- `api.k8s`: `apply`, `get`, `list`, `pods`, `namespace`, `label`, `patch`,
-  `delete`, `scale`, `cordon`, `uncordon`.
-- Typed reads of `api.k8s`: `node(node)` and `nodes()` give `K8sNode`.
-  `workload(kind, name, ns)` and `workloads(kind, ns, selector)` give a `Workload` (a Deployment,
-  StatefulSet or DaemonSet): `desired`, `ready`, `updated`, `available` and `rolled_out`.
-  `events(ns, object_name, warnings_only)` gives the `Event`s, oldest first.
-- A `Pod` (from `api.k8s.pods(...)` or `pod(...)`): `name`, `namespace`, `node`, `phase`,
-  `state`, `ready`, `restarts`, `ips` (the IP addresses from `status.podIPs`, IPv4 and IPv6) and
-  `raw` (the full object). A `Pod` is data: it has no link to the nodes. `api.pod_netns(pod)` is
-  the network namespace of the pod: `api.pod_netns(pod).interfaces()` and `.address_of()` read the
-  addresses inside the pod.
-- `api.wait`: `node_ready`, `pods_settled`, `new_boot`, `until`. A long wait writes a "still waiting"
-  line each 60 seconds. `until(..., status=fn)` adds the return value of `fn()` to the line.
-  `report_every="5s"` writes the line more often.
-- `api.ansible.play(...)`: an Ansible play. `ktest_api.Ansible(inventory)` gives the same without a
-  cluster.
-- `ktest_api.net`: network namespaces and probes. `node.netns` is the host network namespace of a
-  node, and `api.pod_netns(pod)` the namespace of a pod. `a.probe(b).run()` (two NetNS) pings from one
-  namespace to another. `b.netns.at("eth0.100")` addresses one interface. When the target is a
-  namespace, tcpdump in the target sees on which interface the pings arrive. Each
-  version of tcpdump works. If a part of the probe cannot see its data (for example, tcpdump is not
-  installed), `result.errors` and the evidence of `expect_path` tell why.
-  `netns.tc(dev)` gives a `TcState` (`None` if the device does not exist): the `Qdisc`s and the `TcFilter`s (with their `TcAction`s and
-  counters) of a device. `expect_qdisc()`, `expect_filter()` and `packets()` read it.
-  `device.devlink_info()` and `device.devlink_params()` give a `DevlinkInfo` and `DevlinkParam`s.
-- `ktest_api.registry`: files from container images. `ktest_api.deb`: files from Debian packages
-  (both with no platform). `ktest_api.osb`, `ktest_api.shields` and `ktest_api.concourse`: clients for
-  other systems.
-
-An `expect_*` method returns an `Expectation`: a name, a result, the node and
-the evidence. It records nothing. The program decides what to do with it.
-
-## Reboots
-
-`node.reboot(via=...)` reads the boot ID, calls `via()`, and waits for a new boot
-ID. `via` is a function with no arguments. It starts the reboot and returns. It
-raises an exception if the reboot did not start. `node.reboot()` returns the
-`Boot` when the node answers with a new boot ID, and raises `WaitTimeout` if no new boot ID comes in
-time. It does not ask, and it does not
-check the other nodes. The log names the function (a lambda shows as `<lambda>`).
-
-```python
-node.reboot()                                                      # systemctl reboot over SSH, under sudo (the default)
-node.reboot(via=lambda: osb.cold_boot(node))                       # a client method: osb = Osb(url, cert=...)
-node.reboot(via=lambda: subprocess.run(["./bmc-cycle.sh", node.address], check=True))  # a command here
-node.reboot(via=lambda: node.run("reboot -f", sudo=True))          # a command on the node
-node.reboot(via=power_cycle)                                       # your own function: def power_cycle() -> None: ...
-subprocess.run(["./bmc-cycle.sh", node.address], check=True)      # no node.reboot(): ktest-api does not see a reboot
-node.run("systemd-run --on-active=2 systemctl reboot", sudo=True)  # no node.reboot(): ktest-api does not see a reboot
-```
-
-The last two lines reboot the node without `node.reboot()`. The caller waits for
-the new boot itself, for example with `api.wait.new_boot(node, old_boot_id)`.
-
-## Clients for other systems
-
-A client is a plain class over the public API (`import ktest_api`). Its
-constructor takes its settings: a platform, a URL, a certificate. Its methods
-take the node or the object. ktest-api calls none of it: give its values to
-`t.check`, `wait.until` and `node.reboot(via=...)`.
-
-```python
-from ktest_api import osb, shields
-
-o = osb.Osb("https://osb.example", cert="client.pem")
-o.entry(node).lom                                         # a question: the OSB entry of the node
-node.reboot(via=lambda: o.cold_boot(node))                # an action, with the boot ID check
-
-s = shields.Shields(api)                                  # api: a Platform, or t in a ktest test
-s.expect_all_protected(namespace="a").ok
-api.wait.until(lambda: s.expect_all_protected(namespace="a"), timeout="1m")
-```
-
-The rules for a client:
-
-- **One module for each system** at the top of `ktest_api`, like `net` and
-  `registry`. Put the constants of the system (API version, kind, namespace) at
-  the top of the module.
-- **Only the public API:** import from `ktest_api`, not from the private modules
-  (`_api`, `_json`). A client outside ktest-api has the same API.
-- **Explicit settings:** the constructor takes them. A client reads no
-  environment variables.
-- **Questions, actions and checks:** a question returns data, or `None` for "not
-  there". An action has a verb as its name and raises an exception if it cannot
-  do its work. A change returns a `Handle`. A check has the name
-  `expect_<expected result>` and returns an `Expectation`. It records nothing.
-- **Fresh data:** each method reads the system again. Thus a wait sees new data.
-- **Errors:** raise a subclass of `ktest_api.Error`, defined in `ktest_api.errors` (one class for the
-  client, with `.code` for an HTTP status). The message tells what failed, where, and the cause.
-  Keep the cause: `raise OsbError(...) from e`. Follow [the rules](#results-not-found-and-errors).
-- **No core changes:** do not add the kinds or the labels of a product to the
-  core `k8s` API.
-- **Tests:** test a client with the fake clients in `tests/_fake.py`, or with a
-  local HTTP server (`tests/test_clients.py`).
-- **Where:** a client for a public system goes in `ktest_api`. A client for a
-  private system goes in a private package. A client for one family of tests goes
-  next to those tests.
-
-Shields (`shields.ktest.io/v1`) is a product on the cluster. The client does not
-install it. In ktest, `make kind` installs it (`hack/shields.yaml`).
-
-## Network interfaces and devices
-
-An `Interface` is a Linux network interface (a `net_device`): `node.netns.interface(name)`
-or `api.pod_netns(pod).interface(name)`. Its methods run `ethtool` in the same network namespace.
-A `Device` is the hardware behind an interface: one device on a bus, mostly a PCI
-function. All the methods are questions. They change nothing.
-
-```python
-eth = node.netns.interface("enp59s0f0")   # None if there is no such interface
-eth.driver()                              # DriverInfo(driver="mlx5_core", version=..., firmware="16.35.2000 (...)", bus="0000:3b:00.0")
-eth.link()                                # LinkInfo(speed_mbps=25000, duplex="full", autoneg=True, up=True)
-eth.features().get("tcp-segmentation-offload")  # Feature(on=True, fixed=False)      (ethtool -k)
-eth.rings(), eth.channels()               # {"rx": Limit(current=1024, max=8192), ...}  (ethtool -g, -l)
-eth.coalesce(), eth.pause(), eth.stats()  # ethtool -c, -a, -S
-eth.module()                              # the transceiver data (ethtool -m, under sudo)
-
-dev = eth.device()                        # None for veth, bridge, vxlan, lo, and in a pod
-dev.address, dev.bus, dev.driver          # "0000:3b:00.0", "pci", "mlx5_core"
-dev.role                                  # "pf" (can have VFs), "vf", or "device"
-dev.interfaces()                          # ["enp59s0f0"]
-dev.vf_count()                            # VfCount(enabled=8, total=64)       (None if not a PF)
-dev.vfs()                                 # [Vf(index=0, address="0000:3b:00.2", mac=..., vlan=100, spoof_check=True, trust=False, ...)]  ([] if not a PF)
-vf.pf()                                   # the PF of a VF; None for another device
-dev.devlink_info(), dev.devlink_params()  # devlink -j dev info / param show   (None / [] if not PCI)
-node.devices()                            # the devices behind all the interfaces of the node
-
-if (mlx := dev.mlx()):                    # None if not mlx4 or mlx5, not PCI, or a VF
-    mlx.firmware()                        # MlxFirmware(version="16.35.2000", psid="MT_0000000080", ...)  (mstflint query, under sudo)
-    mlx.config().get("NUM_OF_VFS")        # MlxParam(default="0", current="8", next_boot="16")  (mlxconfig -e query, under sudo)
-node.ofed_version()                       # "MLNX_OFED_LINUX-5.8-1.1.2.1", or None if OFED is not installed
-```
-
-- A question that the driver does not support returns `None`, for example
-  `rings()` on a veth. `module()` also returns `None` if no module is plugged in.
-- A missing tool raises `CommandFailed` with "command not found". The node must
-  have `ethtool`, and for the other methods `devlink`, `mstflint`, `mlxconfig` or
-  `ofed_info`.
-- A question that does not apply to the device returns `None` or `[]`: `vf_count()` and `vfs()` on a
-  device that is not a PF, `devlink_info()` and `devlink_params()` off the PCI bus, `pf()` on a device
-  that is not a VF. `mlx()` on a VF returns `None`, because the firmware belongs to the card: use
-  `vf.pf().mlx()`.
-- A question on an interface that is gone raises `NotFound`. `interfaces()` returns `[]` only if
-  the device has no `net/` directory. Another failure raises `CommandFailed`.
-- A Mellanox PF with SR-IOV off in its firmware has no `sriov_totalvfs`, so its
-  role is `"device"`.
-- The Mellanox parsers follow the documented output of `mstflint` and `mlxconfig`.
-  They are not tested on a real card yet.
-
-`python demos/nic.py` shows the interfaces, the devices and the Mellanox data of a node.
-
-## Demos
-
-`demos/` has short programs. Each demo is a complete example in one file. It makes its own
-`Platform` in its code, and it reports with a logger (`logging`), not with `print`. The log
-lines of ktest-api (the logger "ktest_api") show in the same output. A demo has no
-command-line options. Run a demo from the root of the checkout, for example
-`uv run python demos/tour_node.py`.
-
-The settings are constants at the top of each demo. The defaults are the reboot lab. For a
-different cluster, set these environment variables:
-
-- `KTEST_INVENTORY`: the Ansible inventory.
-- `KTEST_SSH_KEY`: the SSH key. An empty value selects the SSH agent.
-- `KTEST_NODE`: the node that the demo uses.
-- `KUBECONFIG`: the kubeconfig.
-- `KTEST_REBOOT_COMMAND`: a reboot command on this machine (only `reboot.py` and
-  `reboot_timeline.py`). If it is not set, the demo uses the operator script of the lab if it
-  exists, if not `systemctl reboot` over SSH.
-- `CONCOURSE_URL`, `CONCOURSE_USER`, `CONCOURSE_PASSWORD`, `CONCOURSE_TEAM`, `CONCOURSE_PIPELINE`,
-  `CONCOURSE_JOB`, `CONCOURSE_BUILD`, `CONCOURSE_ATTEMPT`: the build for `concourse_log.py`.
-
-| Demo | Shows |
-|---|---|
-| `tour_node.py` | files, sysctls, units, the API object of a node, a command on all nodes, sudo |
-| `tour_network.py`, `tour_containers.py` | the network state and the containers of a node (`node.cri`, read-only) |
-| `journal.py` | journal entries with filters |
-| `node_report.py`, `boot_story.py` | a node report; the milestones of a boot |
-| `pod_latency.py`, `network_check.py` | a change in a pod network namespace; network checks |
-| `reboot.py` | one reboot, step by step |
-| `reboot_methods.py` | the start of a reboot (`via=`), and a start that fails |
-| `reboot_timeline.py` | a reboot and the recovery times |
-| `unit_timeline.py` | every unit that started in this boot, in the order of its start |
-| `write_client.py` | a client for a system: a plain class whose methods take the node |
-| `crd_extension.py` | a client for a product on the cluster: Shields (it must be installed) |
-| `k8s_objects.py` | a namespace, labels, annotations and scale, with `handle.undo()` |
-| `image_file.py` | a file from a container image (no platform) |
-| `deb_file.py` | a file from a Debian package in an apt repository (no platform) |
-| `concourse_log.py` | the log of a Concourse build or of one of its reruns (no platform) |
-| `nic.py` | the interfaces and devices of a node: ethtool, SR-IOV, devlink, Mellanox (read-only) |
-| `packages.py` | the Kubernetes packages on each node against the newest in the repository (read-only) |
-| `node_facts.py` | reads only: SSH, the API and the journal of each node; commands run as the SSH user |
-| `deploy_and_probe.py` | a change and its cleanup in the script's own `try/finally`, with `handle.undo()`; the script's own labels |
-| `label_nodes.py` | a change that stays: ktest-api does not undo it (`DRY_RUN` is `True` by default) |
-| `rolling_reboot.py` | a reboot policy in the script (the other nodes are Ready) |
-
-## Concourse build logs
-
-`ktest_api.concourse` reads the log of a build. It needs no
-platform. It logs in as a local Concourse user, and sends the token only to that Concourse.
-
-```python
-from ktest_api.concourse import Concourse
-
-ci = Concourse("https://ci.example", username="ktest", password=password, team="main")
-ci.build_log("deploy", "unit", build=12)              # the log text of build 12, or None
-ci.build_log("deploy", "unit", build=12, attempt=2)   # its second rerun: build 12.2
-ci.build_log_tail("deploy", "unit", build=12, lines=200)       # the last 200 lines, or None
-lines = ci.build_log_lines("deploy", "unit", build=12)         # the lines one at a time, or None
-first = list(itertools.islice(lines, 100))                     # the first 100; the rest is not read
-```
-
-Concourse sends a log as one stream from its start: it cannot send only a part. `build_log()` keeps
-all the text in memory. For a large log, use `build_log_lines()`: it gives each line as it arrives,
-and the download stops when the loop stops. `build_log_tail()` reads all the stream, but keeps only
-the last lines in memory.
-
-The text is the log of all steps in their order, as Concourse gives it, with its color codes. A
-build that still runs has no end: the call waits until the build ends, or until one read takes
-longer than `timeout`.
-
-## Files from container images
-
-`ktest_api.registry` gets one file from an image in a registry. It does not
-need Docker, a Docker socket or a platform. It uses only the Python standard
-library, so it also works in a small container (for example Alpine).
-
-```python
-from ktest_api.registry import Image
-
-img = Image("ghcr.io/flannel-io/flannel-cni-plugin:v1.9.1-flannel3")   # platform: linux/amd64
-img.digest                            # the manifest digest; NotFound if the registry has no image
-img.file("/flannel")                  # the bytes, or None if the image does not have the file
-img.extract("/flannel", "./flannel")  # writes the file with its mode
-```
-
-- The pull is anonymous. If the registry asks for a token, ktest-api gets a
-  pull token. The token goes only to the registry, not to a CDN after a redirect.
-- `Image(name, platform="linux/arm64")` selects another platform from an index.
-- ktest-api reads the layers from the top layer down, and stops at the first
-  layer that has the file. It obeys whiteouts and follows links inside the image.
-- ktest-api checks the sha256 digest of each manifest and layer that it reads.
-- Not supported: credentials (private images), zstd layers, and plain HTTP
-  (except for localhost).
-
-`python demos/image_file.py` gets the Flannel CNI plugin, runs it and shows its
-version.
-
-## Files from Debian packages
-
-`ktest_api.deb` gets files from a .deb package. It does not need apt, dpkg or a
-platform. It uses only the Python standard library.
-
-```python
-from ktest_api.deb import Package, Repository
-
-repo = Repository("https://pkgs.k8s.io/core:/stable:/v1.31/deb/")   # flat, as "deb URL /"
-repo = Repository("https://deb.debian.org/debian/", "trixie", "main")    # with a suite and a component
-repo.versions("kubernetes-cni")       # ["1.5.1-1.1", "1.5.0-2.1"]: the newest first
-pkg = repo.package("kubernetes-cni", version="1.5.1-1.1", arch="amd64")  # None if it is not there
-pkg = Package("./kubernetes-cni_1.5.1-1.1_amd64.deb")   # or a file, or a URL
-
-pkg.control.get("Version")           # the fields of the control file
-pkg.files()                           # the paths of the files
-pkg.file("/opt/cni/bin/portmap")      # the bytes, or None if the package does not have the file
-pkg.extract("/opt/cni/bin/portmap", "./portmap")   # writes the file with its mode
-```
-
-- The repository has a Packages index (`.xz`, `.gz` or plain). ktest-api uses
-  the first form that the server has.
-- Without a version, `package()` selects the newest version in the order of dpkg.
-- ktest-api checks the sha256 of the package against the index.
-- Not supported: the GPG signature of the repository, credentials, and zstd
-  packages on Python older than 3.14. Ubuntu 21.10 and later compresses its own
-  packages with zstd. pkgs.k8s.io and Debian use xz.
-- `kubernetes-cni` 1.2 and later has no flannel plugin. The flannel plugin comes
-  from its image (`ktest_api.registry`).
-
-`python demos/deb_file.py` gets the portmap plugin of kubernetes-cni, runs it
-and shows its version.
-
-## Installed packages on a node
-
-`node.dpkg` reads the dpkg database of the node with `dpkg-query`. They
-change nothing, and they need no sudo.
-
-```python
-from ktest_api.deb import Repository, Version
-
-node.dpkg.packages("kube*")                   # [InstalledPackage(name="kubelet", version="1.31.4-1.1", arch="amd64", held=True), ...]
-pkg = node.dpkg.package("kubelet")            # one package (also "libc6:amd64"), or None if it is not installed
-pkg.version, pkg.held                         # "1.31.4-1.1", True (apt-mark hold)
-node.dpkg.package_of("/opt/cni/bin/portmap")  # "kubernetes-cni": the package that has the file, or None
-node.dpkg.files("kubernetes-cni")             # the paths of the package, as dpkg lists them, or None
-
-Version(pkg.version) >= "1.31"                # the order of dpkg: 1.0~rc1 < 1.0 < 1.0.1 < 1.10 < 1:0.1
-newest = Repository("https://pkgs.k8s.io/core:/stable:/v1.31/deb/").versions("kubelet")[0]
-pkg.version == newest                         # the installed version against the newest in the repository
-```
-
-- A removed package that has only its config files (`rc`) is not installed.
-- With a merged `/usr`, dpkg knows a file by its `/usr` path: ask
-  `package_of("/usr/bin/x")`, not `/bin/x`.
-- "No match" and "not installed" give `None` or an empty list. Each other
-  failure raises `CommandFailed` with the stderr of dpkg, for example on a node
-  without dpkg.
-- Not supported: RPM (rpm) nodes.
-
-`python demos/packages.py` shows the Kubernetes packages on each node against the
-newest in the repository.
-
 ## Tools for an agent
 
 [ktest-mcp](https://github.com/asdf57/ktest-mcp) is an MCP server that gives an agent read tools on a
 site. It is a consumer of ktest-api, as ktest is, and it uses only the public API of ktest-api.
-
-## Checked values
-
-A method checks the form of each value that it sends to a node, before it runs a command:
-
-- systemd unit names, also globs (`journal(units=...)`, `boot_timeline(units=...)`);
-- journal priorities (`"err"`, `"0..3"`) and journalctl time strings (`"-10m"`, `"2026-12-15 10:00:00"`);
-- dpkg package names (`dpkg.package`, `dpkg.files`) and globs (`dpkg.packages`);
-- iptables tables (`Table`: filter, nat, mangle, raw, security);
-- Kubernetes apiVersions, kinds, object names, namespaces and container names (`k8s.get`, `list`,
-  `logs`, `patch`, `delete`), patch types, and the kinds of `scale` (`ScaleKind`) and
-  `rollout_restart` (`RestartKind`);
-- interface names (the `Interface` questions) and device addresses (the `Device` questions).
-
-A value of a wrong form raises `InvalidValue`, and the node gets nothing. A value goes to the node
-as one argument of an exact command. The `Interface` questions also run in a pod, so they send one
-fixed shell command, with the checked name quoted.
-## Try it
-
-Use IPython to try the API with a live platform. IPython is a dev dependency.
-It completes the method names. `node.cri.status?` shows the docstring.
-
-```sh
-uv run ipython
-```
-
-```python
-from ktest_api import Platform
-api = Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519")
-node = api.node("beelink")                # None if the inventory has no host beelink
-node.cri.containers(state="exited")
-```
 
 ## Standards
 
@@ -704,6 +221,18 @@ ktest-api follows these Python standards:
 | [621](https://peps.python.org/pep-0621/), [639](https://peps.python.org/pep-0639/) | `pyproject.toml` holds the project data and the license (MIT). |
 | [735](https://peps.python.org/pep-0735/) | The development tools are in a dependency group (`uv sync` installs them). |
 | [282](https://peps.python.org/pep-0282/) | The package logs with the standard `logging` module, to the logger `ktest_api`. |
+
+## Reference
+
+- [Kubernetes, Nodes and Platform](docs/platform.md)
+- [Changes and undo](docs/changes.md)
+- [The objects](docs/objects.md)
+- [Reboots](docs/reboots.md)
+- [Network interfaces and devices](docs/network.md)
+- [Clients for other systems](docs/clients.md)
+- [Installed packages on a node](docs/packages.md)
+- [Checked values](docs/values.md)
+- [Demos](docs/demos.md)
 
 ## Development
 
