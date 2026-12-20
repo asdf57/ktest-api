@@ -1,5 +1,5 @@
 # ktest-api: `make test` runs ty (types), pylint (lint), ruff format (format), and the unit tests with
-# coverage.
+# coverage. pytest runs the tests in parallel (pytest-xdist): a test must not depend on another.
 PYTHON := uv run --python 3.12 python
 TY := uv run --python 3.12 ty
 PY_SRC := src tests demos
@@ -9,7 +9,7 @@ PY_PATH := src:tests:demos
 
 test: typecheck lint
 	$(PYTHON) -m coverage erase
-	PYTHONPATH=$(PY_PATH) $(PYTHON) -m coverage run -m unittest discover -s tests
+	$(PYTHON) -m coverage run -m pytest -q -n auto
 	$(PYTHON) -m coverage combine -q
 	$(PYTHON) -m coverage report
 
