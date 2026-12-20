@@ -17,7 +17,7 @@ o = osb.Osb("https://osb.example", cert="client.pem")
 o.entry(node).lom                                         # a question: the OSB entry of the node
 node.reboot(via=lambda: o.cold_boot(node))                # an action, with the boot ID check
 
-s = shields.Shields(api)                                  # api: a Platform, or t in a ktest test
+s = shields.Shields(api.k8s)                              # api: a Platform; t.k8s in a ktest test
 s.expect_all_protected(namespace="a").ok
 api.wait.until(lambda: s.expect_all_protected(namespace="a"), timeout="1m")
 ```

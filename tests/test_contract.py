@@ -315,10 +315,11 @@ CONTRACT: dict[str, Entry] = {
     "ProbeResult.expect_path": OTHER,
     "ProbeResult.expect_mtu": OTHER,
     "Shields.expect_controller_running": Entry(
-        "other", failure=Case(lambda e: Shields(e.p).expect_controller_running(), {"k8s_list": refused()}, StatusError)
+        "other",
+        failure=Case(lambda e: Shields(e.p.k8s).expect_controller_running(), {"k8s_list": refused()}, StatusError),
     ),
     "Shields.expect_all_protected": Entry(
-        "other", failure=Case(lambda e: Shields(e.p).expect_all_protected(), {"k8s_list": refused()}, StatusError)
+        "other", failure=Case(lambda e: Shields(e.p.k8s).expect_all_protected(), {"k8s_list": refused()}, StatusError)
     ),
     "TcState.find": Entry("other", bad=Case(lambda e: tc_state(e).find("up"), expect=InvalidValue)),
     "TcState.packets": Entry("other", bad=Case(lambda e: tc_state(e).packets("up"), expect=InvalidValue)),
@@ -576,18 +577,18 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Shields.objects": Entry(
         "question",
-        missing=Case(lambda e: Shields(e.p).objects(), expect=[]),
-        failure=Case(lambda e: Shields(e.p).objects(), {"k8s_list": refused()}, StatusError),
+        missing=Case(lambda e: Shields(e.p.k8s).objects(), expect=[]),
+        failure=Case(lambda e: Shields(e.p.k8s).objects(), {"k8s_list": refused()}, StatusError),
     ),
     "Shields.pods": Entry(
         "question",
-        missing=Case(lambda e: Shields(e.p).pods(), expect=[]),
-        failure=Case(lambda e: Shields(e.p).pods(), {"k8s_list": refused()}, StatusError),
+        missing=Case(lambda e: Shields(e.p.k8s).pods(), expect=[]),
+        failure=Case(lambda e: Shields(e.p.k8s).pods(), {"k8s_list": refused()}, StatusError),
     ),
     "Shields.installed": Entry(
         "question",
-        missing=Case(lambda e: Shields(e.p).installed(), expect=False),
-        failure=Case(lambda e: Shields(e.p).installed(), {"k8s_get": refused()}, StatusError),
+        missing=Case(lambda e: Shields(e.p.k8s).installed(), expect=False),
+        failure=Case(lambda e: Shields(e.p.k8s).installed(), {"k8s_get": refused()}, StatusError),
     ),
     # Kubernetes actions
     "Kubernetes.apply": Entry(

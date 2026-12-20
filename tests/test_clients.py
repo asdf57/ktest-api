@@ -149,7 +149,7 @@ class ShieldsTest(SDKTestCase):
 
     def test_all_protected_needs_each_shield_protected(self) -> None:
         self.lists([_shield("x", True, True), _shield("y", True, False), _shield("z", False, None)], [])
-        result = Shields(self.t).expect_all_protected(namespace="a")
+        result = Shields(self.t.k8s).expect_all_protected(namespace="a")
         self.assertFalse(result.ok)
         self.assertEqual(result.evidence, {"shields": 3, "unprotected": ["y", "z"]})
         _, params = self.calls[-1]
@@ -159,7 +159,7 @@ class ShieldsTest(SDKTestCase):
 
     def test_all_protected_needs_a_shield(self) -> None:
         self.lists([], [])
-        self.assertFalse(Shields(self.t).expect_all_protected())
+        self.assertFalse(Shields(self.t.k8s).expect_all_protected())
         _, params = self.calls[-1]
         self.assertTrue(params["all_namespaces"])
 
@@ -185,11 +185,11 @@ class ShieldsTest(SDKTestCase):
 
     def test_all_protected_passes(self) -> None:
         self.lists([_shield("x", True, True)], [])
-        self.assertTrue(Shields(self.t).expect_all_protected(namespace="a"))
+        self.assertTrue(Shields(self.t.k8s).expect_all_protected(namespace="a"))
 
     def test_the_controller_pods_and_their_state(self) -> None:
         self.lists([], [_pod("shield-1", "Running"), _pod("shield-2", "Pending")])
-        shields = Shields(self.t)
+        shields = Shields(self.t.k8s)
         self.assertEqual([p.name for p in shields.pods()], ["shield-1", "shield-2"])
         _, params = self.calls[-1]
         self.assertEqual((params["namespace"], params["label_selector"]), (NAMESPACE, POD_SELECTOR))
@@ -201,9 +201,9 @@ class ShieldsTest(SDKTestCase):
 
     def test_installed_asks_for_the_crd(self) -> None:
         self.answer("k8s_get", None)
-        self.assertFalse(Shields(self.t).installed())
+        self.assertFalse(Shields(self.t.k8s).installed())
         self.answer("k8s_get", {"metadata": {"name": "shields.shields.ktest.io"}})
-        self.assertTrue(Shields(self.t).installed())
+        self.assertTrue(Shields(self.t.k8s).installed())
 
 
 if __name__ == "__main__":

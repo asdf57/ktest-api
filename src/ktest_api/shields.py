@@ -4,7 +4,7 @@ status.protected to the same value.
 
     from ktest_api import shields
 
-    s = shields.Shields(api)
+    s = shields.Shields(api.k8s)                   # api: a Platform; t.k8s in a ktest test
     s.objects(namespace="a")                       # the Shield objects (Shield)
     s.pods()                                       # the controller pods (Pod)
     t.check(s.expect_all_protected(namespace="a"))
@@ -17,7 +17,7 @@ The product is not a part of ktest-api. In ktest, make kind installs it on the k
 from dataclasses import dataclass, field
 from typing import Any
 
-from ktest_api import Expectation, JSONError, Platform, Pod
+from ktest_api import Expectation, JSONError, Kubernetes, Pod
 
 API_VERSION = "shields.ktest.io/v1"
 KIND = "Shield"
@@ -90,12 +90,12 @@ def _flag(part: dict[str, Any], what: str, name: str) -> bool | None:
 
 
 class Shields:
-    """A client for the Shield objects and the controller. api: a ktest-api Platform, or t in a ktest
-    test. The scope (the namespace) is a keyword of each call."""
+    """A client for the Shield objects and the controller. k8s: the Kubernetes client (api.k8s of a
+    Platform, or t.k8s in a ktest test). The scope (the namespace) is a keyword of each call."""
 
-    def __init__(self, api: Platform) -> None:
-        """Keep the Platform. The constructor sends no request. Raises nothing."""
-        self.api = api
+    def __init__(self, k8s: Kubernetes) -> None:
+        """Keep the Kubernetes client. The constructor sends no request. Raises nothing."""
+        self.k8s = k8s
 
     def objects(self, namespace: str | None = None) -> list[Shield]:
         """The Shield objects of the namespace (None: all namespaces).
@@ -109,7 +109,7 @@ class Shields:
             Unreachable: the API does not answer.
             JSONError: the answer of the API is not JSON.
             WaitTimeout: the API does not answer in time."""
-        found = self.api.k8s.list(API_VERSION, KIND, namespace=namespace, all_namespaces=namespace is None)
+        found = self.k8s.list(API_VERSION, KIND, namespace=namespace, all_namespaces=namespace is None)
         return [Shield.from_raw(o) for o in found]
 
     def pods(self) -> list[Pod]:
@@ -123,7 +123,7 @@ class Shields:
             Unreachable: the API does not answer.
             JSONError: the answer of the API is not JSON.
             WaitTimeout: the API does not answer in time."""
-        return self.api.k8s.pods(namespace=NAMESPACE, selector=POD_SELECTOR)
+        return self.k8s.pods(namespace=NAMESPACE, selector=POD_SELECTOR)
 
     def installed(self) -> bool:
         """Tells if the Shield CRD exists.
@@ -137,8 +137,7 @@ class Shields:
             JSONError: the answer of the API is not JSON.
             WaitTimeout: the API does not answer in time."""
         return (
-            self.api.k8s.get("apiextensions.k8s.io/v1", "CustomResourceDefinition", "shields.shields.ktest.io")
-            is not None
+            self.k8s.get("apiextensions.k8s.io/v1", "CustomResourceDefinition", "shields.shields.ktest.io") is not None
         )
 
     def expect_controller_running(self) -> Expectation:
