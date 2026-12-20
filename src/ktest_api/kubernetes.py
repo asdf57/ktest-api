@@ -105,6 +105,103 @@ class NodeStatus:
 
 
 @dataclass
+class Workload:
+    """A Deployment, StatefulSet or DaemonSet as the API shows it: the pod counts of its rollout. A count
+    that the controller has not reported yet is 0."""
+
+    kind: str  # "Deployment", "StatefulSet" or "DaemonSet"
+    namespace: str
+    name: str
+    desired: int  # spec.replicas, or desiredNumberScheduled for a DaemonSet
+    ready: int
+    updated: int  # the pods of the newest template
+    available: int
+    generation: int  # metadata.generation: the version of the spec
+    observed_generation: int  # status.observedGeneration: the spec version that the controller has seen
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the API object
+
+    @property
+    def rolled_out(self) -> bool:
+        """The controller has seen the newest spec, and each desired pod is updated, ready and available.
+
+        Returns:
+            True if the rollout is complete.
+
+        Raises:
+            Nothing."""
+        counts = (self.ready, self.updated, self.available)
+        return self.observed_generation >= self.generation and all(c == self.desired for c in counts)
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "Workload":
+        """The workload of an API object. A missing field gets its empty value.
+
+        Returns:
+            The Workload.
+
+        Raises:
+            Nothing."""
+        meta, spec, status = raw.get("metadata") or {}, raw.get("spec") or {}, raw.get("status") or {}
+        kind = str(raw.get("kind") or "")
+        if kind == "DaemonSet":
+            keys = ("desiredNumberScheduled", "numberReady", "updatedNumberScheduled", "numberAvailable")
+            desired = int(status.get(keys[0]) or 0)
+        else:
+            keys = ("replicas", "readyReplicas", "updatedReplicas", "availableReplicas")
+            desired = int(spec.get("replicas", 1) or 0)
+        return cls(
+            kind=kind,
+            namespace=str(meta.get("namespace") or ""),
+            name=str(meta.get("name") or ""),
+            desired=desired,
+            ready=int(status.get(keys[1]) or 0),
+            updated=int(status.get(keys[2]) or 0),
+            available=int(status.get(keys[3]) or 0),
+            generation=int(meta.get("generation") or 0),
+            observed_generation=int(status.get("observedGeneration") or 0),
+            raw=raw,
+        )
+
+
+@dataclass
+class Event:
+    """A Kubernetes event: why a pod does not start, is killed or restarts."""
+
+    time: str  # the last time, as the API gives it (RFC 3339, UTC); "" if the event has none
+    type: str  # "Normal" or "Warning"
+    reason: str  # for example "BackOff", "FailedScheduling", "Killing"
+    kind: str  # the kind of the object of the event, for example "Pod"
+    namespace: str
+    name: str  # the name of the object of the event
+    message: str
+    count: int
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the API object
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "Event":
+        """The event of an API object. A missing field gets its empty value.
+
+        Returns:
+            The Event.
+
+        Raises:
+            Nothing."""
+        obj = raw.get("involvedObject") or {}
+        when = raw.get("lastTimestamp") or raw.get("eventTime") or (raw.get("metadata") or {}).get("creationTimestamp")
+        return cls(
+            time=str(when or ""),
+            type=str(raw.get("type") or ""),
+            reason=str(raw.get("reason") or ""),
+            kind=str(obj.get("kind") or ""),
+            namespace=str(obj.get("namespace") or ""),
+            name=str(obj.get("name") or ""),
+            message=str(raw.get("message") or ""),
+            count=int(raw.get("count") or 1),
+            raw=raw,
+        )
+
+
+@dataclass
 class Pod:
     """A pod as the API reports it. pod.netns is its network namespace, on its node (ktest_api.net)."""
 
@@ -531,14 +628,69 @@ class Kubernetes:
         raw = self.get("v1", "Node", name_of(node))
         return NodeStatus.from_raw(raw) if raw is not None else None
 
-    def boot_id(self, node: "Node | str") -> str:
-        """The boot ID that the API reports for the node (status.nodeInfo.bootID).
+    def node_statuses(self) -> builtins.list[NodeStatus]:
+        """The status of each node in the API.
 
         Returns:
-            The boot ID, or "" if the node does not exist or reports none.
+            The NodeStatus of each node.
 
         Raises:
-            InvalidValue: the node name has a wrong form.
             KubeError: the API refuses the call or does not answer."""
-        status = self.node_status(node)
-        return status.boot_id if status is not None else ""
+        return [NodeStatus.from_raw(raw) for raw in self.list("v1", "Node")]
+
+    def workload(self, kind: RestartKind, name: str, namespace: str) -> Workload | None:
+        """A Deployment, StatefulSet or DaemonSet (apps/v1).
+
+        Returns:
+            The Workload, or None if it does not exist.
+
+        Raises:
+            InvalidValue: another kind, or a name or namespace of a wrong form.
+            KubeError: the API refuses the call or does not answer."""
+        _values.one_of(kind, get_args(RestartKind), "kind of workload")
+        raw = self.get("apps/v1", kind, name, namespace=namespace)
+        return Workload.from_raw(raw) if raw is not None else None
+
+    def workloads(
+        self, kind: RestartKind, namespace: str | None = None, selector: str | None = None
+    ) -> builtins.list[Workload]:
+        """The Deployments, StatefulSets or DaemonSets (apps/v1) by namespace (None: all namespaces) and label
+        selector.
+
+        Returns:
+            The workloads. The list is empty if none matches.
+
+        Raises:
+            InvalidValue: another kind, or a namespace of a wrong form.
+            KubeError: the API refuses the call or does not answer."""
+        _values.one_of(kind, get_args(RestartKind), "kind of workload")
+        objs = self.list(
+            "apps/v1", kind, namespace=namespace, all_namespaces=namespace is None, label_selector=selector
+        )
+        return [Workload.from_raw(raw) for raw in objs]
+
+    def events(
+        self, namespace: str | None = None, object_name: str | None = None, warnings_only: bool = False
+    ) -> builtins.list[Event]:
+        """The events, oldest first. namespace None: all namespaces. object_name: only the events of that
+        object. warnings_only: only the events of type Warning.
+
+        Returns:
+            The events. The list is empty if none matches.
+
+        Raises:
+            InvalidValue: the namespace or the object name has a wrong form.
+            KubeError: the API refuses the call or does not answer."""
+        selectors = []
+        if object_name:
+            selectors.append(f"involvedObject.name={_values.object_name(object_name)}")
+        if warnings_only:
+            selectors.append("type=Warning")
+        objs = self.list(
+            "v1",
+            "Event",
+            namespace=namespace,
+            all_namespaces=namespace is None,
+            field_selector=",".join(selectors) or None,
+        )
+        return sorted((Event.from_raw(raw) for raw in objs), key=lambda e: e.time)

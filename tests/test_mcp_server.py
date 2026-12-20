@@ -13,6 +13,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ktest_api import Error, Result
 from ktest_api import Journal
 from ktest_api._inventory import Node as SiteNode
+from ktest_api import Event
 from ktest_api.mcp_server import ReadTools, WriteTools, ask, build, event_row, file_refusal, node_row, tool_names
 
 TOOL_NAMES = set(tool_names(ReadTools))
@@ -119,8 +120,8 @@ class ServerTest(unittest.TestCase):
             "lastTimestamp": "t1",
             "involvedObject": {"kind": "Pod", "namespace": "ns", "name": "p"},
         }
-        self.assertEqual(event_row(event)["object"], "Pod/ns/p")
-        self.assertEqual(event_row(event)["count"], 1)
+        self.assertEqual(event_row(Event.from_raw(event))["object"], "Pod/ns/p")
+        self.assertEqual(event_row(Event.from_raw(event))["count"], 1)
         node = {
             "metadata": {"name": "n1"},
             "spec": {"unschedulable": True},

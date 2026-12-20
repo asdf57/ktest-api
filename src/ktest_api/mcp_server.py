@@ -31,6 +31,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from .node import Node
+from .kubernetes import Event
 from ._values import RestartKind, Table
 from .concourse import Concourse
 from .errors import Error
@@ -351,19 +352,8 @@ class ReadTools:
     ) -> list[dict[str, Any]]:
         """The Kubernetes events, oldest first: the reason why a pod does not start, is killed or
         restarts. namespace: null for all namespaces. object_name: only the events of that object."""
-        selector = ",".join(
-            f for f in (object_name and f"involvedObject.name={object_name}", warnings_only and "type=Warning") if f
-        )
-        events = ask(
-            self.api.k8s.list,
-            "v1",
-            "Event",
-            namespace=namespace,
-            all_namespaces=namespace is None,
-            field_selector=selector or None,
-        )
-        rows = [event_row(e) for e in events]
-        return sorted(rows, key=lambda r: r["time"])
+        events = ask(self.api.k8s.events, namespace=namespace, object_name=object_name, warnings_only=warnings_only)
+        return [event_row(e) for e in events]
 
     def k8s_nodes(self) -> list[dict[str, Any]]:
         """The nodes as the API sees them: the conditions (Ready, MemoryPressure, DiskPressure, ...),
@@ -395,16 +385,15 @@ class ReadTools:
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")  # a color or cursor code in a terminal log
 
 
-def event_row(e: dict[str, Any]) -> dict[str, Any]:
+def event_row(e: Event) -> dict[str, Any]:
     """The fields of an event that tell what happened."""
-    obj = e.get("involvedObject") or {}
     return {
-        "time": e.get("lastTimestamp") or e.get("eventTime") or "",
-        "type": e.get("type") or "",
-        "reason": e.get("reason") or "",
-        "object": f"{obj.get('kind') or ''}/{obj.get('namespace') or ''}/{obj.get('name') or ''}",
-        "message": e.get("message") or "",
-        "count": e.get("count") or 1,
+        "time": e.time,
+        "type": e.type,
+        "reason": e.reason,
+        "object": f"{e.kind}/{e.namespace}/{e.name}",
+        "message": e.message,
+        "count": e.count,
     }
 
 

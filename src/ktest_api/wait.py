@@ -164,7 +164,8 @@ class Wait:
     def _boot_changed(self, node: "Node | str", old_boot_id: str) -> bool:
         """True if the API reports a boot ID other than old_boot_id."""
         try:
-            current = self._k8s.boot_id(node)
+            status = self._k8s.node_status(node)
+            current = status.boot_id if status is not None else ""
         except (KubeError, JSONError):
             return False  # the API can be unreachable while the node reboots
         return bool(current) and current != old_boot_id

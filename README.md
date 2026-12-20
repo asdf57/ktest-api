@@ -205,6 +205,10 @@ all properties or fields (more data).
     `pull(image)`.
 - `api.k8s`: `apply`, `get`, `list`, `pods`, `namespace`, `label`, `patch`,
   `delete`, `scale`.
+- Typed reads of `api.k8s`: `node_status(node)` and `node_statuses()` give `NodeStatus`.
+  `workload(kind, name, ns)` and `workloads(kind, ns, selector)` give a `Workload` (a Deployment,
+  StatefulSet or DaemonSet): `desired`, `ready`, `updated`, `available` and `rolled_out`.
+  `events(ns, object_name, warnings_only)` gives the `Event`s, oldest first.
 - A `Pod` (from `api.k8s.pods(...)` or `pod(...)`): `name`, `namespace`, `node`, `phase`,
   `state`, `ready`, `restarts`, `ips` (the IP addresses from `status.podIPs`, IPv4 and IPv6) and
   `raw` (the full object). `pod.netns` is the network namespace of the pod: `pod.netns.interfaces()`

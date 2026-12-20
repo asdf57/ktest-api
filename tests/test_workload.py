@@ -1,0 +1,49 @@
+"""Workload and Event read the API objects of each kind the same way."""
+
+import unittest
+
+from ktest_api import Event, Workload
+
+
+class WorkloadTest(unittest.TestCase):
+    def test_a_deployment_that_rolled_out(self) -> None:
+        raw = {
+            "kind": "Deployment",
+            "metadata": {"name": "web", "namespace": "ns", "generation": 3},
+            "spec": {"replicas": 2},
+            "status": {"observedGeneration": 3, "readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2},
+        }
+        w = Workload.from_raw(raw)
+        self.assertEqual((w.kind, w.namespace, w.name, w.desired, w.ready), ("Deployment", "ns", "web", 2, 2))
+        self.assertTrue(w.rolled_out)
+        self.assertIs(w.raw, raw)
+
+    def test_a_daemonset_in_rollout(self) -> None:
+        raw = {
+            "kind": "DaemonSet",
+            "metadata": {"name": "ds", "namespace": "ns", "generation": 2},
+            "status": {
+                "observedGeneration": 2,
+                "desiredNumberScheduled": 3,
+                "numberReady": 3,
+                "updatedNumberScheduled": 2,
+                "numberAvailable": 3,
+            },
+        }
+        w = Workload.from_raw(raw)
+        self.assertEqual((w.desired, w.updated), (3, 2))
+        self.assertFalse(w.rolled_out)
+
+    def test_a_new_spec_that_the_controller_has_not_seen(self) -> None:
+        raw = {"kind": "Deployment", "metadata": {"generation": 2}, "spec": {"replicas": 0}, "status": {}}
+        self.assertFalse(Workload.from_raw(raw).rolled_out)
+
+    def test_an_event(self) -> None:
+        e = Event.from_raw({"type": "Warning", "reason": "BackOff", "eventTime": "2026-12-20T10:00:00Z"})
+        self.assertEqual(
+            (e.type, e.reason, e.time, e.count, e.name), ("Warning", "BackOff", "2026-12-20T10:00:00Z", 1, "")
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
