@@ -2,6 +2,7 @@
 
 import datetime
 import os
+import select
 import signal
 import subprocess
 import threading
@@ -24,6 +25,16 @@ class Deadline:
     def expired(self) -> bool:
         """Returns True if the deadline is past, False before it or with no limit. Raises nothing."""
         return self.at is not None and time.monotonic() >= self.at
+
+    def capped(self, seconds: float | None) -> "Deadline":
+        """Returns a deadline that ends at this deadline or `seconds` from now, whichever comes first.
+        None: no cap, the deadline itself. Raises nothing."""
+        if seconds is None:
+            return self
+        cap = Deadline(seconds)
+        if self.at is not None and cap.at is not None and self.at < cap.at:
+            return self
+        return cap
 
     def sleep(self, seconds: float) -> None:
         """Sleep for `seconds`, but not past the deadline. Raises nothing."""
@@ -51,23 +62,37 @@ def _kill(proc: subprocess.Popen[bytes]) -> None:
     proc.wait()
 
 
-def _pump(stream: Any, sink: list[bytes], on_line: Callable[[str], None] | None) -> None:
-    """Read the stream to its end into `sink`. With on_line, also give each line to on_line. Raises
-    nothing of its own: an exception of on_line stops the read in its thread."""
-    if on_line is None:
-        sink.append(stream.read())
-        return
+# The seconds that run_command waits for the end of the output after the command ends. A process
+# outside the process group can hold the pipes open: for example the SSH master of share_connections,
+# or a child in its own session. Then the readers stop after this time.
+OUTPUT_GRACE = 2.0
+
+
+def _pump(stream: Any, sink: list[bytes], on_line: Callable[[str], None] | None, stop: threading.Event) -> None:
+    """Read the stream into `sink` until its end, or until `stop` is set and no data is ready. With
+    on_line, also give each line to on_line. It polls each 0.1 s, so a pipe that a different process
+    holds open cannot block it. Raises nothing of its own: an exception of on_line stops the read in its
+    thread."""
+    fd = stream.fileno()
+    poller = select.poll()
+    poller.register(fd, select.POLLIN | select.POLLHUP | select.POLLERR)
     partial = b""
     while True:
-        chunk = stream.read1(65536) if hasattr(stream, "read1") else stream.read(65536)
+        if not poller.poll(0 if stop.is_set() else 100):
+            if stop.is_set():
+                break
+            continue
+        chunk = os.read(fd, 65536)
         if not chunk:
             break
         sink.append(chunk)
+        if on_line is None:
+            continue
         partial += chunk
         *lines, partial = partial.split(b"\n")
         for line in lines:
             on_line(line.decode(errors="replace"))
-    if partial:
+    if partial and on_line is not None:
         on_line(partial.decode(errors="replace"))
 
 
@@ -94,6 +119,8 @@ def run_command(
     """Run a command until it ends. The command is killed at the deadline. With on_line, each line of
     stdout and stderr goes to on_line when it arrives. The result also contains the lines.
 
+    The readers wait at most OUTPUT_GRACE seconds for the end of the output after the command ends.
+
     Returns the Completed result. A command that the deadline killed has killed=True. A command that a
     signal stopped has a negative rc. Raises OSError if the program cannot start (for example, it does
     not exist): each caller turns it into its own error. An exception during the wait (for example
@@ -110,9 +137,10 @@ def run_command(
     )  # kill() stops the children of the command too
     out_chunks: list[bytes] = []
     err_chunks: list[bytes] = []
-    threads = [threading.Thread(target=_pump, args=(proc.stdout, out_chunks, on_line), daemon=True)]
+    stop = threading.Event()
+    threads = [threading.Thread(target=_pump, args=(proc.stdout, out_chunks, on_line, stop), daemon=True)]
     if not merge_stderr:
-        threads.append(threading.Thread(target=_pump, args=(proc.stderr, err_chunks, on_line), daemon=True))
+        threads.append(threading.Thread(target=_pump, args=(proc.stderr, err_chunks, on_line, stop), daemon=True))
     for th in threads:
         th.start()
     if stdin is not None:
@@ -134,6 +162,10 @@ def run_command(
         # An exception (for example KeyboardInterrupt) stops the wait. The command must also stop.
         _kill(proc)
         raise
+    until = time.monotonic() + OUTPUT_GRACE
+    for th in threads:
+        th.join(max(0.0, until - time.monotonic()))
+    stop.set()  # a process outside the group holds a pipe: stop the readers
     for th in threads:
         th.join()
     for stream in (proc.stdout, proc.stderr):

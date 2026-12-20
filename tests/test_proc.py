@@ -26,6 +26,23 @@ class RunCommandTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 5)
         self.assertTrue(done.killed)
 
+    def test_a_process_outside_the_group_cannot_hold_the_readers(self) -> None:
+        # setsid puts "sleep" in its own session: the kill of the group does not stop it, and it holds
+        # stdout open, as the SSH master of share_connections does. The readers stop after OUTPUT_GRACE.
+        for deadline, killed in ((Deadline(0.3), True), (Deadline(), False)):
+            started = time.monotonic()
+            cmd = "echo start; setsid sleep 30 & sleep 1" if killed else "echo start; setsid sleep 30 &"
+            done = run_command(deadline, ["sh", "-c", cmd])
+            self.assertLess(time.monotonic() - started, 6)
+            self.assertEqual(done.killed, killed)
+            self.assertEqual(done.stdout, b"start\n")
+
+    def test_the_lines_come_to_on_line(self) -> None:
+        lines: list[str] = []
+        done = run_command(Deadline(10), ["sh", "-c", "echo a; echo b >&2; printf c"], on_line=lines.append)
+        self.assertEqual(sorted(lines), ["a", "b", "c"])
+        self.assertEqual((done.stdout, done.stderr), (b"a\nc", b"b\n"))
+
 
 if __name__ == "__main__":
     unittest.main()
