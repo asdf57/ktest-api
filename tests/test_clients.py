@@ -9,10 +9,10 @@ from typing import override
 from _fake import SDKTestCase
 
 from ktest_api._inventory import Node as SiteNode
-from ktest_api import Error
+from ktest_api import Error, JSONError
 from ktest_api.concourse import Concourse
 from ktest_api.osb import Osb
-from ktest_api.shields import API_VERSION, KIND, NAMESPACE, POD_SELECTOR, Shields
+from ktest_api.shields import API_VERSION, KIND, NAMESPACE, POD_SELECTOR, Shield, Shields
 
 NODES = [SiteNode("w1", "10.0.0.1", in_cluster=True)]
 
@@ -162,6 +162,26 @@ class ShieldsTest(SDKTestCase):
         self.assertFalse(Shields(self.t).expect_all_protected())
         _, params = self.calls[-1]
         self.assertTrue(params["all_namespaces"])
+
+    def test_a_shield_of_a_wrong_form_raises_json_error(self) -> None:
+        for raw, why in (
+            (
+                {"metadata": {"name": "x", "namespace": "a"}, "spec": {"protect": "yes"}},
+                "Shield a/x: spec.protect is not a bool",
+            ),
+            (
+                {"metadata": {"name": "x", "namespace": "a"}, "status": {"protected": 1}},
+                "Shield a/x: status.protected is not a bool",
+            ),
+            ({"metadata": {"name": "x", "namespace": "a"}, "spec": ["protect"]}, "Shield a/x: spec is not an object"),
+            ({"metadata": "x"}, "metadata is not an object"),
+            (["x"], "the API object is not a JSON object"),
+        ):
+            with self.subTest(raw=raw), self.assertRaisesRegex(JSONError, why):
+                Shield.from_raw(raw)  # ty: ignore[invalid-argument-type]
+        self.assertIsNone(
+            Shield.from_raw({"metadata": {"name": "x"}, "spec": None, "status": {"protected": None}}).protected
+        )
 
     def test_all_protected_passes(self) -> None:
         self.lists([_shield("x", True, True)], [])

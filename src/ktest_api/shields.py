@@ -17,7 +17,7 @@ The product is not a part of ktest-api. In ktest, make kind installs it on the k
 from dataclasses import dataclass, field
 from typing import Any
 
-from ktest_api import Expectation, Platform, Pod
+from ktest_api import Expectation, JSONError, Platform, Pod
 
 API_VERSION = "shields.ktest.io/v1"
 KIND = "Shield"
@@ -37,22 +37,56 @@ class Shield:
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> "Shield":
-        """A Shield from its object in the API. A missing field gets its empty value.
+        """A Shield from its object in the API. A missing or null field gets its empty value.
 
         Returns:
             The Shield.
 
         Raises:
-            Nothing."""
-        meta = raw.get("metadata") or {}
-        protected = (raw.get("status") or {}).get("protected")
+            JSONError: the object, metadata, spec or status is not an object, or spec.protect or
+                status.protected is not a bool. The message names the Shield and the field."""
+        if not isinstance(raw, dict):
+            raise JSONError(f"Shield: the API object is not a JSON object: {str(raw)[:100]!r}")
+        meta = _section(raw, "Shield ?", "metadata")
+        what = f"Shield {meta.get('namespace') or ''}/{meta.get('name') or '?'}"
+        protect = _flag(_section(raw, what, "spec"), what, "spec.protect")
         return cls(
             name=str(meta.get("name") or ""),
             namespace=str(meta.get("namespace") or ""),
-            protect=(raw.get("spec") or {}).get("protect") is True,
-            protected=protected if isinstance(protected, bool) else None,
+            protect=protect is True,
+            protected=_flag(_section(raw, what, "status"), what, "status.protected"),
             raw=raw,
         )
+
+
+def _section(raw: dict[str, Any], what: str, key: str) -> dict[str, Any]:
+    """Get a part of an API object, for example spec.
+
+    Returns:
+        The part, or {} if it is missing or null.
+
+    Raises:
+        JSONError: the part is not an object. The message names the object and the key."""
+    found = raw.get(key)
+    if found is None:
+        return {}
+    if not isinstance(found, dict):
+        raise JSONError(f"{what}: {key} is not an object: {str(found)[:100]!r}")
+    return found
+
+
+def _flag(part: dict[str, Any], what: str, name: str) -> bool | None:
+    """Get a bool field of a part of an API object. name is the path, for example "spec.protect".
+
+    Returns:
+        The bool, or None if the field is missing or null.
+
+    Raises:
+        JSONError: the field is not a bool. The message names the object and the field."""
+    value = part.get(name.rsplit(".", 1)[-1])
+    if value is not None and not isinstance(value, bool):
+        raise JSONError(f"{what}: {name} is not a bool: {str(value)[:100]!r}")
+    return value
 
 
 class Shields:

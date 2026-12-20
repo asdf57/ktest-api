@@ -42,7 +42,7 @@ from ktest_api import (
     Unreachable,
     WaitTimeout,
 )
-from ktest_api import errors
+from ktest_api import errors, shields
 from ktest_api.kubernetes import Event, K8sNode, Workload
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.ansible import Ansible, InventoryEntry
@@ -284,7 +284,9 @@ CONTRACT: dict[str, Entry] = {
     "Workload.from_raw": Entry(
         "other", corrupt=Case(lambda e: Workload.from_raw({"spec": {"replicas": "x"}}), expect=JSONError)
     ),
-    "Shield.from_raw": OTHER,
+    "Shield.from_raw": Entry(
+        "other", corrupt=Case(lambda e: shields.Shield.from_raw({"spec": {"protect": "yes"}}), expect=JSONError)
+    ),
     "Reference.parse": OTHER,
     "Result.ok": OTHER,
     "Result.lines": OTHER,
