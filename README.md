@@ -691,6 +691,20 @@ node = api.node("beelink")                # None if the inventory has no host be
 node.cri.containers(state="exited")
 ```
 
+## Standards
+
+ktest-api follows these Python standards:
+
+| PEP | What it gives you |
+|-----|-------------------|
+| [561](https://peps.python.org/pep-0561/) | The package has the `py.typed` marker. Type checkers (ty, mypy, pyright) read its type hints. |
+| [484](https://peps.python.org/pep-0484/), [604](https://peps.python.org/pep-0604/) | Each public function has type hints. `T \| None` tells that a question can return None. |
+| [586](https://peps.python.org/pep-0586/) | A parameter with a fixed set of values has a `Literal` type, for example the iptables table. |
+| [557](https://peps.python.org/pep-0557/) | A returned object is a dataclass. |
+| [621](https://peps.python.org/pep-0621/), [639](https://peps.python.org/pep-0639/) | `pyproject.toml` holds the project data and the license (MIT). |
+| [735](https://peps.python.org/pep-0735/) | The development tools are in a dependency group (`uv sync` installs them). |
+| [282](https://peps.python.org/pep-0282/) | The package logs with the standard `logging` module, to the logger `ktest_api`. |
+
 ## Development
 
 ```sh
