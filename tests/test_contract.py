@@ -106,7 +106,7 @@ def fails(stderr: str, rc: int = 1, stdout: str = "") -> Result:
 
 DENIED = fails("Permission denied")
 CRI_NOT_FOUND = fails("rpc error: code = NotFound desc = an error occurred when try to find container")
-CLOCK = ok("1000.0 10.0\n")
+CLOCK = {"date +%s.%N": ok("1000.0\n"), "cat /proc/uptime": ok("10.0 20.0\n")}
 IP_ADDR = json.dumps([{"ifname": "eth0", "mtu": 1500, "flags": ["UP"], "addr_info": []}])
 NO_IPV4 = json.dumps([{"ifname": "lo", "addr_info": []}])
 HEAD = ok("b1\n10.0\n1000\nUserspaceTimestampMonotonic=1\nFinishTimestampMonotonic=2\n")
@@ -184,7 +184,7 @@ def tc_state(env: Env) -> TcState:
     return TcState(w1(env).netns, "eth0", [], {"ingress": [], "egress": []})
 
 
-NO_SANDBOX = run({"crictl pods": ok('{"items": []}'), "printf": CLOCK})
+NO_SANDBOX = run({"crictl pods": ok('{"items": []}'), **CLOCK})
 
 
 def inventory(entries: dict[str, InventoryEntry] | Callable[..., Any]) -> dict[str, Any]:
@@ -877,9 +877,9 @@ CONTRACT: dict[str, Entry] = {
     **{
         f"Cri.{q}": Entry(
             "question",
-            missing=Case(lambda e, q=q: getattr(w1(e).cri, q)(), run({"crictl": ok("{}"), "printf": CLOCK}), []),
+            missing=Case(lambda e, q=q: getattr(w1(e).cri, q)(), run({"crictl": ok("{}"), **CLOCK}), []),
             failure=Case(lambda e, q=q: getattr(w1(e).cri, q)(), run({"crictl": DENIED}), CommandFailed),
-            corrupt=Case(lambda e, q=q: getattr(w1(e).cri, q)(), run({"crictl": ok("x"), "printf": CLOCK}), JSONError),
+            corrupt=Case(lambda e, q=q: getattr(w1(e).cri, q)(), run({"crictl": ok("x"), **CLOCK}), JSONError),
         )
         for q in ("sandboxes", "containers", "images", "stats")
     },
@@ -892,13 +892,13 @@ CONTRACT: dict[str, Entry] = {
         "question",
         missing=Case(lambda e: w1(e).cri.status("c1"), run({"crictl": CRI_NOT_FOUND}), None),
         failure=Case(lambda e: w1(e).cri.status("c1"), run({"crictl": DENIED}), CommandFailed),
-        corrupt=Case(lambda e: w1(e).cri.status("c1"), run({"crictl": ok("x"), "printf": CLOCK}), JSONError),
+        corrupt=Case(lambda e: w1(e).cri.status("c1"), run({"crictl": ok("x"), **CLOCK}), JSONError),
     ),
     "Cri.inspect": Entry(
         "question",
         missing=Case(lambda e: w1(e).cri.inspect("c1"), run({"crictl": CRI_NOT_FOUND}), None),
         failure=Case(lambda e: w1(e).cri.inspect("c1"), run({"crictl": DENIED}), CommandFailed),
-        corrupt=Case(lambda e: w1(e).cri.inspect("c1"), run({"crictl": ok("x"), "printf": CLOCK}), JSONError),
+        corrupt=Case(lambda e: w1(e).cri.inspect("c1"), run({"crictl": ok("x"), **CLOCK}), JSONError),
     ),
     "Cri.logs": Entry(
         "question",

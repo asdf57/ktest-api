@@ -581,7 +581,8 @@ class Node:
 
     def processes(self, comm: str) -> "builtins.list[Process]":
         """The processes whose command name (comm, at most 15 characters) matches the regexp `comm`. For
-        example: node.processes(r"^(iptables|ip6tables|portmap)$").
+        example: node.processes(r"^(iptables|ip6tables|portmap)$"). It runs the exact command
+        `ps -eo pid=,ppid=,etimes=,stat=,comm:15=,args=` with no sudo and no shell.
 
         Returns:
             The matching processes. The list is empty if no process matches.
@@ -598,7 +599,7 @@ class Node:
             raise InvalidValue(f"{self.name}: processes({comm!r}): not a valid regexp: {e}") from e
         found: builtins.list[Process] = []
         # comm has at most 15 characters, but it can contain spaces: ps pads it to 15.
-        for line in self.run("ps -eo pid=,ppid=,etimes=,stat=,comm:15=,args=", sudo=False).lines():
+        for line in self.run(["ps", "-eo", "pid=,ppid=,etimes=,stat=,comm:15=,args="], sudo=False).lines():
             try:
                 pid, ppid, age, state, rest = line.split(None, 4)
                 name, cmdline = rest[:15].rstrip(), rest[15:].strip()

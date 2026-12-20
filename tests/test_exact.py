@@ -107,19 +107,26 @@ class NodeReadTest(SDKTestCase):
             self.node_named("w1").run(["ls"], cwd="/tmp")
 
     def test_crictl_reads_are_exact_commands(self) -> None:
-        clock = "1000.0 100.0\n"
-        self.answer(
-            "exec", lambda cmd, **_: Result(0, '{"containers": []}' if isinstance(cmd, list) else clock, "", 0.0)
-        )
+        out = {"crictl": '{"containers": []}', "date": "1000.5\n", "cat": "100.25 200.0\n"}
+        self.answer("exec", lambda cmd, **_: Result(0, out[cmd[0]], "", 0.0))
         self.assertEqual(self.node_named("w1").cri.containers(), [])
         sent = [(c["cmd"], c["sudo"]) for m, c in self.calls if m == "exec"]
-        self.assertIn((["crictl", "ps", "-a", "-o", "json"], True), sent)
+        self.assertEqual(
+            sent,
+            [
+                (["crictl", "ps", "-a", "-o", "json"], True),
+                (["date", "+%s.%N"], False),
+                (["cat", "/proc/uptime"], False),
+            ],
+        )
 
     def test_processes_have_their_state_and_command_line(self) -> None:
         line = f"{os.getpid()}     1   12 Sl   kube-apiserver  kube-apiserver --secure-port=6443 --v=2\n"
         self.answer("exec", Result(0, line, "", 0.0))
         [p] = self.node_named("w1").processes("^kube-apiserver$")
         self.assertEqual((p.state, p.age, p.args), ("Sl", 12.0, "kube-apiserver --secure-port=6443 --v=2"))
+        sent = [(c["cmd"], c["sudo"]) for m, c in self.calls if m == "exec"]
+        self.assertEqual(sent, [(["ps", "-eo", "pid=,ppid=,etimes=,stat=,comm:15=,args="], False)])
 
     def test_certificate_is_one_exact_command(self) -> None:
         out = "subject=CN=kube-apiserver\nissuer=CN=kubernetes\nnotAfter=Nov  6 01:18:27 2027 GMT\n"

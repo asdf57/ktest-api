@@ -37,7 +37,6 @@ _SANDBOX_STATES = {0: "ready", 1: "notready"}
 _CONTAINER_STATES = {0: "created", 1: "running", 2: "exited", 3: "unknown"}
 
 # This command writes the time now and the uptime on the first line. The methods use them to get the boot time.
-_CLOCK = "printf '%s %s\\n' \"$(date +%s.%N)\" \"$(cut -d' ' -f1 /proc/uptime)\""
 
 
 @dataclass
@@ -405,22 +404,25 @@ class Cri:
 
     def _crictl(self, args: list[str], missing_ok: bool = False) -> tuple[float, str | None]:
         """Run the exact command crictl <args> under sudo, so that a sudoers rule can allow exactly
-        that command. The boot time comes from the clock of the node, read with no sudo.
+        that command. The boot time comes from the clock of the node, read with no sudo: the exact
+        commands `date +%s.%N` and `cat /proc/uptime`. The two reads are two commands. Thus the boot
+        time can be late by the time between them, usually less than 0.1 s.
 
         Returns the boot time, in seconds since 1970, and the output. If missing_ok is True and crictl
         reports "code = NotFound", returns (0.0, None). Raises CommandFailed if crictl fails for another
-        cause or the clock command fails; JSONError if the clock gives no time and uptime; Unreachable and
+        cause or a clock command fails; JSONError if the clock gives no time or no uptime; Unreachable and
         WaitTimeout from node.run."""
         res = self.node.run(["crictl", *args], check=False, sudo=True)
         if res.rc != 0:
             if missing_ok and _not_found(res.stderr):
                 return 0.0, None
             raise CommandFailed(self.node.name, shlex.join(["crictl", *args]), res)
-        clock = self.node.run(_CLOCK).stdout
+        date = self.node.run(["date", "+%s.%N"]).stdout
+        proc = self.node.run(["cat", "/proc/uptime"]).stdout
         try:
-            now, uptime = (float(v) for v in clock.split())
-        except ValueError as e:
-            raise JSONError(f"{self.node.name}: the time and the uptime: {clock!r}") from e
+            now, uptime = float(date), float(proc.split()[0])
+        except (ValueError, IndexError) as e:
+            raise JSONError(f"{self.node.name}: the time and the uptime: {date!r} {proc!r}") from e
         return now - uptime, res.stdout
 
     def _act(self, args: list[str], ignore_not_found: bool) -> bool:
