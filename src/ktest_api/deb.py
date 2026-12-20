@@ -1,5 +1,5 @@
-"""Files from Debian packages (.deb), without apt or dpkg. The code uses only the Python standard
-library, so it also works in a small container (for example Alpine with python3).
+"""Files from Debian packages (.deb), without apt or dpkg. The code needs only Python, httpx and
+python-debian, so it also works in a small container (for example Alpine with python3).
 
     from ktest_api.deb import Repository
 
@@ -19,7 +19,6 @@ later compresses its own packages with zstd).
 import gzip
 import functools
 import hashlib
-import http.client
 import importlib
 import io
 import lzma
@@ -28,17 +27,15 @@ import posixpath
 import re
 import shlex
 import tarfile
-import urllib.error
-import urllib.parse
-import urllib.request
 import zlib
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING, override
 
-from . import _values
+from debian import arfile, deb822
+
+from . import _http, _values
 from .errors import CommandFailed, DebError, Error, InvalidValue, NotFound
-from ._util import no_answer
 
 if TYPE_CHECKING:
     from .node import Node
@@ -83,20 +80,10 @@ class Package:
     def _members(self) -> dict[str, bytes]:
         """Returns the members of the ar archive: debian-binary, control.tar.*, data.tar.*. Raises DebError
         if the data is not an ar archive or a header has a wrong form, and what _data raises."""
-        data = self._data
-        if not data.startswith(b"!<arch>\n"):
-            raise DebError(f"{self.source}: not a .deb file (no ar header)")
-        members: dict[str, bytes] = {}
-        pos = 8
-        while pos + 60 <= len(data):
-            try:
-                name = data[pos : pos + 16].decode().strip().rstrip("/")
-                size = int(data[pos + 48 : pos + 58].decode().strip())
-            except ValueError as e:  # also UnicodeDecodeError
-                raise DebError(f"{self.source}: an ar header of a wrong form at {pos}: {e}") from e
-            members[name] = data[pos + 60 : pos + 60 + size]
-            pos += 60 + size + size % 2  # each member starts at an even offset
-        return members
+        try:
+            return {m.name: m.read() for m in arfile.ArFile(fileobj=io.BytesIO(self._data))}
+        except (arfile.ArError, OSError, ValueError) as e:  # ArMember raises OSError and ValueError
+            raise DebError(f"{self.source}: not a .deb file: {e}") from e
 
     def _tar(self, prefix: str) -> tarfile.TarFile:
         """Returns the open tar of the first member whose name starts with prefix. Raises DebError if the
@@ -133,7 +120,7 @@ class Package:
                 call, so this is NotFound also for a question.
             DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
                 correct, the data is not a .deb file, or the package has no control file.
-            Unreachable: the server does not answer.
+            Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time."""
         with self._tar("control.tar") as tar:
             try:
@@ -141,7 +128,7 @@ class Package:
                 f = tar.extractfile(member) if member else None
                 if f is None:
                     raise DebError(f"{self.source}: the package has no control file")
-                return _fields(f.read().decode(errors="replace"))
+                return _fields(deb822.Deb822(f.read().decode(errors="replace")))
             except TAR_ERRORS as e:
                 raise DebError(f"{self.source}: control.tar: {e}") from e
 
@@ -156,7 +143,7 @@ class Package:
                 call, so this is NotFound also for a question.
             DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
                 correct, or the data is not a .deb file.
-            Unreachable: the server does not answer.
+            Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time."""
         return sorted(p for p, m in self._files.items() if not m.isdir())
 
@@ -172,7 +159,7 @@ class Package:
                 call, so this is NotFound also for a question.
             DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
                 correct, or the data is not a .deb file.
-            Unreachable: the server does not answer.
+            Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time."""
         path = _path(path)
         for _ in range(16):
@@ -200,7 +187,7 @@ class Package:
                 file at the path (as file() gives None).
             DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
                 correct, or the data is not a .deb file.
-            Unreachable: the server does not answer.
+            Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time.
             Error: dest cannot be written."""
         data = self.file(path)
@@ -233,7 +220,8 @@ class Repository:
             base = self.url
             if self.suite != "/":
                 base += f"dists/{self.suite}/{self.component}/binary-{arch}/"
-            self._index[arch] = [_fields(block) for block in _read_index(base, self.timeout).split("\n\n")]
+            text = _read_index(base, self.timeout)
+            self._index[arch] = [_fields(p) for p in deb822.Deb822.iter_paragraphs(text, use_apt_pkg=False)]
         return self._index[arch]
 
     def versions(self, name: str, arch: str = "amd64") -> list[str]:
@@ -246,7 +234,7 @@ class Repository:
             NotFound: the repository has no Packages index (404 for Packages.xz, Packages.gz and Packages).
             DebError: the server refuses the index (.code), the index cannot be decompressed, or a version
                 in the index has a wrong form.
-            Unreachable: the server does not answer.
+            Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time."""
         found = {e.get("Version", "") for e in self._entries(arch) if _matches(e, name, arch)} - {""}
         try:
@@ -266,7 +254,7 @@ class Repository:
             NotFound: the repository has no Packages index (404 for Packages.xz, Packages.gz and Packages).
             DebError: the server refuses the index (.code), the index cannot be decompressed, or a version
                 in the index has a wrong form.
-            Unreachable: the server does not answer.
+            Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time."""
         versions = [version] if version else self.versions(name, arch)
         for e in self._entries(arch):
@@ -332,19 +320,15 @@ def _read_index(base: str, timeout: float) -> str:
 
 
 def _get(url: str, timeout: float) -> bytes:
-    """Returns the body of the URL. Raises NotFound for 404; DebError for another refusal (.code) or a
-    broken answer; Unreachable or WaitTimeout (from no_answer) if the server does not answer."""
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout) as res:
-            return bytes(res.read())
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            raise NotFound(f"GET {url}: {e.code} {e.reason}") from e
-        raise DebError(f"GET {url}: {e.code} {e.reason}", e.code) from e
-    except http.client.HTTPException as e:
-        raise DebError(f"GET {url}: the answer broke: {e}") from e
-    except (urllib.error.URLError, OSError) as e:
-        raise no_answer(f"GET {url}", e, timeout) from e
+    """Returns the body of the URL. Raises NotFound for 404; DebError for another refusal (.code) or an
+    answer of a wrong form; Unreachable or WaitTimeout (from _http.errors) if the server does not answer
+    or the connection breaks."""
+    with _http.errors(f"GET {url}", timeout, DebError), _http.client(timeout) as client:
+        res = client.get(url)
+        if res.status_code == 404:
+            raise NotFound(f"GET {url}: 404 {res.reason_phrase}")
+        _http.check(res)
+        return res.content
 
 
 def _decompress(source: str, name: str, data: bytes) -> bytes:
@@ -368,18 +352,10 @@ def _path(name: str) -> str:
     return posixpath.normpath("/" + name.lstrip("./")) if name not in (".", "./") else "/"
 
 
-def _fields(text: str) -> dict[str, str]:
-    """Returns the fields of a control block. A continuation line starts with a space. A line with no
-    ":" is left out. Raises nothing."""
-    fields: dict[str, str] = {}
-    key = ""
-    for line in text.splitlines():
-        if line[:1] in (" ", "\t") and key:
-            fields[key] += "\n" + line.strip()
-        elif ":" in line:
-            key, _, value = line.partition(":")
-            fields[key] = value.strip()
-    return fields
+def _fields(paragraph: deb822.Deb822) -> dict[str, str]:
+    """Returns the fields of a deb822 paragraph as a dict. A continuation line has no leading space:
+    "a test\n more text" gives "a test\nmore text". Raises nothing."""
+    return {key: "\n".join(line.strip() for line in value.splitlines()) for key, value in paragraph.items()}
 
 
 @functools.total_ordering

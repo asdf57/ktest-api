@@ -7,8 +7,7 @@ import os
 import re
 from typing import TYPE_CHECKING, TypeAlias
 
-from .errors import Error, InvalidValue, JSONError, Unreachable, WaitTimeout
-from .result import WaitResult
+from .errors import InvalidValue, JSONError
 
 if TYPE_CHECKING:
     from .node import Node
@@ -74,12 +73,3 @@ def progress_line(what: str, elapsed: float, timeout: float, status: object = No
     """Returns the "still waiting" line of a long wait, with the status if it is not None. Raises nothing."""
     line = f"still waiting: {what} ({elapsed:.0f}s of {timeout:.0f}s)"
     return f"{line}: {status}" if status is not None else line
-
-
-def no_answer(what: str, e: OSError, timeout: float) -> Error:
-    """Returns the error for an HTTP request with no HTTP answer: WaitTimeout if the time ran out,
-    Unreachable for each other cause (connection, DNS, TLS). urllib puts the cause of a URLError in its
-    reason. Raises nothing: the caller raises the returned error."""
-    if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
-        return WaitTimeout(f"{what}: an answer", WaitResult(False, timeout, str(e)))
-    return Unreachable(f"{what}: {e}")

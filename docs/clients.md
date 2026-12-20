@@ -74,8 +74,8 @@ longer than `timeout`.
 ## Files from container images
 
 `ktest_api.registry` gets one file from an image in a registry. It does not need Docker, a Docker
-socket or a platform. It uses only the Python standard library. Thus it also works in a small
-container (for example Alpine).
+socket or a platform. It needs only Python and httpx. Thus it also works in a small container
+(for example Alpine).
 
 ```python
 from ktest_api.registry import Image
@@ -98,8 +98,8 @@ img.extract("/flannel", "./flannel")  # writes the file with its mode
 
 ## Files from Debian packages
 
-`ktest_api.deb` gets files from a .deb package. It does not need apt, dpkg or a platform. It uses
-only the Python standard library.
+`ktest_api.deb` gets files from a .deb package. It does not need apt, dpkg or a platform. It needs
+only Python, httpx and python-debian.
 
 ```python
 from ktest_api.deb import Package, Repository
