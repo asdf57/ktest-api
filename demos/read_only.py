@@ -9,8 +9,6 @@ import os
 
 import ktest_api
 
-INVENTORY = os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml")
-SSH_KEY = os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None
 NODE = os.environ.get("KTEST_NODE", "beelink")
 
 log = logging.getLogger("read_only")
@@ -18,7 +16,7 @@ log = logging.getLogger("read_only")
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
-    with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY, read_only=True) as api:
+    with ktest_api.Platform(read_only=True) as api:
         log.info("%d nodes, %d pods in kube-system", len(api.k8s.nodes()), len(api.k8s.pods("kube-system")))
         try:
             api.k8s.cordon(NODE)

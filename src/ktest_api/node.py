@@ -37,7 +37,7 @@ from .journal import NodeJournal
 from .net import NetNS
 from .systemd import Systemd
 from .result import Boot, Handle, Result, WaitResult
-from ._util import Duration, abs_path, name_of, seconds, utc_seconds
+from ._util import Duration, abs_path, name_of, seconds, setting, utc_seconds
 
 if TYPE_CHECKING:
     from .kubernetes import K8sNode
@@ -681,11 +681,11 @@ class Nodes:
         with ktest_api.Nodes("hosts.yaml", ssh_key="~/.ssh/id_ed25519") as hosts:
             hosts.get("worker-1").run("uname -r")
 
-    inventory: an Ansible inventory file, INI or YAML. Its hosts are the nodes, with ansible_host
-        (default: the host name), ansible_port, ansible_user, ansible_ssh_common_args and
-        ansible_ssh_private_key_file. ansible-inventory reads it, so group_vars and host_vars apply. A
-        host with ansible_connection=local is not a node.
-    ssh_key: the private key for each node. Default: the SSH agent and ~/.ssh/config.
+    inventory: an Ansible inventory file, INI or YAML. Default: $KTEST_INVENTORY. Its hosts are the
+        nodes, with ansible_host (default: the host name), ansible_port, ansible_user,
+        ansible_ssh_common_args and ansible_ssh_private_key_file. ansible-inventory reads it, so
+        group_vars and host_vars apply. A host with ansible_connection=local is not a node.
+    ssh_key: the private key for each node. Default: $KTEST_SSH_KEY, else the SSH agent and ~/.ssh/config.
     user: the SSH user for each node. It replaces ansible_user. Default: ansible_user, then the user
         that ssh selects (~/.ssh/config, then the local login name).
     ssh_options: ssh -o options, for example ["ProxyJump=bastion", "StrictHostKeyChecking=yes"].
@@ -702,12 +702,12 @@ class Nodes:
 
     A node command runs as the SSH user. With sudo=True, it runs under sudo (not for the user root).
 
-    Raises NotFound if the inventory does not exist. Raises AnsibleError if ansible-inventory cannot
-    read it (see __init__)."""
+    Raises InvalidValue if no inventory is given, NotFound if the inventory does not exist. Raises
+    AnsibleError if ansible-inventory cannot read it (see __init__)."""
 
     def __init__(
         self,
-        inventory: str,
+        inventory: str | None = None,
         *,
         ssh_key: str | None = None,
         user: str | None = None,
@@ -718,14 +718,18 @@ class Nodes:
     ) -> None:
         """Read the hosts of the inventory with ansible-inventory. It connects to no node.
 
-        Raises NotFound if the inventory file does not exist. Raises AnsibleError if ansible-inventory is
-        not found or fails, WaitTimeout if it does not end in 300 seconds, and JSONError if its output has
-        a wrong form or has no group "all". Raises Error if share_connections cannot make its local
-        directory."""
-        path = abs_path(inventory)
+        Raises InvalidValue if inventory is None and KTEST_INVENTORY is not set, NotFound if the inventory
+        file does not exist. Raises AnsibleError if ansible-inventory is not found or fails, WaitTimeout if
+        it does not end in 300 seconds, and JSONError if its output has a wrong form or has no group
+        "all". Raises Error if share_connections cannot make its local directory."""
+        given = setting(inventory, "KTEST_INVENTORY")
+        if given is None:
+            raise InvalidValue("no inventory: pass inventory= or set KTEST_INVENTORY")
+        path = abs_path(given)
         if not os.path.exists(path):
-            raise NotFound(f"no inventory at {inventory}")
-        self._ssh = SSHClient(abs_path(ssh_key) if ssh_key else "", list(ssh_options))
+            raise NotFound(f"no inventory at {given}")
+        key = setting(ssh_key, "KTEST_SSH_KEY")
+        self._ssh = SSHClient(abs_path(key) if key else "", list(ssh_options))
         self._ansible = Ansible(path, project_dir=project_dir)
         self._inventory_data: dict[str, InventoryEntry] | None = None
         self._group_vars: dict[str, dict[str, Any]] | None = None

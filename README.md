@@ -41,7 +41,7 @@ with ktest_api.Nodes("hosts.yaml", ssh_key="~/.ssh/id_ed25519") as hosts:  # the
     worker = hosts.get("worker-1")           # None if the inventory has no host worker-1
     worker.run("uname -r")
 
-with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as api:  # both, linked
+with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519", kubeconfig="~/.kube/lab") as api:  # both
     node = api.node("worker-1")              # None if the inventory has no host worker-1
     print(node.run("uname -r").stdout)
     node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", sudo=True)

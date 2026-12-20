@@ -11,8 +11,6 @@ import sys
 
 import ktest_api
 
-INVENTORY = os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml")
-SSH_KEY = os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None
 NODE = os.environ.get("KTEST_NODE", "beelink")
 NAMESPACE = "ktest-api-demo-objects"
 LABEL, NOTE = "ktest-demo/role", "ktest-demo/note"
@@ -30,7 +28,7 @@ def node_values(api: ktest_api.Platform, node: str) -> tuple[str | None, str | N
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
-    with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
+    with ktest_api.Platform() as api:
         api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)  # the rest of an earlier run
         namespace = api.k8s.namespace(NAMESPACE)  # a Handle: undo() deletes the namespace and its objects
 

@@ -7,14 +7,11 @@ The demo uses the first two nodes of the inventory.
 """
 
 import logging
-import os
 
 from typing import Any
 
 import ktest_api
 
-INVENTORY = os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml")
-SSH_KEY = os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None
 NAMESPACE = "ktest-api-demo-probe"
 LABELS = {"app": "latency-check"}  # the labels of the demo: ktest-api adds none
 
@@ -36,7 +33,7 @@ def pod(name: str, node: str) -> dict[str, Any]:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
-    with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
+    with ktest_api.Platform() as api:
         a, b = list(api.nodes)[:2]
 
         # Each change returns a Handle with the old state. The namespace handle knows if the namespace

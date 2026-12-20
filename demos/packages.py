@@ -8,13 +8,10 @@ installed".
 """
 
 import logging
-import os
 
 import ktest_api
 from ktest_api.deb import InstalledPackage, Repository, Version
 
-INVENTORY = os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml")
-SSH_KEY = os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None
 REPOSITORY = "https://pkgs.k8s.io/core:/stable:/v1.31/deb/"
 PACKAGES = ("kubelet", "kubeadm", "kubectl", "kubernetes-cni", "cri-tools")
 
@@ -38,7 +35,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     repo = Repository(REPOSITORY)
     newest = {name: (repo.versions(name) or ["?"])[0] for name in PACKAGES}
-    with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
+    with ktest_api.Platform() as api:
         # All nodes at the same time.
         found = api.nodes.run(installed)
         for node, packages in zip(api.nodes, found):

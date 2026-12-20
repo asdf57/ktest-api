@@ -23,8 +23,6 @@ from collections.abc import Callable
 
 import ktest_api
 
-INVENTORY = os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml")
-SSH_KEY = os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None
 NODE = os.environ.get("KTEST_NODE", "beelink")
 REBOOT_COMMAND = os.environ.get("KTEST_REBOOT_COMMAND", "")
 # In the lab, the platform operator controls the power of the nodes. This script asks the operator
@@ -53,7 +51,7 @@ def reboot_start(node: ktest_api.Node) -> Callable[[], object] | None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
-    with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
+    with ktest_api.Platform() as api:
         node = api.node(NODE)
         if node is None:
             raise SystemExit(f"no node {NODE} in the inventory")

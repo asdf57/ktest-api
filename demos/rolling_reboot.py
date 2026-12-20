@@ -9,12 +9,9 @@ running can be half done: run the demo again.
 """
 
 import logging
-import os
 
 import ktest_api
 
-INVENTORY = os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml")
-SSH_KEY = os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None
 GROUP = "workers"  # the inventory group to reboot
 
 log = logging.getLogger("rolling_reboot")
@@ -32,7 +29,7 @@ def not_ready(api: ktest_api.Platform, nodes: ktest_api.NodeGroup) -> list[str]:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
-    with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
+    with ktest_api.Platform() as api:
         for node in api.nodes.group(GROUP):
             down = not_ready(api, api.nodes.others(node))
             if down:

@@ -12,15 +12,12 @@ The product must be installed. make kind in ktest installs it on the kind cluste
 """
 
 import logging
-import os
 
 from typing import Any
 
 import ktest_api
 from ktest_api.shields import API_VERSION, KIND, Shields
 
-INVENTORY = os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml")
-SSH_KEY = os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None
 NAMESPACE = "ktest-api-demo-shields"
 
 log = logging.getLogger("crd_extension")
@@ -45,7 +42,7 @@ def log_result(result: ktest_api.Expectation) -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
-    with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
+    with ktest_api.Platform() as api:
         shields = Shields(api)
         if not shields.installed():
             raise SystemExit("Shields is not installed: make kind in ktest installs it (hack/shields.yaml)")

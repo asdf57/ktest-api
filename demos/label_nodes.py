@@ -7,12 +7,9 @@ DRY_RUN is True: the demo only logs the changes. Set DRY_RUN to False to set the
 """
 
 import logging
-import os
 
 import ktest_api
 
-INVENTORY = os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml")
-SSH_KEY = os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None
 GROUPS = ["workers", "infra"]  # the first group of a node that is in this list gives its role
 DRY_RUN: bool = True
 
@@ -21,7 +18,7 @@ log = logging.getLogger("label_nodes")
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
-    with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
+    with ktest_api.Platform() as api:
         for node in api.nodes:
             role = next((g for g in GROUPS if g in node.inventory.groups), None)
             status = api.k8s.node(node)

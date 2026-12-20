@@ -7,13 +7,14 @@ Back to the [README](../README.md).
 ktest-api (the logger "ktest_api") show in the same output. A demo has no command-line options.
 Run a demo from the root of the checkout, for example `uv run python demos/tour_node.py`.
 
-The settings are constants at the top of each demo. The defaults are for the reboot lab. For a
-different cluster, set these environment variables:
+`Platform()` gets the inventory, the SSH key and the kubeconfig from the environment. The other
+settings are constants at the top of each demo. Their defaults are for the reboot lab. Set these
+environment variables:
 
-- `KTEST_INVENTORY`: the Ansible inventory.
-- `KTEST_SSH_KEY`: the SSH key. An empty value selects the SSH agent.
+- `KTEST_INVENTORY`: the Ansible inventory. `Platform` reads it.
+- `KTEST_SSH_KEY`: the SSH key. `Platform` reads it. Without it, SSH uses the agent.
+- `KTEST_KUBECONFIG`: the kubeconfig. `Platform` reads it.
 - `KTEST_NODE`: the node that the demo uses.
-- `KUBECONFIG`: the kubeconfig.
 - `KTEST_REBOOT_COMMAND`: a reboot command on this machine (only `reboot.py` and
   `reboot_timeline.py`). If it is not set, the demo uses the operator script of the lab. If that
   script does not exist, the demo uses `systemctl reboot` over SSH.

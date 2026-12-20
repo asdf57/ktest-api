@@ -47,6 +47,12 @@ def name_of(node: "Node | str") -> str:
     return node.name
 
 
+def setting(value: str | None, env: str) -> str | None:
+    """Returns the value of a constructor keyword, else the environment variable env, else None. An empty
+    value counts as no value. Raises nothing."""
+    return value or os.environ.get(env) or None
+
+
 def abs_path(p: str) -> str:
     """Returns the absolute local path, with ~ expanded. Raises nothing."""
     return os.path.abspath(os.path.expanduser(p))

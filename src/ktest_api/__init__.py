@@ -8,7 +8,7 @@ is one consumer: the `t` of a scenario gives the objects of a Platform.
 
     import ktest_api
 
-    with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as p:
+    with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519", kubeconfig="~/.kube/lab") as p:
         node = p.node("worker-1")
         print(node.run("uname -r").stdout)
         demo = p.k8s.namespace("demo")      # a Handle

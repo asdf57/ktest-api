@@ -5,14 +5,11 @@ that restart, and the errors of the kubelet in the last hour. The demo changes n
 """
 
 import logging
-import os
 
 from collections import Counter
 
 import ktest_api
 
-INVENTORY = os.environ.get("KTEST_INVENTORY", "/homelab/inventory/inventory.yaml")
-SSH_KEY = os.environ.get("KTEST_SSH_KEY", "~/.ssh/id_ansible_mgmt") or None
 
 log = logging.getLogger("node_facts")
 
@@ -21,7 +18,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     # Platform() reads the kubeconfig and the inventory. It records nothing and changes nothing. The
     # end of the with block stops the local SSH processes.
-    with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
+    with ktest_api.Platform() as api:
         for node in api.nodes:
             # A command runs as the SSH user, exactly as written. These commands need no root.
             kernel, uptime = node.run("uname -r; cut -d' ' -f1 /proc/uptime").stdout.split()

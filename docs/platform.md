@@ -9,11 +9,23 @@ shows the three classes.
 A program with its own configuration file (ktest has a site file) reads the file itself. Then it
 gives the values to the keywords.
 
+## Settings from the environment
+
+The constructors take three settings from the environment if the keyword is not given. They read no
+other environment variable. A program that gives each keyword does not depend on the environment.
+
+| Keyword      | Classes               | Environment variable | Without both                         |
+|--------------|-----------------------|----------------------|--------------------------------------|
+| `inventory`  | `Nodes`, `Platform`   | `KTEST_INVENTORY`    | `InvalidValue`                       |
+| `ssh_key`    | `Nodes`, `Platform`   | `KTEST_SSH_KEY`      | no key: the SSH agent and `~/.ssh/config` |
+| `kubeconfig` | `Kubernetes`, `Platform` | `KTEST_KUBECONFIG` | `InvalidValue`                       |
+
 ## Kubernetes
 
 `Kubernetes(kubeconfig=None, *, context=None, read_only=False)` reaches the cluster through its API:
 
-- `kubeconfig`: the kubeconfig file. The default is `$KUBECONFIG`, then `~/.kube/config`.
+- `kubeconfig`: the kubeconfig file. The default is `$KTEST_KUBECONFIG`. ktest-api does not read
+  `$KUBECONFIG` or `~/.kube/config`.
 - `context`: the context of the kubeconfig. The default is its `current-context`.
 - `read_only`: `True` makes the client refuse each request that is not a GET. It also refuses a GET
   of the subresources `exec`, `attach`, `portforward` and `proxy`. The client raises `ReadOnlyError`
@@ -23,16 +35,17 @@ gives the values to the keywords.
 
 ## Nodes
 
-`Nodes(inventory, *, ssh_key=None, user=None, ssh_options=(), project_dir=None, k8s_nodes=None,
+`Nodes(inventory=None, *, ssh_key=None, user=None, ssh_options=(), project_dir=None, k8s_nodes=None,
 share_connections=False)` reaches the hosts of an Ansible inventory over SSH:
 
-- `inventory`: an Ansible inventory file, INI or YAML. Its hosts are the nodes, with
+- `inventory`: an Ansible inventory file, INI or YAML. The default is `$KTEST_INVENTORY`. Its hosts are the nodes, with
   `ansible_host`, `ansible_port`, `ansible_user`, `ansible_ssh_common_args` and
   `ansible_ssh_private_key_file`. ktest-api reads the file with `ansible-inventory` of ansible-core
   (a dependency). Thus `group_vars/` and `host_vars/` also apply. A host with no `ansible_host`
   uses its name as its SSH address, as in Ansible. A host with `ansible_connection: local` (for
   example `localhost`) is not a node.
-- `ssh_key`: the private key for each node. Without it, SSH uses the agent and `~/.ssh/config`.
+- `ssh_key`: the private key for each node. The default is `$KTEST_SSH_KEY`. Without both, SSH uses
+  the agent and `~/.ssh/config`.
 - `user`: the SSH user for each node. It replaces `ansible_user`. Without `user` and
   `ansible_user`, SSH selects the user: first `~/.ssh/config`, then the local login name.
 - `ssh_options`: `ssh -o` options, for example
@@ -65,8 +78,8 @@ share_connections=False)` reaches the hosts of an Ansible inventory over SSH:
 Each class is independent. Thus a program can open one for each site:
 
 ```python
-lab = ktest_api.Platform(inventory="lab.yaml", ssh_key="~/.ssh/lab")
-prod = ktest_api.Platform(inventory="prod.yaml", kubeconfig="~/.kube/prod")
+lab = ktest_api.Platform(inventory="lab.yaml", ssh_key="~/.ssh/lab", kubeconfig="~/.kube/lab")
+prod = ktest_api.Platform(inventory="prod.yaml", ssh_key="~/.ssh/prod", kubeconfig="~/.kube/prod")
 lab.node("beelink").run("uname -r")
 prod.k8s.pods("kube-system")
 ```
@@ -95,7 +108,7 @@ uv run ipython
 
 ```python
 from ktest_api import Platform
-api = Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519")
+api = Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519", kubeconfig="~/.kube/lab")
 node = api.node("beelink")                # None if the inventory has no host beelink
 node.cri.containers(state="exited")
 ```

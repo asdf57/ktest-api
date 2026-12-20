@@ -2,7 +2,7 @@
 
     import ktest_api
 
-    with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as p:
+    with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519", kubeconfig="~/.kube/lab") as p:
         p.node("worker-1").run("uname -r").stdout
         pod = p.k8s.apply({...})            # a Handle with the old state
         pod.undo()                          # only if you want the old state back
@@ -16,18 +16,19 @@ from collections.abc import Sequence
 from types import TracebackType
 
 from .ansible import Ansible
-from .errors import NotFound
+from .errors import InvalidValue, NotFound
 from .kubernetes import Kubernetes, Pod
 from .net import NetNS
 from .node import Node, Nodes
 from .wait import Wait
+from ._util import setting
 
 
 class Platform:
     """A site: the Kubernetes cluster, the nodes of an Ansible inventory, the waits and Ansible. Each part
     stands alone. Platform builds them for the same site, and it has the calls that need two parts:
 
-        with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as lab:
+        with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519", kubeconfig="~/.kube/lab") as lab:
             lab.node("worker-1").run("uname -r")
             lab.k8s.cordon("worker-1")
             pod = lab.k8s.pods("kube-system")[0]
@@ -40,13 +41,16 @@ class Platform:
     read_only=True makes the Kubernetes client read-only: each k8s action raises ReadOnlyError and
     sends nothing. It has no effect on the nodes and on Ansible.
 
-    Raises NotFound if the kubeconfig or the inventory does not exist, KubeError or AnsibleError if one
-    is not valid, and Unreachable or WaitTimeout if the cluster does not answer."""
+    The inventory, the SSH key and the kubeconfig come from the keywords, else from $KTEST_INVENTORY,
+    $KTEST_SSH_KEY and $KTEST_KUBECONFIG. The constructors read no other environment variable.
+
+    Raises InvalidValue if there is no inventory or no kubeconfig, NotFound if one does not exist,
+    KubeError or AnsibleError if one is not valid, and Unreachable or WaitTimeout if the cluster does not answer."""
 
     def __init__(
         self,
         *,
-        inventory: str,
+        inventory: str | None = None,
         ssh_key: str | None = None,
         user: str | None = None,
         ssh_options: Sequence[str] = (),
@@ -60,15 +64,20 @@ class Platform:
         ansible-inventory. It changes nothing on the site.
 
         Raises:
+            InvalidValue: no inventory or no kubeconfig: the keyword is None and its environment variable
+                (KTEST_INVENTORY, KTEST_KUBECONFIG) is not set.
             NotFound: the kubeconfig or the inventory does not exist.
             KubeError: the kubeconfig is not valid, or the API refuses the node list (a StatusError).
             JSONError: the answer of the API or the output of ansible-inventory has a wrong form.
             AnsibleError: ansible-inventory is not found or cannot read the inventory.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s, or ansible-inventory does not end in 300 s."""
+        given = setting(inventory, "KTEST_INVENTORY")
+        if given is None:
+            raise InvalidValue("no inventory: pass inventory= or set KTEST_INVENTORY")
         self.k8s = Kubernetes(kubeconfig, context=context, read_only=read_only)
         self.nodes = Nodes(
-            inventory,
+            given,
             ssh_key=ssh_key,
             user=user,
             ssh_options=ssh_options,
@@ -77,7 +86,7 @@ class Platform:
             share_connections=share_connections,
         )
         self.wait = Wait(self.k8s)
-        self.ansible = Ansible(inventory, project_dir=project_dir)
+        self.ansible = Ansible(given, project_dir=project_dir)
 
     def node(self, name: str) -> Node | None:
         """The node by its Kubernetes name, its inventory name or its address. It sends nothing.

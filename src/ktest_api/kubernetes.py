@@ -21,7 +21,7 @@ from ._kube import ListOptions, Ref, applyable, decode, is_not_found
 from ._proc import Deadline
 from ._json import api_object, dig, field_dict, field_int, field_list, field_values, plain
 from .result import Handle
-from ._util import Duration, abs_path, name_of, seconds
+from ._util import Duration, abs_path, name_of, seconds, setting
 from ._values import RestartKind, ScaleKind
 
 if TYPE_CHECKING:
@@ -341,26 +341,31 @@ class Pod:
 class Kubernetes:
     """A Kubernetes cluster, through its API.
 
-        k8s = ktest_api.Kubernetes("~/.kube/config")
+        k8s = ktest_api.Kubernetes("~/.kube/lab")
         k8s.pods("kube-system")
 
-    kubeconfig: the kubeconfig file. Default: $KUBECONFIG, then ~/.kube/config.
+    kubeconfig: the kubeconfig file. Default: $KTEST_KUBECONFIG. ktest-api does not read $KUBECONFIG
+        or ~/.kube/config.
     context: the context of the kubeconfig to use. Default: its current-context.
     read_only: True makes the client refuse each request other than GET, and a GET of the subresources
         exec, attach, portforward and proxy. It raises ReadOnlyError and sends nothing. Thus each action
         raises ReadOnlyError, and each question works. Default: False.
 
-    Raises NotFound if there is no kubeconfig. Raises KubeError if it is not valid."""
+    Raises InvalidValue if no kubeconfig is given, NotFound if the file does not exist, and KubeError if
+    it is not valid."""
 
     def __init__(self, kubeconfig: str | None = None, *, context: str | None = None, read_only: bool = False) -> None:
         """Read the kubeconfig. Sends no request to the API.
 
         Raises:
+            InvalidValue: kubeconfig is None and KTEST_KUBECONFIG is not set.
             NotFound: the kubeconfig file does not exist.
             KubeError: the kubeconfig cannot be read, is not valid, or has no such context."""
-        path = kubeconfig or os.environ.get("KUBECONFIG") or "~/.kube/config"
+        path = setting(kubeconfig, "KTEST_KUBECONFIG")
+        if path is None:
+            raise InvalidValue("no kubeconfig: pass kubeconfig= or set KTEST_KUBECONFIG")
         if not os.path.exists(os.path.expanduser(path)):
-            raise NotFound(f"no kubeconfig at {path}: give kubeconfig or set KUBECONFIG")
+            raise NotFound(f"no kubeconfig at {path}")
         self._api = KubeClient(abs_path(path), context or "", read_only)
         self.host: str = self._api.host  # the URL of the API server
 
