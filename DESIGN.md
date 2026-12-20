@@ -49,7 +49,7 @@ If yes, the feature is policy. Put it in the consumer.
 consumer (ktest, a script, the MCP server)
    │
    ├─ Kubernetes(kubeconfig)          ─► _kube.py      a small REST client for the API server
-   ├─ Nodes(inventory, kubernetes=)   ─► _ssh.py       OpenSSH; optional master connections
+   ├─ Nodes(inventory, k8s_nodes=)    ─► _ssh.py       OpenSSH; optional master connections
    │                                     _inventory.py the inventory hosts, matched to the cluster
    ├─ Ansible(inventory)              ─► ansible.py    ansible-playbook and ansible-inventory
    ├─ Wait(kubernetes)
@@ -61,10 +61,11 @@ consumer (ktest, a script, the MCP server)
   types in `result.py`): `Kubernetes` holds the client of the API server (`kubernetes.api`).
   `Nodes` holds the SSH client and the inventory. Each object calls its client directly: there is
   no layer between them, and no global state. A program can open more than one client of each kind.
-- **The link** (`Nodes(..., kubernetes=k8s)`): each inventory host that matches a Kubernetes node
-  gets the Kubernetes name. A node can then answer Kubernetes questions (`node.pods()`,
-  `node.cordon()`), and a pod can run commands in its network namespace (`pod.netns.run()`). `Platform` makes this
-  link, and adds `wait` and `ansible`.
+- **No links between the clients.** `Kubernetes`, `Nodes`, `Wait` and `Ansible` hold no reference
+  to each other. `Nodes(..., k8s_nodes=k8s.nodes())` takes the Kubernetes nodes as data: each
+  inventory host that matches one gets the Kubernetes name. A `Node` is the machine over SSH; its
+  Kubernetes view is `k8s.node(node)`. A `Pod` is data. `Platform` builds the four for one site,
+  and it alone has the calls that need two of them: `pod_netns(pod)`.
 - **Shared connections** (`share_connections=True`): one local SSH master process for each node.
   The default is off: each command opens its own SSH connection. `close()` stops the processes and
   changes nothing on the site. Python calls `close()` at exit (`atexit`). This is the one automatic
@@ -77,7 +78,7 @@ consumer (ktest, a script, the MCP server)
   the result. A parser raises `JSONError` if a value that it needs is missing (the private
   helpers in `_json.py`).
 - **Network** (`net.py`): a node has a host network namespace (`node.netns`), and a pod has one
-  network namespace (`pod.netns`). Both are a `NetNS`. A command or a probe runs in the namespace,
+  network namespace (`platform.pod_netns(pod)`). Both are a `NetNS`. A command or a probe runs in the namespace,
   with the tools of the node; a pod namespace is entered with `nsenter`. Thus a pod needs no tools.
   The objects follow the real system: a part that an object has is an attribute (`node.netns`,
   `node.cri`), not a base class.
@@ -104,7 +105,7 @@ Each public function or method is a question or an action. Its name tells which.
   for its own work (`node.journal.entries()`, a probe with `nsenter`, `node.replace_file()`) uses sudo,
   and its docstring tells this.
 - **Durations** are seconds or strings ("10m"). Each remote call and each wait has a timeout.
-- **Wrappers** exist only for core operations (`k8s.namespace`, `k8s.label`, `node.cordon`). The
+- **Wrappers** exist only for core operations (`k8s.namespace`, `k8s.label`, `k8s.cordon`). The
   general call (`k8s.apply` with a full manifest, `node.run`) always works.
 
 ## 5. Changes and undo
@@ -119,7 +120,7 @@ old state. The handle keeps the old state in memory. `handle.undo()` restores it
 | `k8s.namespace(n)` | whether the namespace existed | deletes the namespace only if the call made it |
 | `k8s.label`, `k8s.annotate`, `k8s.patch` (merge) | the old value of each changed key | sets the old values again |
 | `k8s.scale` | the old replica count | scales back |
-| `node.cordon()` | the old value of `spec.unschedulable` | sets the old value again |
+| `k8s.cordon(node)` | the old value of `spec.unschedulable` | sets the old value again |
 | `node.replace_file()` | the original file, kept on the node | moves the original back |
 | `node.run(cmd)` | no handle: a command has no known inverse | - |
 
@@ -128,7 +129,7 @@ old state. The handle keeps the old state in memory. `handle.undo()` restores it
 - The handle is in memory. If the process stops, the handle is lost. A consumer that must clean up
   after a crash writes a cleanup that finds the state itself. These actions make that possible:
   - `k8s.delete` does not fail if the object does not exist.
-  - `node.uncordon()` sets `unschedulable` to false, also if it is false.
+  - `k8s.uncordon(node)` sets `unschedulable` to false, also if it is false.
   - `node.restore_file(path)` moves the original back if it exists, and does nothing if not.
 
 ## 6. Errors

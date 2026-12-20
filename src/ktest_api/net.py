@@ -1,5 +1,5 @@
 """Network namespaces and network checks. A node has a host network namespace (node.netns). A pod
-has one network namespace (pod.netns), which ktest-api enters from the node of the pod:
+has one network namespace (Platform.pod_netns(pod)), which ktest-api enters from the node of the pod:
 
     a, b = t.k8s.pods("demo")
     a.netns.probe(b.netns).run().expect_reachable()                 # ping from a's netns to b's IP
@@ -342,7 +342,7 @@ def parse_iptables_save(text: str) -> dict[str, list[str]]:
 
 class NetNS:
     """A network namespace: the host namespace of a node (node.netns), or the namespace of a pod
-    (pod.netns). The commands run on the node, with the tools of the node. They enter the namespace
+    (Platform.pod_netns(pod)). The commands run on the node, with the tools of the node. They enter the namespace
     of a pod with nsenter, as root. Thus a pod needs no tools."""
 
     def __init__(self, node: "Node", pod: "Pod | None" = None) -> None:

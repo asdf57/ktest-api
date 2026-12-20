@@ -25,10 +25,10 @@ def main() -> None:
         for node in api.nodes:
             # A command runs as the SSH user, exactly as written. These commands need no root.
             kernel, uptime = node.run("uname -r; cut -d' ' -f1 /proc/uptime").stdout.split()
-            status = node.status()  # a typed NodeStatus, or None if the node is not in the cluster
+            status = api.k8s.node(node)  # a typed K8sNode, or None if the node is not in the cluster
             kubelet = status.kubelet_version if status else "?"
             conditions = status.conditions if status else {}
-            pods = node.pods()
+            pods = api.k8s.pods(node=node)
             restarts = Counter({p.name: p.restarts for p in pods if p.restarts})
             # node.journal.entries() needs root for its own work, so it uses sudo. Its docstring tells this.
             errors = node.journal.entries(units=["kubelet"], priority="err", since="-1h")

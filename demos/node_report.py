@@ -34,13 +34,13 @@ def main() -> None:
         os_name, kernel, uptime, cpus, mem_mb, containerd, cgroupfs = host
         cgroup = "v2" if cgroupfs == "cgroup2fs" else "v1"
 
-        # The data of the API for the same node: a typed NodeStatus.
-        status = node.status()
+        # The data of the API for the same node: a typed K8sNode.
+        status = api.k8s.node(node)
         kubelet = status.kubelet_version if status else "?"
         conditions = status.conditions if status else {}
         allocatable = status.allocatable if status else {}
 
-        pods = node.pods()
+        pods = api.k8s.pods(node=node)
         states = Counter(p.state for p in pods)
         restarting = sorted((p for p in pods if p.restarts), key=lambda p: -p.restarts)[:5]
 

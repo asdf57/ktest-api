@@ -26,7 +26,7 @@ logging.basicConfig(level=logging.INFO).
 
 from ._util import Duration, seconds
 from .ansible import Ansible
-from .kubernetes import Event, NodeStatus, Workload, Kubernetes, Pod
+from .kubernetes import Event, K8sNode, Kubernetes, Pod, Taint, Workload
 from .journal import KERNEL_PROBLEMS, Journal, JournalBoot, JournalEntry, NodeJournal
 from .node import Certificate, Filesystem, InventoryHost, Node, NodeGroup, Nodes, Process
 from .systemd import BootTimeline, Systemd, Unit
@@ -73,6 +73,7 @@ __all__ = [
     "JournalEntry",
     "KERNEL_PROBLEMS",
     "KubeError",
+    "K8sNode",
     "Kubernetes",
     "Limit",
     "LinkInfo",
@@ -83,7 +84,7 @@ __all__ = [
     "Node",
     "NodeGroup",
     "NodeJournal",
-    "NodeStatus",
+    "Taint",
     "Workload",
     "Nodes",
     "Platform",

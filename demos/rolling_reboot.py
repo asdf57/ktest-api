@@ -20,11 +20,11 @@ GROUP = "workers"  # the inventory group to reboot
 log = logging.getLogger("rolling_reboot")
 
 
-def not_ready(nodes: ktest_api.NodeGroup) -> list[str]:
+def not_ready(api: ktest_api.Platform, nodes: ktest_api.NodeGroup) -> list[str]:
     """The names of the nodes that are not Ready in the API."""
     names = []
     for n in nodes:
-        status = n.status()
+        status = api.k8s.node(n)
         if status is None or not status.ready:
             names.append(n.name)
     return names
@@ -34,7 +34,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
         for node in api.nodes.group(GROUP):
-            down = not_ready(api.nodes.others(node))
+            down = not_ready(api, api.nodes.others(node))
             if down:
                 raise SystemExit(f"not rebooting {node.name}: these nodes are not Ready: {', '.join(down)}")
             # One action: read the boot ID, start the reboot (default: systemctl reboot over SSH),

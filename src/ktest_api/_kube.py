@@ -3,7 +3,6 @@ node and pod reads that the waits need. The official kubernetes package reads th
 sends the requests: certificates, tokens, exec plugins and TLS. This module adds API discovery from
 kind to resource (in memory, for each client), server-side apply and the errors of ktest-api."""
 
-import builtins
 import copy
 import json
 import threading
@@ -22,7 +21,6 @@ from kubernetes.config.config_exception import ConfigException
 from ._util import PROGRESS_EVERY, progress_line
 from .errors import KubeError, StatusError
 from ._proc import Deadline
-from ._inventory import Discovered
 
 JSON = dict[str, Any]
 
@@ -334,21 +332,6 @@ class Client:
                 raise KubeError(f"delete {ref}: timed out")
 
     # --- typed reads ---
-
-    def discover_nodes(self, deadline: Deadline) -> builtins.list[Discovered]:
-        try:
-            listing = self.request(deadline, "GET", "/api/v1/nodes") or {}
-        except KubeError as e:
-            raise KubeError(f"listing nodes: {e}") from None
-        nodes = []
-        for n in listing.get("items") or []:
-            addresses = [a for a in (n.get("status") or {}).get("addresses") or [] if a.get("address")]
-            ip = next((str(a.get("address")) for a in addresses if a.get("type") == "InternalIP"), "")
-            name = (n.get("metadata") or {}).get("name")
-            if not name:
-                raise KubeError("listing nodes: a Node with no name")
-            nodes.append(Discovered(str(name), ip, [str(a.get("address")) for a in addresses]))
-        return nodes
 
     def server_version(self, deadline: Deadline) -> str:
         info = self.request(deadline, "GET", "/version") or {}

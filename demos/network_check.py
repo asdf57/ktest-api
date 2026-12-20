@@ -42,7 +42,8 @@ def check(api: ktest_api.Platform) -> None:
     # until() returns the first true value: here the running pod.
     pod = api.wait.until(lambda: next(iter(api.k8s.running_pods(NAMESPACE)), None), timeout="3m", what="pod running")
 
-    eth0 = pod.netns.interface("eth0")
+    netns = api.pod_netns(pod)  # the network namespace of the pod, on its node
+    eth0 = netns.interface("eth0")
     if eth0 is None:
         raise SystemExit(f"{pod.label}: no eth0")
     log.info("%s on %s: eth0 %s, MTU %d", pod.label, NODE, ", ".join(eth0.addresses), eth0.mtu)
@@ -53,7 +54,7 @@ def check(api: ktest_api.Platform) -> None:
     api_ip = address.get("ip", "")
 
     for other in api.nodes:
-        result = pod.netns.probe(other.netns).count(5).run()
+        result = netns.probe(other.netns).count(5).run()
         ok = all(
             [
                 result.expect_reachable(),
@@ -71,7 +72,7 @@ def check(api: ktest_api.Platform) -> None:
             verdict(ok),
         )
     if api_ip:
-        result = pod.netns.probe(api_ip).count(5).run()
+        result = netns.probe(api_ip).count(5).run()
         log.info(
             "  -> API server %s: %d/%d back %s",
             api_ip,
@@ -85,7 +86,7 @@ def check(api: ktest_api.Platform) -> None:
     # drops the packets.
     for remote in api.nodes.others(NODE):
         if remote.has_file("/sys/class/net/flannel.1"):
-            fits = pod.netns.probe(remote.netns.at("flannel.1")).run().expect_mtu(eth0.mtu)
+            fits = netns.probe(remote.netns.at("flannel.1")).run().expect_mtu(eth0.mtu)
             log.info("  path MTU %d over VXLAN to %s: %s", eth0.mtu, remote.name, verdict(fits))
 
 

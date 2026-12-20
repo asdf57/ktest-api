@@ -54,7 +54,7 @@ with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as 
 - `kubeconfig`: the kubeconfig file. The default is `$KUBECONFIG`, then `~/.kube/config`.
 - `context`: the context of the kubeconfig. The default is its `current-context`.
 
-`Nodes(inventory, ssh_key=None, user=None, ssh_options=(), project_dir=None, kubernetes=None,
+`Nodes(inventory, ssh_key=None, user=None, ssh_options=(), project_dir=None, k8s_nodes=None,
 share_connections=False)`
 reaches the hosts of an Ansible inventory over SSH:
 
@@ -72,19 +72,21 @@ reaches the hosts of an Ansible inventory over SSH:
   does not check the SSH host keys and does not record them.
 - `project_dir`: the directory where `ansible-inventory` runs. The default is the directory of the
   inventory.
-- `kubernetes`: the cluster of the nodes. An inventory host is a Kubernetes node if its name or
-  its `ansible_host` is the name or one of the addresses of the node (InternalIP, ExternalIP or
-  Hostname). Then `node.name` is the Kubernetes name, `node.address` is the address for SSH, and
-  `node.inventory_name` is the name in the inventory. `nodes.get()` accepts each of the three. The
-  Kubernetes questions of a node (`node.pods()`, `node.cordon()`) and `pod.netns` need the cluster.
+- `k8s_nodes`: the nodes of a cluster, from `Kubernetes.nodes()`. It is data: `Nodes` keeps no link
+  to the cluster. An inventory host is a Kubernetes node if its name or its `ansible_host` is the
+  name or one of the addresses of the node (InternalIP, ExternalIP or Hostname). Then `node.name`
+  is the Kubernetes name, `node.address` is the address for SSH, and `node.inventory_name` is the
+  name in the inventory. `nodes.get()` accepts each of the three.
 - `share_connections`: keep one local SSH master process for each node. All commands to the node
   go through it, so a command needs no new SSH login (about 5 ms in place of 100 to 300 ms). Use
   it for a program that runs many commands. Stop the processes with `with` or `close()`. Python
   also calls `close()` at exit. Without it, each command opens its own SSH connection, unless
   `~/.ssh/config` sets `ControlMaster`.
 
-`Platform(inventory=..., kubeconfig=..., ...)` is `Kubernetes` and `Nodes(..., kubernetes=k8s)`
-for one site, with `api.wait` (`Wait`) and `api.ansible` (`Ansible`). It takes the keywords of both.
+`Kubernetes`, `Nodes`, `Wait` and `Ansible` each stand alone: none of them holds another.
+`Platform(inventory=..., kubeconfig=..., ...)` builds the four for one site (`api.k8s`,
+`api.nodes`, `api.wait`, `api.ansible`), and it has the calls that need two of them:
+`api.pod_netns(pod)` (a pod in the API, entered over SSH on its node). It takes the keywords of all.
 
 Each client is independent, so a program can open one for each site:
 
@@ -114,7 +116,7 @@ under sudo. A str runs in `sh`. A list is an exact command with no shell:
 `node.run(["iptables-save", "-t", "nat"], sudo=True)` sends
 `sudo -n -- iptables-save -t nat`, so a sudoers rule can allow exactly that command. A method that needs root for its own work uses sudo, and its
 docstring tells this: for example `node.journal.entries()`, `node.replace_file()`,
-`pod.netns.run()` and the network probes. ktest-api does not check the SSH host keys
+`api.pod_netns(pod).run()` and the network probes. ktest-api does not check the SSH host keys
 and does not record them.
 
 `netns.run(argv)` runs an exact command in a network namespace. A shell is
@@ -133,7 +135,7 @@ A change returns a `Handle`. The handle keeps the old state in memory:
 | `k8s.apply(manifest)` | applies each old object again, or deletes an object that did not exist |
 | `k8s.namespace(name)` | deletes the namespace, if the call made it |
 | `k8s.label`, `k8s.annotate`, `k8s.patch` (merge or strategic), `k8s.scale` | sets the old values of the changed keys |
-| `node.cordon()`, `node.uncordon()` | sets the old value of `spec.unschedulable` |
+| `k8s.cordon(node)`, `k8s.uncordon(node)` | sets the old value of `spec.unschedulable` |
 | `node.replace_file(path, content)` | moves the original file back (also `node.restore_file(path)`) |
 
 Nothing calls `undo()` unless the caller calls it. If the process stops, the
@@ -162,7 +164,7 @@ file itself, and gives the values to the keywords.
 A part that a node has is an attribute of the node, with its own methods: `node.netns` (the host
 network namespace), `node.cri` (the container runtime), `node.journal` (the systemd journal),
 `node.systemd`, `node.dpkg` (the installed packages) and `node.inventory` (its entry in the Ansible
-inventory). A pod has `pod.netns`.
+inventory). A `Node` is the machine over SSH. Its view in Kubernetes is `api.k8s.node(node)`.
 
 Each object that ktest-api understands is a typed class (`Pod`, `Sandbox`, `Container`,
 `Interface`, `Unit`, `Process`, ...). Use its fields first. Raw data is a plain `dict`: the
@@ -183,11 +185,14 @@ all properties or fields (more data).
   for common kernel problems: hung tasks, OOM kills, Oops), `node.filesystems()` (size, use and inodes, as `df`),
   `node.certificate(path)` (the subject and the end date), `node.real_path(path)` (the path after the
   symlinks, or None), the network methods (`ktest_api.net`).
-- `node.status()` (and `api.k8s.node_status(node)`): the node in the Kubernetes API as a typed
-  `NodeStatus`, or `None` if the node is not in the cluster: `ready`, `conditions`
-  (`{"Ready": "True", ...}`), `unschedulable`, `boot_id`, `kubelet_version`, `capacity` and
-  `allocatable` (`{"pods": "110", ...}`), and `raw`. It has only fields that each Kubernetes version
-  since 1.23 has. A field that the kubelet has not reported yet is empty.
+- `api.k8s.node(node)` and `api.k8s.nodes()`: the Node object of the API as a typed `K8sNode`, or
+  `None` if the node is not in the cluster. It is the whole object, as `kubectl get node -o yaml`:
+  `labels`, `annotations`, `unschedulable`, `taints`, `pod_cidrs`, `ready`, `conditions`
+  (`{"Ready": "True", ...}`), `internal_ip`, `addresses`, `capacity` and `allocatable`
+  (`{"pods": "110", ...}`), `boot_id`, `kubelet_version`, `kernel_version`, `container_runtime`, and
+  `raw`. It has only fields that each Kubernetes version since 1.23 has. A field that the kubelet has
+  not reported yet is empty. `api.k8s.pods(node=node)` gives the pods on a node.
+  `api.k8s.cordon(node)` and `uncordon(node)` return a `Handle`.
 - `api.k8s.logs(namespace, pod, container=None, tail=None, previous=False)`: the log of a container
   from the API, also the log before a restart.
 - The inventory: `node.inventory.groups` and `node.inventory.hostvars` give the groups and the merged vars of one
@@ -204,22 +209,23 @@ all properties or fields (more data).
   - Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c, argv)`,
     `pull(image)`.
 - `api.k8s`: `apply`, `get`, `list`, `pods`, `namespace`, `label`, `patch`,
-  `delete`, `scale`.
-- Typed reads of `api.k8s`: `node_status(node)` and `node_statuses()` give `NodeStatus`.
+  `delete`, `scale`, `cordon`, `uncordon`.
+- Typed reads of `api.k8s`: `node(node)` and `nodes()` give `K8sNode`.
   `workload(kind, name, ns)` and `workloads(kind, ns, selector)` give a `Workload` (a Deployment,
   StatefulSet or DaemonSet): `desired`, `ready`, `updated`, `available` and `rolled_out`.
   `events(ns, object_name, warnings_only)` gives the `Event`s, oldest first.
 - A `Pod` (from `api.k8s.pods(...)` or `pod(...)`): `name`, `namespace`, `node`, `phase`,
   `state`, `ready`, `restarts`, `ips` (the IP addresses from `status.podIPs`, IPv4 and IPv6) and
-  `raw` (the full object). `pod.netns` is the network namespace of the pod: `pod.netns.interfaces()`
-  and `pod.netns.address_of()` read the addresses inside the pod.
+  `raw` (the full object). A `Pod` is data: it has no link to the nodes. `api.pod_netns(pod)` is
+  the network namespace of the pod: `api.pod_netns(pod).interfaces()` and `.address_of()` read the
+  addresses inside the pod.
 - `api.wait`: `node_ready`, `pods_settled`, `new_boot`, `until`. A long wait writes a "still waiting"
   line each 60 seconds. `until(..., status=fn)` adds the return value of `fn()` to the line.
   `report_every="5s"` writes the line more often.
 - `api.ansible.play(...)`: an Ansible play. `ktest_api.Ansible(inventory)` gives the same without a
   cluster.
 - `ktest_api.net`: network namespaces and probes. `node.netns` is the host network namespace of a
-  node, and `pod.netns` the namespace of a pod. `a.netns.probe(b.netns).run()` pings from one
+  node, and `api.pod_netns(pod)` the namespace of a pod. `a.probe(b).run()` (two NetNS) pings from one
   namespace to another. `b.netns.at("eth0.100")` addresses one interface. When the target is a
   namespace, tcpdump in the target sees on which interface the pings arrive. Each
   version of tcpdump works. If a part of the probe cannot see its data (for example, tcpdump is not
@@ -301,7 +307,7 @@ install it. In ktest, `make kind` installs it (`hack/shields.yaml`).
 ## Network interfaces and devices
 
 An `Interface` is a Linux network interface (a `net_device`): `node.netns.interface(name)`
-or `pod.netns.interface(name)`. Its methods run `ethtool` in the same network namespace.
+or `api.pod_netns(pod).interface(name)`. Its methods run `ethtool` in the same network namespace.
 A `Device` is the hardware behind an interface: one device on a bus, mostly a PCI
 function. All the methods are questions. They change nothing.
 

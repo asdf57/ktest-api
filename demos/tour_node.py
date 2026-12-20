@@ -37,9 +37,9 @@ def main() -> None:
         res = node.run("systemctl is-active kubelet containerd", check=False)
         log.info("units: %s rc %d", res.lines(), res.rc)
 
-        # The node as the API has it (a typed NodeStatus, .raw for the other fields), and as the
+        # The node as the API has it (a typed K8sNode, .raw for the whole object), and as the
         # inventory has it.
-        status = node.status()
+        status = api.k8s.node(node)
         taints = status.raw.get("spec", {}).get("taints", []) if status else []
         log.info(
             "kubelet %s | taints %s | groups %s | ansible_host %s",

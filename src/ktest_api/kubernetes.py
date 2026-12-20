@@ -16,20 +16,18 @@ from typing import TYPE_CHECKING, Any, get_args
 
 from . import _values
 from .errors import InvalidValue, Error
-from . import _inventory as inv
 from ._kube import Client as KubeClient
 from ._kube import ListOptions, Ref, applyable, decode
 from .errors import StatusError
 from ._kube import is_not_found
 from ._proc import Deadline
 from ._json import dig, items, plain
-from .net import NetNS
 from .result import Handle
 from ._util import Duration, abs_path, name_of, seconds
 from ._values import RestartKind, ScaleKind
 
 if TYPE_CHECKING:
-    from .node import Node, Nodes
+    from .node import Node
 
 log = logging.getLogger("ktest_api")
 
@@ -54,42 +52,70 @@ def inverse_merge(old: Any, patch: Any) -> Any:
     return back
 
 
-@dataclass
-class NodeStatus:
-    """A Node as the API shows it. It has only fields that each Kubernetes version since 1.23 has. A
-    field that the kubelet has not reported yet has its empty value."""
+@dataclass(frozen=True)
+class Taint:
+    key: str
+    value: str
+    effect: str  # "NoSchedule", "PreferNoSchedule" or "NoExecute"
 
-    name: str
-    ready: bool  # the condition Ready is "True"
+
+@dataclass
+class K8sNode:
+    """A Node object of the Kubernetes API, as `kubectl get node <name> -o yaml` shows it. It has only
+    fields that each Kubernetes version since 1.23 has. A field that the kubelet has not reported yet
+    has its empty value. .raw is the whole object."""
+
+    name: str  # metadata
+    labels: dict[str, str]
+    annotations: dict[str, str]
+    unschedulable: bool  # spec: the node is cordoned
+    taints: list[Taint]
+    pod_cidrs: list[str]
+    ready: bool  # status: the condition Ready is "True"
     conditions: dict[str, str]  # each condition: {"Ready": "True", "MemoryPressure": "False", ...}
-    unschedulable: bool  # spec.unschedulable: the node is cordoned
-    boot_id: str  # status.nodeInfo.bootID, or ""
-    kubelet_version: str  # status.nodeInfo.kubeletVersion, or ""
-    capacity: dict[str, str]  # status.capacity: {"pods": "110", "cpu": "4", ...}, or {}
-    allocatable: dict[str, str]  # status.allocatable, or {}
-    raw: dict[str, Any] = field(compare=False, repr=False)  # the API object
+    internal_ip: str  # the first InternalIP, or ""
+    addresses: list[str]  # each address: InternalIP, ExternalIP, Hostname
+    capacity: dict[str, str]  # {"pods": "110", "cpu": "4", ...}, or {}
+    allocatable: dict[str, str]
+    boot_id: str  # status.nodeInfo, or ""
+    kubelet_version: str
+    kernel_version: str
+    container_runtime: str  # for example "containerd://2.3.4"
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the whole API object
 
     @classmethod
-    def from_raw(cls, raw: dict[str, Any]) -> "NodeStatus":
-        """The status of a Node object of the API. A missing field gets its empty value.
+    def from_raw(cls, raw: dict[str, Any]) -> "K8sNode":
+        """The node of an API object. A missing field gets its empty value.
 
         Returns:
-            The NodeStatus.
+            The K8sNode.
 
         Raises:
             Nothing."""
-        status = raw.get("status") or {}
+        meta, spec, status = raw.get("metadata") or {}, raw.get("spec") or {}, raw.get("status") or {}
         info = status.get("nodeInfo") or {}
         conditions = {str(c.get("type")): str(c.get("status")) for c in status.get("conditions") or [] if c.get("type")}
+        addresses = [a for a in status.get("addresses") or [] if a.get("address")]
         return cls(
-            name=str((raw.get("metadata") or {}).get("name") or ""),
+            name=str(meta.get("name") or ""),
+            labels={str(k): str(v) for k, v in (meta.get("labels") or {}).items()},
+            annotations={str(k): str(v) for k, v in (meta.get("annotations") or {}).items()},
+            unschedulable=bool(spec.get("unschedulable")),
+            taints=[
+                Taint(str(t.get("key") or ""), str(t.get("value") or ""), str(t.get("effect") or ""))
+                for t in spec.get("taints") or []
+            ],
+            pod_cidrs=[str(c) for c in spec.get("podCIDRs") or ([spec["podCIDR"]] if spec.get("podCIDR") else [])],
             ready=conditions.get("Ready") == "True",
             conditions=conditions,
-            unschedulable=bool((raw.get("spec") or {}).get("unschedulable")),
-            boot_id=str(info.get("bootID") or ""),
-            kubelet_version=str(info.get("kubeletVersion") or ""),
+            internal_ip=next((str(a.get("address")) for a in addresses if a.get("type") == "InternalIP"), ""),
+            addresses=[str(a.get("address")) for a in addresses],
             capacity={str(k): str(v) for k, v in (status.get("capacity") or {}).items()},
             allocatable={str(k): str(v) for k, v in (status.get("allocatable") or {}).items()},
+            boot_id=str(info.get("bootID") or ""),
+            kubelet_version=str(info.get("kubeletVersion") or ""),
+            kernel_version=str(info.get("kernelVersion") or ""),
+            container_runtime=str(info.get("containerRuntimeVersion") or ""),
             raw=raw,
         )
 
@@ -203,7 +229,7 @@ class Event:
 
 @dataclass
 class Pod:
-    """A pod as the API reports it. pod.netns is its network namespace, on its node (ktest_api.net)."""
+    """A pod as the API reports it. Platform.pod_netns(pod) is its network namespace, on its node."""
 
     namespace: str
     name: str
@@ -216,12 +242,10 @@ class Pod:
     deleting: bool
     ips: list[str]  # status.podIPs: the IP addresses of the pod (IPv4 and IPv6); empty before it has one
     raw: dict[str, Any] = field(compare=False, repr=False)  # the API object
-    _nodes: "Nodes | None" = field(default=None, compare=False, repr=False)  # None: the pod cannot run commands
 
     @classmethod
-    def from_raw(cls, raw: dict[str, Any], nodes: "Nodes | None" = None) -> "Pod":
-        """The pod of an API object. Without nodes, pod.netns raises Error. A missing field gets its
-        empty value.
+    def from_raw(cls, raw: dict[str, Any]) -> "Pod":
+        """The pod of an API object. A missing field gets its empty value.
 
         Returns:
             The Pod.
@@ -252,7 +276,6 @@ class Pod:
             deleting=deleting,
             ips=[str(p.get("ip")) for p in items(raw, "status", "podIPs") if p.get("ip")],
             raw=raw,
-            _nodes=nodes,
         )
 
     @property
@@ -265,26 +288,6 @@ class Pod:
         Raises:
             Nothing."""
         return f"{self.namespace}/{self.name}"
-
-    @property
-    def netns(self) -> NetNS:
-        """The network namespace of the pod, on its node. ktest-api enters it with nsenter, as root.
-
-        Returns:
-            The NetNS of the pod.
-
-        Raises:
-            Error: the pod is not on a node yet, or it came from a Kubernetes client without Nodes (use a
-                Platform), or the node of the pod is not in the inventory."""
-        if self._nodes is None:
-            raise Error(f"pod {self.label}: no SSH access to its node: get it from Platform.k8s.pods()")
-        if not self.node:
-            raise Error(f"pod {self.label} is not scheduled on a node")
-        try:
-            node = self._nodes.get(self.node)
-        except KeyError as e:
-            raise Error(f"pod {self.label}: its node {self.node} is not in the inventory") from e
-        return NetNS(node, self)
 
     @property
     def runtime_uid(self) -> str:
@@ -328,7 +331,6 @@ class Kubernetes:
             raise Error(f"no kubeconfig at {path}: give kubeconfig or set KUBECONFIG")
         self._api = KubeClient(abs_path(path), context or "")
         self.host: str = self._api.host  # the URL of the API server
-        self.nodes: "Nodes | None" = None  # Nodes(kubernetes=self) sets it: then pod.run works
 
     def version(self) -> str:
         """The version of the API server, for example "v1.31.2".
@@ -339,16 +341,6 @@ class Kubernetes:
         Raises:
             KubeError: the API refuses the call or does not answer."""
         return self._api.server_version(Deadline(30))
-
-    def discover(self) -> builtins.list[inv.Discovered]:
-        """The nodes of the cluster, with their addresses (for Nodes(kubernetes=...)).
-
-        Returns:
-            One entry for each node.
-
-        Raises:
-            KubeError: the API refuses the call or does not answer."""
-        return self._api.discover_nodes(Deadline(60))
 
     def apply(self, manifest: str | Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> Handle:
         """Server-side apply YAML or JSON text, a dict, or a list of dicts, as it is.
@@ -476,7 +468,7 @@ class Kubernetes:
             label_selector=selector,
             field_selector=fields,
         )
-        pods = [Pod.from_raw(i, self.nodes) for i in objs]
+        pods = [Pod.from_raw(i) for i in objs]
         if name:
             pattern = re.compile(name)
             pods = [p for p in pods if pattern.search(p.name)]
@@ -616,27 +608,50 @@ class Kubernetes:
         patch = {"spec": {"template": {"metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": stamp}}}}}
         self.patch("apps/v1", kind, name, patch, namespace=namespace, type="strategic")
 
-    def node_status(self, node: "Node | str") -> NodeStatus | None:
-        """The status of a node in the API.
+    def node(self, node: "Node | str") -> K8sNode | None:
+        """The Node object of a node in the API.
 
         Returns:
-            The NodeStatus, or None if the node is not in the API.
+            The K8sNode, or None if the node is not in the API.
 
         Raises:
             InvalidValue: the node name has a wrong form.
             KubeError: the API refuses the call or does not answer."""
         raw = self.get("v1", "Node", name_of(node))
-        return NodeStatus.from_raw(raw) if raw is not None else None
+        return K8sNode.from_raw(raw) if raw is not None else None
 
-    def node_statuses(self) -> builtins.list[NodeStatus]:
-        """The status of each node in the API.
+    def nodes(self) -> builtins.list[K8sNode]:
+        """The Node objects of each node in the API.
 
         Returns:
-            The NodeStatus of each node.
+            The K8sNode of each node.
 
         Raises:
             KubeError: the API refuses the call or does not answer."""
-        return [NodeStatus.from_raw(raw) for raw in self.list("v1", "Node")]
+        return [K8sNode.from_raw(raw) for raw in self.list("v1", "Node")]
+
+    def cordon(self, node: "Node | str") -> Handle:
+        """Stop new pods on the node (spec.unschedulable).
+
+        Returns:
+            A Handle. Its undo() sets the old value again.
+
+        Raises:
+            InvalidValue: the node name has a wrong form.
+            KubeError: the API refuses the call or does not answer."""
+        return self.patch("v1", "Node", name_of(node), {"spec": {"unschedulable": True}})
+
+    def uncordon(self, node: "Node | str") -> Handle:
+        """Let new pods run on the node again. It does nothing if the node is not cordoned. Thus a cleanup
+        can call it in each case.
+
+        Returns:
+            A Handle. Its undo() sets the old value again.
+
+        Raises:
+            InvalidValue: the node name has a wrong form.
+            KubeError: the API refuses the call or does not answer."""
+        return self.patch("v1", "Node", name_of(node), {"spec": {"unschedulable": False}})
 
     def workload(self, kind: RestartKind, name: str, namespace: str) -> Workload | None:
         """A Deployment, StatefulSet or DaemonSet (apps/v1).

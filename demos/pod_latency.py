@@ -35,9 +35,9 @@ def pause_pod(name: str) -> dict[str, Any]:
     }
 
 
-def ping(source: ktest_api.Pod, destination: ktest_api.Pod) -> float:
+def ping(api: ktest_api.Platform, source: ktest_api.Pod, destination: ktest_api.Pod) -> float:
     """The average RTT of 10 pings, in ms."""
-    result = source.netns.probe(destination.netns).count(10).run()
+    result = api.pod_netns(source).probe(api.pod_netns(destination)).count(10).run()
     return result.rtt_avg or 0.0
 
 
@@ -58,12 +58,12 @@ def main() -> None:
             )
             a, b = sorted(api.k8s.pods(NAMESPACE), key=lambda p: p.name)
 
-            before = ping(a, b)
-            a.netns.run(["tc", "qdisc", "add", "dev", "eth0", "root", "netem", "delay", f"{DELAY_MS}ms"])
-            during = ping(a, b)
+            before = ping(api, a, b)
+            api.pod_netns(a).run(["tc", "qdisc", "add", "dev", "eth0", "root", "netem", "delay", f"{DELAY_MS}ms"])
+            during = ping(api, a, b)
             # The qdisc is in the pod: the namespace delete also removes it.
-            a.netns.run(["tc", "qdisc", "del", "dev", "eth0", "root"])
-            after = ping(a, b)
+            api.pod_netns(a).run(["tc", "qdisc", "del", "dev", "eth0", "root"])
+            after = ping(api, a, b)
         finally:
             namespace.undo()
 

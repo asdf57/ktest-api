@@ -4,7 +4,6 @@ runner of a Platform send their calls to plain Python functions. Each call has a
 
 # pylint: disable=protected-access  # the fake platform sets the clients of the objects
 
-import builtins
 import threading
 import unittest
 import urllib.parse
@@ -12,7 +11,6 @@ from collections.abc import Callable
 from typing import Any, TypeAlias, override
 
 from ktest_api import Ansible, Kubernetes, Node, Nodes, Platform, Result, Wait
-from ktest_api._inventory import Discovered
 from ktest_api._kube import ListOptions, Ref
 from ktest_api.errors import StatusError
 from ktest_api._proc import Deadline
@@ -101,9 +99,6 @@ class FakeKube:
             raise StatusError(404, "NotFound", f"pods {params['pod']} not found")
         return str(text).encode()
 
-    def discover_nodes(self, _deadline: Deadline) -> builtins.list[Discovered]:
-        return []
-
 
 class FakeRunner:
     """The Ansible runner: "inventory" and "group_vars"."""
@@ -127,15 +122,13 @@ def fake_platform(fake: Fake) -> Platform:
     ktest_api._inventory.Node)."""
     k8s = Kubernetes.__new__(Kubernetes)
     k8s._api = FakeKube(fake)  # ty: ignore[invalid-assignment]
-    k8s.host, k8s.nodes = FakeKube.host, None
+    k8s.host = FakeKube.host
     nodes = Nodes.__new__(Nodes)
-    nodes.kubernetes = k8s
     nodes._ssh = FakeSSH(fake)  # ty: ignore[invalid-assignment]
     nodes._ansible = FakeRunner(fake)  # ty: ignore[invalid-assignment]
     nodes._inventory_data = nodes._group_vars = None
     nodes._lock, nodes._sockets = threading.Lock(), ""
     nodes._nodes = [Node(spec, nodes, nodes._ssh) for spec in fake.handle("node_list", [])]
-    k8s.nodes = nodes
     p = Platform.__new__(Platform)
     p.k8s, p.nodes, p.wait = k8s, nodes, Wait(k8s)
     p.ansible = Ansible.__new__(Ansible)

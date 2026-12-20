@@ -65,7 +65,7 @@ def main() -> None:
             log.info("  last log lines: %s", (node.cri.logs(worst, tail=3) or "").strip().splitlines())
 
         # Get the pods of the same node from the API.
-        pods = node.pods()
+        pods = api.k8s.pods(node=node)
         log.info("API: %d pods scheduled here (%s)", len(pods), dict(Counter(p.state for p in pods)))
 
         # Find the pods where the two sources do not agree. Compare the runtime UIDs.

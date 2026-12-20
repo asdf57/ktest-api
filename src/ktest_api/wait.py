@@ -16,7 +16,7 @@ from .result import WaitResult
 from .errors import WaitTimeout
 from ._util import Duration, name_of, seconds
 
-from .kubernetes import NodeStatus
+from .kubernetes import K8sNode
 
 if TYPE_CHECKING:
     from .kubernetes import Kubernetes
@@ -59,7 +59,7 @@ class Wait:
         while True:
             status = "the API does not answer"
             try:
-                st = self._k8s.node_status(name) or NodeStatus.from_raw({})
+                st = self._k8s.node(name) or K8sNode.from_raw({})
             except KubeError as e:
                 last: Any = str(e)
             else:
@@ -164,7 +164,7 @@ class Wait:
     def _boot_changed(self, node: "Node | str", old_boot_id: str) -> bool:
         """True if the API reports a boot ID other than old_boot_id."""
         try:
-            status = self._k8s.node_status(node)
+            status = self._k8s.node(node)
             current = status.boot_id if status is not None else ""
         except (KubeError, JSONError):
             return False  # the API can be unreachable while the node reboots

@@ -16,21 +16,25 @@ from collections.abc import Sequence
 from types import TracebackType
 
 from .ansible import Ansible
-from .kubernetes import Kubernetes
+from .errors import Error
+from .kubernetes import Kubernetes, Pod
+from .net import NetNS
 from .node import Node, Nodes
 from .wait import Wait
 
 
 class Platform:
-    """The nodes of an Ansible inventory and the Kubernetes cluster that they are in, linked:
+    """A site: the Kubernetes cluster, the nodes of an Ansible inventory, the waits and Ansible. Each part
+    stands alone. Platform builds them for the same site, and it has the calls that need two parts:
 
         with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as lab:
             lab.node("worker-1").run("uname -r")
-            lab.node("worker-1").cordon()
-            lab.k8s.pods("kube-system")
+            lab.k8s.cordon("worker-1")
+            pod = lab.k8s.pods("kube-system")[0]
+            lab.pod_netns(pod).interfaces()
 
-    It is Kubernetes(kubeconfig, context=context) and Nodes(inventory, ..., kubernetes=k8s), with
-    wait (Wait) and ansible (Ansible) for the same cluster and inventory. See Nodes and Kubernetes for
+    It is Kubernetes(kubeconfig, context=context), Nodes(inventory, ..., k8s_nodes=k8s.nodes()),
+    Wait(k8s) and Ansible(inventory). See Nodes and Kubernetes for
     the keywords. A program can open one Platform for each site.
 
     Raises Error if the kubeconfig or the inventory is missing or not valid, or if the cluster does
@@ -55,7 +59,7 @@ class Platform:
             user=user,
             ssh_options=ssh_options,
             project_dir=project_dir,
-            kubernetes=self.k8s,
+            k8s_nodes=self.k8s.nodes(),
             share_connections=share_connections,
         )
         self.wait = Wait(self.k8s)
@@ -70,6 +74,22 @@ class Platform:
         Raises:
             KeyError: no node has the name or the address."""
         return self.nodes.get(name)
+
+    def pod_netns(self, pod: Pod) -> NetNS:
+        """The network namespace of a pod, on its node. ktest-api enters it with nsenter, as root.
+
+        Returns:
+            The NetNS of the pod.
+
+        Raises:
+            Error: the pod is not on a node yet, or its node is not in the inventory."""
+        if not pod.node:
+            raise Error(f"pod {pod.label} is not scheduled on a node")
+        try:
+            node = self.nodes.get(pod.node)
+        except KeyError as e:
+            raise Error(f"pod {pod.label}: its node {pod.node} is not in the inventory") from e
+        return NetNS(node, pod)
 
     def close(self) -> None:
         """Stop the local SSH master processes of share_connections. It changes nothing on the site.

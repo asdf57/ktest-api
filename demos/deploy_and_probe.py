@@ -50,7 +50,9 @@ def main() -> None:
                 what="both pods run",
             )
             src, dst = sorted(api.k8s.pods(NAMESPACE, selector="app=latency-check"), key=lambda p: p.name)
-            result = src.netns.probe(dst.netns).count(20).run()  # a measurement: it returns data, also for a failure
+            result = (
+                api.pod_netns(src).probe(api.pod_netns(dst)).count(20).run()
+            )  # a measurement: it returns data, also for a failure
             log.info(
                 "%s -> %s: %d of %d replies, rtt avg %s ms",
                 a.name,

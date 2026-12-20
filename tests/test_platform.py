@@ -85,12 +85,10 @@ class PlatformTest(unittest.TestCase):
     def test_nodes_without_a_cluster(self) -> None:
         with Nodes(self.cluster.config()["inventory"]) as hosts:
             self.assertEqual(hosts.get("a").run("echo hi").stdout, "hi\n")
-            with self.assertRaisesRegex(Error, "no Kubernetes cluster"):
-                hosts.get("a").cordon()
 
     def test_kubernetes_without_nodes(self) -> None:
         k8s = Kubernetes(self.cluster.config()["kubeconfig"])  # the fake API server has no nodes and no pods
-        self.assertEqual((k8s.discover(), k8s.pods()), ([], []))
+        self.assertEqual((k8s.nodes(), k8s.pods()), ([], []))
 
     def test_two_platforms_at_once(self) -> None:
         with self.session() as one, self.session() as two:

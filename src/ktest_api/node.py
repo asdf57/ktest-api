@@ -39,7 +39,7 @@ from .result import Boot, Handle, Result
 from ._util import Duration, abs_path, name_of, seconds, utc_seconds
 
 if TYPE_CHECKING:
-    from .kubernetes import Kubernetes, NodeStatus, Pod
+    from .kubernetes import K8sNode
     from .wait import Wait
 
 log = logging.getLogger("ktest_api")
@@ -203,15 +203,6 @@ class Node:
         self._spec = spec
         self._nodes = nodes
         self._ssh = ssh
-
-    def _k8s(self) -> "Kubernetes":
-        """The cluster of the node.
-
-        Raises Error if the nodes have no cluster (Nodes without kubernetes=)."""
-        k = self._nodes.kubernetes
-        if k is None:
-            raise Error(f"node {self.name}: no Kubernetes cluster: give Nodes(kubernetes=...), or use a Platform")
-        return k
 
     @override
     def __repr__(self) -> str:
@@ -537,63 +528,6 @@ class Node:
             raise CommandFailed(self.name, shlex.join(cmd), res)
         return parse_x509(path, res.stdout)
 
-    def pods(self) -> "builtins.list[Pod]":
-        """The pods that the API schedules on this node, in all namespaces.
-
-        Returns:
-            The pods. The list is empty if no pod is on the node.
-
-        Raises:
-            Error: the nodes have no Kubernetes cluster (Nodes without kubernetes=).
-            KubeError: the Kubernetes API refuses the call or does not answer."""
-        return self._k8s().pods(node=self)
-
-    def status(self) -> "NodeStatus | None":
-        """The status of this node in the Kubernetes API: Ready, the conditions, capacity, allocatable,
-        the boot ID and the kubelet version.
-
-        Returns:
-            The NodeStatus, or None if the node is not in the cluster.
-
-        Raises:
-            Error: the nodes have no Kubernetes cluster (Nodes without kubernetes=).
-            KubeError: the Kubernetes API refuses the call or does not answer."""
-        return self._k8s().node_status(self)
-
-    def k8s_object(self) -> dict[str, Any] | None:
-        """The Node object of the API for this node.
-
-        Returns:
-            The Node object, or None if the node is not in the cluster.
-
-        Raises:
-            Error: the nodes have no Kubernetes cluster (Nodes without kubernetes=).
-            KubeError: the Kubernetes API refuses the call or does not answer."""
-        return self._k8s().get("v1", "Node", self.name)
-
-    def cordon(self) -> Handle:
-        """Stop new pods on the node (spec.unschedulable).
-
-        Returns:
-            A Handle. Its undo() sets the old value again.
-
-        Raises:
-            Error: the nodes have no Kubernetes cluster (Nodes without kubernetes=).
-            KubeError: the Kubernetes API refuses the call or does not answer."""
-        return self._k8s().patch("v1", "Node", self.name, {"spec": {"unschedulable": True}})
-
-    def uncordon(self) -> Handle:
-        """Let new pods run on the node again. It does nothing if the node is not cordoned. Thus a cleanup
-        can call it in each case.
-
-        Returns:
-            A Handle. Its undo() sets the old value again.
-
-        Raises:
-            Error: the nodes have no Kubernetes cluster (Nodes without kubernetes=).
-            KubeError: the Kubernetes API refuses the call or does not answer."""
-        return self._k8s().patch("v1", "Node", self.name, {"spec": {"unschedulable": False}})
-
 
 class NodeGroup(builtins.list[Node]):
     """A list of nodes that can run a function on all of them at the same time."""
@@ -645,15 +579,13 @@ class Nodes:
         node through it. A command then needs no new SSH login. close() stops the processes. Python
         calls close() at exit. Default: False. Each command opens its own SSH connection, unless
         ~/.ssh/config sets ControlMaster.
-    kubernetes: the cluster of the nodes. Then a node that is in the cluster has its Kubernetes name
-        (it matches by name or address), the Kubernetes questions of a node work (node.pods(),
-        node.cordon()), and the pods of kubernetes.pods() can run commands (pod.run). The inventory
-        name stays in node.inventory_name.
+    k8s_nodes: the nodes of a cluster (Kubernetes.nodes()). Then a host that matches a Kubernetes node
+        by name or address gets its Kubernetes name. The inventory name stays in node.inventory_name.
+        Nodes keeps no link to the cluster: the Kubernetes calls are on Kubernetes.
 
     A node command runs as the SSH user. With sudo=True, it runs under sudo (not for the user root).
 
-    Raises Error if the inventory does not exist, if ansible-inventory cannot read it, or if the
-    cluster does not answer."""
+    Raises Error if the inventory does not exist, or if ansible-inventory cannot read it."""
 
     def __init__(
         self,
@@ -663,19 +595,20 @@ class Nodes:
         user: str | None = None,
         ssh_options: Sequence[str] = (),
         project_dir: str | None = None,
-        kubernetes: "Kubernetes | None" = None,
+        k8s_nodes: "Sequence[K8sNode] | None" = None,
         share_connections: bool = False,
     ) -> None:
         path = abs_path(inventory)
         if not os.path.exists(path):
             raise Error(f"no inventory at {inventory}")
-        self.kubernetes = kubernetes
         self._ssh = SSHClient(abs_path(ssh_key) if ssh_key else "", list(ssh_options))
         self._ansible = Ansible(path, project_dir=project_dir)
         self._inventory_data: dict[str, Any] | None = None
         self._group_vars: dict[str, dict[str, Any]] | None = None
         self._lock = threading.Lock()
-        discovered = kubernetes.discover() if kubernetes is not None else None
+        discovered = None
+        if k8s_nodes is not None:
+            discovered = [inv.Discovered(k.name, k.internal_ip, list(k.addresses)) for k in k8s_nodes]
         specs = inv.inventory_nodes(path, "")
         self._nodes = sorted(
             (Node(inv.node(spec, user or "", discovered), self, self._ssh) for spec in specs), key=lambda n: n.name
@@ -685,8 +618,6 @@ class Nodes:
             self._sockets = tempfile.mkdtemp(prefix="ktest-api-")
             self._ssh.multiplex(self._sockets)
             atexit.register(self.close)
-        if kubernetes is not None:
-            kubernetes.nodes = self
 
     def inventory_data(self) -> dict[str, Any]:
         """The hosts of the inventory with their groups and hostvars: {"hosts": {host: {"groups",

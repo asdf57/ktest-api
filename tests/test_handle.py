@@ -57,7 +57,7 @@ class K8sHandleTest(SDKTestCase):
     def test_cordon_returns_a_handle(self) -> None:
         self.answer("node_list", NODES)
         self.answer("k8s_get", {"spec": {}})
-        h = self.t.node("w1").cordon()
+        h = self.t.k8s.cordon("w1")
         self.assertEqual(self.calls[-1][1]["patch"], {"spec": {"unschedulable": True}})
         h.undo()
         self.assertEqual(self.calls[-1][1]["patch"], {"spec": {"unschedulable": None}})

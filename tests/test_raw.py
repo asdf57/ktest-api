@@ -12,7 +12,8 @@ from ktest_api import cri, deb, device, journal, kubernetes, net, node, osb, sys
 
 MODULES = (ktest_api, cri, deb, device, journal, kubernetes, net, node, osb, systemd)
 
-# Classes that ktest-api computes itself, or that hold a live object: no source to keep.
+# Classes that ktest-api computes itself, that hold a live object, or that are a part of a class with
+# raw (Taint of K8sNode): no source of their own to keep.
 COMPUTED = {
     "BootTimeline",
     "Boot",
@@ -24,6 +25,7 @@ COMPUTED = {
     "MlxParam",
     "ProbeResult",
     "Result",
+    "Taint",
     "Target",
     "TcState",
     "VfCount",
