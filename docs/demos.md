@@ -40,6 +40,7 @@ environment variables:
 | `deb_file.py` | a file from a Debian package in an apt repository (no platform) |
 | `concourse_log.py` | the log of a Concourse build or of one of its reruns (no platform) |
 | `nic.py` | the interfaces and devices of a node: ethtool, SR-IOV, devlink, Mellanox (read-only) |
+| `mellanox.py` | each Mellanox device of each node: PCI, SR-IOV, devlink, firmware, mlxconfig, and the count of cards, PFs and VFs (`Nodes`, read-only; mlxconfig takes about 4 s for each card) |
 | `kernel_cmdline.py` | the kernel command line, its iommu parameters and the cgroup version of each node (`Nodes`, read-only) |
 | `packages.py` | the Kubernetes packages on each node against the newest in the repository (read-only) |
 | `node_facts.py` | reads only: SSH, the API and the journal of each node; commands run as the SSH user |
