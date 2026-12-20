@@ -102,9 +102,9 @@ class AnsibleTest(unittest.TestCase):
             "workers": {"hosts": ["w1"]},
         }
         inv = parse_inventory(listing)
-        self.assertEqual(inv["hosts"]["cp1"]["groups"], ["cp", "k8s"])
-        self.assertEqual(inv["hosts"]["w1"]["groups"], ["k8s", "workers"])
-        self.assertEqual(inv["hosts"]["cp1"]["hostvars"]["api_port"], 6443)
+        self.assertEqual(inv["cp1"].groups, ["cp", "k8s"])
+        self.assertEqual(inv["w1"].groups, ["k8s", "workers"])
+        self.assertEqual(inv["cp1"].hostvars["api_port"], 6443)
 
     def test_group_vars_from_ansible_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as d:

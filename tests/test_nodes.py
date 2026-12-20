@@ -11,6 +11,7 @@ from _fake import SDKTestCase
 
 from ktest_api import InvalidValue, CommandFailed, Error, Node, Result
 from ktest_api._inventory import Node as SiteNode
+from ktest_api.ansible import InventoryEntry
 
 NODES = [
     SiteNode("cp1", "10.0.0.1", in_cluster=True),
@@ -21,13 +22,14 @@ NODES = [
     SiteNode("pat-i02", "10.1.1.124", in_cluster=True),  # listed by IP, found through ansible_host
 ]
 INVENTORY = {
-    "hosts": {
-        "cp1": {"groups": ["k8s", "k8s_coordinators"], "hostvars": {"api_port": 6443}},
-        "cp2": {"groups": ["k8s", "k8s_coordinators"], "hostvars": {"api_port": 6443, "etcd_member": True}},
-        "w1": {"groups": ["k8s", "k8s_workers"], "hostvars": {}},
-        "10.1.1.123": {"groups": ["infra"], "hostvars": {"kube_host_name": "pat-i01"}},
-        "pat-2": {"groups": ["infra"], "hostvars": {"ansible_host": "10.1.1.124"}},
-    },
+    h.name: h
+    for h in [
+        InventoryEntry("cp1", ["k8s", "k8s_coordinators"], {"api_port": 6443}),
+        InventoryEntry("cp2", ["k8s", "k8s_coordinators"], {"api_port": 6443, "etcd_member": True}),
+        InventoryEntry("w1", ["k8s", "k8s_workers"], {}),
+        InventoryEntry("10.1.1.123", ["infra"], {"kube_host_name": "pat-i01"}),
+        InventoryEntry("pat-2", ["infra"], {"ansible_host": "10.1.1.124"}),
+    ]
 }
 GROUP_VARS = {"all": {"site_name": "lab"}, "k8s": {"k8s_version": "1.31"}, "k8s_coordinators": {"api_port": 6443}}
 

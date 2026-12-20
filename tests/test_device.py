@@ -8,7 +8,7 @@ from typing import Any, override
 from _fake import SDKTestCase
 
 from ktest_api import InvalidValue, Result
-from ktest_api.device import parse_mlxconfig
+from ktest_api.device import parse_devlink_param, parse_mlxconfig
 from ktest_api._inventory import Node as SiteNode
 
 IP_ADDR = json.dumps([{"ifname": "enp59s0f0", "mtu": 1500, "flags": ["UP"], "addr_info": []}])
@@ -217,7 +217,11 @@ class NicTest(SDKTestCase):
 
     def test_devlink_and_mellanox(self) -> None:
         pf = self.node.devices()[0]
-        self.assertEqual(pf.devlink_info()["serial_number"], "MT1234")
+        info = pf.devlink_info()
+        self.assertEqual(
+            (info.driver, info.serial_number, info.running), ("mlx5_core", "MT1234", {"fw.version": "16.35.2000"})
+        )
+        self.assertEqual((info.fixed, info.stored), ({}, {}))
         mlx = pf.mlx()
         assert mlx is not None
         fw = mlx.firmware()
@@ -227,6 +231,12 @@ class NicTest(SDKTestCase):
         self.assertEqual((config["SRIOV_EN"].default, config["SRIOV_EN"].current), ("False(0)", "True(1)"))
         self.assertIn("sudo", str([p for m, p in self.calls if m == "exec"][-1]))
         self.assertEqual(self.node.ofed_version(), "MLNX_OFED_LINUX-5.8-1.1.2.1")
+
+    def test_devlink_param(self) -> None:
+        param = parse_devlink_param(
+            {"name": "enable_roce", "type": "generic", "values": [{"cmode": "driverinit", "value": True}]}
+        )
+        self.assertEqual((param.name, param.type, param.values), ("enable_roce", "generic", {"driverinit": True}))
 
     def test_ofed_not_installed(self) -> None:
         self.exec.table = {"ofed_info": Result(127, "", "sh: 1: ofed_info: not found", 0.0)}

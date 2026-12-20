@@ -56,7 +56,7 @@ def main() -> None:
         try:
             api.k8s.apply([shield("a", NAMESPACE, True), shield("b", NAMESPACE, False)])
             api.wait.until(
-                lambda: len([o for o in shields.objects(NAMESPACE) if "status" in o]) == 2,
+                lambda: len([o for o in shields.objects(NAMESPACE) if o.protected is not None]) == 2,
                 timeout=60,
                 interval=1,
                 what="the controller sees both shields",

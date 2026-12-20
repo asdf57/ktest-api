@@ -8,6 +8,7 @@ import logging
 import os
 import shutil
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .errors import AnsibleError, Error
@@ -33,6 +34,15 @@ def _plain_map(m: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if m is None:
         return None
     return {str(k): plain(v) for k, v in m.items()}
+
+
+@dataclass
+class InventoryEntry:
+    """One host of the Ansible inventory, from ansible-inventory --list."""
+
+    name: str  # the name in the inventory: a host name or an address
+    groups: list[str]  # the groups of the host, also through child groups, sorted; without "all"
+    hostvars: dict[str, Any]  # the merged vars, as a play sees hostvars[name]: the raw data of ansible-inventory
 
 
 class Ansible:
@@ -92,11 +102,11 @@ class Ansible:
             status = "killed" if done.killed else f"exit status {done.rc}"
             raise AnsibleError(f"play {play} failed ({status}); last lines:\n" + "\n".join(tail))
 
-    def inventory(self) -> dict[str, Any]:
+    def inventory(self) -> dict[str, InventoryEntry]:
         """The hosts of the inventory with their groups and hostvars, from ansible-inventory --list.
 
         Returns:
-            {"hosts": {host: {"groups": [...], "hostvars": {...}}}}.
+            Each host by its inventory name.
 
         Raises:
             AnsibleError: ansible-inventory fails."""
@@ -133,17 +143,17 @@ def parse_group_vars(listing: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {group: dict(data.get("vars") or {}) for group, data in listing.items() if group != "_meta"}
 
 
-def parse_inventory(listing: dict[str, Any]) -> dict[str, Any]:
-    """Returns the output of `ansible-inventory --list` as {"hosts": {host: {"groups", "hostvars"}}}."""
+def parse_inventory(listing: dict[str, Any]) -> dict[str, InventoryEntry]:
+    """Returns the hosts of the output of `ansible-inventory --list`."""
     hostvars: dict[str, Any] = (listing.get("_meta") or {}).get("hostvars") or {}
-    hosts: dict[str, dict[str, Any]] = {name: {"groups": [], "hostvars": v or {}} for name, v in hostvars.items()}
+    hosts = {name: InventoryEntry(name, [], v or {}) for name, v in hostvars.items()}
     for group in listing:
         if group == "_meta":
             continue
         for name in group_hosts(listing, group, set()):
-            h = hosts.setdefault(name, {"groups": [], "hostvars": {}})
-            if group != "all" and group not in h["groups"]:
-                h["groups"].append(group)
+            h = hosts.setdefault(name, InventoryEntry(name, [], {}))
+            if group != "all" and group not in h.groups:
+                h.groups.append(group)
     for h in hosts.values():
-        h["groups"].sort()
-    return {"hosts": hosts}
+        h.groups.sort()
+    return hosts

@@ -5,7 +5,7 @@ status.protected to the same value.
     from ktest_api import shields
 
     s = shields.Shields(api)
-    s.objects(namespace="a")                       # the Shield objects (dicts)
+    s.objects(namespace="a")                       # the Shield objects (Shield)
     s.pods()                                       # the controller pods (Pod)
     t.check(s.expect_all_protected(namespace="a"))
     t.wait.until(lambda: s.expect_all_protected(namespace="a"), timeout="1m")
@@ -14,6 +14,7 @@ The product is not a part of ktest-api. In ktest, make kind installs it on the k
 (hack/shields.yaml).
 """
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from ktest_api import Expectation, Platform, Pod
@@ -24,6 +25,36 @@ NAMESPACE = "shields-system"  # the namespace of the controller
 POD_SELECTOR = "app=shield"
 
 
+@dataclass
+class Shield:
+    """A Shield object. protected is None until the controller sets status.protected."""
+
+    name: str
+    namespace: str
+    protect: bool  # spec.protect: the requested state
+    protected: bool | None  # status.protected: the state that the controller reports
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the full object
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "Shield":
+        """A Shield from its object in the API. A missing field gets its empty value.
+
+        Returns:
+            The Shield.
+
+        Raises:
+            Nothing."""
+        meta = raw.get("metadata") or {}
+        protected = (raw.get("status") or {}).get("protected")
+        return cls(
+            name=str(meta.get("name") or ""),
+            namespace=str(meta.get("namespace") or ""),
+            protect=(raw.get("spec") or {}).get("protect") is True,
+            protected=protected if isinstance(protected, bool) else None,
+            raw=raw,
+        )
+
+
 class Shields:
     """A client for the Shield objects and the controller. api: a ktest-api Platform, or t in a ktest
     test. The scope (the namespace) is a keyword of each call."""
@@ -31,7 +62,7 @@ class Shields:
     def __init__(self, api: Platform) -> None:
         self.api = api
 
-    def objects(self, namespace: str | None = None) -> list[dict[str, Any]]:
+    def objects(self, namespace: str | None = None) -> list[Shield]:
         """The Shield objects of the namespace (None: all namespaces).
 
         Returns:
@@ -40,7 +71,8 @@ class Shields:
         Raises:
             InvalidValue: the namespace has a wrong form.
             KubeError: the Kubernetes API refuses the call or does not answer."""
-        return self.api.k8s.list(API_VERSION, KIND, namespace=namespace, all_namespaces=namespace is None)
+        found = self.api.k8s.list(API_VERSION, KIND, namespace=namespace, all_namespaces=namespace is None)
+        return [Shield.from_raw(o) for o in found]
 
     def pods(self) -> list[Pod]:
         """The controller pods.
@@ -88,14 +120,10 @@ class Shields:
             InvalidValue: the namespace has a wrong form.
             KubeError: the Kubernetes API refuses the call or does not answer."""
         objs = self.objects(namespace)
-        bad = [
-            str((o.get("metadata") or {}).get("name", ""))
-            for o in objs
-            if (o.get("status") or {}).get("protected") is not True
-        ]
+        bad = [o.name for o in objs if o.protected is not True]
         return Expectation(
             "all shields protected", bool(objs) and not bad, evidence={"shields": len(objs), "unprotected": bad}
         )
 
 
-__all__ = ["API_VERSION", "KIND", "NAMESPACE", "POD_SELECTOR", "Shields"]
+__all__ = ["API_VERSION", "KIND", "NAMESPACE", "POD_SELECTOR", "Shield", "Shields"]

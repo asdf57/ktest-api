@@ -25,7 +25,7 @@ logging.basicConfig(level=logging.INFO).
 """
 
 from ._util import Duration, seconds
-from .ansible import Ansible
+from .ansible import Ansible, InventoryEntry
 from .kubernetes import Event, K8sNode, Kubernetes, Pod, Taint, Workload
 from .journal import KERNEL_PROBLEMS, Journal, JournalBoot, JournalEntry, NodeJournal
 from .node import Certificate, Filesystem, InventoryHost, Node, NodeGroup, Nodes, Process
@@ -42,7 +42,7 @@ from ._values import RestartKind, ScaleKind, Table
 from .deb import Dpkg
 from .errors import DebError
 from .errors import RegistryError
-from .device import Device, Mlx, MlxFirmware, MlxParam, Vf, VfCount
+from .device import DevlinkInfo, DevlinkParam, Device, Mlx, MlxFirmware, MlxParam, Vf, VfCount
 from .net import (
     DriverInfo,
     Expectation,
@@ -68,6 +68,8 @@ __all__ = [
     "CommandFailed",
     "DebError",
     "Device",
+    "DevlinkInfo",
+    "DevlinkParam",
     "Dpkg",
     "DriverInfo",
     "Duration",
@@ -79,6 +81,7 @@ __all__ = [
     "Handle",
     "Interface",
     "InvalidValue",
+    "InventoryEntry",
     "InventoryHost",
     "Journal",
     "JournalBoot",

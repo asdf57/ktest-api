@@ -15,9 +15,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from . import _values
-from .errors import InvalidValue
 from ._json import dig, items
-from .errors import JSONError
+from .errors import InvalidValue, JSONError
 
 if TYPE_CHECKING:
     from .node import Node
@@ -60,6 +59,56 @@ class Vf:
     trust: bool
     link_state: str  # "auto", "enable", "disable"
     raw: dict[str, Any] = field(compare=False, repr=False)  # the VF object of ip -j -d link
+
+
+@dataclass
+class DevlinkInfo:
+    """The devlink information of a device (devlink -j dev info). A field that the driver does not show
+    is empty."""
+
+    driver: str
+    serial_number: str
+    fixed: dict[str, str]  # the versions of the hardware, for example {"board.id": "MT_0000000080"}
+    running: dict[str, str]  # the versions that run now, for example {"fw.version": "16.35.2000"}
+    stored: dict[str, str]  # the versions in the flash, for the next boot
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the JSON object of devlink
+
+
+@dataclass
+class DevlinkParam:
+    """One devlink parameter of a device (devlink -j dev param show)."""
+
+    name: str  # for example "enable_roce"
+    type: str  # "generic" or "driver-specific"
+    values: dict[str, Any]  # the value of each configuration mode, for example {"driverinit": True}
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the JSON object of devlink
+
+
+def _versions(info: dict[str, Any], kind: str) -> dict[str, str]:
+    found = dig(info, "versions", kind, default={})
+    return {str(k): str(v) for k, v in found.items()} if isinstance(found, dict) else {}
+
+
+def parse_devlink_info(info: dict[str, Any]) -> DevlinkInfo:
+    """The information of one device, from the "info" of devlink -j dev info."""
+    return DevlinkInfo(
+        driver=str(info.get("driver") or ""),
+        serial_number=str(info.get("serial_number") or ""),
+        fixed=_versions(info, "fixed"),
+        running=_versions(info, "running"),
+        stored=_versions(info, "stored"),
+        raw=info,
+    )
+
+
+def parse_devlink_param(param: dict[str, Any]) -> DevlinkParam:
+    """One parameter of devlink -j dev param show."""
+    return DevlinkParam(
+        name=str(param.get("name") or ""),
+        type=str(param.get("type") or ""),
+        values={str(v.get("cmode")): v.get("value") for v in items(param, "values")},
+        raw=param,
+    )
 
 
 @dataclass(frozen=True)
@@ -164,12 +213,12 @@ class Device:
         except (KeyError, TypeError, ValueError) as e:
             raise JSONError(f"{self.node.name}: ip -j -d link: unexpected output: {e!r}") from e
 
-    def devlink_info(self) -> dict[str, Any]:
+    def devlink_info(self) -> DevlinkInfo:
         """The devlink information of the device (devlink -j dev info): the driver, the serial number, and the
         running and stored firmware versions.
 
         Returns:
-            The information, as devlink gives it.
+            The DevlinkInfo.
 
         Raises:
             InvalidValue: the device is not on the PCI bus.
@@ -180,13 +229,13 @@ class Device:
         info = dig(self.node.run(["devlink", "-j", "dev", "info", handle]).json(), "info", handle, default={})
         if not isinstance(info, dict):
             raise JSONError(f"{self.node.name}: devlink dev info: unexpected output for {handle}")
-        return info
+        return parse_devlink_info(info)
 
-    def devlink_params(self) -> list[dict[str, Any]]:
+    def devlink_params(self) -> list[DevlinkParam]:
         """The devlink parameters of the device (devlink -j dev param show).
 
         Returns:
-            The parameters, as devlink gives them.
+            The parameters. The list is empty if the driver has none.
 
         Raises:
             InvalidValue: the device is not on the PCI bus.
@@ -194,7 +243,8 @@ class Device:
             JSONError: the output of devlink has an unexpected form.
             Error: SSH does not reach the node, or the command does not end in time."""
         handle = f"pci/{self._pci('devlink handle')}"
-        return items(self.node.run(["devlink", "-j", "dev", "param", "show", handle]).json(), "param", handle)
+        found = items(self.node.run(["devlink", "-j", "dev", "param", "show", handle]).json(), "param", handle)
+        return [parse_devlink_param(p) for p in found]
 
     def mlx(self) -> "Mlx | None":
         """The Mellanox questions of the device.

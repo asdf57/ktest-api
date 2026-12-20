@@ -13,13 +13,14 @@ from ktest_api import cri, deb, device, journal, kubernetes, net, node, osb, sys
 MODULES = (ktest_api, cri, deb, device, journal, kubernetes, net, node, osb, systemd)
 
 # Classes that ktest-api computes itself, that hold a live object, or that are a part of a class with
-# raw (Taint of K8sNode): no source of their own to keep.
+# raw (Taint of K8sNode), or whose data is the raw data (InventoryEntry.hostvars): no source of their own to keep.
 COMPUTED = {
     "BootTimeline",
     "Boot",
     "Device",
     "Expectation",
     "Handle",
+    "InventoryEntry",
     "Journal",
     "Mlx",
     "MlxParam",

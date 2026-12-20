@@ -195,7 +195,8 @@ all properties or fields (more data).
   `api.k8s.cordon(node)` and `uncordon(node)` return a `Handle`.
 - `api.k8s.logs(namespace, pod, container=None, tail=None, previous=False)`: the log of a container
   from the API, also the log before a restart.
-- The inventory: `node.inventory.groups` and `node.inventory.hostvars` give the groups and the merged vars of one
+- The inventory: `api.ansible.inventory()` gives each host as an `InventoryEntry` (`name`, `groups`,
+  `hostvars`). `node.inventory.groups` and `node.inventory.hostvars` give the groups and the merged vars of one
   node, as a play sees them. `api.nodes.group(name)` gives the nodes of a group.
   `api.nodes.group_vars(name)` gives the vars of the group itself, as `group_vars/<name>.yml` and the
   inventory set them. The values are not rendered: `{{ ... }}` stays as text.
@@ -233,6 +234,7 @@ all properties or fields (more data).
   installed), `result.errors` and the evidence of `expect_path` tell why.
   `netns.tc(dev)` gives a `TcState`: the `Qdisc`s and the `TcFilter`s (with their `TcAction`s and
   counters) of a device. `expect_qdisc()`, `expect_filter()` and `packets()` read it.
+  `device.devlink_info()` and `device.devlink_params()` give a `DevlinkInfo` and `DevlinkParam`s.
 - `ktest_api.registry`: files from container images. `ktest_api.deb`: files from Debian packages
   (both with no platform). `ktest_api.osb`, `ktest_api.shields` and `ktest_api.concourse`: clients for
   other systems.

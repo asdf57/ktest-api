@@ -27,10 +27,9 @@ from .cri import Cri
 from .errors import CommandFailed, Error, InvalidValue, JSONError
 from .device import ALL_DEVICES, Device, parse_devices
 from . import _inventory as inv
-from .ansible import Ansible
+from .ansible import Ansible, InventoryEntry
 from ._proc import Deadline, timestamp
 from ._ssh import Client as SSHClient
-from ._json import dig
 from .deb import Dpkg
 from .journal import NodeJournal
 from .net import NetNS
@@ -146,13 +145,13 @@ class InventoryHost:
 
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory."""
-        hosts = dig(self._nodes.inventory_data(), "hosts", default={})
+        hosts = self._nodes.inventory_data()
         for key in (self._node.inventory_name, self._node.name, self._node.address):
             if key in hosts:
                 return key
-        for key in hosts:
-            if dig(hosts, key, "hostvars", "ansible_host") in (self._node.name, self._node.address):
-                return str(key)
+        for h in hosts.values():
+            if h.hostvars.get("ansible_host") in (self._node.name, self._node.address):
+                return h.name
         return None
 
     @property
@@ -165,7 +164,7 @@ class InventoryHost:
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory."""
         host = self.host
-        return [str(g) for g in dig(self._nodes.inventory_data(), "hosts", host, "groups", default=[])] if host else []
+        return list(self._nodes.inventory_data()[host].groups) if host else []
 
     @property
     def hostvars(self) -> dict[str, Any]:
@@ -181,7 +180,7 @@ class InventoryHost:
         host = self.host
         if host is None:
             return {}
-        return copy.deepcopy(dig(self._nodes.inventory_data(), "hosts", host, "hostvars", default={}))
+        return copy.deepcopy(self._nodes.inventory_data()[host].hostvars)
 
 
 class Node:
@@ -603,7 +602,7 @@ class Nodes:
             raise Error(f"no inventory at {inventory}")
         self._ssh = SSHClient(abs_path(ssh_key) if ssh_key else "", list(ssh_options))
         self._ansible = Ansible(path, project_dir=project_dir)
-        self._inventory_data: dict[str, Any] | None = None
+        self._inventory_data: dict[str, InventoryEntry] | None = None
         self._group_vars: dict[str, dict[str, Any]] | None = None
         self._lock = threading.Lock()
         discovered = None
@@ -619,12 +618,12 @@ class Nodes:
             self._ssh.multiplex(self._sockets)
             atexit.register(self.close)
 
-    def inventory_data(self) -> dict[str, Any]:
-        """The hosts of the inventory with their groups and hostvars: {"hosts": {host: {"groups",
-        "hostvars"}}}. ansible-inventory runs one time, at the first call.
+    def inventory_data(self) -> "dict[str, InventoryEntry]":
+        """The hosts of the inventory with their groups and hostvars, by inventory name. ansible-inventory
+        runs one time, at the first call.
 
         Returns:
-            The inventory data.
+            Each host by its inventory name.
 
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory."""
