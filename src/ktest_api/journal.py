@@ -8,7 +8,7 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
-from typing import TypeAlias, TYPE_CHECKING
+from typing import Any, TypeAlias, TYPE_CHECKING
 
 from . import _values
 from .errors import CommandFailed, InvalidValue, JSONError
@@ -24,6 +24,9 @@ class JournalBoot:
     boot_id: str
     first_entry: float  # the Unix time in seconds of the first journal entry of the boot
     last_entry: float  # the Unix time in seconds of the last journal entry of the boot
+    raw: dict[str, str] = field(
+        default_factory=dict, compare=False, repr=False
+    )  # the columns of the line of --list-boots
 
 
 def parse_journal_boots(text: str) -> "list[JournalBoot]":
@@ -36,7 +39,15 @@ def parse_journal_boots(text: str) -> "list[JournalBoot]":
         if len(f) == 10 and f[0] != "IDX":
             first, last = " ".join(f[2:6]), " ".join(f[6:10])
             fmt = "%a %Y-%m-%d %H:%M:%S UTC"
-            boots.append(JournalBoot(int(f[0]), f[1], utc_seconds(first, fmt), utc_seconds(last, fmt)))
+            boots.append(
+                JournalBoot(
+                    int(f[0]),
+                    f[1],
+                    utc_seconds(first, fmt),
+                    utc_seconds(last, fmt),
+                    raw={"index": f[0], "boot_id": f[1], "first": first, "last": last},
+                )
+            )
     return boots
 
 
@@ -47,6 +58,9 @@ class JournalEntry:
     message: str
     wall: float = 0.0  # the Unix time in seconds
     identifier: str = ""  # SYSLOG_IDENTIFIER
+    raw: dict[str, Any] = field(
+        default_factory=dict, compare=False, repr=False
+    )  # the JSON entry: all fields with entries(raw=True)
 
 
 # The wall-clock margin in seconds for since/until in seconds since the boot. NTP can change the
@@ -70,17 +84,14 @@ def journalctl_args(
     identifiers: list[str] | None = None,
     fields: dict[str, str] | None = None,
     boot_wall: float | None = None,
+    raw: bool = False,
 ) -> list[str]:
     """Returns the journalctl command for node.journal.entries(). Seconds since the boot need boot_wall.
 
     Raises InvalidValue for a unit, a priority or a time string of a wrong form."""
-    cmd: list[str] = [
-        "journalctl",
-        "-o",
-        "json",
-        "--no-pager",
-        "--output-fields=MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER",
-    ]
+    cmd: list[str] = ["journalctl", "-o", "json", "--no-pager"]
+    if not raw:
+        cmd.append("--output-fields=MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER")
     if boot is not None:
         cmd += ["-b", str(boot)]
     if kernel:
@@ -158,6 +169,7 @@ class NodeJournal:
         fields: dict[str, str] | None = None,
         max_entries: int = 500,
         sudo: bool = True,
+        raw: bool = False,
     ) -> Journal:
         """The journal entries of a boot (0: the current boot, -1: the previous boot, None: all boots). The
         times are in seconds since that boot. journalctl runs under sudo. With sudo=False, it runs as the
@@ -175,7 +187,8 @@ class NodeJournal:
         - A journalctl time string ("-5m", "2026-12-08 10:00:00"). It is the local time of the node,
           unless it ends in UTC.
         `group` counts the matches by the first capture group. `matched` counts all matches. `entries`
-        holds the first max_entries.
+        holds the first max_entries. Each entry has .raw: the JSON entry of journalctl. It holds only the
+        fields that the class reads, unless raw=True: then journalctl sends all fields (more data).
 
         Returns:
             The Journal. It is empty if nothing matches or the boot is not in the journal.
@@ -208,6 +221,7 @@ class NodeJournal:
             identifiers=identifiers,
             fields=fields,
             boot_wall=base,
+            raw=raw,
         )
         res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
         if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # a journalctl without PCRE2
@@ -258,6 +272,7 @@ class NodeJournal:
                         message=msg,
                         wall=wall,
                         identifier=e.get("SYSLOG_IDENTIFIER", ""),
+                        raw=e,
                     )
                 )
         return out

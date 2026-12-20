@@ -78,12 +78,14 @@ class LinkInfo:
 class Feature:
     on: bool
     fixed: bool  # the driver cannot change it
+    raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
 class Limit:
     current: int
     max: int
+    raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -178,7 +180,7 @@ class Interface:
         for line in self._ethtool("-k").splitlines()[1:]:
             name, sep, rest = line.strip().partition(": ")
             if sep and rest.split(" ")[0] in ("on", "off"):
-                found[name] = Feature(on=rest.startswith("on"), fixed="[fixed]" in rest)
+                found[name] = Feature(on=rest.startswith("on"), fixed="[fixed]" in rest, raw={name: rest})
         return found
 
     def rings(self) -> dict[str, Limit] | None:
@@ -321,7 +323,9 @@ def _limits(text: str) -> dict[str, Limit]:
             key, sep, value = stripped.partition(":")
             if sep and value.strip().isdigit():
                 section[key.strip().lower().replace(" ", "-")] = int(value.strip())
-    return {k: Limit(v, maxes[k]) for k, v in current.items() if k in maxes}
+    return {
+        k: Limit(v, maxes[k], raw={"current": str(v), "max": str(maxes[k])}) for k, v in current.items() if k in maxes
+    }
 
 
 def parse_iptables_save(text: str) -> dict[str, list[str]]:

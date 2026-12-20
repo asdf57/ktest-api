@@ -46,6 +46,7 @@ class RuntimeVersion:
     runtime_name: str  # for example "containerd"
     runtime_version: str
     cri_api_version: str  # "v1alpha2" or "v1"
+    raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass
@@ -364,6 +365,7 @@ def parse_version(out: str) -> RuntimeVersion:
         runtime_name=fields.get("RuntimeName", ""),
         runtime_version=fields.get("RuntimeVersion", ""),
         cri_api_version=fields.get("RuntimeApiVersion", ""),
+        raw={"crictl --version": lines[0] if lines else "", **fields},
     )
 
 

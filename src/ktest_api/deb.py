@@ -30,7 +30,7 @@ import tarfile
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING, override
 
@@ -206,6 +206,7 @@ class InstalledPackage:
     version: str
     arch: str
     held: bool  # apt-mark hold: apt does not upgrade the package
+    raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)  # the fields of DPKG_FORMAT
 
 
 # The output of dpkg-query for node.dpkg.packages(): one line for each package.
@@ -220,7 +221,8 @@ def parse_installed(text: str) -> list[InstalledPackage]:
     for line in text.splitlines():
         fields = line.split("\t")
         if len(fields) == 4 and fields[3][1:2] == "i":
-            found.append(InstalledPackage(fields[0], fields[1], fields[2], fields[3][:1] == "h"))
+            raw = dict(zip(("Package", "Version", "Architecture", "db:Status-Abbrev"), fields))
+            found.append(InstalledPackage(fields[0], fields[1], fields[2], fields[3][:1] == "h", raw=raw))
     return found
 
 

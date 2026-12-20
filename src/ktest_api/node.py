@@ -19,7 +19,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, override, TypeVar
 
@@ -68,6 +68,7 @@ class Process:
     comm: str
     state: str = ""  # as the STAT column of ps: R running, S sleeping, D uninterruptible, Z zombie, ...
     args: str = ""  # the command line
+    raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,7 @@ class Filesystem:
     inodes: int
     inodes_used: int
     mount: str  # the mount point
+    raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,7 @@ class Certificate:
     subject: str
     issuer: str
     not_after: float  # the Unix time in seconds when the certificate ends
+    raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
 
 
 DF_FIELDS = "source,fstype,size,used,avail,itotal,iused,target"
@@ -99,7 +102,8 @@ def parse_df(text: str) -> "list[Filesystem]":
     for line in text.splitlines()[1:]:
         source, kind, size, used, avail, inodes, iused, mount = line.split(None, 7)
         num = [0 if v == "-" else int(v) for v in (size, used, avail, inodes, iused)]
-        found.append(Filesystem(source, kind, *num, mount))
+        raw: dict[str, str] = dict(zip(DF_FIELDS.split(","), (source, kind, size, used, avail, inodes, iused, mount)))
+        found.append(Filesystem(source, kind, *num, mount, raw=raw))
     return found
 
 
@@ -110,7 +114,7 @@ def parse_x509(path: str, text: str) -> Certificate:
     if subject is None or issuer is None or not_after is None:
         raise JSONError(f"{path}: openssl x509 gives no subject, issuer or notAfter")
     end = utc_seconds(" ".join(not_after.split()), "%b %d %H:%M:%S %Y GMT")
-    return Certificate(path, subject.strip(), issuer.strip(), end)
+    return Certificate(path, subject.strip(), issuer.strip(), end, raw=fields)
 
 
 # The default start of node.reboot(): systemctl reboot over SSH. The reboot starts two seconds later,
@@ -501,7 +505,8 @@ class Node:
             pid, ppid, age, state, rest = line.split(None, 4)
             name, cmdline = rest[:15].rstrip(), rest[15:].strip()
             if pattern.search(name):
-                found.append(Process(int(pid), int(ppid), float(age), name, state, cmdline))
+                raw = {"pid": pid, "ppid": ppid, "etimes": age, "stat": state, "comm": name, "args": cmdline}
+                found.append(Process(int(pid), int(ppid), float(age), name, state, cmdline, raw=raw))
         return found
 
     def filesystems(self) -> "builtins.list[Filesystem]":

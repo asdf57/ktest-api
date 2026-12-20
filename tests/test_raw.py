@@ -1,6 +1,6 @@
-"""The rule for raw data: a class keeps .raw only when its source has more data than its typed fields.
-A raw field never takes part in ==, hash() or repr(), so frozen classes stay hashable and a repr
-stays short."""
+"""The rule for raw data: each class that ktest-api builds from the output of a command or an API
+has .raw, the source as it came. A raw field never takes part in ==, hash() or repr(), so frozen
+classes stay hashable and a repr stays short."""
 
 import dataclasses
 import inspect
@@ -8,9 +8,31 @@ import unittest
 from typing import Any
 
 import ktest_api
-from ktest_api import cri, device, kubernetes, net, osb
+from ktest_api import cri, deb, device, journal, kubernetes, net, node, osb, systemd
 
-MODULES = (ktest_api, cri, device, kubernetes, net, osb)
+MODULES = (ktest_api, cri, deb, device, journal, kubernetes, net, node, osb, systemd)
+
+# Classes that ktest-api computes itself, or that hold a live object: no source to keep.
+COMPUTED = {
+    "BootTimeline",
+    "Boot",
+    "Device",
+    "Expectation",
+    "Handle",
+    "Journal",
+    "Mlx",
+    "MlxParam",
+    "ProbeResult",
+    "Result",
+    "Target",
+    "TcState",
+    "VfCount",
+    "WaitResult",
+    "Arrival",
+    "Reference",
+    "Nodes",
+    "Node",
+}
 
 
 def public_dataclasses() -> list[Any]:
@@ -33,6 +55,13 @@ class RawTest(unittest.TestCase):
                         self.assertFalse(f.compare)
                         self.assertFalse(f.repr)
         self.assertGreaterEqual(checked, 10)
+
+    def test_each_parsed_class_has_raw(self) -> None:
+        for cls in public_dataclasses():
+            if cls.__name__ in COMPUTED or cls.__module__.split(".")[-1].startswith("_"):
+                continue
+            with self.subTest(cls=cls.__name__):
+                self.assertIn("raw", [f.name for f in dataclasses.fields(cls)])
 
     def test_frozen_classes_are_hashable(self) -> None:
         vf = device.Vf(0, "", "aa", 0, False, False, "auto", raw={"vf": 0})

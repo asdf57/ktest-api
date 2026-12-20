@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import shlex
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from . import _values
@@ -26,6 +26,9 @@ class Unit:
     active: float | None
     deactivating: float | None  # the start of the stop
     inactive: float | None
+    raw: dict[str, str] = field(
+        default_factory=dict, compare=False, repr=False
+    )  # the properties of systemctl show: all of them with raw=True
 
 
 @dataclass
@@ -90,9 +93,15 @@ def _units(out: str) -> list[Unit]:
                 active=_usec(p.get("ActiveEnterTimestampMonotonic")),
                 deactivating=_usec(p.get("ActiveExitTimestampMonotonic")),
                 inactive=_usec(p.get("InactiveEnterTimestampMonotonic")),
+                raw=p,
             )
         )
     return found
+
+
+def _props_args(raw: bool) -> list[str]:
+    """The arguments of systemctl show: all properties with raw, else only the ones that Unit reads."""
+    return [] if raw else ["-p", _UNIT_PROPS]
 
 
 def _first(*values: float | None) -> float:
@@ -113,11 +122,15 @@ class Systemd:
         self._node = node
 
     def boot_timeline(
-        self, units: list[str] | None = None, files: list[str] | None = None, processes: list[str] | None = None
+        self,
+        units: list[str] | None = None,
+        files: list[str] | None = None,
+        processes: list[str] | None = None,
+        raw: bool = False,
     ) -> BootTimeline:
         """The boot milestones: from systemd (the start of a unit, the active state, the failed units), the
         time when a file appeared (mtime), and the start of the oldest process for each name. It runs
-        under sudo.
+        under sudo. With raw=True, each unit has all its properties in .raw.
 
         Returns:
             The BootTimeline. A file or a process that is not there has None.
@@ -146,7 +159,7 @@ class Systemd:
             processes={},
         )
         if names:
-            out = self._node.run(["systemctl", "show", "-p", _UNIT_PROPS, "--", *names], check=True, sudo=True).stdout
+            out = self._node.run(["systemctl", "show", *_props_args(raw), "--", *names], check=True, sudo=True).stdout
             timeline.units = {u.name: u for u in _units(out)}
         failed = self._node.run(
             "systemctl list-units --state=failed --plain --no-legend --no-pager", check=False, sudo=True
@@ -166,12 +179,14 @@ class Systemd:
                 timeline.processes[name] = int(res.stdout) / 100  # from clock ticks (USER_HZ 100) to seconds
         return timeline
 
-    def unit_timeline(self) -> list[Unit]:
+    def unit_timeline(self, raw: bool = False) -> list[Unit]:
         """Every unit that started in the current boot, from the start of the boot to now, in the order of the
         start of its activation. These are the units of `systemd-analyze plot`, also the units that started
         after the boot finished (the plot stops there). Also the units that ran and stopped. The times are
         seconds since the boot. A unit that started more than one time shows its last start. systemd
         forgets a stopped unit that nothing needs, so that unit is not in the list. It needs no root.
+        Each unit has .raw: the properties that the class reads, or all properties with raw=True (about 10 KB
+        for each unit).
 
         Returns:
             The units.
@@ -181,6 +196,6 @@ class Systemd:
             Error: SSH does not reach the node, or the command does not end in time."""
         listed = self._node.run(["systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager"]).lines()
         names = [line.split()[0] for line in listed if line.strip()]
-        out = self._node.run(["systemctl", "show", "-p", _UNIT_PROPS, "--", *names]).stdout
+        out = self._node.run(["systemctl", "show", *_props_args(raw), "--", *names]).stdout
         started = [u for u in _units(out) if u.activating is not None or u.active is not None]
         return sorted(started, key=lambda u: (_first(u.activating, u.active), u.name))
