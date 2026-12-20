@@ -16,6 +16,7 @@ log = logging.getLogger("node_facts")
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     # Platform() reads the kubeconfig and the inventory. It records nothing and changes nothing. The
     # end of the with block stops the local SSH processes.
     with ktest_api.Platform() as api:

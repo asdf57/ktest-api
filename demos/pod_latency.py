@@ -41,6 +41,7 @@ def ping(api: ktest_api.Platform, source: ktest_api.Pod, destination: ktest_api.
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     with ktest_api.Platform() as api:
         api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)  # the rest of an earlier run
         namespace = api.k8s.namespace(NAMESPACE)

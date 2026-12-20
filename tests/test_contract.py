@@ -7,6 +7,7 @@ without an entry fails test_the_table_lists_each_public_method. An entry runs it
 fake clients of _fake.py, and a local HTTP server for the clients of other systems. A case that
 cannot run against the fakes is static: the entry tells why."""
 
+import hashlib
 import http.server
 import inspect
 import json
@@ -194,11 +195,12 @@ def inventory(entries: dict[str, InventoryEntry] | Callable[..., Any]) -> dict[s
 # --- the local HTTP server for the clients of other systems ------------------------------------------
 
 PACKAGES = "Package: cni\nVersion: 1.0-1\nArchitecture: amd64\nFilename: cni.deb\n"
+RELEASE = f"SHA256:\n {hashlib.sha256(PACKAGES.encode()).hexdigest()} {len(PACKAGES)} Packages\n"
 
 
 class Answers(http.server.BaseHTTPRequestHandler):
     """The answers by path: a Concourse token, 404 under /missing, 403 under /denied, text that is not
-    JSON under /corrupt, and a Packages index at /repo/Packages."""
+    JSON under /corrupt, and a Release file and a Packages index under /repo."""
 
     def do_GET(self) -> None:  # pylint: disable=invalid-name  # the name that http.server calls
         self.answer()
@@ -212,6 +214,8 @@ class Answers(http.server.BaseHTTPRequestHandler):
             self.send(200, json.dumps({"access_token": "t"}))
         elif path == "/repo/Packages":
             self.send(200, PACKAGES)
+        elif path == "/repo/Release":
+            self.send(200, RELEASE)
         elif path.startswith("/denied"):
             self.send(403, "denied")
         elif path.startswith("/corrupt"):

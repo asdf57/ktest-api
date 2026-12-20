@@ -21,6 +21,7 @@ log = logging.getLogger("image_file")
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     img = Image(IMAGE)
     log.info("%s (%s): %s", IMAGE, img.platform, img.digest)
     with tempfile.TemporaryDirectory() as d:

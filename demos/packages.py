@@ -33,6 +33,7 @@ def installed(node: ktest_api.Node) -> dict[str, InstalledPackage]:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     repo = Repository(REPOSITORY)
     newest = {name: (repo.versions(name) or ["?"])[0] for name in PACKAGES}
     with ktest_api.Platform() as api:

@@ -18,6 +18,7 @@ log = logging.getLogger("label_nodes")
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     with ktest_api.Platform() as api:
         for node in api.nodes:
             role = next((g for g in GROUPS if g in node.inventory.groups), None)

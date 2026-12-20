@@ -116,10 +116,17 @@ pkg.file("/opt/cni/bin/portmap")      # the bytes, or None if the package does n
 pkg.extract("/opt/cni/bin/portmap", "./portmap")   # writes the file with its mode
 ```
 
-- The repository has a Packages index (`.xz`, `.gz` or plain). ktest-api uses the first form that
-  the server has.
-- Without a version, `package()` selects the newest version in the order of dpkg.
+- ktest-api reads the Release file of the repository: `InRelease`, else `Release`.
+- A flat repository has its Release file and its index at the URL.
+- A repository with a suite has its Release file in `dists/<suite>/`.
+- ktest-api uses the first Packages index that the Release file lists: `.xz`, `.gz`, plain.
+- ktest-api checks the sha256 of the index against the Release file.
 - ktest-api checks the sha256 of the package against the index.
+- Without a version, `package()` selects the newest version in the order of dpkg.
+- No Release file, or no index for the component and the architecture: `NotFound`.
+- A Release file without a SHA256 list: `DebError`.
+- A wrong sha256, or 404 for an index that the Release file lists: `DebError`.
+- A refusal of the server (for example 403): `DebError` with `.code`.
 - Not supported: the GPG signature of the repository, credentials, and zstd packages on Python
   older than 3.14. Ubuntu 21.10 and later compresses its own packages with zstd. pkgs.k8s.io and
   Debian use xz.

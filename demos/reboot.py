@@ -51,6 +51,7 @@ def reboot_start(node: ktest_api.Node) -> Callable[[], object] | None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     with ktest_api.Platform() as api:
         node = api.node(NODE)
         if node is None:

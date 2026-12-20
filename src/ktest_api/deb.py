@@ -8,11 +8,13 @@ python-debian, so it also works in a small container (for example Alpine with py
     pkg.extract("/opt/cni/bin/portmap", "/tmp/portmap")
 
 A repository is flat (as in the apt line "deb URL /") or has a suite and a component (as in
-"deb URL bookworm main"). The client reads the Packages index of the repository (.xz, .gz or
-plain), selects the package, downloads it, and checks its sha256 against the index.
+"deb URL bookworm main"). As apt does, the client reads the Release file of the repository
+(InRelease, else Release) and uses the first Packages index that it lists (.xz, .gz, plain). It
+checks the sha256 of the index against the Release file. It selects the package, downloads it, and
+checks its sha256 against the index.
 
-Not supported: the GPG signature of the repository (the sha256 check only shows that the file is
-the file of the index), credentials, and zstd packages on Python older than 3.14 (Ubuntu 21.10 and
+Not supported: the GPG signature of the repository (the sha256 checks only show that each file is
+the file of the Release file), credentials, and zstd packages on Python older than 3.14 (Ubuntu 21.10 and
 later compresses its own packages with zstd).
 """
 
@@ -28,6 +30,7 @@ import re
 import shlex
 import tarfile
 import zlib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING, override
@@ -41,6 +44,7 @@ if TYPE_CHECKING:
     from .node import Node
 
 TAR_ERRORS = (tarfile.TarError, EOFError, OSError, zlib.error, lzma.LZMAError)  # a damaged archive
+# The forms of the Packages index in the order of preference.
 _INDEXES = (("Packages.xz", lzma.decompress), ("Packages.gz", gzip.decompress), ("Packages", bytes))
 
 
@@ -217,10 +221,10 @@ class Repository:
         """Returns the entries of the Packages index for the architecture. The index is read one time and
         kept. Raises what _read_index raises: NotFound, DebError, Unreachable or WaitTimeout."""
         if arch not in self._index:
-            base = self.url
+            base, directory = self.url, ""  # flat: the Release file and the index are at the URL
             if self.suite != "/":
-                base += f"dists/{self.suite}/{self.component}/binary-{arch}/"
-            text = _read_index(base, self.timeout)
+                base, directory = f"{self.url}dists/{self.suite}/", f"{self.component}/binary-{arch}/"
+            text = _read_index(base, directory, self.timeout)
             self._index[arch] = [_fields(p) for p in deb822.Deb822.iter_paragraphs(text, use_apt_pkg=False)]
         return self._index[arch]
 
@@ -231,9 +235,13 @@ class Repository:
             The versions. The list is empty if the repository does not have the package.
 
         Raises:
-            NotFound: the repository has no Packages index (404 for Packages.xz, Packages.gz and Packages).
-            DebError: the server refuses the index (.code), the index cannot be decompressed, or a version
-                in the index has a wrong form.
+            NotFound: the repository has no Release file (404 for InRelease and Release), or the Release
+                file lists no Packages index for the component and the architecture. The repository is the
+                object of the call, so this is NotFound also for a question.
+            DebError: the server refuses the Release file or the index (.code), the Release file has no
+                SHA256 list, the server gives 404 for an index that the Release file lists, the sha256 of
+                the index is wrong, the index cannot be decompressed, or a version in the index has a
+                wrong form.
             Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time."""
         found = {e.get("Version", "") for e in self._entries(arch) if _matches(e, name, arch)} - {""}
@@ -251,9 +259,13 @@ class Repository:
             architecture.
 
         Raises:
-            NotFound: the repository has no Packages index (404 for Packages.xz, Packages.gz and Packages).
-            DebError: the server refuses the index (.code), the index cannot be decompressed, or a version
-                in the index has a wrong form.
+            NotFound: the repository has no Release file (404 for InRelease and Release), or the Release
+                file lists no Packages index for the component and the architecture. The repository is the
+                object of the call, so this is NotFound also for a question.
+            DebError: the server refuses the Release file or the index (.code), the Release file has no
+                SHA256 list, the server gives 404 for an index that the Release file lists, the sha256 of
+                the index is wrong, the index cannot be decompressed, or a version in the index has a
+                wrong form.
             Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time."""
         versions = [version] if version else self.versions(name, arch)
@@ -303,20 +315,48 @@ def _matches(entry: dict[str, str], name: str, arch: str) -> bool:
     return entry.get("Package") == name and entry.get("Architecture") in (arch, "all") and "Filename" in entry
 
 
-def _read_index(base: str, timeout: float) -> str:
-    """Returns the text of the Packages index at base: the first form that the server has. Raises
-    NotFound if the server has none; DebError if the server refuses an index (not 404) or it cannot be
-    decompressed; Unreachable or WaitTimeout if the server does not answer."""
+def _read_index(base: str, directory: str, timeout: float) -> str:
+    """Returns the text of the Packages index in directory (relative to base), as apt selects it: the
+    first form in _INDEXES that the Release file at base lists. The sha256 of the index must be the
+    sha256 in the Release file. Raises NotFound if there is no Release file or it lists no index;
+    DebError if the server refuses a file (not 404), gives 404 for a listed index, the sha256 is wrong,
+    or the index cannot be decompressed; Unreachable or WaitTimeout if the server does not answer."""
+    release, hashes = _release(base, timeout)
     for name, decompress in _INDEXES:
+        sha256 = hashes.get(directory + name)
+        if sha256 is None:
+            continue
+        url = base + directory + name
+        try:
+            data = _get(url, timeout)
+        except NotFound as e:
+            raise DebError(f"{url}: {release} lists the index, but the server gives 404") from e
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise DebError(f"{url}: the sha256 is not {sha256} (the sha256 of {release})")
+        try:
+            return decompress(data).decode(errors="replace")
+        except (OSError, EOFError, lzma.LZMAError) as e:  # gzip raises BadGzipFile, an OSError
+            raise DebError(f"{url}: {e}") from e
+    forms = ", ".join(directory + n for n, _ in _INDEXES)
+    raise NotFound(f"{release}: the Release file lists no Packages index ({forms})")
+
+
+def _release(base: str, timeout: float) -> tuple[str, dict[str, str]]:
+    """Returns the URL of the Release file at base and its SHA256 list (the sha256 of each file by its
+    path). apt reads InRelease first, then Release. Raises NotFound if the server has neither; DebError
+    if the server refuses one (not 404) or the file has no SHA256 list; Unreachable or WaitTimeout if the
+    server does not answer."""
+    for name in ("InRelease", "Release"):
         try:
             data = _get(base + name, timeout)
         except NotFound:
             continue
-        try:
-            return decompress(data).decode(errors="replace")
-        except (OSError, EOFError, lzma.LZMAError) as e:  # gzip raises BadGzipFile, an OSError
-            raise DebError(f"{base}{name}: {e}") from e
-    raise NotFound(f"{base}: no Packages index ({', '.join(n for n, _ in _INDEXES)})")
+        # deb822 removes the PGP armor of InRelease. ktest-api does not verify the signature.
+        hashes = deb822.Release(data.decode(errors="replace")).get("SHA256")
+        if not isinstance(hashes, list) or not hashes:
+            raise DebError(f"{base}{name}: the Release file has no SHA256 list")
+        return base + name, {h.get("name", ""): h.get("sha256", "") for h in hashes if isinstance(h, Mapping)}
+    raise NotFound(f"{base}: no Release file (InRelease, Release)")
 
 
 def _get(url: str, timeout: float) -> bytes:

@@ -27,6 +27,7 @@ log = logging.getLogger("concourse_log")
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     if not URL or not PASSWORD:
         raise SystemExit("set CONCOURSE_URL and CONCOURSE_PASSWORD")
     ci = Concourse(URL, username=USER, password=PASSWORD, team=TEAM)

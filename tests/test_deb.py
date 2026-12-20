@@ -56,6 +56,17 @@ def index_entry(name: str, version: str, filename: str, data: bytes) -> str:
     return f"Package: {name}\nVersion: {version}\nArchitecture: amd64\nFilename: {filename}\nSHA256: {sha}\n"
 
 
+def write_release(directory: pathlib.Path, paths: list[str], name: str = "InRelease") -> None:
+    """Writes a Release file with the SHA256 list of the files at the paths. InRelease has the PGP armor
+    of a clearsigned file, with a signature that is not real."""
+    lines = [f" {hashlib.sha256((directory / p).read_bytes()).hexdigest()} 1 {p}" for p in paths]
+    text = "Origin: test\nSHA256:\n" + "\n".join(lines) + "\n"
+    if name == "InRelease":
+        text = f"-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n{text}-----BEGIN PGP SIGNATURE-----\n\nabc\n"
+        text += "-----END PGP SIGNATURE-----\n"
+    (directory / name).write_text(text)
+
+
 class _Quiet(http.server.SimpleHTTPRequestHandler):
     @override
     def log_message(self, format: str, *args: object) -> None:  # pylint: disable=redefined-builtin
@@ -72,12 +83,15 @@ class RepositoryTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.url = f"http://127.0.0.1:{server.server_address[1]}/"
         # A flat repository with only Packages.gz (as pkgs.k8s.io: Packages.xz is not there).
+        # A Packages.xz that the Release file does not list is not used.
         self.debs = {v: deb(v, {"/opt/cni/bin/portmap": f"portmap {v}".encode()}) for v in ("1.2.0-1", "1.10.0~rc1-1")}
         entries = []
         for v, data in self.debs.items():
             (self.root / f"cni_{v}.deb").write_bytes(data)
             entries.append(index_entry("cni", v, f"cni_{v}.deb", data))
         (self.root / "Packages.gz").write_bytes(gzip.compress("\n".join(entries).encode()))
+        (self.root / "Packages.xz").write_bytes(b"not an index")
+        write_release(self.root, ["Packages.gz"])
 
     def test_versions_are_newest_first_and_the_default_is_the_newest(self) -> None:
         repo = Repository(self.url)
@@ -111,9 +125,14 @@ class RepositoryTest(unittest.TestCase):
         base.mkdir(parents=True)
         entry = index_entry("cni", "1.2.0-1", "cni_1.2.0-1.deb", self.debs["1.2.0-1"])
         (base / "Packages.xz").write_bytes(lzma.compress(entry.encode()))
+        (base / "Packages").write_text("not the index that apt selects")
+        paths = ["main/binary-amd64/Packages", "main/binary-amd64/Packages.xz"]
+        write_release(self.root / "dists" / "stable", paths, name="Release")  # no InRelease
         pkg = Repository(self.url, "stable", "main").package("cni")
         assert pkg is not None
         self.assertEqual(pkg.file("/opt/cni/bin/portmap"), b"portmap 1.2.0-1")
+        with self.assertRaisesRegex(NotFound, r"lists no Packages index \(main/binary-arm64/"):
+            Repository(self.url, "stable", "main").versions("cni", arch="arm64")
 
     def test_a_wrong_sha256_is_an_error(self) -> None:
         (self.root / "cni_1.2.0-1.deb").write_bytes(self.debs["1.10.0~rc1-1"])  # another file, the same name
@@ -122,8 +141,23 @@ class RepositoryTest(unittest.TestCase):
         with self.assertRaisesRegex(DebError, "the sha256 is not"):
             pkg.files()
 
-    def test_no_index_tells_the_cause(self) -> None:
-        with self.assertRaisesRegex(NotFound, r"no Packages index \(Packages.xz, Packages.gz, Packages\)"):
+    def test_a_wrong_sha256_of_the_index_is_an_error(self) -> None:
+        (self.root / "Packages.gz").write_bytes(gzip.compress(b"Package: other\n"))
+        with self.assertRaisesRegex(DebError, r"Packages.gz: the sha256 is not \w+ \(the sha256 of .*InRelease\)"):
+            Repository(self.url).versions("cni")
+
+    def test_a_listed_index_that_is_not_there_is_an_error(self) -> None:
+        (self.root / "Packages.gz").unlink()
+        with self.assertRaisesRegex(DebError, "InRelease lists the index, but the server gives 404"):
+            Repository(self.url).versions("cni")
+
+    def test_a_release_file_without_sha256_is_an_error(self) -> None:
+        (self.root / "InRelease").write_text("Origin: test\n")
+        with self.assertRaisesRegex(DebError, "InRelease: the Release file has no SHA256 list"):
+            Repository(self.url).versions("cni")
+
+    def test_no_release_file_tells_the_cause(self) -> None:
+        with self.assertRaisesRegex(NotFound, r"nothing/: no Release file \(InRelease, Release\)"):
             Repository(self.url + "nothing/").versions("cni")
 
 

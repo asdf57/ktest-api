@@ -29,6 +29,7 @@ def not_ready(api: ktest_api.Platform, nodes: ktest_api.NodeGroup) -> list[str]:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     with ktest_api.Platform() as api:
         for node in api.nodes.group(GROUP):
             down = not_ready(api, api.nodes.others(node))

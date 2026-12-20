@@ -25,6 +25,7 @@ log = logging.getLogger("deb_file")
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     repo = Repository(REPOSITORY)
     log.info("%s versions: %s", PACKAGE, ", ".join(repo.versions(PACKAGE, ARCH)) or "none")
     pkg = repo.package(PACKAGE, version=VERSION, arch=ARCH)
