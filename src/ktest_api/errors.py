@@ -121,8 +121,8 @@ class OsbError(Error):
 
 
 class ConcourseError(Error):
-    """Concourse refuses the login or the call, or the log stream breaks. `code` is the HTTP status of a
-    refusal, or 0 if there is none."""
+    """Concourse refuses the login or the call, or an answer has a wrong form. `code` is the HTTP status
+    of a refusal, or 0 if there is none."""
 
     def __init__(self, message: str, code: int = 0) -> None:
         """Keep the HTTP status of a refusal (0 if there is none). Raises nothing."""
