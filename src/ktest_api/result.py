@@ -64,8 +64,7 @@ class Result:
             The object, as a Json.
 
         Raises:
-            ValueError: stdout is not JSON.
-            JSONError: stdout is not a JSON object."""
+            JSONError: stdout is not JSON, or not a JSON object."""
         return Json(get_dict(loads(self.stdout)))
 
     def json_list(self) -> "builtins.list[Json]":
@@ -75,8 +74,7 @@ class Result:
             The objects. Empty output gives [].
 
         Raises:
-            ValueError: stdout is not JSON.
-            JSONError: stdout is not a list of objects."""
+            JSONError: stdout is not JSON, or not a list of objects."""
         return [Json(get_dict(item)) for item in get_list(loads(self.stdout or "[]"))]
 
     def lines(self) -> list[str]:

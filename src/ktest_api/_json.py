@@ -27,7 +27,8 @@ Key: TypeAlias = str | int
 
 
 class JSONError(Error, LookupError):
-    """A JSON path is missing, or it holds a type other than the type that the caller asks for."""
+    """A text is not JSON, a JSON path is missing, or a path holds a type other than the type that the
+    caller asks for."""
 
 
 class _Missing:
@@ -38,8 +39,13 @@ _MISSING = _Missing()
 
 
 def loads(text: str) -> JSONValue:
-    """json.loads with a type: the parsed value, checked as a JSONValue. No Any comes out."""
-    return _checked(json.loads(text))
+    """json.loads with a type: the parsed value, checked as a JSONValue. No Any comes out.
+
+    Raises JSONError if the text is not JSON."""
+    try:
+        return _checked(json.loads(text))
+    except ValueError as e:
+        raise JSONError(f"not JSON ({e}): {text[:200]!r}") from e
 
 
 def _checked(value: object) -> JSONValue:

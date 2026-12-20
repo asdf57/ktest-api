@@ -125,13 +125,16 @@ class Pod:
 
         Raises:
             Error: the pod is not on a node yet, or it came from a Kubernetes client without Nodes (use a
-                Platform).
-            KeyError: the node of the pod is not in the inventory."""
+                Platform), or the node of the pod is not in the inventory."""
         if self._nodes is None:
             raise Error(f"pod {self.label}: no SSH access to its node: get it from Platform.k8s.pods()")
         if not self.node:
             raise Error(f"pod {self.label} is not scheduled on a node")
-        return NetNS(self._nodes.get(self.node), self)
+        try:
+            node = self._nodes.get(self.node)
+        except KeyError as e:
+            raise Error(f"pod {self.label}: its node {self.node} is not in the inventory") from e
+        return NetNS(node, self)
 
     @property
     def runtime_uid(self) -> str:

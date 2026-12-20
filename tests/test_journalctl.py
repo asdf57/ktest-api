@@ -3,7 +3,7 @@
 import datetime
 import unittest
 
-from ktest_api.journal import CLOCK_MARGIN, journalctl_args
+from ktest_api.journal import CLOCK_MARGIN, _journal_errors, journalctl_args
 
 
 class JournalctlTest(unittest.TestCase):
@@ -50,6 +50,11 @@ class JournalctlTest(unittest.TestCase):
     def test_all_boots(self) -> None:
         self.assertNotIn("-b", journalctl_args(boot=None))
         self.assertIn("-b", journalctl_args(boot=0))
+
+    def test_only_real_journalctl_errors_count(self) -> None:
+        notes = "Specifying boot ID or boot offset has no effect, no persistent journal was found.\n-- No entries --\n"
+        self.assertEqual(_journal_errors(notes), [])
+        self.assertEqual(_journal_errors(notes + "Failed to parse timestamp: x\n"), ["Failed to parse timestamp: x"])
 
 
 if __name__ == "__main__":

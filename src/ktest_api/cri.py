@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ._current import CommandFailed, Error
-from ._json import Json, JSONValue
+from ._json import Json, JSONValue, get_dict, loads
 
 if TYPE_CHECKING:
     from .kubernetes import Pod
@@ -208,11 +208,11 @@ class Cri:
 
         Raises:
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
-            ValueError: the output of crictl is not JSON.
+            JSONError: the output of crictl is not JSON.
             Error: SSH does not reach the node, or the command does not end in time."""
         command = "inspectp" if sandbox or isinstance(item, Sandbox) else "inspect"
         _, out = self._crictl([command, "-o", "json", _cid(item)], missing_ok=True)
-        return Json(json.loads(out)) if out is not None else None
+        return Json(get_dict(loads(out))) if out is not None else None
 
     def logs(self, container: "Container | str", tail: int | None = None) -> str | None:
         """The log of a container. The method also works for an exited container and when the API server is

@@ -45,8 +45,10 @@ class _Node:
         self.cri = cri
         self.calls: list[tuple[object, bool]] = []
 
-    def run(self, cmd: object, sudo: bool = False, **__: object) -> Result:
+    def run(self, cmd: object, sudo: bool = False, check: bool = True, **__: object) -> Result:
         self.calls.append((cmd, sudo))
+        if check and not self.result.ok:
+            raise CommandFailed(self.name, str(cmd), self.result)
         return self.result
 
 
@@ -136,3 +138,22 @@ class TestArrivals(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FailureTest(unittest.TestCase):
+    def test_a_failed_ip_or_tc_raises(self) -> None:
+        netns = _netns("w1", Result(1, "", "Cannot find device", 0.0))
+        with self.assertRaises(CommandFailed):
+            netns.interfaces()
+        with self.assertRaises(CommandFailed):
+            netns.tc("nosuch")
+
+    def test_no_ipv4_address_is_none_for_the_question_and_an_error_for_a_probe(self) -> None:
+        netns = _netns("w1", Result(0, json.dumps([{"ifname": "lo", "addr_info": []}]), "", 0.0))
+        self.assertIsNone(netns.address_of())
+        with self.assertRaisesRegex(Error, "no IPv4 address"):
+            netns.at("lo")
+
+    def test_output_that_is_not_json_is_an_error(self) -> None:
+        with self.assertRaises(Error):
+            _netns("w1", Result(0, "not json", "", 0.0)).interfaces()

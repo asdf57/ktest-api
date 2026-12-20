@@ -389,15 +389,15 @@ class NetNS:
         """The interfaces of the namespace (ip -j -d addr). In the host namespace, ip runs as the SSH user.
 
         Returns:
-            The interfaces. The list is empty if ip fails or gives no output.
+            The interfaces.
 
         Raises:
-            ValueError: the output of ip is not JSON.
-            JSONError: the output of ip has an unexpected form.
+            CommandFailed: ip fails.
+            JSONError: the output of ip is not JSON, or has an unexpected form.
             Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
                 has no ready sandbox."""
         found: list[Interface] = []
-        for link in self.run(["ip", "-j", "-d", "addr", "show"], timeout=30, check=False).json_list():
+        for link in self.run(["ip", "-j", "-d", "addr", "show"], timeout=30).json_list():
             kind = link.str("linkinfo", "info_kind", default="")
             vlan_id = link.int("linkinfo", "info_data", "id", default=None) if kind == "vlan" else None
             found.append(
@@ -420,21 +420,21 @@ class NetNS:
             The Interface, or None if the interface does not exist.
 
         Raises:
-            ValueError: the output of ip is not JSON.
-            JSONError: the output of ip has an unexpected form.
+            CommandFailed: ip fails.
+            JSONError: the output of ip is not JSON, or has an unexpected form.
             Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
                 has no ready sandbox."""
         return next((i for i in self.interfaces() if i.name == name), None)
 
-    def address_of(self, ifname: str | None = None) -> str:
+    def address_of(self, ifname: str | None = None) -> str | None:
         """The first IPv4 address of interface `ifname`, or by default of the first interface that has one
         (eth0 for a pod).
 
         Returns:
-            The address.
+            The address, or None if the interface has no IPv4 address, or no interface has one.
 
         Raises:
-            LookupError: the interface has no IPv4 address, or no interface has one.
+            CommandFailed: ip fails.
             Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
                 has no ready sandbox."""
         for interface in self.interfaces():
@@ -443,7 +443,7 @@ class NetNS:
             ipv4 = [address for address in interface.addresses if ":" not in address]
             if ipv4:
                 return ipv4[0]
-        raise LookupError(f"{self.label}: no IPv4 address on {ifname or 'any interface'}")
+        return None
 
     def at(self, ifname: str) -> "Target":
         """This namespace, addressed through one of its interfaces: probe(other.netns.at("eth0.100")).
@@ -452,10 +452,10 @@ class NetNS:
             The Target.
 
         Raises:
-            LookupError: the interface has no IPv4 address.
+            Error: the interface has no IPv4 address.
             Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
                 has no ready sandbox."""
-        return Target(self, self.address_of(ifname), ifname)
+        return Target(self, _address(self, ifname), ifname)
 
     def probe(self, destination: "NetNS | Target | str") -> "Probe":
         """Start building a probe from this namespace. Its run() sends it. The destination is a namespace (its
@@ -465,7 +465,7 @@ class NetNS:
             The Probe. Nothing is sent yet.
 
         Raises:
-            LookupError: the destination is a namespace with no IPv4 address.
+            Error: the destination is a namespace with no IPv4 address.
             Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
                 has no ready sandbox."""
         return Probe(self, _target(destination))
@@ -474,19 +474,18 @@ class NetNS:
         """The tc qdiscs and filters on one device in this namespace (tc -j -s -d), under sudo.
 
         Returns:
-            The TcState. Its lists are empty if tc fails.
+            The TcState.
 
         Raises:
-            ValueError: the output of tc is not JSON.
+            CommandFailed: tc fails, for example if the device does not exist.
+            JSONError: the output of tc is not JSON.
             Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
                 has no ready sandbox."""
-        qdiscs = self.run(["tc", "-j", "-s", "-d", "qdisc", "show", "dev", dev], timeout=30, check=False, sudo=True)
+        qdiscs = self.run(["tc", "-j", "-s", "-d", "qdisc", "show", "dev", dev], timeout=30, sudo=True)
         qdiscs = qdiscs.json_list()
         filters: dict[str, list[Json]] = {}
         for direction in ("ingress", "egress"):
-            out = self.run(
-                ["tc", "-j", "-s", "-d", "filter", "show", "dev", dev, direction], timeout=30, check=False, sudo=True
-            )
+            out = self.run(["tc", "-j", "-s", "-d", "filter", "show", "dev", dev, direction], timeout=30, sudo=True)
             filters[direction] = [e for e in out.json_list() if e.has("options")]
         return TcState(self, dev, qdiscs, filters)
 
@@ -503,7 +502,14 @@ def _target(destination: "NetNS | Target | str") -> Target:
         return destination
     if isinstance(destination, str):
         return Target(None, destination)
-    return Target(destination, destination.address_of())
+    return Target(destination, _address(destination, None))
+
+
+def _address(netns: NetNS, ifname: str | None) -> str:
+    address = netns.address_of(ifname)
+    if address is None:
+        raise Error(f"{netns.label}: no IPv4 address on {ifname or 'any interface'}")
+    return address
 
 
 class Probe:

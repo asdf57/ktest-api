@@ -9,7 +9,7 @@ from unittest import mock
 
 from _fake import SDKTestCase
 
-from ktest_api import CommandFailed, Error, Node, Result
+from ktest_api import InvalidValue, CommandFailed, Error, Node, Result
 from ktest_api._inventory import Node as SiteNode
 
 NODES = [
@@ -76,11 +76,17 @@ class NodesTest(SDKTestCase):
         self.assertEqual(self.t.node("pat-i02").inventory.host, "pat-2")  # through ansible_host
         self.assertEqual([n.name for n in self.t.nodes.group("infra")], ["pat-i01", "pat-i02"])
 
+    def test_a_group_with_no_node_is_empty(self) -> None:
+        self.assertEqual(list(self.t.nodes.group("no_such_group")), [])
+
+    def test_an_exact_command_with_cwd_is_an_invalid_value(self) -> None:
+        with self.assertRaises(InvalidValue):
+            self.t.node("w1").run(["ls"], cwd="/tmp")
+
     def test_node_missing_from_the_inventory(self) -> None:
         extra = self.t.node("extra")
         self.assertEqual(extra.inventory.groups, [])
-        with self.assertRaises(KeyError):
-            _ = extra.inventory.hostvars
+        self.assertEqual(extra.inventory.hostvars, {})
 
     def test_run_is_concurrent_and_keeps_node_order(self) -> None:
         all_started = threading.Barrier(len(NODES), timeout=5)  # passes only if all nodes run at the same time

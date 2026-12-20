@@ -194,8 +194,7 @@ class NicTest(SDKTestCase):
         self.assertIsNone(pf.pf())
         self.assertEqual(vf.pf(), pf)  # the same address; the node is not compared
         self.assertIsNone(virtio.mlx())
-        with self.assertRaises(InvalidValue):
-            vf.mlx()
+        self.assertIsNone(vf.mlx())  # the firmware belongs to the PF
         with self.assertRaises(InvalidValue):
             vf.vfs()
         with self.assertRaises(InvalidValue):

@@ -141,17 +141,17 @@ class Device:
         """The VFs of a PF, with their settings from ip -j -d link.
 
         Returns:
-            The VFs. The list is empty if no VF is enabled.
+            The VFs. The list is empty if no VF is enabled, or if the PF has no interface.
 
         Raises:
-            InvalidValue: the device is not a PF, or it has no interface.
+            InvalidValue: the device is not a PF.
             CommandFailed: a command fails.
             JSONError: the output of ip has an unexpected form.
             Error: SSH does not reach the node, or the command does not end in time."""
         self._pf_only("VFs")
         names = self.interfaces()
         if not names:
-            raise InvalidValue(f"{self.node.name}: the PF {self.address} has no interface to read its VFs from")
+            return []
         addresses: dict[int, str] = {}
         for line in self.node.run(["sh", "-c", VF_ADDRESSES, "sh", self._path()]).lines():
             index, _, address = line.partition(" ")
@@ -208,15 +208,13 @@ class Device:
         """The Mellanox questions of the device.
 
         Returns:
-            The Mlx, or None if the driver is not a Mellanox driver.
+            The Mlx, or None if the driver is not a Mellanox driver, or if the device is a VF (the firmware
+            belongs to the card: use device.pf().mlx()).
 
         Raises:
-            InvalidValue: the device is a VF (the firmware belongs to the card: use device.pf().mlx()), or
-                it is not on the PCI bus."""
-        if self.driver not in MLX_DRIVERS:
+            InvalidValue: the device is not on the PCI bus."""
+        if self.driver not in MLX_DRIVERS or self.role == "vf":
             return None
-        if self.role == "vf":
-            raise InvalidValue(f"{self.node.name}: {self.address} is a VF and has no own firmware; use .pf().mlx()")
         return Mlx(self.node, self._pci("firmware"))
 
 

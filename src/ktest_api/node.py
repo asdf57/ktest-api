@@ -24,7 +24,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, override, TypeVar
 
 from .cri import Cri
-from ._current import CommandFailed, Error
+from ._current import CommandFailed, Error, InvalidValue
 from .device import ALL_DEVICES, Device, parse_devices
 from . import _inventory as inv
 from ._ansible import Runner
@@ -167,14 +167,14 @@ class InventoryHost:
         of its groups and of "all".
 
         Returns:
-            A copy of the variables.
+            A copy of the variables. It is empty if the node is not in the inventory. Each node of
+            Nodes comes from the inventory, so this does not occur in normal use.
 
         Raises:
-            KeyError: the node is not in the inventory.
             AnsibleError: ansible-inventory cannot read the inventory."""
         host = self.host
         if host is None:
-            raise KeyError(f"node {self._node.name} is not in the Ansible inventory")
+            return Json()
         return copy.deepcopy(self._nodes.inventory_data().obj("hosts", host, "hostvars"))
 
 
@@ -262,13 +262,13 @@ class Node:
             The Result: rc, stdout, stderr and the duration.
 
         Raises:
-            ValueError: cmd is a list and cwd is given.
+            InvalidValue: cmd is a list and cwd is given.
             CommandFailed: check=True and the exit code is not 0.
             Error: cwd is not a directory on the node. Also: SSH does not reach the node, or the command
                 does not end in `timeout`."""
         if isinstance(cmd, list):
             if cwd:
-                raise ValueError("an exact command (a list) has no cwd: it runs with no shell")
+                raise InvalidValue(f"{self.name}: an exact command (a list) has no cwd: it runs with no shell")
             res = self._exec(cmd, sudo, timeout, stdin)
             if check and not res.ok:
                 raise CommandFailed(self.name, shlex.join(cmd), res)
@@ -767,13 +767,8 @@ class Nodes:
         """The nodes in an inventory group, sorted by name. nodes.group("workers")[0] selects one node.
 
         Returns:
-            The nodes, as a NodeGroup.
+            The nodes, as a NodeGroup. It is empty if the group has no node or does not exist.
 
         Raises:
-            Error: the group has no node.
             AnsibleError: ansible-inventory cannot read the inventory."""
-        found = NodeGroup(sorted((n for n in self._nodes if name in n.inventory.groups), key=lambda n: n.name))
-        if not found:
-            groups = sorted({g for n in self._nodes for g in n.inventory.groups})
-            raise Error(f"no node in the inventory group {name!r} (groups: {', '.join(groups) or 'none'})")
-        return found
+        return NodeGroup(sorted((n for n in self._nodes if name in n.inventory.groups), key=lambda n: n.name))

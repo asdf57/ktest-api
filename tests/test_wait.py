@@ -4,10 +4,18 @@ import unittest
 
 from _fake import SDKTestCase
 
-from ktest_api import WaitTimeout
+from ktest_api import InvalidValue, WaitTimeout
 
 
 class UntilTest(SDKTestCase):
+    def test_a_node_name_of_a_wrong_form_fails_at_once(self) -> None:
+        with self.assertRaises(InvalidValue):
+            self.t.wait.node_ready("a/b", timeout=60)
+
+    def test_a_duration_of_a_wrong_form_is_an_invalid_value(self) -> None:
+        with self.assertRaises(InvalidValue):
+            self.t.wait.until(lambda: False, timeout="5x", interval=0.01)
+
     def test_returns_the_first_true_value(self) -> None:
         answers = iter([None, False, "done"])
         self.assertEqual(self.t.wait.until(lambda: next(answers), interval=0.01), "done")

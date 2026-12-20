@@ -613,7 +613,7 @@ each failure of ktest-api and nothing else:
 
 The docstring of each public function and method lists what it returns and each exception that it
 raises, in `Returns:` and `Raises:` sections. `help(node.file)` and the hover of an IDE show them. A
-duration param of a wrong form (`timeout="5x"`) raises `ValueError`.
+duration param of a wrong form (`timeout="5x"`) raises `InvalidValue`.
 
 `WaitTimeout` is also a `TimeoutError`. `JSONError` is also a `LookupError`. `InvalidValue` is
 also a `ValueError`.

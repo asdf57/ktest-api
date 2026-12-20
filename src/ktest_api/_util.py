@@ -7,6 +7,8 @@ import os
 import re
 from typing import TYPE_CHECKING, TypeAlias
 
+from ._current import InvalidValue
+
 if TYPE_CHECKING:
     from .node import Node
 
@@ -23,7 +25,7 @@ def seconds(value: Duration) -> float:
         The seconds.
 
     Raises:
-        ValueError: the text is not a duration."""
+        InvalidValue: the text is not a duration."""
     if isinstance(value, (int, float)):
         return float(value)
     text = value.strip()
@@ -33,7 +35,7 @@ def seconds(value: Duration) -> float:
         pass
     parts = _DURATION.findall(text)
     if not parts or "".join(n + u for n, u in parts) != text:
-        raise ValueError(f"not a duration: {value!r}")
+        raise InvalidValue(f"not a duration: {value!r}")
     return sum(float(n) * _UNIT_SECONDS[u] for n, u in parts)
 
 

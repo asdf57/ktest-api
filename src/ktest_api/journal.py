@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import TypeAlias, TYPE_CHECKING
 
 from . import _values
+from ._current import CommandFailed, InvalidValue
 from ._util import utc_seconds
 
 if TYPE_CHECKING:
@@ -177,20 +178,25 @@ class NodeJournal:
         holds the first max_entries.
 
         Returns:
-            The Journal. It is empty if journalctl fails or nothing matches: a failed journalctl does not
-            raise.
+            The Journal. It is empty if nothing matches or the boot is not in the journal.
 
         Raises:
-            ValueError: since/until is in seconds and boot is None.
-            InvalidValue: a unit name, a priority or a time string has a wrong form.
-            re.error: grep or group is not a valid regexp.
-            CommandFailed: with since/until in seconds, journalctl cannot read the start of the boot.
+            InvalidValue: since/until is in seconds and boot is None; grep or group is not a valid regexp;
+                or a unit name, a priority or a time string has a wrong form.
+            CommandFailed: journalctl fails.
             Error: SSH does not reach the node, or the command does not end in time."""
+        try:
+            pattern = re.compile(grep) if grep else None
+            grouping = re.compile(group) if group else None
+        except re.error as e:
+            raise InvalidValue(f"{self._node.name}: not a valid regexp: {e}") from e
         base = None
         if isinstance(since, (int, float)) or isinstance(until, (int, float)):
             if boot is None:
-                raise ValueError("since/until in seconds since boot need a boot (boot=None is all boots)")
+                raise InvalidValue("since/until in seconds since boot need a boot (boot=None is all boots)")
             base = self._boot_wall(boot, sudo)
+            if base is None:
+                return Journal()
         cmd = journalctl_args(
             boot=boot,
             units=units,
@@ -211,8 +217,10 @@ class NodeJournal:
                 check=False,
                 sudo=sudo,
             )
-        pattern = re.compile(grep) if grep else None
-        grouping = re.compile(group) if group else None
+        # journalctl --grep exits 1 if nothing matches. A boot that is not in the journal is also not a
+        # failure. The answer is then an empty Journal. Only other stderr lines are a failure.
+        if res.rc != 0 and _journal_errors(res.stderr):
+            raise CommandFailed(self._node.name, " ".join(cmd), res)
         lo = since if isinstance(since, (int, float)) else None
         hi = until if isinstance(until, (int, float)) else None
         wall_lo = since.timestamp() if isinstance(since, datetime.datetime) else None
@@ -273,18 +281,35 @@ class NodeJournal:
         a time range around a problem.
 
         Returns:
-            The Journal. It is empty if journalctl fails or nothing matches.
+            The Journal. It is empty if nothing matches.
 
         Raises:
+            CommandFailed: journalctl fails.
             Error: SSH does not reach the node, or the command does not end in time."""
         return self.entries(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, max_entries=max_entries, sudo=sudo)
 
-    def _boot_wall(self, boot: int, sudo: bool) -> float:
-        """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries."""
+    def _boot_wall(self, boot: int, sudo: bool) -> float | None:
+        """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries, or
+        None if the boot has no entries."""
         res = self._node.run(
             ["journalctl", "-b", str(boot), "-n", "1", "-o", "json", "--output-fields=_BOOT_ID"],
             timeout=60,
+            check=False,
             sudo=sudo,
         )
-        e = json.loads(res.stdout.splitlines()[-1])
+        if res.rc != 0 and _journal_errors(res.stderr):
+            raise CommandFailed(self._node.name, f"journalctl -b {boot} -n 1", res)
+        lines = res.stdout.splitlines()
+        if not lines:
+            return None
+        e = json.loads(lines[-1])
         return (int(e["__REALTIME_TIMESTAMP"]) - int(e["__MONOTONIC_TIMESTAMP"])) / 1e6
+
+
+# The stderr notes of journalctl that come with "nothing matches" or "no such boot". They are no failure.
+JOURNAL_NOTES = ("-- No entries --", "No such boot", "no persistent journal", "boot offset has no effect")
+
+
+def _journal_errors(stderr: str) -> list[str]:
+    """The stderr lines of journalctl that are not one of JOURNAL_NOTES."""
+    return [line for line in stderr.splitlines() if line.strip() and not any(n in line for n in JOURNAL_NOTES)]

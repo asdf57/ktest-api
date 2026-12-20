@@ -8,8 +8,7 @@ import time
 from collections.abc import Callable
 from typing import Any, Literal, TYPE_CHECKING, TypeAlias, overload, TypeVar
 
-from ._current import Error
-from ._kube import count_states, format_counts, node_status, pod_states
+from ._kube import KubeError, count_states, format_counts, node_status, pod_states
 from ._json import JSONError, JSONValue
 from ._progress import PROGRESS_EVERY, progress_line
 from .result import WaitResult, WaitTimeout
@@ -50,14 +49,14 @@ class Wait:
 
         Raises:
             WaitTimeout: the time runs out (on_timeout="raise").
-            ValueError: `timeout` is not a duration."""
+            InvalidValue: `timeout` is not a duration."""
         name, limit = name_of(node), seconds(timeout)
         start = reported = time.monotonic()
         while True:
             status = "the API does not answer"
             try:
                 st = node_status(self._k8s.get("v1", "Node", name) or {})
-            except Error as e:
+            except KubeError as e:
                 last: JSONValue = str(e)
             else:
                 last = st.to_json()
@@ -90,7 +89,7 @@ class Wait:
 
         Raises:
             WaitTimeout: the time runs out (on_timeout="raise").
-            ValueError: `timeout` or `interval` is not a duration."""
+            InvalidValue: `timeout` or `interval` is not a duration."""
         name, limit = name_of(node), seconds(timeout)
         start = reported = time.monotonic()
         while True:
@@ -105,7 +104,7 @@ class Wait:
                         field_selector=f"spec.nodeName={name}",
                     )
                 )
-            except Error as e:
+            except KubeError as e:
                 state["error"] = str(e)
             else:
                 unsettled = [p for p in states if not p.settled]
@@ -145,7 +144,7 @@ class Wait:
 
         Raises:
             WaitTimeout: the time runs out.
-            ValueError: `timeout` or `interval` is not a duration."""
+            InvalidValue: `timeout` or `interval` is not a duration."""
         return (
             self.until(
                 lambda: self._boot_changed(node, old_boot_id),
@@ -162,7 +161,7 @@ class Wait:
         """True if the API reports a boot ID other than old_boot_id."""
         try:
             current = self._k8s.boot_id(node)
-        except (Error, JSONError):
+        except (KubeError, JSONError):
             return False  # the API can be unreachable while the node reboots
         return bool(current) and current != old_boot_id
 
@@ -214,7 +213,7 @@ class Wait:
 
         Raises:
             WaitTimeout: the time runs out (on_timeout="raise").
-            ValueError: a duration param is not a duration.
+            InvalidValue: a duration param is not a duration.
             An exception of fn() or status() goes to the caller as it is."""
         started = time.monotonic()
         reported = started
