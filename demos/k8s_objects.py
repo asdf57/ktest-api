@@ -1,6 +1,7 @@
 """The wrappers for core Kubernetes operations: make a namespace, set labels and annotations, and
-scale a Deployment. Each change returns a Handle. At the end, the demo calls undo() on each: it
-deletes the namespace and sets the old labels and annotations again.
+scale a Deployment. Each change returns a Handle. At the end, the demo calls undo() on the
+annotation, the label and the namespace. It sets the old values again and deletes the namespace
+with the Deployment. The demo deletes its namespace at the start (the rest of an earlier run).
 
     python demos/k8s_objects.py
 """
