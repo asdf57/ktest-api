@@ -101,8 +101,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._send(401, "", b"", {"WWW-Authenticate": challenge})
         if self.path not in registry.paths:
             return self._send(404, "application/json", b'{"errors":[{"code":"MANIFEST_UNKNOWN"}]}')
-        if "/blobs/" in self.path:
-            return self._send(307, "", b"", {"Location": f"{host}/cdn{self.path}"})
+        if "/blobs/" in self.path:  # the CDN is another origin: localhost, not 127.0.0.1
+            cdn = f"http://localhost:{self.server.server_address[1]}/cdn{self.path}"
+            return self._send(307, "", b"", {"Location": cdn})
         media, body = registry.paths[self.path]
         return self._send(200, media, body)
 

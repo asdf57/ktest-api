@@ -83,7 +83,7 @@ consumer (ktest, ktest-mcp, a script)
   The objects follow the real system: a part that an object has is an attribute (`node.netns`,
   `node.cri`), not a base class.
 - **Images** (`registry.py`): `Image(ref).file(path)` and `.extract(path, dest)` read files from a
-  registry over HTTPS with the standard library. No Docker is needed.
+  registry over HTTPS with httpx. No Docker is needed.
 - **Clients for other systems** (`osb.py`, `shields.py`): plain classes over the public API. The
   constructor takes the settings, and the methods take the node or the object (section 9).
 

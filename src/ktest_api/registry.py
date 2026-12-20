@@ -1,5 +1,5 @@
-"""Files from container images, without Docker. The code uses only the Python standard library, so
-it also works in a small container (for example Alpine with python3).
+"""Files from container images, without Docker. The code needs only Python and httpx, so it also works
+in a small container (for example Alpine with python3).
 
     from ktest_api.registry import Image
 
@@ -14,25 +14,24 @@ it reads.
 Not supported: credentials (private images), zstd layers, and plain HTTP (except for localhost).
 """
 
+import contextlib
 import hashlib
-import http.client
 import io
 import json
 import lzma
 import os
 import posixpath
 import tarfile
-import urllib.error
-import urllib.parse
-import urllib.request
 import zlib
 from dataclasses import dataclass
-from collections.abc import Buffer
+from collections.abc import Buffer, Iterator
 from functools import cached_property
 from typing import Any, override
 
+import httpx
+
+from . import _http
 from .errors import Error, NotFound, RegistryError
-from ._util import no_answer
 from ._json import dig, items
 
 DOCKER_HUB = "docker.io"
@@ -101,7 +100,7 @@ class Image:
             RegistryError: the registry refuses the image, the manifest, a layer or the token (.code), the
                 image has no manifest for the platform, or the data is not correct (a wrong digest, a manifest
                 that is not a JSON object, a layer that is not a tar or is zstd).
-            Unreachable: the registry does not answer.
+            Unreachable: the registry does not answer, or the connection breaks.
             WaitTimeout: the registry does not answer in time."""
         return self._manifest[0]
 
@@ -119,7 +118,7 @@ class Image:
             RegistryError: the registry refuses the image, the manifest, a layer or the token (.code), the
                 image has no manifest for the platform, or the data is not correct (a wrong digest, a manifest
                 that is not a JSON object, a layer that is not a tar or is zstd).
-            Unreachable: the registry does not answer.
+            Unreachable: the registry does not answer, or the connection breaks.
             WaitTimeout: the registry does not answer in time."""
         found = self._find(path)
         return found[0] if found else None
@@ -133,7 +132,7 @@ class Image:
             RegistryError: the registry refuses the image, the manifest, a layer or the token (.code), the
                 image has no manifest for the platform, or the data is not correct (a wrong digest, a manifest
                 that is not a JSON object, a layer that is not a tar or is zstd).
-            Unreachable: the registry does not answer.
+            Unreachable: the registry does not answer, or the connection breaks.
             WaitTimeout: the registry does not answer in time.
             Error: dest cannot be written."""
         found = self._find(path)
@@ -161,23 +160,21 @@ class Image:
 
     def _get_manifest(self, reference: str) -> tuple[str, dict[str, Any]]:
         """Returns the digest and the JSON object of the manifest or index for a tag or a digest. Raises
-        NotFound if the registry answers 404; RegistryError if it refuses the request, the answer breaks,
-        the digest is wrong, or the body is not a JSON object; Unreachable or WaitTimeout if the registry
-        does not answer."""
+        NotFound if the registry answers 404; RegistryError if it refuses the request, the digest is wrong,
+        or the body is not a JSON object; Unreachable or WaitTimeout if the registry does not answer or the
+        connection breaks."""
         try:
             res = self._open(f"{self._base}/manifests/{reference}", accept=", ".join(_INDEXES + _MANIFESTS))
         except RegistryError as e:
             if e.code == 404:
                 raise NotFound(f"{self.name}: the registry has no image {reference}: {e}") from e
             raise
-        with res:
-            try:
-                body = res.read()
-            except http.client.HTTPException as e:
-                raise RegistryError(f"{self.name}: the manifest {reference}: {e}", self.name) from e
-            except OSError as e:
-                raise no_answer(f"{self.name}: the manifest {reference}", e, self.timeout) from e
-            digest = "sha256:" + hashlib.sha256(body).hexdigest()
+        with (
+            contextlib.closing(res),
+            _http.errors(f"{self.name}: the manifest {reference}", self.timeout, self._refused),
+        ):
+            body = res.read()
+        digest = "sha256:" + hashlib.sha256(body).hexdigest()
         if reference.startswith("sha256:") and reference != digest:
             raise RegistryError(f"{self.name}: the manifest has the digest {digest}, not {reference}", self.name)
         try:
@@ -227,22 +224,22 @@ class Image:
     def _search(self, layer: dict[str, Any], path: str) -> tuple[tuple[bytes, int] | None, str | None, bool]:
         """Search one layer for the path. Returns (the file, the path of a link to follow, stop).
         stop is True if a whiteout in this layer hides the path in the lower layers. Raises RegistryError
-        if the layer is zstd, has no digest, is not a tar, breaks, or has a wrong digest, or the registry
+        if the layer is zstd, has no digest, is not a tar, or has a wrong digest, or the registry
         refuses it; Unreachable or WaitTimeout if the registry does not answer."""
         media = str(layer.get("mediaType") or "")
         if "zstd" in media:
             raise RegistryError(
                 f"{self.name}: the layer {_digest(self.name, layer)} is zstd, which is not supported", self.name
             )
-        with self._open(f"{self._base}/blobs/{_digest(self.name, layer)}") as res:
-            stream = _Hashed(res)
+        what = f"{self.name}: the layer {_digest(self.name, layer)}"
+        res = self._open(f"{self._base}/blobs/{_digest(self.name, layer)}")
+        with contextlib.closing(res), _http.errors(what, self.timeout, self._refused):
+            stream = _Hashed(res.iter_bytes())
             try:
                 found, target, stop = _scan(tarfile.open(fileobj=stream, mode="r|*"), path)
                 stream.drain()
-            except (tarfile.TarError, EOFError, zlib.error, lzma.LZMAError, http.client.HTTPException) as e:
-                raise RegistryError(f"{self.name}: the layer {_digest(self.name, layer)}: {e}", self.name) from e
-            except OSError as e:
-                raise no_answer(f"{self.name}: the layer {_digest(self.name, layer)}", e, self.timeout) from e
+            except (tarfile.TarError, EOFError, zlib.error, lzma.LZMAError) as e:
+                raise RegistryError(f"{what}: {e}", self.name) from e
         if stream.digest() != _digest(self.name, layer):
             raise RegistryError(
                 f"{self.name}: the layer has the digest {stream.digest()}, not {_digest(self.name, layer)}", self.name
@@ -251,39 +248,45 @@ class Image:
 
     # HTTP.
 
-    def _open(self, url: str, accept: str = "") -> http.client.HTTPResponse:
+    @cached_property
+    def _client(self) -> httpx.Client:
+        """Returns the httpx client of this image, made at the first request. Raises nothing."""
+        return _http.client(self.timeout)
+
+    def _refused(self, message: str, code: int) -> RegistryError:
+        """Returns the RegistryError for a refusal of the registry (code: the HTTP status, 0 if there is
+        none). Raises nothing."""
+        return RegistryError(message, self.name, code)
+
+    def _open(self, url: str, accept: str = "") -> httpx.Response:
         """Open the URL. If the registry asks for a token, get an anonymous pull token. The token goes
-        only to the registry. A redirect (to a CDN) does not get it. Returns the open response.
+        only to the registry: httpx does not send it to another host after a redirect (to a CDN).
+        Returns the open response: the caller reads and closes it.
 
         Raises RegistryError if the registry refuses the URL (.code, also 404) or the token; Unreachable
-        or WaitTimeout (from no_answer) if the registry does not answer."""
-        for attempt in range(2):
-            req = urllib.request.Request(url)
-            if accept:
-                req.add_header("Accept", accept)
-            if self._token:
-                req.add_unredirected_header("Authorization", f"Bearer {self._token}")
-            try:
-                res = urllib.request.urlopen(req, timeout=self.timeout)
-                assert isinstance(res, http.client.HTTPResponse)
-                return res
-            except urllib.error.HTTPError as e:
-                challenge = e.headers.get("WWW-Authenticate", "")
-                if e.code == 401 and attempt == 0 and challenge.lower().startswith("bearer "):
-                    self._token = self._get_token(challenge)
-                    continue
-                body = e.read(300).decode(errors="replace").strip()
-                raise RegistryError(
-                    f"{self.name}: GET {url}: {e.code} {e.reason}: {body or 'no message'}", self.name, e.code
-                ) from e
-            except (urllib.error.URLError, OSError) as e:
-                raise no_answer(f"{self.name}: GET {url}", e, self.timeout) from e
-        raise RegistryError(f"{self.name}: GET {url}: the registry refuses the anonymous token", self.name, 401)
+        or WaitTimeout (from _http.errors) if the registry does not answer."""
+        with _http.errors(f"{self.name}: GET {url}", self.timeout, self._refused):
+            res = self._send(url, accept)
+            challenge = res.headers.get("WWW-Authenticate", "")
+            if res.status_code == 401 and challenge.lower().startswith("bearer "):
+                res.close()
+                self._token = self._get_token(challenge)
+                res = self._send(url, accept)
+            _http.check(res)
+            return res
+
+    def _send(self, url: str, accept: str) -> httpx.Response:
+        """Returns the open response of a GET of the URL, with the token if there is one. Raises what httpx
+        raises: the caller changes it."""
+        headers = {"Accept": accept} if accept else {}
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        return self._client.send(self._client.build_request("GET", url, headers=headers), stream=True)
 
     def _get_token(self, challenge: str) -> str:
         """Returns an anonymous pull token from the realm of the challenge. Raises RegistryError if the
         challenge has no realm, or the realm refuses the request, or its answer is not JSON or has no
-        token; Unreachable or WaitTimeout (from no_answer) if the realm does not answer."""
+        token; Unreachable or WaitTimeout (from _http.errors) if the realm does not answer."""
         params = _challenge_params(challenge[len("bearer ") :])
         realm = params.pop("realm", "")
         if not realm:
@@ -291,14 +294,11 @@ class Image:
                 f"{self.name}: the registry asks for a token, but gives no realm: {challenge}", self.name, 401
             )
         params.setdefault("scope", f"repository:{self.ref.repository}:pull")
-        url = realm + ("&" if "?" in realm else "?") + urllib.parse.urlencode(params)
+        with _http.errors(f"{self.name}: no anonymous token from {realm}", self.timeout, self._refused):
+            res = self._client.get(realm, params=params)
+            _http.check(res)
         try:
-            with urllib.request.urlopen(url, timeout=self.timeout) as res:
-                answer = json.loads(res.read())
-        except urllib.error.HTTPError as e:
-            raise RegistryError(f"{self.name}: no anonymous token from {realm}: {e}", self.name, e.code) from e
-        except (urllib.error.URLError, OSError) as e:
-            raise no_answer(f"{self.name}: GET {realm}", e, self.timeout) from e
+            answer = json.loads(res.content)
         except ValueError as e:
             raise RegistryError(f"{self.name}: the answer of {realm} is not JSON: {e}", self.name) from e
         token = str(dig(answer, "token", default="") or dig(answer, "access_token", default=""))
@@ -359,12 +359,13 @@ def _challenge_params(text: str) -> dict[str, str]:
 
 
 class _Hashed(io.RawIOBase):
-    """A stream that computes the sha256 digest of the bytes that it reads."""
+    """A stream over the parts of a download. It computes the sha256 digest of the bytes that it reads."""
 
-    def __init__(self, raw: http.client.HTTPResponse) -> None:
-        """Wrap the response. Raises nothing."""
+    def __init__(self, parts: Iterator[bytes]) -> None:
+        """Keep the parts (response.iter_bytes()). Raises nothing."""
         super().__init__()
-        self._raw = raw
+        self._parts = parts
+        self._rest = b""
         self._sha = hashlib.sha256()
 
     @override
@@ -375,9 +376,14 @@ class _Hashed(io.RawIOBase):
     @override
     def readinto(self, buffer: Buffer) -> int:
         """Read into the buffer and add the bytes to the digest. Returns the count of bytes; 0 at the end.
-        Raises what the response raises (OSError, http.client.HTTPException): the caller changes it."""
+        Raises what httpx raises while it reads: the caller changes it."""
         view = memoryview(buffer).cast("B")
-        data = self._raw.read(len(view))
+        while not self._rest:
+            part = next(self._parts, None)
+            if part is None:
+                return 0
+            self._rest = part
+        data, self._rest = self._rest[: len(view)], self._rest[len(view) :]
         view[: len(data)] = data
         self._sha.update(data)
         return len(data)
