@@ -481,12 +481,12 @@ class NetNS:
             Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
                 has no ready sandbox."""
         qdiscs = self.run(["tc", "-j", "-s", "-d", "qdisc", "show", "dev", dev], timeout=30, sudo=True)
-        qdiscs = qdiscs.json_list()
-        filters: dict[str, list[dict[str, Any]]] = {}
+        filters: dict[str, list[TcFilter]] = {}
         for direction in ("ingress", "egress"):
             out = self.run(["tc", "-j", "-s", "-d", "filter", "show", "dev", dev, direction], timeout=30, sudo=True)
-            filters[direction] = [e for e in out.json_list() if "options" in e]
-        return TcState(self, dev, qdiscs, filters)
+            # tc shows a line for each pref with no options; the filter itself is the line with options.
+            filters[direction] = [parse_filter(e, direction) for e in out.json_list() if "options" in e]
+        return TcState(self, dev, [parse_qdisc(q) for q in qdiscs.json_list()], filters)
 
 
 @dataclass(frozen=True)
@@ -824,13 +824,105 @@ def _interface(link: dict[str, Any], netns: NetNS) -> "Interface":
     )
 
 
-def _offloaded(entry: dict[str, Any]) -> bool:
+def _offloaded(options: dict[str, Any]) -> bool:
     """The filter is in hardware: in_hw set (and in_hw_count above 0 where the kernel reports it)."""
-    options = entry.get("options") or {}
     if options.get("not_in_hw") or not options.get("in_hw"):
         return False
     count = options.get("in_hw_count", 1)
     return not isinstance(count, int) or count > 0
+
+
+def _int(value: Any) -> int:
+    """An int of tc, or 0 if tc shows none or another type."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def parse_qdisc(raw: dict[str, Any]) -> "Qdisc":
+    """One qdisc of tc -j -s -d qdisc show."""
+    return Qdisc(
+        kind=str(raw.get("kind") or ""),
+        handle=str(raw.get("handle") or ""),
+        parent="root" if raw.get("root") else str(raw.get("parent") or ""),
+        options=dict(raw.get("options") or {}),
+        bytes=_int(raw.get("bytes")),
+        packets=_int(raw.get("packets")),
+        drops=_int(raw.get("drops")),
+        overlimits=_int(raw.get("overlimits")),
+        backlog=_int(raw.get("backlog")),
+        raw=raw,
+    )
+
+
+def parse_filter(raw: dict[str, Any], direction: str) -> "TcFilter":
+    """One filter of tc -j -s -d filter show. Its actions are in options.actions."""
+    options = dict(raw.get("options") or {})
+    handle = options.get("handle")
+    return TcFilter(
+        direction=direction,
+        kind=str(raw.get("kind") or ""),
+        protocol=str(raw.get("protocol") or ""),
+        pref=_int(raw.get("pref")),
+        chain=_int(raw.get("chain")),
+        handle=handle if isinstance(handle, int) else None,
+        in_hw=_offloaded(options),
+        options=options,
+        actions=[
+            TcAction(
+                kind=str(a.get("kind") or ""),
+                bytes=_int(dig(a, "stats", "bytes")),
+                packets=_int(dig(a, "stats", "packets")),
+                drops=_int(dig(a, "stats", "drops")),
+                raw=a,
+            )
+            for a in items(options, "actions")
+        ],
+        raw=raw,
+    )
+
+
+@dataclass
+class Qdisc:
+    """A tc qdisc of a device (tc -j -s -d qdisc show). A field that this version of tc does not show
+    has its empty value."""
+
+    kind: str  # for example "clsact", "netem", "fq_codel", "noqueue"
+    handle: str  # for example "ffff:"
+    parent: str  # "root" for the root qdisc
+    options: dict[str, Any]  # the settings of the kind, for example the delay of netem
+    bytes: int
+    packets: int
+    drops: int
+    overlimits: int
+    backlog: int
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the JSON object of tc
+
+
+@dataclass
+class TcAction:
+    """One action of a tc filter, with its counters."""
+
+    kind: str  # for example "gact", "mirred", "police"
+    bytes: int
+    packets: int
+    drops: int
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the JSON object of tc
+
+
+@dataclass
+class TcFilter:
+    """A tc filter of a device (tc -j -s -d filter show). A field that this version of tc does not show
+    has its empty value."""
+
+    direction: str  # "ingress" or "egress"
+    kind: str  # for example "flower", "u32", "bpf"
+    protocol: str
+    pref: int
+    chain: int
+    handle: int | None
+    in_hw: bool  # in hardware: in_hw is set, and in_hw_count is above 0 where the kernel shows it
+    options: dict[str, Any]  # the options of the kind, for example {"keys": {"ip_proto": "icmp"}}
+    actions: list[TcAction]
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the JSON object of tc
 
 
 @dataclass
@@ -839,12 +931,10 @@ class TcState:
 
     netns: NetNS
     dev: str
-    qdiscs: list[dict[str, Any]]
-    filters: dict[str, list[dict[str, Any]]]  # "ingress" / "egress" -> filter entries with options
+    qdiscs: list[Qdisc]
+    filters: dict[str, list[TcFilter]]  # "ingress" / "egress" -> the filters
 
-    def find(
-        self, direction: str, kind: str | None = None, match: Mapping[str, Any] | None = None
-    ) -> list[dict[str, Any]]:
+    def find(self, direction: str, kind: str | None = None, match: Mapping[str, Any] | None = None) -> list[TcFilter]:
         """The filters in `direction` of this kind whose options contain `match` (for example
         {"keys": {"ip_proto": "icmp"}}).
 
@@ -853,13 +943,13 @@ class TcState:
 
         Raises:
             Nothing."""
-        found: list[dict[str, Any]] = []
-        for entry in self.filters.get(direction, []):
-            if kind is not None and entry.get("kind") != kind:
+        found: list[TcFilter] = []
+        for f in self.filters.get(direction, []):
+            if kind is not None and f.kind != kind:
                 continue
-            if match is not None and not _matches(entry.get("options") or {}, match):
+            if match is not None and not _matches(f.options, match):
                 continue
-            found.append(entry)
+            found.append(f)
         return found
 
     def expect_qdisc(self, kind: str) -> Expectation:
@@ -870,7 +960,7 @@ class TcState:
 
         Raises:
             Nothing."""
-        kinds = [str(q.get("kind") or "") for q in self.qdiscs]
+        kinds = [q.kind for q in self.qdiscs]
         return _expect(
             f"tc qdisc {kind} on {self.netns.label} {self.dev}", kind in kinds, self.netns.node.name, {"qdiscs": kinds}
         )
@@ -888,7 +978,7 @@ class TcState:
             Nothing."""
         found = self.find(direction, kind, match)
         if offloaded is not None:
-            found = [entry for entry in found if _offloaded(entry) == offloaded]
+            found = [f for f in found if f.in_hw == offloaded]
         name = f"tc {direction} {kind} filter on {self.netns.label} {self.dev}"
         if match is not None:
             name += f" matching {json.dumps(plain(match), separators=(',', ':'))}"
@@ -896,7 +986,7 @@ class TcState:
             name += ", in hardware"
         if offloaded is False:
             name += ", in software"
-        return _expect(name, found, self.netns.node.name, {"filters": list(self.filters.get(direction, []))})
+        return _expect(name, found, self.netns.node.name, {"filters": [f.raw for f in self.filters.get(direction, [])]})
 
     def packets(self, direction: str, kind: str | None = None, match: Mapping[str, Any] | None = None) -> int:
         """The packets that the actions of the matching filters have seen. Read tc again for a newer count.
@@ -906,12 +996,7 @@ class TcState:
 
         Raises:
             Nothing."""
-        total = 0
-        for entry in self.find(direction, kind, match):
-            for action in items(entry, "options", "actions"):
-                packets = dig(action, "stats", "packets", default=0)
-                total += packets if isinstance(packets, int) else 0
-        return total
+        return sum(a.packets for f in self.find(direction, kind, match) for a in f.actions)
 
 
 def _nsenter(node: "Node", pod: "Pod", argv: list[str]) -> list[str]:
@@ -921,8 +1006,8 @@ def _nsenter(node: "Node", pod: "Pod", argv: list[str]) -> list[str]:
     sandbox = node.cri.sandbox(pod)
     if sandbox is None or sandbox.state != "ready":
         raise Error(f"pod {pod.label}: no ready sandbox on {node.name}")
-    info = node.cri.inspect(sandbox)
-    pid = dig(info, "info", "pid")
-    if not pid:
+    found = node.cri.inspect(sandbox)
+    pid = found.pid if found is not None else None
+    if pid is None:
         raise Error(f"pod {pod.label}: crictl inspectp gives no pid for sandbox {sandbox.id} on {node.name}")
     return ["nsenter", f"--net=/proc/{pid}/ns/net", "--", *argv]

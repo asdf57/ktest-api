@@ -85,6 +85,17 @@ class Container:
 
 
 @dataclass
+class Inspect:
+    """The output of crictl inspect (a container) or crictl inspectp (a sandbox). The "info" of the
+    runtime differs between runtimes: read it from raw."""
+
+    id: str
+    state: str  # a container: "created", "running", "exited"; a sandbox: "ready", "notready"
+    pid: int | None  # the main process on the node (info.pid), or None if the runtime shows none
+    raw: dict[str, Any] = field(compare=False, repr=False)  # all the output, with the "info" of the runtime
+
+
+@dataclass
 class ContainerStatus:
     """The status of one container, from crictl inspect. The times are seconds since the boot. None means "not yet"."""
 
@@ -201,13 +212,13 @@ class Cri:
         boot, out = self._crictl(["inspect", "-o", "json", cid], missing_ok=True)
         return parse_status(out, boot) if out is not None else None
 
-    def inspect(self, item: "Container | Sandbox | str", sandbox: bool = False) -> dict[str, Any] | None:
-        """All the output of crictl inspect. The method uses crictl inspectp for a Sandbox, or when
-        sandbox=True. The output includes the "info" of the runtime, for example the pid, the cgroup and
-        the mounts. The "info" differs between runtimes.
+    def inspect(self, item: "Container | Sandbox | str", sandbox: bool = False) -> Inspect | None:
+        """crictl inspect of a container. The method uses crictl inspectp for a Sandbox, or when
+        sandbox=True. .raw has all the output, with the "info" of the runtime (the cgroup, the mounts,
+        ...).
 
         Returns:
-            The output, or None if the ID does not exist.
+            The Inspect, or None if the ID does not exist.
 
         Raises:
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
@@ -215,7 +226,7 @@ class Cri:
             Error: SSH does not reach the node, or the command does not end in time."""
         command = "inspectp" if sandbox or isinstance(item, Sandbox) else "inspect"
         _, out = self._crictl([command, "-o", "json", _cid(item)], missing_ok=True)
-        return loads_dict(out, "crictl inspect") if out is not None else None
+        return parse_inspect(out, command == "inspectp") if out is not None else None
 
     def logs(self, container: "Container | str", tail: int | None = None) -> str | None:
         """The log of a container. The method also works for an exited container and when the API server is
@@ -416,6 +427,23 @@ def parse_containers(out: str, boot: float) -> list[Container]:
             )
         )
     return sorted(found, key=lambda c: c.created)
+
+
+def parse_inspect(out: str, sandbox: bool) -> Inspect:
+    """Read the output of `crictl inspect -o json <id>`, or of inspectp for a sandbox."""
+    raw = loads_dict(out, "crictl inspect")
+    st = raw.get("status") or {}
+    pid = dig(raw, "info", "pid")
+    if sandbox:
+        state = _state(st.get("state"), "SANDBOX_", _SANDBOX_STATES)
+    else:
+        state = _state(st.get("state"), "CONTAINER_", _CONTAINER_STATES)
+    return Inspect(
+        id=_id(st, "inspect"),
+        state=state,
+        pid=pid if isinstance(pid, int) and pid > 0 else None,
+        raw=raw,
+    )
 
 
 def parse_status(out: str, boot: float) -> ContainerStatus:

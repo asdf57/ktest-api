@@ -8,6 +8,7 @@ from ktest_api.cri import (
     exec_status,
     parse_containers,
     parse_images,
+    parse_inspect,
     parse_sandboxes,
     parse_stats,
     parse_status,
@@ -86,6 +87,14 @@ class TestRecordedVersions(unittest.TestCase):
                 self.assertGreater(st.started, st.created)
                 self.assertGreater(st.created, 1.5e9)
                 self.assertIn("info", st.raw)
+
+    def test_inspect(self) -> None:
+        for runtime, version, _ in RECORDED:
+            with self.subTest(runtime=runtime, crictl=version):
+                found = parse_inspect(_read(runtime, version, "inspect"), sandbox=False)
+                self.assertEqual(found.state, "running")
+                self.assertIsNotNone(found.pid)
+                self.assertTrue(found.id)
 
     def test_images(self) -> None:
         for runtime, version, _ in RECORDED:

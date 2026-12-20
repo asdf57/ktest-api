@@ -205,7 +205,8 @@ all properties or fields (more data).
   version from v1.11 to v1.37. It also works when the API server is down.
   - Questions: `version()`, `sandboxes()`, `sandbox(pod)`, `containers(pod=...)`, `status(c)`,
     `inspect(c)`, `logs(c, tail=...)`, `images()`, `stats()`. `status()` gives the exit code, the
-    reason and the times. `inspect()` gives the raw output.
+    reason and the times. `inspect()` gives an `Inspect`: the ID, the state and the pid, and `.raw`
+    with the "info" of the runtime.
   - Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c, argv)`,
     `pull(image)`.
 - `api.k8s`: `apply`, `get`, `list`, `pods`, `namespace`, `label`, `patch`,
@@ -230,6 +231,8 @@ all properties or fields (more data).
   namespace, tcpdump in the target sees on which interface the pings arrive. Each
   version of tcpdump works. If a part of the probe cannot see its data (for example, tcpdump is not
   installed), `result.errors` and the evidence of `expect_path` tell why.
+  `netns.tc(dev)` gives a `TcState`: the `Qdisc`s and the `TcFilter`s (with their `TcAction`s and
+  counters) of a device. `expect_qdisc()`, `expect_filter()` and `packets()` read it.
 - `ktest_api.registry`: files from container images. `ktest_api.deb`: files from Debian packages
   (both with no platform). `ktest_api.osb`, `ktest_api.shields` and `ktest_api.concourse`: clients for
   other systems.

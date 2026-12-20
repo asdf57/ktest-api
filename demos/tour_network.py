@@ -63,7 +63,7 @@ def main() -> None:
         for dev in ("flannel.1", "cni0"):
             if node.has_file(f"/sys/class/net/{dev}"):
                 tc = node.netns.tc(dev)
-                kinds = [q.get("kind") for q in tc.qdiscs]
+                kinds = [q.kind for q in tc.qdiscs]
                 log.info("tc %s: qdiscs %s, %d filters", dev, kinds, sum(len(f) for f in tc.filters.values()))
 
         # Files: a method too. The lease of Flannel, as the node has it.
