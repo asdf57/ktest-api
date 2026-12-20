@@ -39,7 +39,7 @@ from .result import Boot, Handle, Result
 from ._util import Duration, abs_path, name_of, seconds, utc_seconds
 
 if TYPE_CHECKING:
-    from .kubernetes import Kubernetes, Pod
+    from .kubernetes import Kubernetes, NodeStatus, Pod
     from .wait import Wait
 
 log = logging.getLogger("ktest_api")
@@ -544,6 +544,18 @@ class Node:
             Error: the nodes have no Kubernetes cluster (Nodes without kubernetes=).
             KubeError: the Kubernetes API refuses the call or does not answer."""
         return self._k8s().pods(node=self)
+
+    def status(self) -> "NodeStatus | None":
+        """The status of this node in the Kubernetes API: Ready, the conditions, capacity, allocatable,
+        the boot ID and the kubelet version.
+
+        Returns:
+            The NodeStatus, or None if the node is not in the cluster.
+
+        Raises:
+            Error: the nodes have no Kubernetes cluster (Nodes without kubernetes=).
+            KubeError: the Kubernetes API refuses the call or does not answer."""
+        return self._k8s().node_status(self)
 
     def k8s_object(self) -> dict[str, Any] | None:
         """The Node object of the API for this node.

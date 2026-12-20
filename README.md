@@ -178,6 +178,11 @@ result: `pod.raw.get("spec", {}).get("nodeName")` gives `None` if a level is mis
   for common kernel problems: hung tasks, OOM kills, Oops), `node.filesystems()` (size, use and inodes, as `df`),
   `node.certificate(path)` (the subject and the end date), `node.real_path(path)` (the path after the
   symlinks, or None), the network methods (`ktest_api.net`).
+- `node.status()` (and `api.k8s.node_status(node)`): the node in the Kubernetes API as a typed
+  `NodeStatus`, or `None` if the node is not in the cluster: `ready`, `conditions`
+  (`{"Ready": "True", ...}`), `unschedulable`, `boot_id`, `kubelet_version`, `capacity` and
+  `allocatable` (`{"pods": "110", ...}`), and `raw`. It has only fields that each Kubernetes version
+  since 1.23 has. A field that the kubelet has not reported yet is empty.
 - `api.k8s.logs(namespace, pod, container=None, tail=None, previous=False)`: the log of a container
   from the API, also the log before a restart.
 - The inventory: `node.inventory.groups` and `node.inventory.hostvars` give the groups and the merged vars of one

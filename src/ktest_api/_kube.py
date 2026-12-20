@@ -81,16 +81,6 @@ class _Mapping:
 
 
 @dataclass
-class NodeStatus:
-    ready: bool
-    boot_id: str
-    unschedulable: bool
-
-    def to_json(self) -> JSON:
-        return {"ready": self.ready, "boot_id": self.boot_id, "unschedulable": self.unschedulable}
-
-
-@dataclass
 class PodState:
     namespace: str
     name: str
@@ -362,20 +352,6 @@ class Client:
     def server_version(self, ctx: Context) -> str:
         info = self.request(ctx, "GET", "/version") or {}
         return str(info.get("gitVersion") or "")
-
-
-def node_status(n: JSON) -> NodeStatus:
-    """The Ready condition, the boot ID and the unschedulable flag of a Node object."""
-    status = n.get("status") or {}
-    st = NodeStatus(
-        False,
-        str((status.get("nodeInfo") or {}).get("bootID") or ""),
-        bool((n.get("spec") or {}).get("unschedulable")),
-    )
-    for cond in status.get("conditions") or []:
-        if cond.get("type") == "Ready":
-            st.ready = cond.get("status") == "True"
-    return st
 
 
 def pod_states(items: Iterable[JSON]) -> list[PodState]:

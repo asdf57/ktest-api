@@ -8,13 +8,15 @@ import time
 from collections.abc import Callable
 from typing import Any, Literal, TYPE_CHECKING, TypeAlias, overload, TypeVar
 
-from ._kube import count_states, format_counts, node_status, pod_states
+from ._kube import count_states, format_counts, pod_states
 from .errors import KubeError
 from .errors import JSONError
 from ._util import PROGRESS_EVERY, progress_line
 from .result import WaitResult
 from .errors import WaitTimeout
 from ._util import Duration, name_of, seconds
+
+from .kubernetes import NodeStatus
 
 if TYPE_CHECKING:
     from .kubernetes import Kubernetes
@@ -57,7 +59,7 @@ class Wait:
         while True:
             status = "the API does not answer"
             try:
-                st = node_status(self._k8s.get("v1", "Node", name) or {})
+                st = self._k8s.node_status(name) or NodeStatus.from_raw({})
             except KubeError as e:
                 last: Any = str(e)
             else:

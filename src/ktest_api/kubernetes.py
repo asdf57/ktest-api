@@ -55,6 +55,56 @@ def inverse_merge(old: Any, patch: Any) -> Any:
 
 
 @dataclass
+class NodeStatus:
+    """A Node as the API shows it. It has only fields that each Kubernetes version since 1.23 has. A
+    field that the kubelet has not reported yet has its empty value."""
+
+    name: str
+    ready: bool  # the condition Ready is "True"
+    conditions: dict[str, str]  # each condition: {"Ready": "True", "MemoryPressure": "False", ...}
+    unschedulable: bool  # spec.unschedulable: the node is cordoned
+    boot_id: str  # status.nodeInfo.bootID, or ""
+    kubelet_version: str  # status.nodeInfo.kubeletVersion, or ""
+    capacity: dict[str, str]  # status.capacity: {"pods": "110", "cpu": "4", ...}, or {}
+    allocatable: dict[str, str]  # status.allocatable, or {}
+    raw: dict[str, Any]  # the API object
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "NodeStatus":
+        """The status of a Node object of the API. A missing field gets its empty value.
+
+        Returns:
+            The NodeStatus.
+
+        Raises:
+            Nothing."""
+        status = raw.get("status") or {}
+        info = status.get("nodeInfo") or {}
+        conditions = {str(c.get("type")): str(c.get("status")) for c in status.get("conditions") or [] if c.get("type")}
+        return cls(
+            name=str((raw.get("metadata") or {}).get("name") or ""),
+            ready=conditions.get("Ready") == "True",
+            conditions=conditions,
+            unschedulable=bool((raw.get("spec") or {}).get("unschedulable")),
+            boot_id=str(info.get("bootID") or ""),
+            kubelet_version=str(info.get("kubeletVersion") or ""),
+            capacity={str(k): str(v) for k, v in (status.get("capacity") or {}).items()},
+            allocatable={str(k): str(v) for k, v in (status.get("allocatable") or {}).items()},
+            raw=raw,
+        )
+
+    def to_json(self) -> dict[str, Any]:
+        """The fields that a wait shows as its last state, without raw.
+
+        Returns:
+            A dict of the fields.
+
+        Raises:
+            Nothing."""
+        return {"ready": self.ready, "boot_id": self.boot_id, "unschedulable": self.unschedulable}
+
+
+@dataclass
 class Pod:
     """A pod as the API reports it. pod.netns is its network namespace, on its node (ktest_api.net)."""
 
@@ -469,6 +519,18 @@ class Kubernetes:
         patch = {"spec": {"template": {"metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": stamp}}}}}
         self.patch("apps/v1", kind, name, patch, namespace=namespace, type="strategic")
 
+    def node_status(self, node: "Node | str") -> NodeStatus | None:
+        """The status of a node in the API.
+
+        Returns:
+            The NodeStatus, or None if the node is not in the API.
+
+        Raises:
+            InvalidValue: the node name has a wrong form.
+            KubeError: the API refuses the call or does not answer."""
+        raw = self.get("v1", "Node", name_of(node))
+        return NodeStatus.from_raw(raw) if raw is not None else None
+
     def boot_id(self, node: "Node | str") -> str:
         """The boot ID that the API reports for the node (status.nodeInfo.bootID).
 
@@ -478,4 +540,5 @@ class Kubernetes:
         Raises:
             InvalidValue: the node name has a wrong form.
             KubeError: the API refuses the call or does not answer."""
-        return str(dig(self.get("v1", "Node", name_of(node)), "status", "nodeInfo", "bootID", default=""))
+        status = self.node_status(node)
+        return status.boot_id if status is not None else ""
