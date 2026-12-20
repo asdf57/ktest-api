@@ -1,10 +1,10 @@
-"""Cancellation contexts (engine/proc.py)."""
+"""Cancellation contexts (_proc.py)."""
 
 import threading
 import time
 import unittest
 
-from ktest_api.engine.proc import Canceled, Context, run_command
+from ktest_api._proc import Canceled, Context, run_command
 
 
 class ContextTest(unittest.TestCase):

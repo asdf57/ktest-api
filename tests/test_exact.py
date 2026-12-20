@@ -13,9 +13,9 @@ from ktest_api import InvalidValue, Result
 from ktest_api.journal import parse_journal_boots
 from ktest_api.net import parse_iptables_save
 from ktest_api.node import parse_df
-from ktest_api.engine import kube, ssh
-from ktest_api.engine.proc import Completed, background
-from ktest_api.engine.inventory import Node as SiteNode
+from ktest_api import _kube as kube, _ssh as ssh
+from ktest_api._proc import Completed, background
+from ktest_api._inventory import Node as SiteNode
 
 NODES = [SiteNode("w1", "10.0.0.1", in_cluster=True)]
 

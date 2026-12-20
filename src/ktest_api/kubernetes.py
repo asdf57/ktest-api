@@ -16,11 +16,11 @@ from typing import TYPE_CHECKING, get_args
 
 from . import _values
 from ._current import InvalidValue, KtestError
-from .engine import inventory as inv
-from .engine.kube import Client as KubeClient
-from .engine.kube import ListOptions, Ref, StatusError, applyable, decode
-from .engine.kube import is_not_found
-from .engine.proc import background
+from . import _inventory as inv
+from ._kube import Client as KubeClient
+from ._kube import ListOptions, Ref, StatusError, applyable, decode
+from ._kube import is_not_found
+from ._proc import background
 from ._json import JSON, Json, JSONInput, JSONValue, get_dict, plain
 from .net import NetNS
 from .result import Handle

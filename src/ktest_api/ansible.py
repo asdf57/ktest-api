@@ -7,8 +7,8 @@ import os
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
-from .engine.ansible import AnsibleError, Runner
-from .engine.proc import background
+from ._ansible import AnsibleError, Runner
+from ._proc import background
 from ._json import JSON, JSONInput, plain
 from ._util import abs_path, name_of
 

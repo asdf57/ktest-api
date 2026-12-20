@@ -65,7 +65,7 @@ class Result:
 
 @dataclass
 class Boot:
-    """A completed reboot: the boot ID changed (the engine makes sure of it). The times are UTC
+    """A completed reboot: the boot ID changed (reboot() makes sure of it). The times are UTC
     (RFC 3339)."""
 
     node: str

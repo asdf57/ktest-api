@@ -23,10 +23,10 @@ from typing import Any, override
 
 import yaml
 
-from .._progress import PROGRESS_EVERY, progress_line
-from .._current import KtestError
-from .proc import Context
-from .inventory import Discovered
+from ._progress import PROGRESS_EVERY, progress_line
+from ._current import KtestError
+from ._proc import Context
+from ._inventory import Discovered
 
 JSON = dict[str, Any]
 

@@ -3,9 +3,9 @@ import pathlib
 import tempfile
 import unittest
 
-from ktest_api.engine.ansible import parse_group_vars, parse_inventory
-from ktest_api.engine.kube import KubeError, _load_kubeconfig
-from ktest_api.engine.inventory import Discovered, NodeSpec, inventory_nodes, list_inventory, node, ssh_options
+from ktest_api._ansible import parse_group_vars, parse_inventory
+from ktest_api._kube import KubeError, _load_kubeconfig
+from ktest_api._inventory import Discovered, NodeSpec, inventory_nodes, list_inventory, node, ssh_options
 
 
 class KubeconfigTest(unittest.TestCase):

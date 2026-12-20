@@ -10,7 +10,7 @@ from unittest import mock
 from _fake import SDKTestCase
 
 from ktest_api import CommandFailed, KtestError, Node, Result
-from ktest_api.engine.inventory import Node as SiteNode
+from ktest_api._inventory import Node as SiteNode
 
 NODES = [
     SiteNode("cp1", "10.0.0.1", in_cluster=True),

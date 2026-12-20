@@ -9,7 +9,7 @@ from _fake import SDKTestCase
 
 from ktest_api import InvalidValue, Result
 from ktest_api.device import parse_mlxconfig
-from ktest_api.engine.inventory import Node as SiteNode
+from ktest_api._inventory import Node as SiteNode
 
 IP_ADDR = json.dumps([{"ifname": "enp59s0f0", "mtu": 1500, "flags": ["UP"], "addr_info": []}])
 ETHTOOL_I = (

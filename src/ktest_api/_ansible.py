@@ -4,12 +4,11 @@ import json
 import logging
 import os
 import shutil
-from collections.abc import Callable
 from typing import Any
 
-from .._current import KtestError
-from .proc import Context, run_command
-from .inventory import ansible_command, group_hosts, list_inventory
+from ._current import KtestError
+from ._proc import Context, run_command
+from ._inventory import ansible_command, group_hosts, list_inventory
 
 log = logging.getLogger("ktest_api.ansible")
 

@@ -268,7 +268,7 @@ The rules for a client:
   where, and the cause. Keep the cause: `raise KtestError(...) from e`.
 - **No core changes:** do not add the kinds or the labels of a product to the
   core `k8s` API.
-- **Tests:** test a client with the fake engine in `tests/_fake.py`, or with a
+- **Tests:** test a client with the fake clients in `tests/_fake.py`, or with a
   local HTTP server (`tests/test_clients.py`).
 - **Where:** a client for a public system goes in `ktest_api`. A client for a
   private system goes in a private package. A client for one family of tests goes
@@ -534,7 +534,7 @@ the tools:
 - **Literal values.** The tools take names and literal text, not regular expressions. ktest-api
   checks the form of each value before it sends it (see "Errors").
 - **Read tools only read.** A test runs each read tool, also with hostile values. It fails if a read
-  tool uses an engine call other than the reads (`exec`, `k8s_get`, `k8s_list`, `k8s_logs`), or a
+  tool uses a client call other than the reads (`exec`, `k8s_get`, `k8s_list`, `k8s_logs`), or a
   command that is not on a fixed list of read commands (`cat`, `journalctl`, `iptables-save`,
   `systemctl show`, ...).
 - **No secrets.** `node_file` reads only under `/etc`, `/proc`, `/sys` and `/var/log`, after it

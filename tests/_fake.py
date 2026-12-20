@@ -12,10 +12,10 @@ from collections.abc import Callable
 from typing import Any, TypeAlias, override
 
 from ktest_api import Ansible, Kubernetes, Node, Nodes, Platform, Result, Wait
-from ktest_api.engine.inventory import Discovered
-from ktest_api.engine.kube import ListOptions, Ref, StatusError
-from ktest_api.engine.proc import Context, background
-from ktest_api.engine.ssh import Result as SSHResult
+from ktest_api._inventory import Discovered
+from ktest_api._kube import ListOptions, Ref, StatusError
+from ktest_api._proc import Context, background
+from ktest_api._ssh import Result as SSHResult
 
 Handler: TypeAlias = Callable[..., Any]
 
@@ -123,7 +123,7 @@ def _ref(ref: Ref) -> dict[str, Any]:
 
 def fake_platform(fake: Fake) -> Platform:
     """A Platform whose clients are the fakes. Its nodes come from the answer of "node_list" (a list of
-    ktest_api.engine.inventory.Node)."""
+    ktest_api._inventory.Node)."""
     k8s = Kubernetes.__new__(Kubernetes)
     k8s.api = FakeKube(fake)  # ty: ignore[invalid-assignment]
     k8s.host, k8s.ctx, k8s.nodes = FakeKube.host, background(), None

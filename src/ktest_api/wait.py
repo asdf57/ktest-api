@@ -9,7 +9,7 @@ from collections.abc import Callable
 from typing import Any, Literal, TYPE_CHECKING, TypeAlias, overload, TypeVar
 
 from ._current import KtestError
-from .engine.kube import KubeError, count_states, format_counts
+from ._kube import KubeError, count_states, format_counts
 from ._json import JSONError, JSONValue
 from ._progress import PROGRESS_EVERY, progress_line
 from .result import WaitResult, WaitTimeout

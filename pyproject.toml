@@ -67,8 +67,6 @@ disable = [
     "too-many-arguments", "too-many-positional-arguments", "too-many-locals", "too-many-instance-attributes",
     "too-few-public-methods", "too-many-branches", "too-many-statements", "too-many-public-methods",
     "too-many-ancestors", "too-many-lines", "too-many-return-statements",
-    # The engine catches each error at its edges, so that the undo always runs.
-    "broad-exception-caught",
     # The code closes long-lived files and processes (logs, the scenario process) explicitly.
     "consider-using-with",
     # Demos and scenarios repeat a few setup lines on purpose. Each one is complete alone.

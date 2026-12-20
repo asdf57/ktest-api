@@ -8,9 +8,9 @@ import subprocess
 import threading
 from dataclasses import dataclass
 
-from .._current import KtestError
-from .proc import Context, background, run_command
-from .inventory import Node
+from ._current import KtestError
+from ._proc import Context, background, run_command
+from ._inventory import Node
 
 # The line that ssh logs for each new host key when it does not record the keys (UserKnownHostsFile=/dev/null).
 _KNOWN_HOSTS_LINE = re.compile(r"^Warning: Permanently added .* to the list of known hosts\.\r?\n", re.MULTILINE)
@@ -59,8 +59,9 @@ class Client:
             threading.Thread(target=self._ensure_master, args=(background(), n), daemon=True).start()
 
     def run(self, ctx: Context, n: Node, cmd: str | list[str], sudo: bool, stdin: str | bytes = "") -> Result:
-        """Run cmd on the node, under sudo if sudo is true. A node with the user root needs no sudo. A str runs with sh -c. A list is an exact command: the program and its
-        arguments, with no shell, so that a sudoers rule can allow exactly that command.
+        """Run cmd on the node, under sudo if sudo is true. A node with the user root needs no sudo.
+        A str runs with sh -c. A list is an exact command: the program and its arguments, with no
+        shell, so that a sudoers rule can allow exactly that command.
 
         Raises KtestError if ssh does not reach the node, or if ctx ends."""
         exact = isinstance(cmd, list)
@@ -129,7 +130,7 @@ class Client:
 
     def _ensure_master(self, ctx: Context, n: Node) -> None:
         """Start the shared connection of the node if there is none. It has no stdio and runs in the
-        background (-f), so no command waits for it. It stops when the engine closes (close_masters),
+        background (-f), so no command waits for it. It stops when the client closes (close_masters),
         after one hour without use, or when the node goes away."""
         if not self.control_dir:
             return

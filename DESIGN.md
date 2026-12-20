@@ -48,10 +48,10 @@ If yes, the feature is policy. Put it in the consumer.
 ```
 consumer (ktest, a script, the MCP server)
    │
-   ├─ Kubernetes(kubeconfig)          ─► engine/kube.py      a small REST client for the API server
-   ├─ Nodes(inventory, kubernetes=)   ─► engine/ssh.py       OpenSSH, one master connection per node
-   │                                     engine/inventory.py the inventory hosts, matched to the cluster
-   ├─ Ansible(inventory)              ─► engine/ansible.py   ansible-playbook and ansible-inventory
+   ├─ Kubernetes(kubeconfig)          ─► _kube.py      a small REST client for the API server
+   ├─ Nodes(inventory, kubernetes=)   ─► _ssh.py       OpenSSH, one master connection per node
+   │                                     _inventory.py the inventory hosts, matched to the cluster
+   ├─ Ansible(inventory)              ─► _ansible.py   ansible-playbook and ansible-inventory
    ├─ Wait(kubernetes)
    └─ Platform(...): all of them for one site, linked
  Node, Pod, NodeGroup, net, registry, deb, osb, shields, concourse
@@ -68,7 +68,7 @@ consumer (ktest, a script, the MCP server)
 - **Close** (`Nodes.close()`, `Platform.close()`): stops the local SSH master processes. It
   changes nothing on the site. A client that the consumer did not close closes when Python exits
   (`atexit`). This is the one automatic step, and it is local only.
-- **Clients below** (`engine/`): the SSH, Kubernetes and Ansible clients. They know nothing about
+- **Clients below** (the private modules `_ssh`, `_kube`, `_ansible`): the SSH, Kubernetes and Ansible clients. They know nothing about
   tests or consumers. They log with the logging module, and they raise `KtestError` subclasses.
 - **Data** (`_json.py`): data from the site is a `Json`: a dict with typed reads along a path.
 - **Network** (`net.py`): a node has a host network namespace (`node.netns`), and a pod has one
@@ -140,7 +140,7 @@ old state. The handle keeps the old state in memory. `handle.undo()` restores it
 
 ktest-api installs no signal handler and has no interrupt API. Ctrl-C raises `KeyboardInterrupt`
 in the main thread, as in any Python program. A running call stops at once:
-`engine/proc.run_command` kills its child process (the whole process group) on each exception, so
+`_proc.run_command` kills its child process (the whole process group) on each exception, so
 the remote command also stops. Locks are `with` blocks, so they are released. Later calls work.
 
 `NodeGroup.run` waits for its threads in short steps, so `KeyboardInterrupt` reaches the main

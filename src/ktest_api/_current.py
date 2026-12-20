@@ -1,7 +1,7 @@
 """The exceptions of ktest-api.
 
 Ctrl-C raises KeyboardInterrupt, as in any Python program. A running call stops at once: its child
-processes are killed (engine/proc.py), and its `with` and `finally` blocks run."""
+processes are killed (_proc.py), and its `with` and `finally` blocks run."""
 
 from typing import TYPE_CHECKING
 

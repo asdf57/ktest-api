@@ -26,10 +26,10 @@ from typing import TYPE_CHECKING, override, TypeVar
 from .cri import Cri
 from ._current import CommandFailed, KtestError
 from .device import ALL_DEVICES, Device, parse_devices
-from .engine import inventory as inv
-from .engine.ansible import Runner
-from .engine.proc import background, timestamp
-from .engine.ssh import Client as SSHClient
+from . import _inventory as inv
+from ._ansible import Runner
+from ._proc import background, timestamp
+from ._ssh import Client as SSHClient
 from ._json import Json
 from .deb import Dpkg
 from .journal import NodeJournal

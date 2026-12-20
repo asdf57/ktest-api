@@ -34,7 +34,7 @@ from .wait import Wait
 from ._current import CommandFailed
 from ._current import InvalidValue, KtestError
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
-from .engine.ansible import AnsibleError
+from ._ansible import AnsibleError
 from ._values import RestartKind, ScaleKind, Table
 from .deb import Dpkg
 from .device import Device, Mlx, MlxFirmware, MlxParam, Vf, VfCount
