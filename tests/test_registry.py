@@ -12,7 +12,7 @@ import threading
 import unittest
 from typing import override
 
-from ktest_api import Error
+from ktest_api import NotFound
 from ktest_api.registry import Image, Reference
 from ktest_api.errors import RegistryError
 
@@ -169,7 +169,7 @@ class RegistryTest(unittest.TestCase):
             with open(dest, "rb") as f:
                 self.assertEqual(f.read(), b"upper tool")
             self.assertEqual(os.stat(dest).st_mode & 0o777, 0o755)
-            with self.assertRaisesRegex(RegistryError, "no file /etc/gone"):
+            with self.assertRaisesRegex(NotFound, "no file /etc/gone"):
                 self.image.extract("/etc/gone", dest)
 
     def test_the_platform_selects_the_manifest(self) -> None:
@@ -177,12 +177,9 @@ class RegistryTest(unittest.TestCase):
         with self.assertRaisesRegex(RegistryError, r"no image for linux/s390x \(found: linux/arm64, linux/amd64\)"):
             _ = Image(f"{self.host}/demo/tool:v1", platform="linux/s390x").digest
 
-    def test_registry_errors_are_ktest_errors_with_the_status(self) -> None:
-        with self.assertRaises(Error) as caught:
+    def test_a_missing_image_is_not_found(self) -> None:
+        with self.assertRaisesRegex(NotFound, "MANIFEST_UNKNOWN"):
             _ = Image(f"{self.host}/demo/tool:v2").digest
-        assert isinstance(caught.exception, RegistryError)
-        self.assertEqual(caught.exception.status, 404)
-        self.assertIn("MANIFEST_UNKNOWN", str(caught.exception))
 
     def test_a_wrong_layer_digest_is_an_error(self) -> None:
         self.registry.image("demo/bad", "v1", [_tar([("f", b"data")])], bad_layer=True)

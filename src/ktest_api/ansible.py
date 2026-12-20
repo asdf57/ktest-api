@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from .errors import AnsibleError, Error
+from .errors import AnsibleError, NotFound
 from ._inventory import ansible_command, group_hosts, list_inventory
 from ._proc import Deadline, run_command
 from ._json import plain
@@ -69,12 +69,13 @@ class Ansible:
         run a play that undoes it.
 
         Raises:
-            AnsibleError: ansible-playbook is not found, the play does not exist, or the play fails."""
+            NotFound: the play does not exist.
+            AnsibleError: ansible-playbook is not found, or the play fails."""
         if shutil.which(self._playbook) is None:
             raise AnsibleError(f"{self._playbook} not found")
         path = play if os.path.isabs(play) else os.path.join(self.project_dir, play)
         if not os.path.exists(path):
-            raise AnsibleError(f"play {play}: {path} does not exist")
+            raise NotFound(f"play {play}: {path} does not exist")
         args = [path, "-i", self.inventory_path]
         name = _optional_name(limit)
         if name:
@@ -96,8 +97,8 @@ class Ansible:
                 on_line=lambda text: _line(text, tail),
                 merge_stderr=True,
             )
-        except FileNotFoundError as e:
-            raise AnsibleError(f"running {self._playbook}: {e}") from None
+        except OSError as e:
+            raise AnsibleError(f"running {self._playbook}: {e}") from e
         if done.rc != 0:
             status = "killed" if done.killed else f"exit status {done.rc}"
             raise AnsibleError(f"play {play} failed ({status}); last lines:\n" + "\n".join(tail))
@@ -109,7 +110,9 @@ class Ansible:
             Each host by its inventory name.
 
         Raises:
-            AnsibleError: ansible-inventory fails."""
+            AnsibleError: ansible-inventory is not found or fails.
+            JSONError: the output of ansible-inventory is not a JSON object.
+            WaitTimeout: ansible-inventory does not end in 300 seconds."""
         return parse_inventory(self._list(export=False))
 
     def group_vars(self) -> dict[str, dict[str, Any]]:
@@ -119,14 +122,13 @@ class Ansible:
             {group: {var: value}}.
 
         Raises:
-            AnsibleError: ansible-inventory fails."""
+            AnsibleError: ansible-inventory is not found or fails.
+            JSONError: the output of ansible-inventory is not a JSON object.
+            WaitTimeout: ansible-inventory does not end in 300 seconds."""
         return parse_group_vars(self._list(export=True))
 
     def _list(self, export: bool) -> dict[str, Any]:
-        try:
-            return list_inventory(self.inventory_path, "", self.project_dir, export=export)
-        except Error as e:
-            raise AnsibleError(str(e)) from e
+        return list_inventory(self.inventory_path, "", self.project_dir, export=export)
 
 
 def _line(text: str, tail: list[str]) -> None:

@@ -162,7 +162,8 @@ class ServerTest(unittest.TestCase):
 
     def test_a_wrong_node_name_goes_to_the_agent(self) -> None:
         api = mock.Mock()
-        api.node.side_effect = KeyError("no node 'x'")
+        api.node.return_value = None
+        api.nodes = []
         with self.assertRaisesRegex(ToolError, "no node 'x'"):
             ReadTools(api).node_file("x", "/etc/hostname")
 

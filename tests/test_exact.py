@@ -92,39 +92,39 @@ class NodeReadTest(SDKTestCase):
 
     def test_iptables_is_one_exact_command_under_sudo(self) -> None:
         self.answer("exec", Result(0, SAVE, "", 0.0))
-        self.assertEqual(len(self.t.node("w1").netns.iptables("nat")["KUBE-SERVICES"]), 2)
+        self.assertEqual(len(self.node_named("w1").netns.iptables("nat")["KUBE-SERVICES"]), 2)
         params: dict[str, Any] = self.calls[-1][1]
         self.assertEqual((params["cmd"], params["sudo"]), (["iptables-save", "-t", "nat"], True))
 
     def test_iptables_refuses_another_table(self) -> None:
         bad: Any = "nat; reboot"  # a value from outside, for example JSON: ty does not see it
         with self.assertRaisesRegex(InvalidValue, "not an iptables table"):
-            self.t.node("w1").netns.iptables(bad)
+            self.node_named("w1").netns.iptables(bad)
         self.assertNotIn("exec", self.methods())
 
     def test_an_exact_command_has_no_cwd(self) -> None:
         with self.assertRaisesRegex(ValueError, "no cwd"):
-            self.t.node("w1").run(["ls"], cwd="/tmp")
+            self.node_named("w1").run(["ls"], cwd="/tmp")
 
     def test_crictl_reads_are_exact_commands(self) -> None:
         clock = "1000.0 100.0\n"
         self.answer(
             "exec", lambda cmd, **_: Result(0, '{"containers": []}' if isinstance(cmd, list) else clock, "", 0.0)
         )
-        self.assertEqual(self.t.node("w1").cri.containers(), [])
+        self.assertEqual(self.node_named("w1").cri.containers(), [])
         sent = [(c["cmd"], c["sudo"]) for m, c in self.calls if m == "exec"]
         self.assertIn((["crictl", "ps", "-a", "-o", "json"], True), sent)
 
     def test_processes_have_their_state_and_command_line(self) -> None:
         line = f"{os.getpid()}     1   12 Sl   kube-apiserver  kube-apiserver --secure-port=6443 --v=2\n"
         self.answer("exec", Result(0, line, "", 0.0))
-        [p] = self.t.node("w1").processes("^kube-apiserver$")
+        [p] = self.node_named("w1").processes("^kube-apiserver$")
         self.assertEqual((p.state, p.age, p.args), ("Sl", 12.0, "kube-apiserver --secure-port=6443 --v=2"))
 
     def test_certificate_is_one_exact_command(self) -> None:
         out = "subject=CN=kube-apiserver\nissuer=CN=kubernetes\nnotAfter=Nov  6 01:18:27 2027 GMT\n"
         self.answer("exec", Result(0, out, "", 0.0))
-        cert = self.t.node("w1").certificate("/etc/kubernetes/pki/apiserver.crt")
+        cert = self.node_named("w1").certificate("/etc/kubernetes/pki/apiserver.crt")
         assert cert is not None
         self.assertEqual((cert.subject, cert.issuer), ("CN=kube-apiserver", "CN=kubernetes"))
         self.assertEqual(cert.not_after, 1825463907.0)  # 2027-11-06 01:18:27 UTC
@@ -142,17 +142,17 @@ class NodeReadTest(SDKTestCase):
 
     def test_a_missing_certificate_is_none(self) -> None:
         self.answer("exec", Result(1, "", "Could not open file: No such file or directory\n", 0.0))
-        self.assertIsNone(self.t.node("w1").certificate("/nothing.crt"))
+        self.assertIsNone(self.node_named("w1").certificate("/nothing.crt"))
 
     def test_filesystems_is_one_exact_command(self) -> None:
         self.answer("exec", Result(0, "header\n/dev/sda1 ext4 10 4 6 5 1 /\n", "", 0.0))
-        [fs] = self.t.node("w1").filesystems()
+        [fs] = self.node_named("w1").filesystems()
         self.assertEqual(fs.mount, "/")
         self.assertEqual(self.calls[-1][1]["cmd"][:2], ["df", "-B1"])
 
     def test_kernel_problems_is_a_journal_query(self) -> None:
         with mock.patch.object(ktest_api.NodeJournal, "entries") as journal:
-            self.t.node("w1").journal.kernel_problems(boot=-1)
+            self.node_named("w1").journal.kernel_problems(boot=-1)
         journal.assert_called_once_with(
             grep=ktest_api.KERNEL_PROBLEMS, boot=-1, kernel=True, max_entries=500, sudo=True
         )
@@ -160,8 +160,8 @@ class NodeReadTest(SDKTestCase):
     def test_a_package_pattern_is_not_an_option(self) -> None:
         self.answer("exec", Result(1, "", "", 0.0))
         with self.assertRaises(InvalidValue):
-            self.t.node("w1").dpkg.packages("--admindir=/tmp")
-        self.t.node("w1").dpkg.packages("kube*")
+            self.node_named("w1").dpkg.packages("--admindir=/tmp")
+        self.node_named("w1").dpkg.packages("kube*")
         self.assertEqual(self.calls[-1][1]["cmd"][-2:], ["--", "kube*"])
 
     def test_k8s_logs_asks_the_engine(self) -> None:

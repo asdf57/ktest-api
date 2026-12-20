@@ -110,7 +110,7 @@ def ask(fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
     print(f"call {getattr(fn, '__qualname__', fn)}{where} {args} {kwargs}", file=sys.stderr, flush=True)
     try:
         return fn(*args, **kwargs)
-    except (Error, KeyError, ValueError, re.error) as e:
+    except Error as e:
         raise ToolError(str(e)) from e
 
 
@@ -153,7 +153,10 @@ class ReadTools:
 
     def _node(self, name: str) -> Node:
         """The node with this name. A wrong name goes to the agent as a ToolError."""
-        return ask(self.api.node, name)
+        node = ask(self.api.node, name)
+        if node is None:
+            raise ToolError(f"no node {name!r}; nodes: {[n.name for n in self.api.nodes]}")
+        return node
 
     def nodes(self) -> list[dict[str, Any]]:
         """The nodes of the site: the name to give the other tools, the address, the inventory groups,

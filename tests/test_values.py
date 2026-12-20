@@ -67,7 +67,7 @@ class MethodTest(SDKTestCase):
         super().setUp()
         self.answer("node_list", [SiteNode("w1", "10.0.0.1", in_cluster=True)])
         self.answer("exec", Result(0, "", "", 0.0))
-        self.node = self.t.node("w1")
+        self.node = self.node_named("w1")
 
     def test_a_bad_value_sends_nothing(self) -> None:
         bad_kind: Any = "Pod"  # a value from outside: ty does not see it

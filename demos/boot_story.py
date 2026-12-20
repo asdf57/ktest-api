@@ -35,6 +35,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
         node = api.node(NODE)
+        if node is None:
+            raise SystemExit(f"no node {NODE} in the inventory")
         tl = node.systemd.boot_timeline(
             units=["containerd.service", "kubelet.service"], processes=["kubelet", "containerd-shim", "flanneld"]
         )

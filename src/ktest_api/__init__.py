@@ -31,17 +31,26 @@ from .journal import KERNEL_PROBLEMS, Journal, JournalBoot, JournalEntry, NodeJo
 from .node import Certificate, Filesystem, InventoryHost, Node, NodeGroup, Nodes, Process
 from .systemd import BootTimeline, Systemd, Unit
 from .result import Boot, Handle, Result, WaitResult
-from .errors import WaitTimeout
 from .wait import Wait
-from .errors import CommandFailed
-from .errors import InvalidValue, Error
-from .errors import JSONError
-from .errors import AnsibleError
-from .errors import KubeError, StatusError
+from .errors import (
+    AnsibleError,
+    CommandFailed,
+    ConcourseError,
+    DebError,
+    Error,
+    InvalidValue,
+    JSONError,
+    KubeError,
+    KubeNotFound,
+    NotFound,
+    OsbError,
+    RegistryError,
+    StatusError,
+    Unreachable,
+    WaitTimeout,
+)
 from ._values import RestartKind, ScaleKind, Table
 from .deb import Dpkg
-from .errors import DebError
-from .errors import RegistryError
 from .device import DevlinkInfo, DevlinkParam, Device, Mlx, MlxFirmware, MlxParam, Vf, VfCount
 from .net import (
     DriverInfo,
@@ -66,6 +75,7 @@ __all__ = [
     "BootTimeline",
     "Certificate",
     "CommandFailed",
+    "ConcourseError",
     "DebError",
     "Device",
     "DevlinkInfo",
@@ -90,6 +100,7 @@ __all__ = [
     "K8sNode",
     "KERNEL_PROBLEMS",
     "KubeError",
+    "KubeNotFound",
     "Kubernetes",
     "Limit",
     "LinkInfo",
@@ -100,7 +111,9 @@ __all__ = [
     "Node",
     "NodeGroup",
     "NodeJournal",
+    "NotFound",
     "Nodes",
+    "OsbError",
     "Platform",
     "Pod",
     "ProbeResult",
@@ -119,6 +132,7 @@ __all__ = [
     "TcFilter",
     "TcState",
     "Unit",
+    "Unreachable",
     "Vf",
     "VfCount",
     "Wait",

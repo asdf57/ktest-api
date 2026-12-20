@@ -20,8 +20,9 @@ class Handle:
         """Restore the state from before the change. A second undo() does nothing.
 
         Raises:
-            Error: the restore fails. Then a second undo() tries again. A KubeError or a CommandFailed
-                tells the cause."""
+            Error: the restore fails. Then a second undo() tries again. The subclass tells the cause:
+                NotFound (the object or the original is gone), KubeError, CommandFailed, Unreachable or
+                WaitTimeout."""
         if self._restore is not None:
             self._restore()
             self._restore = None

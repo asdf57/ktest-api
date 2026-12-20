@@ -70,7 +70,9 @@ class Shields:
 
         Raises:
             InvalidValue: the namespace has a wrong form.
-            KubeError: the Kubernetes API refuses the call or does not answer."""
+            KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            Unreachable: the API does not answer.
+            WaitTimeout: the API does not answer in time."""
         found = self.api.k8s.list(API_VERSION, KIND, namespace=namespace, all_namespaces=namespace is None)
         return [Shield.from_raw(o) for o in found]
 
@@ -81,7 +83,9 @@ class Shields:
             The pods. The list is empty if no controller pod exists.
 
         Raises:
-            KubeError: the Kubernetes API refuses the call or does not answer."""
+            KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            Unreachable: the API does not answer.
+            WaitTimeout: the API does not answer in time."""
         return self.api.k8s.pods(namespace=NAMESPACE, selector=POD_SELECTOR)
 
     def installed(self) -> bool:
@@ -91,7 +95,9 @@ class Shields:
             True if the CRD exists.
 
         Raises:
-            KubeError: the Kubernetes API refuses the call or does not answer."""
+            KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            Unreachable: the API does not answer.
+            WaitTimeout: the API does not answer in time."""
         return (
             self.api.k8s.get("apiextensions.k8s.io/v1", "CustomResourceDefinition", "shields.shields.ktest.io")
             is not None
@@ -104,7 +110,9 @@ class Shields:
             The Expectation.
 
         Raises:
-            KubeError: the Kubernetes API refuses the call or does not answer."""
+            KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            Unreachable: the API does not answer.
+            WaitTimeout: the API does not answer in time."""
         pods = self.pods()
         names = [p.name for p in pods]
         running = [p.name for p in pods if p.running]
@@ -118,7 +126,9 @@ class Shields:
 
         Raises:
             InvalidValue: the namespace has a wrong form.
-            KubeError: the Kubernetes API refuses the call or does not answer."""
+            KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            Unreachable: the API does not answer.
+            WaitTimeout: the API does not answer in time."""
         objs = self.objects(namespace)
         bad = [o.name for o in objs if o.protected is not True]
         return Expectation(

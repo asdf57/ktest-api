@@ -14,13 +14,14 @@ import json
 import shlex
 import ssl
 import subprocess
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
 from typing import Any
 
-from ktest_api import Duration, Error, JSONError, Node, seconds
+from ktest_api import Duration, JSONError, Node, NotFound, OsbError, Unreachable, WaitResult, WaitTimeout, seconds
 
 
 @dataclass(frozen=True)
@@ -44,28 +45,46 @@ class Osb:
         self.cert, self.key, self.ca = cert, key, ca
         self.cold_boot_script = cold_boot_script
 
-    def entry(self, node: Node, timeout: float = 30) -> OsbEntry:
+    def entry(self, node: Node, timeout: float = 30) -> OsbEntry | None:
         """The entry of the node: GET <url>/nodes/<node name>.
 
         Returns:
-            The OsbEntry.
+            The OsbEntry, or None if OSB has no entry for the node (HTTP 404).
 
         Raises:
-            Error: the API does not answer, or the answer is not a JSON object.
-            JSONError: the entry has no lom."""
+            OsbError: the API refuses the call (.code), or the certificate or the CA cannot be read.
+            JSONError: the answer is not a JSON object, or the entry has no lom.
+            Unreachable: the API does not answer.
+            WaitTimeout: the API does not answer in `timeout`."""
         url = f"{self.url}/nodes/{urllib.parse.quote(node.name)}"
-        context = None
-        if url.startswith("https:"):
-            context = ssl.create_default_context(cafile=self.ca or None)
-            if self.cert:
-                context.load_cert_chain(self.cert, self.key or None)
+        what = f"OSB entry of {node.name}: GET {url}"
+        try:
+            context = None
+            if url.startswith("https:"):
+                context = ssl.create_default_context(cafile=self.ca or None)
+                if self.cert:
+                    context.load_cert_chain(self.cert, self.key or None)
+        except (OSError, ssl.SSLError) as e:
+            raise OsbError(f"{what}: the certificate, the key or the CA: {e}") from e
         try:
             with urllib.request.urlopen(url, timeout=timeout, context=context) as response:
-                found = json.loads(response.read().decode())
-        except (OSError, ValueError) as e:  # URLError and HTTPError are OSErrors. Invalid JSON is a ValueError.
-            raise Error(f"OSB entry of {node.name}: GET {url}: {e}") from e
+                text = response.read().decode(errors="replace")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise OsbError(f"{what}: {e.code} {e.reason}", e.code) from e
+        except TimeoutError as e:
+            raise WaitTimeout(f"{what}: an answer", WaitResult(False, timeout, str(e))) from e
+        except OSError as e:  # URLError is an OSError
+            if isinstance(getattr(e, "reason", None), TimeoutError):
+                raise WaitTimeout(f"{what}: an answer", WaitResult(False, timeout, str(e))) from e
+            raise Unreachable(f"{what}: {e}") from e
+        try:
+            found = json.loads(text)
+        except ValueError as e:
+            raise JSONError(f"{what}: the answer is not JSON: {e}") from e
         if not isinstance(found, dict):
-            raise Error(f"OSB entry of {node.name}: GET {url}: the answer is not a JSON object")
+            raise JSONError(f"{what}: the answer is not a JSON object")
         lom = found.get("lom")
         if not isinstance(lom, str):
             raise JSONError(f"OSB entry of {node.name}: GET {url}: the entry has no lom")
@@ -77,16 +96,26 @@ class Osb:
         node.reboot(via=lambda: o.cold_boot(node)) does.
 
         Raises:
-            Error: the entry is not available, or the script fails or does not end in `timeout`.
-            JSONError: the entry has no lom."""
-        cmd = [self.cold_boot_script, self.entry(node).lom]
+            NotFound: OSB has no entry for the node.
+            OsbError: the API refuses the call, or the script cannot start or fails.
+            JSONError: the answer is not a JSON object, or the entry has no lom.
+            Unreachable: the API does not answer.
+            WaitTimeout: the API does not answer in time, or the script does not end in `timeout`."""
+        entry = self.entry(node)
+        if entry is None:
+            raise NotFound(f"cold boot of {node.name}: OSB has no entry for the node")
+        cmd = [self.cold_boot_script, entry.lom]
         try:
             done = subprocess.run(cmd, capture_output=True, text=True, timeout=seconds(timeout), check=False)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            raise Error(f"cold boot of {node.name}: {shlex.join(cmd)}: {e}") from e
+        except subprocess.TimeoutExpired as e:
+            raise WaitTimeout(
+                f"cold boot of {node.name}: the end of {shlex.join(cmd)}", WaitResult(False, seconds(timeout), None)
+            ) from e
+        except OSError as e:
+            raise OsbError(f"cold boot of {node.name}: {shlex.join(cmd)}: {e}") from e
         if done.returncode != 0:
             cause = done.stderr.strip() or done.stdout.strip() or "no output"
-            raise Error(f"cold boot of {node.name}: {shlex.join(cmd)} exited {done.returncode}: {cause[:500]}")
+            raise OsbError(f"cold boot of {node.name}: {shlex.join(cmd)} exited {done.returncode}: {cause[:500]}")
 
 
 __all__ = ["Osb", "OsbEntry"]

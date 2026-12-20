@@ -29,7 +29,7 @@ import urllib.request
 from collections.abc import Generator
 from typing import Any
 
-from ktest_api import Error, JSONError
+from ktest_api import ConcourseError, Error, JSONError, Unreachable, WaitResult, WaitTimeout
 
 # The client ID and secret of fly. Concourse accepts them for the password grant. They are public.
 _FLY_CLIENT = "Basic " + base64.b64encode(b"fly:Zmx5").decode()
@@ -55,8 +55,10 @@ class Concourse:
             The log text, or None if the build does not exist.
 
         Raises:
-            Error: the login fails, or Concourse does not answer or refuses the call.
-            JSONError: the build has no id."""
+            ConcourseError: Concourse refuses the login or the call (.code), or the stream breaks.
+            JSONError: an answer is not JSON, or has no build id or token.
+            Unreachable: Concourse does not answer.
+            WaitTimeout: Concourse does not answer in time."""
         events = self._events(pipeline, job, build, attempt)
         if events is None:
             return None
@@ -74,9 +76,11 @@ class Concourse:
             The lines, or None if the build does not exist.
 
         Raises:
-            Error: the login fails, or Concourse does not answer or refuses the call. Also during the
-                loop, if the stream breaks.
-            JSONError: the build has no id."""
+            ConcourseError: Concourse refuses the login or the call (.code). Also during the loop, if
+                the stream breaks.
+            JSONError: an answer is not JSON, or has no build id or token. Also during the loop.
+            Unreachable: Concourse does not answer.
+            WaitTimeout: Concourse does not answer in time. Also during the loop."""
         events = self._events(pipeline, job, build, attempt)
         return _log_lines(events) if events is not None else None
 
@@ -89,8 +93,10 @@ class Concourse:
             The lines, without the line end, or None if the build does not exist.
 
         Raises:
-            Error: the login fails, or Concourse does not answer or refuses the call.
-            JSONError: the build has no id."""
+            ConcourseError: Concourse refuses the login or the call (.code), or the stream breaks.
+            JSONError: an answer is not JSON, or has no build id or token.
+            Unreachable: Concourse does not answer.
+            WaitTimeout: Concourse does not answer in time."""
         found = self.build_log_lines(pipeline, job, build, attempt)
         return list(collections.deque(found, maxlen=lines)) if found is not None else None
 
@@ -103,7 +109,8 @@ class Concourse:
         if res is None:
             return None
         with res:
-            build_id = int(_field(json.load(res), "id", int, f"concourse {self.url}: build {name}"))
+            what = f"concourse {self.url}: build {name}"
+            build_id = int(_field(_json(_read(res, what), what), "id", int, what))
         return self._get(f"/api/v1/builds/{build_id}/events", accept="text/event-stream")
 
     def _get(self, path: str, accept: str = "application/json") -> http.client.HTTPResponse | None:
@@ -116,9 +123,11 @@ class Concourse:
             if e.code == 404:
                 return None
             body = e.read(300).decode(errors="replace").strip()
-            raise Error(f"concourse {self.url}: GET {path}: {e.code} {e.reason}: {body or 'no message'}") from e
-        except (urllib.error.URLError, OSError) as e:
-            raise Error(f"concourse {self.url}: GET {path}: {e}") from e
+            raise ConcourseError(
+                f"concourse {self.url}: GET {path}: {e.code} {e.reason}: {body or 'no message'}", e.code
+            ) from e
+        except OSError as e:  # URLError is an OSError
+            raise _no_answer(f"concourse {self.url}: GET {path}", e, self.timeout) from e
         assert isinstance(res, http.client.HTTPResponse)
         return res
 
@@ -133,16 +142,16 @@ class Concourse:
             data=form,
             headers={"Authorization": _FLY_CLIENT, "Content-Type": "application/x-www-form-urlencoded"},
         )
+        what = f"concourse {self.url}: login as {self.username}"
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as res:
-                answer = json.load(res)
+                text = res.read().decode(errors="replace")
         except urllib.error.HTTPError as e:
             body = e.read(300).decode(errors="replace").strip()
-            raise Error(
-                f"concourse {self.url}: login as {self.username}: {e.code} {e.reason}: {body or 'no message'}"
-            ) from e
-        except (urllib.error.URLError, OSError) as e:
-            raise Error(f"concourse {self.url}: login as {self.username}: {e}") from e
+            raise ConcourseError(f"{what}: {e.code} {e.reason}: {body or 'no message'}", e.code) from e
+        except OSError as e:  # URLError is an OSError
+            raise _no_answer(what, e, self.timeout) from e
+        answer = _json(text, what)
         # The API refuses the ID token (Concourse 7.11).
         self._token = str(_field(answer, "access_token", str, f"concourse {self.url}: login as {self.username}"))
         return self._token
@@ -160,11 +169,13 @@ def _log_payloads(stream: Any) -> Generator[str, None, None]:
                 if event == "end":
                     return
             elif line.startswith("data:") and event == "event":
-                data = json.loads(line[5:])
+                data = _json(line[5:], "concourse: an event of the log stream")
                 if isinstance(data, dict) and data.get("event") == "log":
                     yield str((data.get("data") or {}).get("payload") or "")
+    except TimeoutError as e:
+        raise WaitTimeout("concourse: the next part of the log stream", WaitResult(False, 0.0, str(e))) from e
     except (OSError, http.client.HTTPException) as e:
-        raise Error(f"concourse: the log stream broke: {e}") from e
+        raise ConcourseError(f"concourse: the log stream broke: {e}") from e
 
 
 def _log_lines(stream: Any) -> Generator[str, None, None]:
@@ -180,6 +191,31 @@ def _log_lines(stream: Any) -> Generator[str, None, None]:
 
 
 __all__ = ["Concourse"]
+
+
+def _read(res: http.client.HTTPResponse, what: str) -> str:
+    """The body of an answer. Raises ConcourseError if the connection breaks."""
+    try:
+        return res.read().decode(errors="replace")
+    except TimeoutError as e:
+        raise WaitTimeout(f"{what}: the answer", WaitResult(False, 0.0, str(e))) from e
+    except (OSError, http.client.HTTPException) as e:
+        raise ConcourseError(f"{what}: the answer broke: {e}") from e
+
+
+def _json(text: str, what: str) -> Any:
+    """The JSON value of the text. Raises JSONError if it is not JSON."""
+    try:
+        return json.loads(text)
+    except ValueError as e:
+        raise JSONError(f"{what}: the answer is not JSON: {e}: {text[:200]!r}") from e
+
+
+def _no_answer(what: str, e: OSError, timeout: float) -> Error:
+    """WaitTimeout if the time ran out, Unreachable for each other cause (connection, DNS, TLS)."""
+    if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
+        return WaitTimeout(f"{what}: an answer", WaitResult(False, timeout, str(e)))
+    return Unreachable(f"{what}: {e}")
 
 
 def _field(answer: Any, key: str, kind: type, what: str) -> Any:

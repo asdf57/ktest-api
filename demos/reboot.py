@@ -55,6 +55,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
         node = api.node(NODE)
+        if node is None:
+            raise SystemExit(f"no node {NODE} in the inventory")
         log.info("%s: boot ID before the reboot: %s", node.name, node.boot_id())
 
         boot = node.reboot(via=reboot_start(node), timeout="20m")

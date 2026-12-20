@@ -26,6 +26,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
         node = api.node(NODE)
+        if node is None:
+            raise SystemExit(f"no node {NODE} in the inventory")
         units = node.systemd.unit_timeline()
         log.info("%s: %d units started in this boot (seconds since the boot)", node.name, len(units))
         log.info("  %8s %8s %7s  unit", "start", "active", "took")

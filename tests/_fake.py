@@ -12,7 +12,7 @@ from typing import Any, TypeAlias, override
 
 from ktest_api import Ansible, Kubernetes, Node, Nodes, Platform, Result, Wait
 from ktest_api._kube import ListOptions, Ref
-from ktest_api.errors import StatusError
+from ktest_api.errors import KubeNotFound
 from ktest_api._proc import Deadline
 from ktest_api._ssh import Result as SSHResult
 
@@ -50,7 +50,8 @@ class FakeSSH:
 
 
 class FakeKube:
-    """The Kubernetes client: "k8s_get", "k8s_list", "k8s_apply", "k8s_patch", "k8s_delete", "k8s_logs"."""
+    """The Kubernetes client: "k8s_get", "k8s_list", "k8s_apply", "k8s_patch", "k8s_delete", "k8s_logs",
+    "k8s_version"."""
 
     host = "https://fake"
 
@@ -85,6 +86,9 @@ class FakeKube:
     def delete(self, _deadline: Deadline, ref: Ref, wait: float, _progress: Any = None) -> None:
         self.fake.handle("k8s_delete", **_ref(ref), wait=wait)
 
+    def server_version(self, _deadline: Deadline) -> str:
+        return str(self.fake.handle("k8s_version", "v1.31.0"))
+
     def request_bytes(self, _deadline: Deadline, _method: str, path: str, query: dict[str, str]) -> bytes:
         parts = path.split("/")  # /api/v1/namespaces/<ns>/pods/<pod>/log
         params = {
@@ -96,7 +100,7 @@ class FakeKube:
         }
         text = self.fake.handle("k8s_logs", "", **params)
         if text is None:
-            raise StatusError(404, "NotFound", f"pods {params['pod']} not found")
+            raise KubeNotFound(404, "NotFound", f"pods {params['pod']} not found")
         return str(text).encode()
 
 
@@ -151,6 +155,12 @@ class SDKTestCase(unittest.TestCase):
         if self._t is None:
             self._t = fake_platform(self.fake)
         return self._t
+
+    def node_named(self, name: str) -> Node:
+        """The node with this name. Fails the test if there is none."""
+        node = self.t.node(name)
+        assert node is not None, f"no node {name}"
+        return node
 
     def answer(self, method: str, value: Any) -> None:
         self.fake.answers[method] = value if callable(value) else (lambda **_: value)

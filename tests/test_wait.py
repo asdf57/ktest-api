@@ -23,7 +23,7 @@ class UntilTest(SDKTestCase):
     def test_timeout_raises_or_returns_none(self) -> None:
         with self.assertRaises(WaitTimeout):
             self.t.wait.until(lambda: False, timeout=0.05, interval=0.01)
-        self.assertIsNone(self.t.wait.until(lambda: False, timeout=0.05, interval=0.01, on_timeout="return"))
+        self.assertIsNone(self.t.wait.until(lambda: False, timeout=0.05, interval=0.01, check=False))
 
     def test_report_every_sets_the_time_between_the_still_waiting_lines(self) -> None:
         with self.assertLogs("ktest_api", "INFO") as logs:
@@ -32,7 +32,7 @@ class UntilTest(SDKTestCase):
                 timeout=0.3,
                 interval=0.02,
                 what="the pod runs",
-                on_timeout="return",
+                check=False,
                 status=lambda: "pin-a Pending",
                 report_every=0.05,
             )
@@ -43,7 +43,7 @@ class UntilTest(SDKTestCase):
 
     def test_the_default_writes_no_line_in_a_short_wait(self) -> None:
         with self.assertNoLogs("ktest_api", "INFO"):
-            self.t.wait.until(lambda: False, timeout=0.1, interval=0.02, on_timeout="return")
+            self.t.wait.until(lambda: False, timeout=0.1, interval=0.02, check=False)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ from unittest import mock
 
 from _fake import SDKTestCase
 
-from ktest_api import InvalidValue, CommandFailed, Error, Node, Result
+from ktest_api import InvalidValue, CommandFailed, Error, Node, Result, Unreachable, WaitTimeout
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.ansible import InventoryEntry
 
@@ -44,20 +44,24 @@ class NodesTest(SDKTestCase):
 
     def test_nodes_in_site_order(self) -> None:
         self.assertEqual([n.name for n in self.t.nodes], ["cp1", "w1", "cp2", "extra", "pat-i01", "pat-i02"])
-        self.assertEqual(self.t.node("w1").address, "10.0.0.3")
+        self.assertEqual(self.node_named("w1").address, "10.0.0.3")
         self.assertEqual([n.name for n in self.t.nodes.others("w1")], ["cp1", "cp2", "extra", "pat-i01", "pat-i02"])
 
-    def test_unknown_node_names_the_known_ones(self) -> None:
-        with self.assertRaisesRegex(KeyError, "w2.*cp1"):
-            self.t.node("w2")
+    def test_an_unknown_node_is_none(self) -> None:
+        self.assertIsNone(self.t.node("w2"))
+        self.assertIsNone(self.t.nodes.get("w2"))
+
+    def test_others_of_an_unknown_node_names_the_known_ones(self) -> None:
+        with self.assertRaisesRegex(InvalidValue, "w2.*cp1"):
+            self.t.nodes.others("w2")
 
     def test_groups_and_vars_from_the_inventory(self) -> None:
-        cp2 = self.t.node("cp2")
+        cp2 = self.node_named("cp2")
         self.assertEqual(cp2.inventory.groups, ["k8s", "k8s_coordinators"])
         self.assertTrue(cp2.inventory.hostvars["etcd_member"])
 
     def test_inventory_is_read_once_and_vars_are_copies(self) -> None:
-        cp2 = self.t.node("cp2")
+        cp2 = self.node_named("cp2")
         cp2.inventory.hostvars["etcd_member"] = False
         self.assertTrue(cp2.inventory.hostvars["etcd_member"])
         self.assertEqual(self.methods().count("inventory"), 1)
@@ -68,14 +72,14 @@ class NodesTest(SDKTestCase):
         self.assertIsNone(self.t.nodes.group_vars("no_such_group"))
 
     def test_a_name_and_an_ip_address_give_the_same_node(self) -> None:
-        node = self.t.node("pat-i01")
-        self.assertIs(self.t.node("10.1.1.123"), node)
+        node = self.node_named("pat-i01")
+        self.assertIs(self.node_named("10.1.1.123"), node)
         self.assertEqual((node.name, node.address, node.inventory_name), ("pat-i01", "10.1.1.123", "10.1.1.123"))
 
     def test_an_inventory_by_ip_address_gives_the_groups_and_the_vars(self) -> None:
-        self.assertEqual(self.t.node("pat-i01").inventory.groups, ["infra"])
-        self.assertEqual(self.t.node("pat-i01").inventory.hostvars["kube_host_name"], "pat-i01")
-        self.assertEqual(self.t.node("pat-i02").inventory.host, "pat-2")  # through ansible_host
+        self.assertEqual(self.node_named("pat-i01").inventory.groups, ["infra"])
+        self.assertEqual(self.node_named("pat-i01").inventory.hostvars["kube_host_name"], "pat-i01")
+        self.assertEqual(self.node_named("pat-i02").inventory.host, "pat-2")  # through ansible_host
         self.assertEqual([n.name for n in self.t.nodes.group("infra")], ["pat-i01", "pat-i02"])
 
     def test_a_group_with_no_node_is_empty(self) -> None:
@@ -83,10 +87,10 @@ class NodesTest(SDKTestCase):
 
     def test_an_exact_command_with_cwd_is_an_invalid_value(self) -> None:
         with self.assertRaises(InvalidValue):
-            self.t.node("w1").run(["ls"], cwd="/tmp")
+            self.node_named("w1").run(["ls"], cwd="/tmp")
 
     def test_node_missing_from_the_inventory(self) -> None:
-        extra = self.t.node("extra")
+        extra = self.node_named("extra")
         self.assertEqual(extra.inventory.groups, [])
         self.assertEqual(extra.inventory.hostvars, {})
 
@@ -117,7 +121,7 @@ class NodeCommandTest(SDKTestCase):
         self.dir = self.enterContext(tempfile.TemporaryDirectory())
         pathlib.Path(self.dir, "hostname").write_text("w1\n", encoding="utf-8")
         pathlib.Path(self.dir, "empty").touch()
-        self.node = self.t.node("w1")
+        self.node = self.node_named("w1")
 
     def test_file_content_or_none(self) -> None:
         self.assertEqual(self.node.file(f"{self.dir}/hostname"), "w1\n")
@@ -215,7 +219,7 @@ class PackagesTest(SDKTestCase):
         (bin_dir / "dpkg-query").write_text(FAKE_DPKG, encoding="utf-8")
         (bin_dir / "dpkg-query").chmod(0o755)
         self.enterContext(mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}))
-        self.node = self.t.node("w1")
+        self.node = self.node_named("w1")
 
     def test_packages_and_held(self) -> None:
         found = [(p.name, p.version, p.held) for p in self.node.dpkg.packages("kube*")]
@@ -253,7 +257,7 @@ class RebootTest(SDKTestCase):
         self.answer("exec", Result(0, "", "", 0.0))
         ids = iter(["boot-1", *["boot-2"] * 10])
         self.answer("boot_id", lambda **_: next(ids))
-        self.node = self.t.node("w1")
+        self.node = self.node_named("w1")
 
     def test_the_default_is_systemctl_reboot_over_ssh_with_sudo(self) -> None:
         boot = self.node.reboot()
@@ -277,7 +281,7 @@ class RebootTest(SDKTestCase):
 
     def test_no_new_boot_in_time_raises(self) -> None:
         self.answer("boot_id", "boot-1")
-        with self.assertRaisesRegex(Error, "boot ID still boot-1"):
+        with self.assertRaisesRegex(WaitTimeout, 'a new boot ID not reached .*"boot_id": "boot-1"'):
             self.node.reboot(via=_fail_never, timeout=0.01)
 
 
@@ -301,7 +305,7 @@ def _fail_on_w1_and_extra(node: Node, finished: list[str]) -> None:
 
 
 def _down(**_: object) -> None:
-    raise Error("ssh: connect to host w1: Connection refused")
+    raise Unreachable("ssh: connect to host w1: Connection refused")
 
 
 def _power_cycle(node: Node, started: list[str]) -> None:

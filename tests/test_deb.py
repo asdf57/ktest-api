@@ -16,7 +16,7 @@ import unittest
 from typing import Literal, override
 
 from ktest_api.deb import Package, Repository, Version, parse_installed
-from ktest_api.errors import DebError
+from ktest_api.errors import DebError, NotFound
 
 
 def tar(files: dict[str, bytes], mode: Literal["w:gz", "w:xz"], links: dict[str, str] | None = None) -> bytes:
@@ -92,7 +92,7 @@ class RepositoryTest(unittest.TestCase):
         dest = self.root / "out"
         pkg.extract("/opt/cni/bin/portmap", str(dest))
         self.assertEqual((dest.read_bytes(), os.stat(dest).st_mode & 0o777), (b"portmap 1.2.0-1", 0o755))
-        with self.assertRaisesRegex(DebError, "has no file /opt/cni/bin/flannel"):
+        with self.assertRaisesRegex(NotFound, "has no file /opt/cni/bin/flannel"):
             pkg.extract("/opt/cni/bin/flannel", str(dest))
 
     def test_a_missing_package_or_version_is_none(self) -> None:
@@ -118,7 +118,7 @@ class RepositoryTest(unittest.TestCase):
             pkg.files()
 
     def test_no_index_tells_the_cause(self) -> None:
-        with self.assertRaisesRegex(DebError, r"no Packages index: GET .*Packages.xz: 404"):
+        with self.assertRaisesRegex(NotFound, r"no Packages index \(Packages.xz, Packages.gz, Packages\)"):
             Repository(self.url + "nothing/").versions("cni")
 
 

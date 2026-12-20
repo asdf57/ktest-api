@@ -7,7 +7,7 @@ from typing import Any, override
 
 from _fake import SDKTestCase
 
-from ktest_api import InvalidValue, Result
+from ktest_api import CommandFailed, NotFound, Result, VfCount
 from ktest_api.device import parse_devlink_param, parse_mlxconfig
 from ktest_api._inventory import Node as SiteNode
 
@@ -143,7 +143,7 @@ class NicTest(SDKTestCase):
             }
         )
         self.answer("exec", self.exec)
-        self.node = self.t.node("w1")
+        self.node = self.node_named("w1")
 
     def test_ethtool_questions(self) -> None:
         eth = self.node.netns.interface("enp59s0f0")
@@ -175,13 +175,20 @@ class NicTest(SDKTestCase):
         self.assertIsNone(eth.module())  # no module
 
     def test_a_failure_raises(self) -> None:
+        self.exec.table = {"ip -j -d addr": ok(IP_ADDR), "ethtool": Result(1, "", "Operation not permitted", 0.0)}
+        eth = self.node.netns.interface("enp59s0f0")
+        assert eth is not None
+        for question in (eth.driver, eth.rings, eth.module):
+            with self.assertRaisesRegex(CommandFailed, "Operation not permitted"):
+                question()
+
+    def test_an_interface_that_is_gone_raises_not_found(self) -> None:
         self.exec.table = {"ip -j -d addr": ok(IP_ADDR), "ethtool": Result(1, "", "No such device", 0.0)}
         eth = self.node.netns.interface("enp59s0f0")
         assert eth is not None
         for question in (eth.driver, eth.rings, eth.module):
-            with self.assertRaises(Exception) as caught:
+            with self.assertRaisesRegex(NotFound, "enp59s0f0 does not exist any more"):
                 question()
-            self.assertIn("No such device", str(caught.exception))
 
     def test_devices_and_roles(self) -> None:
         devices = self.node.devices()
@@ -195,10 +202,10 @@ class NicTest(SDKTestCase):
         self.assertEqual(vf.pf(), pf)  # the same address; the node is not compared
         self.assertIsNone(virtio.mlx())
         self.assertIsNone(vf.mlx())  # the firmware belongs to the PF
-        with self.assertRaises(InvalidValue):
-            vf.vfs()
-        with self.assertRaises(InvalidValue):
-            virtio.devlink_info()
+        self.assertEqual(vf.vfs(), [])  # not a PF
+        self.assertIsNone(vf.vf_count())
+        self.assertIsNone(virtio.devlink_info())  # not on the PCI bus
+        self.assertEqual(virtio.devlink_params(), [])
 
     def test_interface_to_device(self) -> None:
         eth = self.node.netns.interface("enp59s0f0")
@@ -208,7 +215,7 @@ class NicTest(SDKTestCase):
 
     def test_vfs(self) -> None:
         pf = self.node.devices()[0]
-        self.assertEqual((pf.vf_count().enabled, pf.vf_count().total), (8, 64))
+        self.assertEqual(pf.vf_count(), VfCount(enabled=8, total=64))
         vfs = pf.vfs()
         self.assertEqual(
             [(v.index, v.address, v.vlan, v.spoof_check, v.trust) for v in vfs],
@@ -218,6 +225,7 @@ class NicTest(SDKTestCase):
     def test_devlink_and_mellanox(self) -> None:
         pf = self.node.devices()[0]
         info = pf.devlink_info()
+        assert info is not None
         self.assertEqual(
             (info.driver, info.serial_number, info.running), ("mlx5_core", "MT1234", {"fw.version": "16.35.2000"})
         )

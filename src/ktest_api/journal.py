@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import builtins
 import datetime
-import json
 import math
 import re
 from dataclasses import dataclass, field
@@ -12,6 +11,7 @@ from typing import Any, TypeAlias, TYPE_CHECKING
 
 from . import _values
 from .errors import CommandFailed, InvalidValue, JSONError
+from ._json import loads_dict
 from ._util import utc_seconds
 
 if TYPE_CHECKING:
@@ -32,13 +32,15 @@ class JournalBoot:
 def parse_journal_boots(text: str) -> "list[JournalBoot]":
     """The boots in the output of `TZ=UTC journalctl --list-boots`, for example
     `-1 60b6b271... Sun 2026-12-13 21:54:54 UTC Sun 2026-12-13 23:33:10 UTC`. A newer journalctl
-    prints a header line first."""
+    prints a header line first. Raises JSONError for a line of a wrong form."""
     boots = []
     for line in text.splitlines():
         f = line.split()
         if len(f) == 10 and f[0] != "IDX":
             first, last = " ".join(f[2:6]), " ".join(f[6:10])
             fmt = "%a %Y-%m-%d %H:%M:%S UTC"
+            if not f[0].lstrip("-").isdigit():
+                raise JSONError(f"journalctl --list-boots: not an index: {line!r}")
             boots.append(
                 JournalBoot(
                     int(f[0]),
@@ -197,7 +199,9 @@ class NodeJournal:
             InvalidValue: since/until is in seconds and boot is None; grep or group is not a valid regexp;
                 or a unit name, a priority or a time string has a wrong form.
             CommandFailed: journalctl fails.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            JSONError: the output of journalctl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         try:
             pattern = re.compile(grep) if grep else None
             grouping = re.compile(group) if group else None
@@ -241,15 +245,11 @@ class NodeJournal:
         wall_hi = until.timestamp() if isinstance(until, datetime.datetime) else None
         out = Journal()
         for line in res.stdout.splitlines():
-            try:
-                e = json.loads(line)
-            except json.JSONDecodeError:
-                continue
+            e = loads_dict(line, f"{self._node.name}: journalctl -o json")
             msg = e.get("MESSAGE", "")
             if isinstance(msg, list):
                 msg = bytes(msg).decode(errors="replace")
-            t = int(e.get("__MONOTONIC_TIMESTAMP", 0)) / 1e6
-            wall = int(e.get("__REALTIME_TIMESTAMP", 0)) / 1e6
+            t, wall = _times(e, self._node.name)
             if (lo is not None and t < lo) or (hi is not None and t > hi):
                 continue
             if (wall_lo is not None and wall < wall_lo) or (wall_hi is not None and wall > wall_hi):
@@ -279,28 +279,32 @@ class NodeJournal:
 
     def boots(self, sudo: bool = True) -> "builtins.list[JournalBoot]":
         """The boots in the journal of the node, oldest first, as `journalctl --list-boots`. The index 0 is
-        the current boot.
+        the current boot. journalctl runs under sudo. With sudo=False, it runs as the SSH user.
 
         Returns:
             The boots.
 
         Raises:
             CommandFailed: journalctl fails.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            JSONError: the output of journalctl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         cmd = ["env", "TZ=UTC", "journalctl", "--list-boots", "--no-pager"]
         return parse_journal_boots(self._node.run(cmd, sudo=sudo).stdout)
 
     def kernel_problems(self, boot: int | None = 0, max_entries: int = 500, sudo: bool = True) -> "Journal":
         """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
         entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, ...). Use entries() for other messages or for
-        a time range around a problem.
+        a time range around a problem. journalctl runs under sudo, as in entries().
 
         Returns:
             The Journal. It is empty if nothing matches.
 
         Raises:
             CommandFailed: journalctl fails.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            JSONError: the output of journalctl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         return self.entries(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, max_entries=max_entries, sudo=sudo)
 
     def _boot_wall(self, boot: int, sudo: bool) -> float | None:
@@ -317,11 +321,20 @@ class NodeJournal:
         lines = res.stdout.splitlines()
         if not lines:
             return None
-        e = json.loads(lines[-1])
-        wall, mono = e.get("__REALTIME_TIMESTAMP"), e.get("__MONOTONIC_TIMESTAMP")
-        if wall is None or mono is None:
+        e = loads_dict(lines[-1], f"{self._node.name}: journalctl -b {boot} -n 1")
+        if e.get("__REALTIME_TIMESTAMP") is None or e.get("__MONOTONIC_TIMESTAMP") is None:
             raise JSONError(f"{self._node.name}: journalctl -b {boot} gives an entry with no timestamps")
-        return (int(wall) - int(mono)) / 1e6
+        mono, wall = _times(e, self._node.name)
+        return wall - mono
+
+
+def _times(entry: dict[str, Any], node: str) -> tuple[float, float]:
+    """The monotonic time and the wall time of a journal entry, in seconds. Raises JSONError if one is
+    not a number."""
+    try:
+        return int(entry.get("__MONOTONIC_TIMESTAMP", 0)) / 1e6, int(entry.get("__REALTIME_TIMESTAMP", 0)) / 1e6
+    except (TypeError, ValueError) as e:
+        raise JSONError(f"{node}: a journal entry with a time of a wrong form: {e}") from e
 
 
 # The stderr notes of journalctl that come with "nothing matches" or "no such boot". They are no failure.

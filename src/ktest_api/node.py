@@ -6,6 +6,7 @@ import atexit
 import base64
 import builtins
 import concurrent.futures
+import dataclasses
 import copy
 import hashlib
 import io
@@ -24,7 +25,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, override, TypeVar
 
 from .cri import Cri
-from .errors import CommandFailed, Error, InvalidValue, JSONError
+from .errors import CommandFailed, Error, InvalidValue, JSONError, NotFound, Unreachable, WaitTimeout
 from .device import ALL_DEVICES, Device, parse_devices
 from . import _inventory as inv
 from .ansible import Ansible, InventoryEntry
@@ -34,7 +35,7 @@ from .deb import Dpkg
 from .journal import NodeJournal
 from .net import NetNS
 from .systemd import Systemd
-from .result import Boot, Handle, Result
+from .result import Boot, Handle, Result, WaitResult
 from ._util import Duration, abs_path, name_of, seconds, utc_seconds
 
 if TYPE_CHECKING:
@@ -96,11 +97,15 @@ DF_FIELDS = "source,fstype,size,used,avail,itotal,iused,target"
 
 
 def parse_df(text: str) -> "list[Filesystem]":
-    """The filesystems in the output of `df -B1 --output=<DF_FIELDS>`. The mount point is the last field."""
+    """The filesystems in the output of `df -B1 --output=<DF_FIELDS>`. The mount point is the last field.
+    Raises JSONError for a line of a wrong form."""
     found = []
     for line in text.splitlines()[1:]:
-        source, kind, size, used, avail, inodes, iused, mount = line.split(None, 7)
-        num = [0 if v == "-" else int(v) for v in (size, used, avail, inodes, iused)]
+        try:
+            source, kind, size, used, avail, inodes, iused, mount = line.split(None, 7)
+            num = [0 if v == "-" else int(v) for v in (size, used, avail, inodes, iused)]
+        except ValueError as e:
+            raise JSONError(f"df: a line of a wrong form: {line!r}") from e
         raw: dict[str, str] = dict(zip(DF_FIELDS.split(","), (source, kind, size, used, avail, inodes, iused, mount)))
         found.append(Filesystem(source, kind, *num, mount, raw=raw))
     return found
@@ -114,6 +119,19 @@ def parse_x509(path: str, text: str) -> Certificate:
         raise JSONError(f"{path}: openssl x509 gives no subject, issuer or notAfter")
     end = utc_seconds(" ".join(not_after.split()), "%b %d %H:%M:%S %Y GMT")
     return Certificate(path, subject.strip(), issuer.strip(), end, raw=fields)
+
+
+def _write_member(tar: tarfile.TarFile, member: tarfile.TarInfo, local: str) -> None:
+    """Write a regular file of the archive below `local`. Other members, and paths that leave `local`,
+    are skipped."""
+    name = os.path.normpath(member.name)
+    f = tar.extractfile(member) if member.isreg() and _is_local(name) else None
+    if f is None:
+        return
+    path = os.path.join(local, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as out:
+        out.write(f.read())
 
 
 # The default start of node.reboot(): systemctl reboot over SSH. The reboot starts two seconds later,
@@ -144,7 +162,9 @@ class InventoryHost:
             The inventory host name, or None if the inventory does not have the node.
 
         Raises:
-            AnsibleError: ansible-inventory cannot read the inventory."""
+            AnsibleError: ansible-inventory cannot read the inventory.
+            JSONError: the output of ansible-inventory is not a JSON object.
+            WaitTimeout: ansible-inventory does not end in 300 seconds."""
         hosts = self._nodes.inventory_data()
         for key in (self._node.inventory_name, self._node.name, self._node.address):
             if key in hosts:
@@ -162,7 +182,9 @@ class InventoryHost:
             The group names. The list is empty if the node is not in the inventory.
 
         Raises:
-            AnsibleError: ansible-inventory cannot read the inventory."""
+            AnsibleError: ansible-inventory cannot read the inventory.
+            JSONError: the output of ansible-inventory is not a JSON object.
+            WaitTimeout: ansible-inventory does not end in 300 seconds."""
         host = self.host
         return list(self._nodes.inventory_data()[host].groups) if host else []
 
@@ -176,7 +198,9 @@ class InventoryHost:
             Nodes comes from the inventory, so this does not occur in normal use.
 
         Raises:
-            AnsibleError: ansible-inventory cannot read the inventory."""
+            AnsibleError: ansible-inventory cannot read the inventory.
+            JSONError: the output of ansible-inventory is not a JSON object.
+            WaitTimeout: ansible-inventory does not end in 300 seconds."""
         host = self.host
         if host is None:
             return {}
@@ -219,7 +243,9 @@ class Node:
 
         Raises:
             CommandFailed: the shell command that reads /sys fails.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            JSONError: a numa_node of a device is not a number.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         return parse_devices(self, self.run(["sh", "-c", ALL_DEVICES, "sh"]).stdout)
 
     def ofed_version(self) -> str | None:
@@ -231,7 +257,8 @@ class Node:
 
         Raises:
             CommandFailed: ofed_info is installed but fails.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         res = self.run(["ofed_info", "-s"], check=False)
         if res.ok:
             return res.stdout.strip().rstrip(":")
@@ -260,8 +287,9 @@ class Node:
         Raises:
             InvalidValue: cmd is a list and cwd is given.
             CommandFailed: check=True and the exit code is not 0.
-            Error: cwd is not a directory on the node. Also: SSH does not reach the node, or the command
-                does not end in `timeout`."""
+            NotFound: cwd is not a directory on the node.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in `timeout`."""
         if isinstance(cmd, list):
             if cwd:
                 raise InvalidValue(f"{self.name}: an exact command (a list) has no cwd: it runs with no shell")
@@ -276,7 +304,7 @@ class Node:
             full = f"cd -- {shlex.quote(where)} 2>/dev/null || {{ echo {shlex.quote(marker)} >&2; exit 1; }}\n{cmd}"
         res = self._exec(full, sudo, timeout, stdin)
         if cwd and res.rc == 1 and res.stderr.strip() == marker:
-            raise Error(marker.removeprefix("ktest-api: "))
+            raise NotFound(marker.removeprefix("ktest-api: "))
         if check and not res.ok:
             raise CommandFailed(self.name, cmd, res)
         return res
@@ -292,7 +320,10 @@ class Node:
             The boot ID.
 
         Raises:
-            Error: the node does not answer, or the boot ID cannot be read."""
+            CommandFailed: the boot ID cannot be read.
+            JSONError: the boot ID is empty.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         return self._ssh.boot_id(Deadline(30), self._spec)
 
     def reachable(self, timeout: Duration = 30) -> bool:
@@ -302,10 +333,10 @@ class Node:
             True if `true` runs on the node. False while the node is down or reboots.
 
         Raises:
-            Nothing."""
+            InvalidValue: `timeout` is not a duration."""
         try:
             return self.run("true", sudo=False, timeout=timeout, check=False).ok
-        except Error:
+        except (Unreachable, WaitTimeout):
             return False
 
     def reboot(self, via: Callable[[], object] | None = None, timeout: Duration = "15m") -> Boot:
@@ -322,15 +353,14 @@ class Node:
             The Boot, when the node answers with a new boot ID.
 
         Raises:
-            Error: the boot ID cannot be read before the reboot, or the node does not come back with a
-                new boot ID in `timeout`.
-            CommandFailed: the default start (systemctl reboot) fails.
+            Unreachable: SSH does not reach the node before the reboot.
+            WaitTimeout: the node does not come back with a new boot ID in `timeout`. .result.state
+                tells the old boot ID and if the node was seen down.
+            CommandFailed: the boot ID cannot be read before the reboot, or the default start
+                (systemctl reboot) fails.
             An exception of via() goes to the caller as it is."""
         name = _start_name(via) if via else "ssh"
-        try:
-            old = self.boot_id()
-        except Error as e:
-            raise Error(f"reading the boot ID of {self.name} before the reboot: {e}") from e
+        old = self.boot_id()
         requested = time.time()
         deadline = time.monotonic() + seconds(timeout)
         log.info("rebooting %s via %s (boot_id %s)", self.name, name, old)
@@ -353,37 +383,40 @@ class Node:
                     log.info("%s is back with boot_id %s, %.0fs after the request", self.name, new, after)
                     return Boot(self.name, old, new, issued, down, timestamp())
             if time.monotonic() > deadline:
-                raise Error(
-                    f"reboot of {self.name}: boot ID still {old} after {seconds(timeout):g}s"
-                    f" (down seen: {'yes' if down else 'no'})"
+                state = {"boot_id": old, "down_seen": down is not None}
+                raise WaitTimeout(
+                    f"reboot of {self.name}: a new boot ID", WaitResult(False, time.time() - requested, state)
                 )
             time.sleep(3)
 
     def pull(self, remote: str, local: str, timeout: Duration = 300) -> None:
-        """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH, as
-        root). Only regular files inside `remote` are copied.
+        """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH, under
+        sudo). Only regular files inside `remote` are copied.
 
         Raises:
+            NotFound: `remote` does not exist on the node.
             CommandFailed: tar fails on the node.
-            Error: SSH does not reach the node, or the command does not end in time.
-            OSError: a local file cannot be written."""
+            JSONError: the output of tar is not a tar archive.
+            Error: a local file cannot be written.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         res = self._ssh.run(Deadline(seconds(timeout)), self._spec, ["tar", "-C", remote, "-cf", "-", "."], True)
+        if res.rc != 0 and "No such file" in res.stderr:
+            raise NotFound(f"{self.name}: no directory {remote}")
         if res.rc != 0:
             raise CommandFailed(self.name, f"tar -C {remote} -cf - .", Result(res.rc, "", res.stderr, res.duration))
-        os.makedirs(local, exist_ok=True)
-        with tarfile.open(fileobj=io.BytesIO(res.raw_stdout), mode="r:") as tar:
-            for member in tar:
-                name = os.path.normpath(member.name)
-                f = tar.extractfile(member) if member.isreg() and _is_local(name) else None
-                if f is None:
-                    continue
-                path = os.path.join(local, name)
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path, "wb") as out:
-                    out.write(f.read())
+        try:
+            os.makedirs(local, exist_ok=True)
+            with tarfile.open(fileobj=io.BytesIO(res.raw_stdout), mode="r:") as tar:
+                for member in tar:
+                    _write_member(tar, member, local)
+        except tarfile.TarError as e:
+            raise JSONError(f"{self.name}: tar -C {remote}: the output is not a tar archive: {e}") from e
+        except OSError as e:
+            raise Error(f"{self.name}: pull {remote} to {local}: {e}") from e
 
     def replace_file(self, path: str, content: bytes, mode: str = "0644") -> Handle:
-        """Replace the file at `path` with `content`, as root. ktest-api writes the new file next to `path`
+        """Replace the file at `path` with `content`, under sudo. ktest-api writes the new file next to `path`
         and renames it to `path`. Thus a running program does not change ("Text file busy"), and no reader
         sees a partial file. The original file stays on the node as a hard link (.<name>.ktest-orig).
         handle.undo() and restore_file(path) move it back.
@@ -394,7 +427,8 @@ class Node:
         Raises:
             CommandFailed: a file is mounted over `path`, the original of an earlier replace_file is still
                 there (call restore_file first), or a write, check or rename fails.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         q = shlex.quote(path)
         new, orig = _replace_paths(path)
         self.run(
@@ -416,15 +450,29 @@ class Node:
             self.run(f"rm -f {new}", sudo=True, check=False)
         return Handle(lambda: self.restore_file(path))
 
-    def restore_file(self, path: str) -> None:
-        """Move the original of an earlier replace_file back to `path`, as root. If there is no original, do
-        nothing. Thus a cleanup can call it in each case.
+    def restore_file(self, path: str, ignore_not_found: bool = False) -> None:
+        """Move the original of an earlier replace_file back to `path`, under sudo. With
+        ignore_not_found=True, no original is not an error: the call changes nothing. A cleanup uses it.
 
         Raises:
+            NotFound: there is no original of an earlier replace_file (not with ignore_not_found=True).
             CommandFailed: the move fails.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         new, orig = _replace_paths(path)
-        self.run(f"rm -f {new}\nif [ -e {orig} ]; then mv -f {orig} {shlex.quote(path)}; fi", sudo=True)
+        marker = f"ktest-api: no original of {path}"
+        res = self.run(
+            f"rm -f {new}\nif [ ! -e {orig} ]; then echo {shlex.quote(marker)} >&2; exit 1; fi\n"
+            f"mv -f {orig} {shlex.quote(path)}",
+            sudo=True,
+            check=False,
+        )
+        if res.rc == 1 and res.stderr.strip() == marker:
+            if ignore_not_found:
+                return
+            raise NotFound(f"{self.name}: no original of {path} to restore (no earlier replace_file)")
+        if not res.ok:
+            raise CommandFailed(self.name, f"restore_file {path}", res)
 
     def file(self, path: str, sudo: bool = True) -> str | None:
         """Read a file. It changes nothing. A sysctl is also a file:
@@ -436,7 +484,8 @@ class Node:
 
         Raises:
             CommandFailed: the file exists but ktest-api cannot read it.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         res = self.run(["cat", "--", path], check=False, sudo=sudo)
         if res.ok:
             return res.stdout
@@ -452,7 +501,8 @@ class Node:
 
         Raises:
             CommandFailed: `test -e` itself fails (exit code 2 or more).
-            Error: SSH does not reach the node, or the command does not end in time."""
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         res = self.run(["test", "-e", path], check=False, sudo=True)
         if res.rc not in (0, 1):
             raise CommandFailed(self.name, f"test -e {path}", res)
@@ -467,7 +517,8 @@ class Node:
 
         Raises:
             CommandFailed: realpath fails for another reason, for example no access.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         res = self.run(["realpath", "-e", "--", path], check=False, sudo=sudo)
         if res.ok:
             return res.stdout.strip()
@@ -483,18 +534,27 @@ class Node:
             The matching processes. The list is empty if no process matches.
 
         Raises:
-            re.error: `comm` is not a valid regexp.
+            InvalidValue: `comm` is not a valid regexp.
             CommandFailed: ps fails.
-            Error: SSH does not reach the node, or the command does not end in time."""
-        pattern = re.compile(comm)
+            JSONError: a line of ps has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        try:
+            pattern = re.compile(comm)
+        except re.error as e:
+            raise InvalidValue(f"{self.name}: processes({comm!r}): not a valid regexp: {e}") from e
         found: builtins.list[Process] = []
         # comm has at most 15 characters, but it can contain spaces: ps pads it to 15.
         for line in self.run("ps -eo pid=,ppid=,etimes=,stat=,comm:15=,args=", sudo=False).lines():
-            pid, ppid, age, state, rest = line.split(None, 4)
-            name, cmdline = rest[:15].rstrip(), rest[15:].strip()
+            try:
+                pid, ppid, age, state, rest = line.split(None, 4)
+                name, cmdline = rest[:15].rstrip(), rest[15:].strip()
+                process = Process(int(pid), int(ppid), float(age), name, state, cmdline)
+            except ValueError as e:
+                raise JSONError(f"{self.name}: ps: a line of a wrong form: {line!r}") from e
             if pattern.search(name):
                 raw = {"pid": pid, "ppid": ppid, "etimes": age, "stat": state, "comm": name, "args": cmdline}
-                found.append(Process(int(pid), int(ppid), float(age), name, state, cmdline, raw=raw))
+                found.append(dataclasses.replace(process, raw=raw))
         return found
 
     def filesystems(self) -> "builtins.list[Filesystem]":
@@ -505,7 +565,9 @@ class Node:
 
         Raises:
             CommandFailed: df fails, for example if a mount does not answer.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            JSONError: a line of df has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         return parse_df(self.run(["df", "-B1", f"--output={DF_FIELDS}"], sudo=False).stdout)
 
     def certificate(self, path: str, sudo: bool = True) -> Certificate | None:
@@ -518,7 +580,9 @@ class Node:
 
         Raises:
             CommandFailed: openssl fails for another reason, for example no read access.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            JSONError: the output of openssl has no subject, issuer or end date.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         cmd = ["openssl", "x509", "-noout", "-subject", "-issuer", "-enddate", "-in", path]
         res = self.run(cmd, check=False, sudo=sudo)
         if not res.ok and "No such file" in res.stderr:
@@ -584,7 +648,8 @@ class Nodes:
 
     A node command runs as the SSH user. With sudo=True, it runs under sudo (not for the user root).
 
-    Raises Error if the inventory does not exist, or if ansible-inventory cannot read it."""
+    Raises NotFound if the inventory does not exist. Raises AnsibleError if ansible-inventory cannot
+    read it."""
 
     def __init__(
         self,
@@ -599,7 +664,7 @@ class Nodes:
     ) -> None:
         path = abs_path(inventory)
         if not os.path.exists(path):
-            raise Error(f"no inventory at {inventory}")
+            raise NotFound(f"no inventory at {inventory}")
         self._ssh = SSHClient(abs_path(ssh_key) if ssh_key else "", list(ssh_options))
         self._ansible = Ansible(path, project_dir=project_dir)
         self._inventory_data: dict[str, InventoryEntry] | None = None
@@ -626,7 +691,9 @@ class Nodes:
             Each host by its inventory name.
 
         Raises:
-            AnsibleError: ansible-inventory cannot read the inventory."""
+            AnsibleError: ansible-inventory cannot read the inventory.
+            JSONError: the output of ansible-inventory is not a JSON object.
+            WaitTimeout: ansible-inventory does not end in 300 seconds."""
         with self._lock:  # the nodes can ask from many threads at the same time
             if self._inventory_data is None:
                 self._inventory_data = self._ansible.inventory()
@@ -671,18 +738,15 @@ class Nodes:
             The first exception of fn, in the order of the nodes (see NodeGroup.run)."""
         return NodeGroup(self._nodes).run(fn)
 
-    def get(self, name: str) -> Node:
+    def get(self, name: str) -> Node | None:
         """The node with this Kubernetes name, inventory name or address.
 
         Returns:
-            The Node.
+            The Node, or None if no node has the name or the address.
 
         Raises:
-            KeyError: no node has the name or the address."""
-        for n in self._nodes:
-            if name in (n.name, n.inventory_name, n.address):
-                return n
-        raise KeyError(f"no node {name!r}; nodes: {[n.name for n in self._nodes]}")
+            Nothing."""
+        return next((n for n in self._nodes if name in (n.name, n.inventory_name, n.address)), None)
 
     def others(self, node: "Node | str") -> NodeGroup:
         """All nodes, except this one.
@@ -691,8 +755,11 @@ class Nodes:
             The other nodes, as a NodeGroup.
 
         Raises:
-            Nothing."""
-        return NodeGroup(n for n in self._nodes if n.name != name_of(node))
+            InvalidValue: no node has the name or the address."""
+        this = self.get(name_of(node))
+        if this is None:
+            raise InvalidValue(f"no node {name_of(node)!r}; nodes: {[n.name for n in self._nodes]}")
+        return NodeGroup(n for n in self._nodes if n is not this)
 
     def group_vars(self, name: str) -> dict[str, Any] | None:
         """The vars of the inventory group `name`, as group_vars/<name>.yml and the inventory set them. The
@@ -703,7 +770,9 @@ class Nodes:
             A copy of the vars, or None if the inventory has no group with that name.
 
         Raises:
-            AnsibleError: ansible-inventory cannot read the inventory."""
+            AnsibleError: ansible-inventory cannot read the inventory.
+            JSONError: the output of ansible-inventory is not a JSON object.
+            WaitTimeout: ansible-inventory does not end in 300 seconds."""
         with self._lock:
             if self._group_vars is None:
                 self._group_vars = self._ansible.group_vars()
@@ -717,5 +786,7 @@ class Nodes:
             The nodes, as a NodeGroup. It is empty if the group has no node or does not exist.
 
         Raises:
-            AnsibleError: ansible-inventory cannot read the inventory."""
+            AnsibleError: ansible-inventory cannot read the inventory.
+            JSONError: the output of ansible-inventory is not a JSON object.
+            WaitTimeout: ansible-inventory does not end in 300 seconds."""
         return NodeGroup(sorted((n for n in self._nodes if name in n.inventory.groups), key=lambda n: n.name))

@@ -7,7 +7,8 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any
 
-from .errors import Error
+from .errors import AnsibleError, JSONError, WaitTimeout
+from .result import WaitResult
 
 
 @dataclass
@@ -85,12 +86,12 @@ def node(spec: NodeSpec, user: str, discovered: list[Discovered] | None) -> Node
 def group_hosts(inv: dict[str, Any], group: str, seen: set[str]) -> list[str]:
     """The hosts of a group and of its child groups, from the output of `ansible-inventory --list`.
 
-    Raises Error if the group is not in the inventory."""
+    Raises JSONError if the group is not in the inventory."""
     if group in seen:
         return []
     seen.add(group)
     if group not in inv:
-        raise Error(f'inventory has no group "{group}"')
+        raise JSONError(f'inventory has no group "{group}"')
     g: dict[str, Any] = inv[group] or {}
     hosts: list[str] = [str(h) for h in g.get("hosts") or []]
     for child in g.get("children") or []:
@@ -115,7 +116,8 @@ def list_inventory(inventory: str, binary: str = "", cwd: str | None = None, exp
     With export=True, the command also gets --export. Then each group has its own "vars", and the
     hostvars contain only the vars of the host itself. Ansible does not merge them.
 
-    Raises Error if ansible-inventory is not found, fails, or gives output that is not JSON."""
+    Raises AnsibleError if ansible-inventory is not found or fails, WaitTimeout if it does not end in
+    300 s, and JSONError if its output is not a JSON object."""
     binary = binary or ansible_command("ansible-inventory")
     try:
         proc = subprocess.run(
@@ -125,16 +127,20 @@ def list_inventory(inventory: str, binary: str = "", cwd: str | None = None, exp
             cwd=cwd,
             timeout=300,
         )
-    except FileNotFoundError:
-        raise Error(f"{binary} not found") from None
-    except subprocess.TimeoutExpired:
-        raise Error(f"{binary}: no answer in 300 s") from None
+    except OSError as e:
+        raise AnsibleError(f"{binary}: {e}") from e
+    except subprocess.TimeoutExpired as e:
+        raise WaitTimeout(f"the end of {binary} -i {inventory}", WaitResult(False, 300.0, None)) from e
     if proc.returncode != 0:
-        raise Error("ansible-inventory: " + proc.stderr.decode(errors="replace").strip())
+        cause = proc.stderr.decode(errors="replace").strip() or f"exit code {proc.returncode}"
+        raise AnsibleError(f"ansible-inventory -i {inventory}: {cause}")
     try:
-        return json.loads(proc.stdout)
+        found = json.loads(proc.stdout)
     except ValueError as e:
-        raise Error(f"ansible-inventory --list: {e}") from None
+        raise JSONError(f"ansible-inventory --list: the output is not JSON: {e}") from e
+    if not isinstance(found, dict):
+        raise JSONError("ansible-inventory --list: the output is not a JSON object")
+    return found
 
 
 def inventory_nodes(inventory: str, group: str) -> list[NodeSpec]:

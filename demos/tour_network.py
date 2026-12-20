@@ -22,6 +22,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
         node = api.node(NODE)
+        if node is None:
+            raise SystemExit(f"no node {NODE} in the inventory")
 
         # Interfaces: a method with a typed result (ktest_api.Interface).
         interfaces = node.netns.interfaces()
@@ -61,8 +63,8 @@ def main() -> None:
 
         # tc: also a method (the qdiscs and the filters of each device).
         for dev in ("flannel.1", "cni0"):
-            if node.has_file(f"/sys/class/net/{dev}"):
-                tc = node.netns.tc(dev)
+            tc = node.netns.tc(dev)  # None if the device does not exist
+            if tc is not None:
                 kinds = [q.kind for q in tc.qdiscs]
                 log.info("tc %s: qdiscs %s, %d filters", dev, kinds, sum(len(f) for f in tc.filters.values()))
 

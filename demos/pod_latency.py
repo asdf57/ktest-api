@@ -44,7 +44,7 @@ def ping(api: ktest_api.Platform, source: ktest_api.Pod, destination: ktest_api.
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
-        api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")  # the rest of an earlier run
+        api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)  # the rest of an earlier run
         namespace = api.k8s.namespace(NAMESPACE)
         try:
             api.k8s.apply([pause_pod("a"), pause_pod("b")])

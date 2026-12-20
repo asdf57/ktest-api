@@ -44,6 +44,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
         node = api.node(NODE)
+        if node is None:
+            raise SystemExit(f"no node {NODE} in the inventory")
         before = node.boot_id()
 
         for name, start in (("dry_run", lambda: dry_run(node)), ("failing_command", failing_command)):

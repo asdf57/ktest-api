@@ -8,7 +8,9 @@ import subprocess
 import threading
 from dataclasses import dataclass
 
-from .errors import Error
+from .errors import CommandFailed, JSONError, Unreachable, WaitTimeout
+from .result import Result as CommandResult
+from .result import WaitResult
 from ._proc import Deadline, run_command
 from ._inventory import Node
 
@@ -54,7 +56,7 @@ class Client:
         A str runs with sh -c. A list is an exact command: the program and its arguments, with no
         shell, so that a sudoers rule can allow exactly that command.
 
-        Raises Error if ssh does not reach the node, or if deadline ends."""
+        Raises Unreachable if ssh does not reach the node. Raises WaitTimeout if the deadline ends."""
         exact = isinstance(cmd, list)
         remote = shlex.join(cmd) if isinstance(cmd, list) else "sh -c " + quote(cmd)
         if sudo and n.user != "root":
@@ -65,25 +67,27 @@ class Client:
         try:
             done = run_command(deadline, args, stdin=data if data else None)
         except OSError as e:  # for example: no ssh program
-            raise Error(f"ssh {n.name}: {e}") from e
+            raise Unreachable(f"ssh {n.name}: {e}") from e
         stderr = _KNOWN_HOSTS_LINE.sub("", done.stderr.decode(errors="replace"))
         res = Result(done.rc, done.stdout.decode(errors="replace"), stderr, done.duration, done.stdout)
         if done.killed:
-            raise Error(f"ssh {n.name}: the command did not end in time")
+            state = {"stdout": res.stdout[-500:], "stderr": res.stderr[-500:]}
+            raise WaitTimeout(f"{n.name}: the end of `{remote[:200]}`", WaitResult(False, done.duration, state))
         if done.rc == 255:  # ssh did not reach the node. A remote command with exit code 255 gives the same error.
             cause = res.stderr.strip() or "exit 255 and no message from ssh"
-            raise Error(f"ssh to {n.name} failed: {cause}")
+            raise Unreachable(f"ssh to {n.name} failed: {cause}")
         if done.rc < 0:  # a signal killed the command
             res.rc = -1
         return res
 
     def boot_id(self, deadline: Deadline, n: Node) -> str:
-        res = self.run(deadline, n, "cat /proc/sys/kernel/random/boot_id", False)
+        cmd = "cat /proc/sys/kernel/random/boot_id"
+        res = self.run(deadline, n, cmd, False)
         if res.rc != 0:
-            raise Error(f"reading boot_id on {n.name}: rc={res.rc} {res.stderr.strip()}")
+            raise CommandFailed(n.name, cmd, CommandResult(res.rc, res.stdout, res.stderr, res.duration))
         bid = res.stdout.strip()
         if not bid:
-            raise Error(f"empty boot_id on {n.name}")
+            raise JSONError(f"{n.name}: {cmd} gives an empty boot ID")
         return bid
 
     def _args(self, n: Node) -> list[str]:

@@ -24,6 +24,113 @@ ktest-api needs a kubeconfig, SSH access to the nodes, and Python 3.12.
 uv add "ktest-api @ git+https://github.com/asdf57/ktest-api"
 ```
 
+## Results, not found and errors
+
+These rules apply to each public function and method of ktest-api:
+
+- A question has a noun, an adjective, or `is_` or `has_` as its name (`node.file()`, `k8s.get()`,
+  `node.reachable()`). It changes nothing. If the object is not there, it returns `None`. If it
+  finds none, it returns `[]`. If the answer is no, it returns `False`. It never raises for "not there".
+- A question still raises for each other failure: SSH does not reach the node, a command fails for
+  another cause (permission denied, a missing tool), the API refuses the call (403, 500), the output
+  has a wrong form, or the time runs out. Thus `None` always means "not there", never "unknown".
+- An action has a verb as its name (`k8s.delete()`, `node.reboot()`). It raises a subclass of
+  `ktest_api.Error` if it cannot do its work. This includes an object that does not exist: `NotFound`.
+- An action on an object that must exist takes `ignore_not_found=True`, as `kubectl delete
+  --ignore-not-found`. Then only `NotFound` is skipped. Each other failure still raises.
+- `check=False` is the one form that returns the result in place of an exception
+  (`node.run()`, `netns.run()`, `cri.exec()`, the waits).
+- `except ktest_api.Error` catches each failure of ktest-api and nothing else. All classes are in
+  `ktest_api.errors`, and the package exports each one.
+- A returned object is a typed class. Its `.raw` has the source data (the API object, the output).
+
+| Exception       | When                                                                      | Data                              |
+|-----------------|---------------------------------------------------------------------------|-----------------------------------|
+| `Error`         | The base of all. Also a local file that ktest-api cannot write.           |                                   |
+| `NotFound`      | An action, or a call on an object, finds no object.                       |                                   |
+| `InvalidValue`  | A value of the caller has a wrong form. Nothing runs.                     |                                   |
+| `CommandFailed` | A command on a node fails (`check=True`).                                 | `.result`: rc, stdout, stderr     |
+| `Unreachable`   | SSH, the API or an HTTP server does not answer.                           |                                   |
+| `WaitTimeout`   | A wait, a command or a request runs out of time.                          | `.result`: ok, elapsed, state     |
+| `JSONError`     | The output of a command or an API has a wrong form.                       |                                   |
+| `KubeError`     | The Kubernetes API does not know the kind, or refuses the call.           |                                   |
+| `StatusError`   | A `KubeError` with an error answer of the API.                            | `.code`, `.reason`                |
+| `KubeNotFound`  | A `StatusError` with the code 404. It is also a `NotFound`.               | `.code`, `.reason`                |
+| `AnsibleError`  | `ansible-playbook` or `ansible-inventory` fails.                          |                                   |
+| `RegistryError` | A registry refuses a request, or an image layer has a wrong form.         | `.code`: the HTTP status, or 0    |
+| `DebError`      | An apt repository or a .deb package refuses a request or has a wrong form. | `.code`: the HTTP status, or 0    |
+| `OsbError`      | The OSB API refuses a request, or a cold boot command fails.              | `.code`: the HTTP status, or 0    |
+| `ConcourseError`| The Concourse API refuses a request.                                      | `.code`: the HTTP status, or 0    |
+
+`WaitTimeout` is also a `TimeoutError`. `JSONError` is also a `LookupError`. `InvalidValue` is
+also a `ValueError`. Each exception keeps its cause in `__cause__`.
+
+Each situation has one result:
+
+| Situation                                   | Question                     | Action                                  |
+|---------------------------------------------|------------------------------|-----------------------------------------|
+| The object or the name does not exist       | `None`, `[]` or `False`      | `NotFound`, unless `ignore_not_found=True` |
+| The object that you call is gone (a pod namespace, an interface, an image) | `NotFound` | `NotFound`          |
+| A value of the caller has a wrong form      | `InvalidValue`, before anything runs | `InvalidValue`, before anything runs |
+| A command fails                             | `CommandFailed`              | `CommandFailed` (`check=False`: the result) |
+| SSH or the API does not answer              | `Unreachable`                | `Unreachable`                           |
+| The time runs out                           | `WaitTimeout`                | `WaitTimeout` (a wait with `check=False`: the result) |
+| The API refuses the call                    | `StatusError` (`.code`)      | `StatusError` (`.code`)                 |
+| The output has a wrong form                 | `JSONError`, or the class of the client | `JSONError`, or the class of the client |
+
+A wrong output never gives a bare `ValueError`, `KeyError`, `TypeError` or `IndexError`, and never
+an empty result. The `Raises:` section of each docstring lists each class that the method raises
+(`help(node.file)`). `tests/test_contract.py` checks these rules for each public method.
+
+```python
+from ktest_api import NotFound, StatusError
+
+api.k8s.delete("v1", "Pod", "web", "demo", ignore_not_found=True)   # a cleanup: gone is good
+node.restore_file("/etc/hosts", ignore_not_found=True)
+
+res = api.wait.node_ready("w1", timeout="5m", check=False)          # no exception on a timeout
+if not res.ok:
+    print("not ready:", res.state)
+
+try:
+    api.k8s.patch("v1", "Node", "w1", {"metadata": {"labels": {"a": "b"}}})
+except NotFound:
+    ...                                                             # no node w1
+except StatusError as e:
+    print(e.code, e.reason)                                         # 403 Forbidden
+```
+
+## Who runs the commands on a node
+
+ktest-api runs each node command over SSH, as the SSH user. It selects the user in this order:
+
+1. the `user=` keyword of `Nodes` or `Platform`;
+2. `ansible_user` of the host in the inventory;
+3. the `User` of `~/.ssh/config` for the address;
+4. the local login name (the default of ssh).
+
+A command runs as root only in two cases:
+
+- The caller passes `sudo=True` (`node.run(cmd, sudo=True)`, `netns.run(argv, sudo=True)`).
+- A method needs root for its own work. Its docstring says "under sudo". These methods are:
+  `node.reboot()` (the default `via`), `node.pull()`, `node.replace_file()`, `node.restore_file()`,
+  `node.has_file()`, `node.file()`, `node.real_path()` and `node.certificate()` (`sudo=False` reads as
+  the SSH user), `node.journal.entries()`, `boots()` and `kernel_problems()` (also `sudo=False`),
+  `node.systemd.boot_timeline()`, all `node.cri` methods, `netns.iptables()`, `netns.tc()`,
+  each call in the namespace of a pod (nsenter), `Interface.module()`, `Probe.run()` (ip, ping, tcpdump), and
+  `Mlx.firmware()` and `Mlx.config()`.
+
+ktest-api adds sudo in exactly this form, and only when the SSH user is not `root`:
+
+- a list command: `sudo -n -- <the exact arguments>`;
+- a str command: `sudo -n sh -c '<the command>'`.
+
+`sudo -n` never asks for a password. If sudo needs a password, the command fails at once with
+`CommandFailed`. Thus the SSH user needs a sudoers rule that allows the commands that it must run as
+root without a password. A list command is an exact argv, so a sudoers rule can allow exactly that
+command. ktest-api never adds sudo that the caller did not ask for, other than in the methods above.
+It logs in as root only if `user=` or the inventory gives `root`.
+
 ## Kubernetes, Nodes and Platform
 
 ktest-api has three clients. Each takes its settings as keywords and reads no configuration file.
@@ -35,10 +142,11 @@ k8s = ktest_api.Kubernetes("~/.kube/prod")                            # the clus
 k8s.pods("kube-system")
 
 with ktest_api.Nodes("hosts.yaml", ssh_key="~/.ssh/id_ed25519") as hosts:  # the hosts only, over SSH
-    hosts.get("worker-1").run("uname -r")
+    worker = hosts.get("worker-1")           # None if the inventory has no host worker-1
+    worker.run("uname -r")
 
 with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as api:  # both, linked
-    node = api.node("worker-1")
+    node = api.node("worker-1")              # None if the inventory has no host worker-1
     print(node.run("uname -r").stdout)
     node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", sudo=True)
     demo = api.k8s.namespace("demo")       # a Handle with the old state
@@ -76,7 +184,8 @@ reaches the hosts of an Ansible inventory over SSH:
   to the cluster. An inventory host is a Kubernetes node if its name or its `ansible_host` is the
   name or one of the addresses of the node (InternalIP, ExternalIP or Hostname). Then `node.name`
   is the Kubernetes name, `node.address` is the address for SSH, and `node.inventory_name` is the
-  name in the inventory. `nodes.get()` accepts each of the three.
+  name in the inventory. `nodes.get()` accepts each of the three. It returns `None` for an unknown
+  name.
 - `share_connections`: keep one local SSH master process for each node. All commands to the node
   go through it, so a command needs no new SSH login (about 5 ms in place of 100 to 300 ms). Use
   it for a program that runs many commands. Stop the processes with `with` or `close()`. Python
@@ -130,10 +239,8 @@ change only the child. ktest-api does not change the settings of a logger.
 `node.run(cmd)` runs `cmd` as the SSH user. `node.run(cmd, sudo=True)` runs it
 under sudo. A str runs in `sh`. A list is an exact command with no shell:
 `node.run(["iptables-save", "-t", "nat"], sudo=True)` sends
-`sudo -n -- iptables-save -t nat`, so a sudoers rule can allow exactly that command. A method that needs root for its own work uses sudo, and its
-docstring tells this: for example `node.journal.entries()`, `node.replace_file()`,
-`api.pod_netns(pod).run()` and the network probes. ktest-api does not check the SSH host keys
-and does not record them.
+`sudo -n -- iptables-save -t nat`. [Who runs the commands on a node](#who-runs-the-commands-on-a-node)
+tells the rules. ktest-api does not check the SSH host keys and does not record them.
 
 `netns.run(argv)` runs an exact command in a network namespace. A shell is
 `["sh", "-c", script]`. For a pod, ktest-api finds the ready sandbox and its pid on each
@@ -157,8 +264,9 @@ A change returns a `Handle`. The handle keeps the old state in memory:
 Nothing calls `undo()` unless the caller calls it. If the process stops, the
 handles are lost. A program that must clean up after a crash cleans up at its
 start: it deletes its own objects by their names, and it sets known good
-values. `k8s.delete()` and `node.restore_file()` do nothing if there is
-nothing to remove. Thus a cleanup can call them in each case.
+values. `k8s.delete()`, `node.restore_file()` and the other actions raise `NotFound`
+if there is nothing to remove. A cleanup passes `ignore_not_found=True`: then it can call them
+in each case.
 
 `node.run()` and `ansible.play()` return no handle: the caller knows how to
 undo its own command or play.
@@ -248,7 +356,7 @@ all properties or fields (more data).
   namespace, tcpdump in the target sees on which interface the pings arrive. Each
   version of tcpdump works. If a part of the probe cannot see its data (for example, tcpdump is not
   installed), `result.errors` and the evidence of `expect_path` tell why.
-  `netns.tc(dev)` gives a `TcState`: the `Qdisc`s and the `TcFilter`s (with their `TcAction`s and
+  `netns.tc(dev)` gives a `TcState` (`None` if the device does not exist): the `Qdisc`s and the `TcFilter`s (with their `TcAction`s and
   counters) of a device. `expect_qdisc()`, `expect_filter()` and `packets()` read it.
   `device.devlink_info()` and `device.devlink_params()` give a `DevlinkInfo` and `DevlinkParam`s.
 - `ktest_api.registry`: files from container images. `ktest_api.deb`: files from Debian packages
@@ -263,7 +371,8 @@ the evidence. It records nothing. The program decides what to do with it.
 `node.reboot(via=...)` reads the boot ID, calls `via()`, and waits for a new boot
 ID. `via` is a function with no arguments. It starts the reboot and returns. It
 raises an exception if the reboot did not start. `node.reboot()` returns the
-`Boot` when the node answers with a new boot ID. It does not ask, and it does not
+`Boot` when the node answers with a new boot ID, and raises `WaitTimeout` if no new boot ID comes in
+time. It does not ask, and it does not
 check the other nodes. The log names the function (a lambda shows as `<lambda>`).
 
 ```python
@@ -312,8 +421,9 @@ The rules for a client:
   do its work. A change returns a `Handle`. A check has the name
   `expect_<expected result>` and returns an `Expectation`. It records nothing.
 - **Fresh data:** each method reads the system again. Thus a wait sees new data.
-- **Errors:** raise `ktest_api.Error` or a subclass. The message tells what failed,
-  where, and the cause. Keep the cause: `raise Error(...) from e`.
+- **Errors:** raise a subclass of `ktest_api.Error`, defined in `ktest_api.errors` (one class for the
+  client, with `.code` for an HTTP status). The message tells what failed, where, and the cause.
+  Keep the cause: `raise OsbError(...) from e`. Follow [the rules](#results-not-found-and-errors).
 - **No core changes:** do not add the kinds or the labels of a product to the
   core `k8s` API.
 - **Tests:** test a client with the fake clients in `tests/_fake.py`, or with a
@@ -345,15 +455,15 @@ dev = eth.device()                        # None for veth, bridge, vxlan, lo, an
 dev.address, dev.bus, dev.driver          # "0000:3b:00.0", "pci", "mlx5_core"
 dev.role                                  # "pf" (can have VFs), "vf", or "device"
 dev.interfaces()                          # ["enp59s0f0"]
-dev.vf_count()                            # VfCount(enabled=8, total=64)       (PF only)
-dev.vfs()                                 # [Vf(index=0, address="0000:3b:00.2", mac=..., vlan=100, spoof_check=True, trust=False, ...)]
+dev.vf_count()                            # VfCount(enabled=8, total=64)       (None if not a PF)
+dev.vfs()                                 # [Vf(index=0, address="0000:3b:00.2", mac=..., vlan=100, spoof_check=True, trust=False, ...)]  ([] if not a PF)
 vf.pf()                                   # the PF of a VF; None for another device
-dev.devlink_info(), dev.devlink_params()  # devlink -j dev info / param show   (PCI only)
+dev.devlink_info(), dev.devlink_params()  # devlink -j dev info / param show   (None / [] if not PCI)
 node.devices()                            # the devices behind all the interfaces of the node
 
-if (mlx := dev.mlx()):                    # None if the driver is not mlx4 or mlx5
-    mlx.firmware()                        # MlxFirmware(version="16.35.2000", psid="MT_0000000080", ...)  (sudo mstflint query)
-    mlx.config().get("NUM_OF_VFS")        # MlxParam(default="0", current="8", next_boot="16")  (sudo mlxconfig -e query)
+if (mlx := dev.mlx()):                    # None if not mlx4 or mlx5, not PCI, or a VF
+    mlx.firmware()                        # MlxFirmware(version="16.35.2000", psid="MT_0000000080", ...)  (mstflint query, under sudo)
+    mlx.config().get("NUM_OF_VFS")        # MlxParam(default="0", current="8", next_boot="16")  (mlxconfig -e query, under sudo)
 node.ofed_version()                       # "MLNX_OFED_LINUX-5.8-1.1.2.1", or None if OFED is not installed
 ```
 
@@ -362,9 +472,12 @@ node.ofed_version()                       # "MLNX_OFED_LINUX-5.8-1.1.2.1", or No
 - A missing tool raises `CommandFailed` with "command not found". The node must
   have `ethtool`, and for the other methods `devlink`, `mstflint`, `mlxconfig` or
   `ofed_info`.
-- `vfs()` and `vf_count()` on a device that is not a PF raise `InvalidValue`.
-  `mlx()` on a VF raises `InvalidValue`, because the firmware belongs to the card:
-  use `vf.pf().mlx()`.
+- A question that does not apply to the device returns `None` or `[]`: `vf_count()` and `vfs()` on a
+  device that is not a PF, `devlink_info()` and `devlink_params()` off the PCI bus, `pf()` on a device
+  that is not a VF. `mlx()` on a VF returns `None`, because the firmware belongs to the card: use
+  `vf.pf().mlx()`.
+- A question on an interface that is gone raises `NotFound`. `interfaces()` returns `[]` only if
+  the device has no `net/` directory. Another failure raises `CommandFailed`.
 - A Mellanox PF with SR-IOV off in its firmware has no `sriov_totalvfs`, so its
   role is `"device"`.
 - The Mellanox parsers follow the documented output of `mstflint` and `mlxconfig`.
@@ -463,7 +576,7 @@ library, so it also works in a small container (for example Alpine).
 from ktest_api.registry import Image
 
 img = Image("ghcr.io/flannel-io/flannel-cni-plugin:v1.9.1-flannel3")   # platform: linux/amd64
-img.digest                            # the manifest digest for the platform
+img.digest                            # the manifest digest; NotFound if the registry has no image
 img.file("/flannel")                  # the bytes, or None if the image does not have the file
 img.extract("/flannel", "./flannel")  # writes the file with its mode
 ```
@@ -598,7 +711,7 @@ the tools:
   list). A test gives each tool a value with shell code and options in it, and fails if the value
   reaches a shell.
 - **Literal values.** The tools take names and literal text, not regular expressions. ktest-api
-  checks the form of each value before it sends it (see "Errors").
+  checks the form of each value before it sends it (see "Checked values").
 - **Read tools only read.** A test runs each read tool, also with hostile values. It fails if a read
   tool uses a client call other than the reads (`exec`, `k8s_get`, `k8s_list`, `k8s_logs`), or a
   command that is not on a fixed list of read commands (`cat`, `journalctl`, `iptables-save`,
@@ -648,41 +761,7 @@ Then ask questions in plain words. Examples:
 - "How many processes run on zima, and are any in the state D or Z?"
 - "Read the Secret of the ServiceAccount default." The agent must report that it cannot.
 
-## Errors
-
-A method is a question or an action:
-
-- A question returns the answer. It does not raise for "no" or "not there".
-  For example, `node.reachable()` returns `False`, and `node.file()` returns
-  `None` for a file that does not exist.
-- An action raises an exception if it cannot do its work. For example:
-  `node.run()`, `k8s.apply()`, `node.reboot()`, `wait.node_ready()`.
-- Some actions have a form that does not raise: `run(check=False)` and
-  `wait.node_ready(on_timeout="return")`.
-
-Each exception of ktest-api is a subclass of `ktest_api.Error`. `except ktest_api.Error` catches
-each failure of ktest-api and nothing else. All of them are in `ktest_api.errors`, and the package
-exports each one (`ktest_api.KubeError`):
-
-| Exception       | When                                                                  | Data                            |
-|-----------------|-----------------------------------------------------------------------|---------------------------------|
-| `Error`         | The base. Also: SSH does not reach a node, or a command times out.    |                                 |
-| `CommandFailed` | A command exits with a code other than 0 (`check=True`).              | `.result`: rc, stdout, stderr   |
-| `InvalidValue`  | A method refuses a value before it sends anything.                    |                                 |
-| `WaitTimeout`   | A wait runs out of time.                                              | `.result.state`: the last state |
-| `KubeError`     | The Kubernetes API refuses a call or does not answer.                 |                                 |
-| `StatusError`   | A `KubeError` with an error answer of the API.                        | `.code`, `.reason`              |
-| `AnsibleError`  | `ansible-playbook` or `ansible-inventory` fails.                      |                                 |
-| `JSONError`     | The output of a command or an API is not JSON, or has a wrong form.   |                                 |
-| `RegistryError` | A registry does not give an image or a file.                          | `.status`: the HTTP status      |
-| `DebError`      | An apt repository or a .deb package cannot be read.                   |                                 |
-
-The docstring of each public function and method lists what it returns and each exception that it
-raises, in `Returns:` and `Raises:` sections. `help(node.file)` and the hover of an IDE show them. A
-duration param of a wrong form (`timeout="5x"`) raises `InvalidValue`.
-
-`WaitTimeout` is also a `TimeoutError`. `JSONError` is also a `LookupError`. `InvalidValue` is
-also a `ValueError`.
+## Checked values
 
 A method checks the form of each value that it sends to a node, before it runs a command:
 
@@ -710,7 +789,7 @@ uv run ipython
 ```python
 from ktest_api import Platform
 api = Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519")
-node = api.node("beelink")
+node = api.node("beelink")                # None if the inventory has no host beelink
 node.cri.containers(state="exited")
 ```
 

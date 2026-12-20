@@ -19,6 +19,18 @@ class InvalidValue(Error, ValueError):
     """A method refuses a value before it sends anything: for example a unit name with a space."""
 
 
+class NotFound(Error):
+    """An action cannot do its work because its object does not exist: for example k8s.delete() of an
+    object that is not there, or cri.stop() of a container that the runtime does not have. Give
+    ignore_not_found=True to the action to skip this case. A question never raises NotFound: it returns
+    None, [] or False."""
+
+
+class Unreachable(Error):
+    """A node or a service does not answer: SSH cannot connect to a node, or the Kubernetes API, a
+    registry, an apt repository, OSB or Concourse cannot be reached (connection, DNS or TLS)."""
+
+
 class CommandFailed(Error):
     """A node command exits with a code other than 0, and check=True. .result holds rc, stdout and stderr."""
 
@@ -29,7 +41,9 @@ class CommandFailed(Error):
 
 
 class WaitTimeout(Error, TimeoutError):
-    """A wait runs out of time. .result.state holds the last state that the wait saw."""
+    """A call runs out of time: a wait, a reboot, a delete with wait, a command on a node, or a request
+    to an API. .result is a WaitResult: .result.elapsed holds the seconds, and .result.state the last
+    state that the call saw."""
 
     def __init__(self, what: str, result: "WaitResult") -> None:
         super().__init__(
@@ -55,19 +69,47 @@ class StatusError(KubeError):
         self.reason = reason
 
 
+class KubeNotFound(StatusError, NotFound):
+    """An error response of the API with the code 404: the object does not exist. It is a StatusError
+    (.code 404, .reason "NotFound") and a NotFound."""
+
+
 class AnsibleError(Error):
     """An Ansible run failed."""
 
 
 class RegistryError(Error):
-    """The registry did not give an image, a manifest or a blob, or the data is not correct.
-    `status` is the HTTP status, or 0 if there is no HTTP answer."""
+    """The registry refuses to give an image, a manifest or a blob, or the data is not correct.
+    `code` is the HTTP status of a refusal, or 0 if there is none."""
 
-    def __init__(self, message: str, image: str, status: int = 0) -> None:
+    def __init__(self, message: str, image: str, code: int = 0) -> None:
         super().__init__(message)
         self.image = image
-        self.status = status
+        self.code = code
 
 
 class DebError(Error):
-    """A repository or a package failed: the URL or file, and the cause."""
+    """An apt repository refuses a file, or a package or an index cannot be read. `code` is the HTTP
+    status of a refusal, or 0 if there is none."""
+
+    def __init__(self, message: str, code: int = 0) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class OsbError(Error):
+    """The OSB API refuses the call, or the cold boot script fails. `code` is the HTTP status of a
+    refusal, or 0 if there is none."""
+
+    def __init__(self, message: str, code: int = 0) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class ConcourseError(Error):
+    """Concourse refuses the login or the call, or the log stream breaks. `code` is the HTTP status of a
+    refusal, or 0 if there is none."""
+
+    def __init__(self, message: str, code: int = 0) -> None:
+        super().__init__(message)
+        self.code = code

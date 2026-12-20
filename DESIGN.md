@@ -92,18 +92,19 @@ consumer (ktest, a script, the MCP server)
 Each public function or method is a question or an action. Its name tells which.
 
 - **A question** reads the state and changes nothing: `file()`, `has_file()`, `pods()`,
-  `reachable()`. "No" and "not there" are answers (`False`, `None`), not exceptions. A measurement
-  is a question: it returns the data, also when the data shows a failure.
+  `reachable()`. "No", "none" and "not there" are answers (`False`, `[]`, `None`), not exceptions.
+  A measurement is a question: it returns the data, also when the data shows a failure. Section 6
+  gives the rules.
 - **An action** changes something or waits for something: `apply()`, `reboot()`,
   `wait.node_ready()`. If it cannot do its work, it raises. If it returns a value, the value is the
-  result of the work (a `Boot`, a `Handle`), not a status. A form that does not raise
-  (`check=False`, `on_timeout="return"`) exists only where many callers expect the failure.
+  result of the work (a `Boot`, a `Handle`), not a status. The one form that does not raise is
+  `check=False`. It exists only where many callers expect the failure (`node.run`, the waits).
 - **An expectation** (`expect_*`) judges data and returns an `Expectation` (name, ok, node,
   evidence). It records nothing. The consumer decides what to do with it.
 - **Commands run as the SSH user.** `node.run(cmd)` runs `cmd` as it is. `node.run(cmd, sudo=True)`
   runs it under sudo. ktest-api adds no sudo to a command of the caller. A method that needs root
   for its own work (`node.journal.entries()`, a probe with `nsenter`, `node.replace_file()`) uses sudo,
-  and its docstring tells this.
+  and its docstring says "under sudo". The README lists these methods.
 - **Durations** are seconds or strings ("10m"). Each remote call and each wait has a timeout.
 - **Wrappers** exist only for core operations (`k8s.namespace`, `k8s.label`, `k8s.cordon`). The
   general call (`k8s.apply` with a full manifest, `node.run`) always works.
@@ -120,27 +121,54 @@ old state. The handle keeps the old state in memory. `handle.undo()` restores it
 | `k8s.namespace(n)` | whether the namespace existed | deletes the namespace only if the call made it |
 | `k8s.label`, `k8s.annotate`, `k8s.patch` (merge) | the old value of each changed key | sets the old values again |
 | `k8s.scale` | the old replica count | scales back |
-| `k8s.cordon(node)` | the old value of `spec.unschedulable` | sets the old value again |
+| `k8s.cordon(node)`, `k8s.uncordon(node)` | the old value of `spec.unschedulable` | sets the old value again |
 | `node.replace_file()` | the original file, kept on the node | moves the original back |
 | `node.run(cmd)` | no handle: a command has no known inverse | - |
 
 - An undo restores the old state. Thus an undo never deletes an object that existed before the
   change.
 - The handle is in memory. If the process stops, the handle is lost. A consumer that must clean up
-  after a crash writes a cleanup that finds the state itself. These actions make that possible:
-  - `k8s.delete` does not fail if the object does not exist.
-  - `k8s.uncordon(node)` sets `unschedulable` to false, also if it is false.
-  - `node.restore_file(path)` moves the original back if it exists, and does nothing if not.
+  after a crash writes a cleanup that finds the state itself. It passes `ignore_not_found=True`:
+  - `k8s.delete(..., ignore_not_found=True)` does not fail if the object does not exist.
+  - `k8s.uncordon(node, ignore_not_found=True)` sets `unschedulable` to false, also if it is false.
+  - `node.restore_file(path, ignore_not_found=True)` moves the original back if it exists.
+- With `ignore_not_found=True`, an action that returns a `Handle` returns a handle whose `undo()`
+  does nothing. Each failure other than `NotFound` still raises.
 
-## 6. Errors
+## 6. Questions, actions and errors
 
-- Each exception of ktest-api is a subclass of `ktest_api.Error`. `except ktest_api.Error` catches each
-  ktest-api failure and nothing else.
-- A subclass exists only when a caller must handle it in code: `CommandFailed` (`.result`),
-  `WaitTimeout` (`.result`), `JSONError`, `RegistryError`, `AnsibleError`.
+- A question changes nothing. Not there gives `None`. None found gives `[]`. No gives `False`. A
+  question never raises for "not there".
+- A question still raises for each other failure: SSH, a command that fails for another cause, an
+  API refusal, output of a wrong form, a timeout. Thus `None` never means "unknown".
+- An action raises a subclass of `Error` if it cannot do its work. A missing object is `NotFound`.
+- An action on an object that must exist takes `ignore_not_found: bool = False`, as `kubectl delete
+  --ignore-not-found`. True skips only `NotFound`. A call where "not found" cannot occur does not
+  take the keyword.
+- A call on an object that is gone (the namespace of a deleted pod, an interface, an image that the
+  registry does not have) raises `NotFound`, also for a question: the question has no receiver.
+- Each exception class is in `errors.py`, and the package exports it. `except ktest_api.Error`
+  catches each ktest-api failure and nothing else.
+- A subclass exists only when a caller must handle it in code. The data is in fields: `.result`
+  (`CommandFailed`, `WaitTimeout`), `.code` (`StatusError`, and the HTTP status of a client error).
+- `KubeNotFound` is a `StatusError` with the code 404 and also a `NotFound`. Thus a caller can catch
+  either.
 - The message tells what failed, where (the node or the object), and the cause (stderr, the API
-  message). The original exception stays (`raise ... from e`).
-- A docstring tells each subclass that the function raises, and when.
+  message). The original exception stays (`raise ... from e`). No bare `ValueError`, `KeyError`,
+  `OSError`, `re.error` or `json.JSONDecodeError` escapes.
+- A docstring tells each subclass that the function raises, and when. `tests/test_contract.py`
+  checks the rules for each public method.
+
+| Situation | Question | Action |
+|---|---|---|
+| The object or the name does not exist | `None`, `[]` or `False` | `NotFound`, unless `ignore_not_found=True` |
+| The object that is called is gone | `NotFound` | `NotFound` |
+| A value of the caller has a wrong form | `InvalidValue`, before anything runs | `InvalidValue`, before anything runs |
+| A command fails | `CommandFailed` | `CommandFailed`, or the result with `check=False` |
+| SSH, the API or an HTTP server does not answer | `Unreachable` | `Unreachable` |
+| The time runs out | `WaitTimeout` | `WaitTimeout`, or the result of a wait with `check=False` |
+| The API refuses the call | `StatusError` (`.code`), or the class of the client | the same |
+| The output has a wrong form | `JSONError`, or the class of the client | the same |
 
 ## 7. Ctrl-C and timeouts
 
@@ -162,7 +190,8 @@ thread: a thread that must stop early uses a short timeout, or `wait.until(..., 
 1. ktest-api reads the boot ID over SSH.
 2. `via()` starts the reboot. `via` is a function with no arguments. Default: `systemctl reboot`
    over SSH, under sudo.
-3. ktest-api waits for a new boot ID, and returns the new `Boot`.
+3. ktest-api waits for a new boot ID, and returns the new `Boot`. If no new boot ID comes in time,
+   it raises `WaitTimeout`.
 
 The start of a reboot is code in the consumer, not a site setting. There are no reboot classes: a
 function is enough, for example `via=lambda: osb.cold_boot(node)`. `reboot()` does not ask for a confirmation, and it does not check the other nodes. A

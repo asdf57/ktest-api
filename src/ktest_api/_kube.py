@@ -19,14 +19,26 @@ from kubernetes.client.exceptions import ApiException
 from kubernetes.config.config_exception import ConfigException
 
 from ._util import PROGRESS_EVERY, progress_line
-from .errors import KubeError, StatusError
+from .errors import Error, InvalidValue, KubeError, KubeNotFound, StatusError, Unreachable, WaitTimeout
+from ._json import loads
+from .result import WaitResult
 from ._proc import Deadline
 
 JSON = dict[str, Any]
 
 
 def is_not_found(e: BaseException) -> bool:
-    return isinstance(e, StatusError) and (e.reason == "NotFound" or e.code == 404)
+    return isinstance(e, KubeNotFound)
+
+
+def _within(e: Error, what: str) -> Error:
+    """The same error with `what` before its message. A StatusError keeps its class, code and reason. A
+    WaitTimeout keeps its result."""
+    if isinstance(e, StatusError):
+        return type(e)(e.code, e.reason, f"{what}: {e}")
+    if isinstance(e, WaitTimeout):
+        return e
+    return type(e)(f"{what}: {e}")
 
 
 @dataclass(frozen=True)
@@ -95,7 +107,7 @@ class Client:
         try:
             self._api = kube_config.new_client_from_config(config_file=kubeconfig, context=context or None)
         except (ConfigException, OSError, yaml.YAMLError) as e:
-            raise KubeError(f"kubeconfig {kubeconfig}: {e}") from None
+            raise KubeError(f"kubeconfig {kubeconfig}: {e}") from e
         self._api.user_agent = "ktest-api"
         self.host: str = self._api.configuration.host
         self._lock = threading.Lock()
@@ -114,9 +126,11 @@ class Client:
     ) -> Any:
         """Do one API call, with JSON in and out.
 
-        Raises StatusError if the API returns an error. Raises KubeError if the API does not answer."""
+        Raises StatusError if the API returns an error, KubeNotFound for the code 404. Raises Unreachable
+        if the API does not answer, WaitTimeout if the deadline ends, and JSONError if the answer is not
+        JSON."""
         data = self.request_bytes(deadline, method, path, query, body, content_type)
-        return json.loads(data) if data else None
+        return loads(data.decode(errors="replace"), f"{method} {path}") if data else None
 
     def request_bytes(
         self,
@@ -130,9 +144,11 @@ class Client:
         """Do one API call, and return the body of the response as it is (for example a pod log).
         body is a JSON value: the client encodes it.
 
-        Raises StatusError if the API returns an error. Raises KubeError if the API does not answer."""
+        Raises StatusError if the API returns an error, KubeNotFound for the code 404. Raises Unreachable
+        if the API does not answer, and WaitTimeout if the deadline ends."""
+        start = time.monotonic()
         if deadline.expired():
-            raise KubeError(f'{method.title()} "{self.host}{path}": timed out')
+            raise WaitTimeout(f'{method.title()} "{self.host}{path}": an answer', WaitResult(False, 0.0, None))
         headers = {"Accept": "application/json, */*"}
         if body is not None:
             headers["Content-Type"] = content_type
@@ -154,9 +170,16 @@ class Client:
                 _request_timeout=timeout if timeout is not None else 60.0,
             )
             data = bytes(resp.read())
-        except (ApiException, urllib3.exceptions.HTTPError, OSError) as e:
-            cause = "timed out" if deadline.expired() else e
-            raise KubeError(f'{method.title()} "{self.host}{path}": {cause}') from None
+        except ApiException as e:
+            if not e.status:
+                raise Unreachable(f'{method.title()} "{self.host}{path}": {e}') from e
+            body = e.body if isinstance(e.body, bytes) else str(e.body or e.reason or "").encode()
+            raise _status_error(e.status, body) from e
+        except (urllib3.exceptions.HTTPError, OSError) as e:
+            what = f'{method.title()} "{self.host}{path}"'
+            if deadline.expired() or isinstance(e, (TimeoutError, urllib3.exceptions.TimeoutError)):
+                raise WaitTimeout(f"{what}: an answer", WaitResult(False, time.monotonic() - start, str(e))) from e
+            raise Unreachable(f"{what}: {e}") from e
         if resp.status >= 400:
             raise _status_error(resp.status, data)
         return data
@@ -191,7 +214,7 @@ class Client:
 
     def _mapping(self, deadline: Deadline, api_version: str, kind: str, retry: bool = True) -> _Mapping:
         if api_version.count("/") > 1:
-            raise KubeError(f"unexpected GroupVersion string: {api_version}")
+            raise InvalidValue(f"unexpected GroupVersion string: {api_version}")
         found = self._resources(deadline, api_version).get(kind)
         if found is None and retry:
             # The kind can be newer than the cached discovery, for example a CRD that a test applied.
@@ -243,8 +266,8 @@ class Client:
                 obj,
                 "application/apply-patch+yaml",
             )
-        except KubeError as e:
-            raise KubeError(f"apply {ref}: {e}") from None
+        except (KubeError, Unreachable) as e:
+            raise _within(e, f"apply {ref}") from e
         return ref
 
     def get(self, deadline: Deadline, ref: Ref) -> JSON | None:
@@ -252,10 +275,10 @@ class Client:
         try:
             obj: JSON = self.request(deadline, "GET", self._url(m, ref.namespace, ref.name))
             return obj
-        except KubeError as e:
+        except (KubeError, Unreachable) as e:
             if is_not_found(e):
                 return None
-            raise KubeError(f"get {ref}: {e}") from None
+            raise _within(e, f"get {ref}") from e
 
     def list(self, deadline: Deadline, o: ListOptions) -> list[JSON]:
         m = self._mapping(deadline, o.api_version, o.kind, retry=False)
@@ -267,8 +290,8 @@ class Client:
             query["fieldSelector"] = o.field_selector
         try:
             listing = self.request(deadline, "GET", self._url(m, namespace), query) or {}
-        except KubeError as e:
-            raise KubeError(f"list {o.kind}: {e}") from None
+        except (KubeError, Unreachable) as e:
+            raise _within(e, f"list {o.kind}") from e
         items: list[JSON] = []
         kind = o.kind
         for item in listing.get("items") or []:
@@ -285,7 +308,7 @@ class Client:
             "json": "application/json-patch+json",
         }.get(patch_type)
         if content is None:
-            raise KubeError(f'patch type must be merge, strategic or json, not "{patch_type}"')
+            raise InvalidValue(f'patch type must be merge, strategic or json, not "{patch_type}"')
         m = self._mapping(deadline, ref.api_version, ref.kind)
         try:
             self.request(
@@ -296,22 +319,21 @@ class Client:
                 patch,
                 content,
             )
-        except KubeError as e:
-            raise KubeError(f"patch {ref}: {e}") from None
+        except (KubeError, Unreachable) as e:
+            raise _within(e, f"patch {ref}") from e
 
     def delete(self, deadline: Deadline, ref: Ref, wait: float, progress: Callable[[str], None] | None = None) -> None:
-        """Delete an object. An object that does not exist is not an error. When wait > 0, wait until
-        the object is gone. `progress` gets a "still waiting" line each PROGRESS_EVERY seconds.
+        """Delete an object. When wait > 0, wait until the object is gone. `progress` gets a "still
+        waiting" line each PROGRESS_EVERY seconds.
 
-        Raises KubeError if the object is still present after `wait` seconds."""
+        Raises KubeNotFound if the object does not exist. Raises WaitTimeout if the object is still
+        present after `wait` seconds."""
         m = self._mapping(deadline, ref.api_version, ref.kind)
         body = {"kind": "DeleteOptions", "apiVersion": "v1", "propagationPolicy": "Foreground"}
         try:
             self.request(deadline, "DELETE", self._url(m, ref.namespace, ref.name), body=body)
-        except KubeError as e:
-            if is_not_found(e):
-                return
-            raise KubeError(f"delete {ref}: {e}") from None
+        except (KubeError, Unreachable) as e:
+            raise _within(e, f"delete {ref}") from e
         if wait <= 0:
             return
         start = reported = time.monotonic()
@@ -320,16 +342,14 @@ class Client:
             try:
                 if self.get(deadline, ref) is None:
                     return
-            except KubeError:
-                pass
-            if time.monotonic() > until:
-                raise KubeError(f"delete {ref}: still present after {wait:g}s")
+            except (KubeError, Unreachable, WaitTimeout):
+                pass  # the API can be busy: ask again
+            if time.monotonic() > until or deadline.expired():
+                raise WaitTimeout(f"delete {ref}: gone", WaitResult(False, time.monotonic() - start, "present"))
             if progress and time.monotonic() - reported >= PROGRESS_EVERY:
                 reported = time.monotonic()
                 progress(progress_line(f"delete {ref}", reported - start, wait))
             deadline.sleep(1)
-            if deadline.expired():
-                raise KubeError(f"delete {ref}: timed out")
 
     # --- typed reads ---
 
@@ -387,9 +407,10 @@ def _status_error(code: int, data: bytes) -> StatusError:
         status = json.loads(data)
     except ValueError:
         status = None
+    kind = KubeNotFound if code == 404 else StatusError
     if isinstance(status, dict) and status.get("kind") == "Status":
-        return StatusError(code, str(status.get("reason") or ""), str(status.get("message") or ""))
-    return StatusError(code, "", f"HTTP {code}: {data.decode(errors='replace').strip()[:200]}")
+        return kind(code, str(status.get("reason") or ""), str(status.get("message") or ""))
+    return kind(code, "", f"HTTP {code}: {data.decode(errors='replace').strip()[:200]}")
 
 
 # --- manifests --------------------------------------------------------------------------------
@@ -405,11 +426,11 @@ _ManifestLoader.add_constructor("tag:yaml.org,2002:timestamp", lambda loader, no
 def decode(manifest: str) -> list[JSON]:
     """Returns the objects of a YAML (or JSON) manifest with one or more documents.
 
-    Raises KubeError if the manifest is not valid, or an object has no apiVersion, kind or metadata.name."""
+    Raises InvalidValue if the manifest is not valid, or an object has no apiVersion, kind or metadata.name."""
     try:
         docs = list(yaml.load_all(manifest, Loader=_ManifestLoader))  # noqa: S506 - a SafeLoader subclass
     except yaml.YAMLError as e:
-        raise KubeError(f"manifest: {e}") from None
+        raise InvalidValue(f"manifest: {e}") from e
     objs: list[JSON] = []
     for doc in docs:
         if doc is None:
@@ -422,7 +443,7 @@ def decode(manifest: str) -> list[JSON]:
             or not isinstance(meta, dict)
             or not meta.get("name")
         ):
-            raise KubeError("every object needs apiVersion, kind and metadata.name")
+            raise InvalidValue("every object needs apiVersion, kind and metadata.name")
         objs.append(doc)
     return objs
 

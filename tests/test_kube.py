@@ -1,0 +1,65 @@
+"""The Kubernetes client below the fakes: its errors keep the code and the reason of the API, and a
+delete that waits too long raises WaitTimeout."""
+
+from unittest import mock
+
+import pytest
+
+from ktest_api import KubeNotFound, StatusError, Unreachable, WaitTimeout
+from ktest_api._kube import Client, Ref, _Mapping, _status_error
+from ktest_api._proc import Deadline
+
+REF = Ref("v1", "Pod", "x", "n")
+PODS = _Mapping("/api/v1", "pods", True)
+
+
+def client() -> Client:
+    """A client with no kubeconfig: the tests replace its requests."""
+    return Client.__new__(Client)
+
+
+def test_an_api_error_keeps_its_code_and_reason() -> None:
+    c = client()
+    with (
+        mock.patch.object(Client, "_mapping", return_value=PODS),
+        mock.patch.object(Client, "request", side_effect=StatusError(403, "Forbidden", "pods is forbidden")),
+        pytest.raises(StatusError) as caught,
+    ):
+        c.get(Deadline(), REF)
+    assert (caught.value.code, caught.value.reason) == (403, "Forbidden")
+    assert str(caught.value) == "get Pod/n/x: pods is forbidden"
+    assert isinstance(caught.value.__cause__, StatusError)
+
+
+def test_a_404_is_kube_not_found() -> None:
+    assert isinstance(_status_error(404, b'{"kind": "Status", "reason": "NotFound", "message": "no"}'), KubeNotFound)
+    c = client()
+    with (
+        mock.patch.object(Client, "_mapping", return_value=PODS),
+        mock.patch.object(Client, "request", side_effect=_status_error(404, b"")),
+        pytest.raises(KubeNotFound) as caught,
+    ):
+        c.delete(Deadline(), REF, 0)
+    assert caught.value.code == 404
+    assert str(caught.value).startswith("delete Pod/n/x: ")
+
+
+def test_no_answer_is_unreachable() -> None:
+    c = client()
+    with (
+        mock.patch.object(Client, "_mapping", return_value=PODS),
+        mock.patch.object(Client, "request", side_effect=Unreachable("connection refused")),
+        pytest.raises(Unreachable, match="list Pod: connection refused"),
+    ):
+        c.list(Deadline(), mock.Mock(api_version="v1", kind="Pod", all_namespaces=True))
+
+
+def test_a_delete_that_waits_too_long_raises_wait_timeout() -> None:
+    c = client()
+    with (
+        mock.patch.object(Client, "_mapping", return_value=PODS),
+        mock.patch.object(Client, "request", return_value=None),
+        mock.patch.object(Client, "get", return_value={"metadata": {"name": "x"}}),
+        pytest.raises(WaitTimeout, match="delete Pod/n/x: gone not reached"),
+    ):
+        c.delete(Deadline(), REF, 0.01)

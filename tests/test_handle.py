@@ -8,7 +8,7 @@ from typing import Any, override
 from _fake import SDKTestCase
 from test_nodes import NODES
 
-from ktest_api import Error, Result
+from ktest_api import Error, NotFound, Result
 from ktest_api.kubernetes import inverse_merge
 
 
@@ -63,6 +63,7 @@ class K8sHandleTest(SDKTestCase):
         self.assertEqual(self.calls[-1][1]["patch"], {"spec": {"unschedulable": None}})
 
     def test_a_json_patch_has_no_undo(self) -> None:
+        self.answer("k8s_get", {"spec": {}})
         self.answer("k8s_patch", {})
         h = self.t.k8s.patch("v1", "Node", "w1", [{"op": "remove", "path": "/x"}], type="json")
         with self.assertRaisesRegex(Error, "no undo"):
@@ -79,7 +80,7 @@ class ReplaceFileTest(SDKTestCase):
         self.answer("exec", _run_here)
         self.path = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()), "conf")
         self.path.write_text("old\n", encoding="utf-8")
-        self.node = self.t.node("w1")
+        self.node = self.node_named("w1")
 
     def test_undo_and_restore_file_bring_the_original_back(self) -> None:
         h = self.node.replace_file(str(self.path), b"new\n")
@@ -90,7 +91,9 @@ class ReplaceFileTest(SDKTestCase):
         self.node.replace_file(str(self.path), b"new\n")
         self.node.restore_file(str(self.path))  # a new process: the handle is gone
         self.assertEqual(self.path.read_text(encoding="utf-8"), "old\n")
-        self.node.restore_file(str(self.path))  # no original: nothing to do
+        with self.assertRaisesRegex(NotFound, "no original"):
+            self.node.restore_file(str(self.path))
+        self.node.restore_file(str(self.path), ignore_not_found=True)  # no original: nothing to do
         self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), ["conf"])
 
 

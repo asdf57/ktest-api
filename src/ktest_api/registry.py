@@ -18,18 +18,21 @@ import hashlib
 import http.client
 import io
 import json
+import lzma
 import os
 import posixpath
 import tarfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from dataclasses import dataclass
 from collections.abc import Buffer
 from functools import cached_property
 from typing import Any, override
 
-from .errors import RegistryError
+from .errors import Error, NotFound, RegistryError
+from ._util import no_answer
 from ._json import dig, items
 
 DOCKER_HUB = "docker.io"
@@ -91,8 +94,11 @@ class Image:
             The digest, for example "sha256:...".
 
         Raises:
-            RegistryError: the registry does not give the image, the manifest or a layer, the image has
-                no manifest for the platform, or the data is not correct."""
+            NotFound: the registry has no such image.
+            RegistryError: the registry refuses the image, the manifest or a layer, the image has no
+                manifest for the platform, or the data is not correct.
+            Unreachable: the registry does not answer.
+            WaitTimeout: the registry does not answer in time."""
         return self._manifest[0]
 
     def file(self, path: str) -> bytes | None:
@@ -102,8 +108,11 @@ class Image:
             The content, or None if the image does not have a regular file there.
 
         Raises:
-            RegistryError: the registry does not give the image, the manifest or a layer, the image has
-                no manifest for the platform, or the data is not correct."""
+            NotFound: the registry has no such image.
+            RegistryError: the registry refuses the image, the manifest or a layer, the image has no
+                manifest for the platform, or the data is not correct.
+            Unreachable: the registry does not answer.
+            WaitTimeout: the registry does not answer in time."""
         found = self._find(path)
         return found[0] if found else None
 
@@ -111,15 +120,22 @@ class Image:
         """Write the file at the path in the image to dest, with the mode of the file in the image.
 
         Raises:
-            RegistryError: the image does not have the file. Also: the registry does not give the image.
-            OSError: dest cannot be written."""
+            NotFound: the registry has no such image, or the image does not have the file.
+            RegistryError: the registry refuses the image, the manifest or a layer, the image has no
+                manifest for the platform, or the data is not correct.
+            Unreachable: the registry does not answer.
+            WaitTimeout: the registry does not answer in time.
+            Error: dest cannot be written."""
         found = self._find(path)
         if found is None:
-            raise RegistryError(f"{self.name} ({self.platform}): no file {path}", self.name)
+            raise NotFound(f"{self.name} ({self.platform}): no file {path}")
         data, mode = found
-        with open(dest, "wb") as out:
-            out.write(data)
-        os.chmod(dest, mode & 0o777)
+        try:
+            with open(dest, "wb") as out:
+                out.write(data)
+            os.chmod(dest, mode & 0o777)
+        except OSError as e:
+            raise Error(f"{self.name}: write {path} to {dest}: {e}") from e
 
     # The manifest and the layers.
 
@@ -131,7 +147,13 @@ class Image:
         return digest, manifest
 
     def _get_manifest(self, reference: str) -> tuple[str, dict[str, Any]]:
-        with self._open(f"{self._base}/manifests/{reference}", accept=", ".join(_INDEXES + _MANIFESTS)) as res:
+        try:
+            res = self._open(f"{self._base}/manifests/{reference}", accept=", ".join(_INDEXES + _MANIFESTS))
+        except RegistryError as e:
+            if e.code == 404:
+                raise NotFound(f"{self.name}: the registry has no image {reference}: {e}") from e
+            raise
+        with res:
             body = res.read()
             digest = "sha256:" + hashlib.sha256(body).hexdigest()
         if reference.startswith("sha256:") and reference != digest:
@@ -185,33 +207,14 @@ class Image:
             raise RegistryError(
                 f"{self.name}: the layer {_digest(self.name, layer)} is zstd, which is not supported", self.name
             )
-        found: tuple[bytes, int] | None = None
-        target: str | None = None
-        stop = False
         with self._open(f"{self._base}/blobs/{_digest(self.name, layer)}") as res:
             stream = _Hashed(res)
-            with tarfile.open(fileobj=stream, mode="r|*") as tar:
-                for member in tar:
-                    name = posixpath.normpath("/" + member.name).lstrip("/")
-                    base, leaf = posixpath.split(name)
-                    if leaf == ".wh..wh..opq" and (not base or path.startswith(base + "/")):
-                        stop = True  # an opaque directory: the lower layers do not show in it
-                    elif leaf.startswith(".wh.") and _covers(posixpath.join(base, leaf[4:]), path):
-                        stop = True
-                    elif member.issym() and _covers(name, path):
-                        link = posixpath.join(posixpath.dirname(name), member.linkname)
-                        target = posixpath.normpath("/" + link).lstrip("/") + path[len(name) :]
-                    elif name == path and member.islnk():
-                        target = posixpath.normpath("/" + member.linkname).lstrip("/")
-                    elif name == path and member.isfile():
-                        data = tar.extractfile(member)
-                        assert data is not None
-                        found = (data.read(), member.mode)
-                    elif name == path:
-                        stop = True  # a directory or a device: not a regular file
-                    if found is not None or target is not None:
-                        stop = True
-                        break
+            try:
+                found, target, stop = _scan(tarfile.open(fileobj=stream, mode="r|*"), path)
+            except (tarfile.TarError, EOFError, zlib.error, lzma.LZMAError) as e:
+                raise RegistryError(f"{self.name}: the layer {_digest(self.name, layer)}: {e}", self.name) from e
+            except OSError as e:
+                raise no_answer(f"{self.name}: the layer {_digest(self.name, layer)}", e, self.timeout) from e
             stream.drain()
         if stream.digest() != _digest(self.name, layer):
             raise RegistryError(
@@ -246,7 +249,7 @@ class Image:
                     f"{self.name}: GET {url}: {e.code} {e.reason}: {body or 'no message'}", self.name, e.code
                 ) from e
             except (urllib.error.URLError, OSError) as e:
-                raise RegistryError(f"{self.name}: GET {url}: {e}", self.name) from e
+                raise no_answer(f"{self.name}: GET {url}", e, self.timeout) from e
         raise RegistryError(f"{self.name}: GET {url}: the registry refuses the anonymous token", self.name, 401)
 
     def _get_token(self, challenge: str) -> str:
@@ -261,12 +264,46 @@ class Image:
         try:
             with urllib.request.urlopen(url, timeout=self.timeout) as res:
                 answer = json.loads(res.read())
-        except (urllib.error.URLError, OSError, ValueError) as e:
-            raise RegistryError(f"{self.name}: no anonymous token from {realm}: {e}", self.name) from e
+        except urllib.error.HTTPError as e:
+            raise RegistryError(f"{self.name}: no anonymous token from {realm}: {e}", self.name, e.code) from e
+        except (urllib.error.URLError, OSError) as e:
+            raise no_answer(f"{self.name}: GET {realm}", e, self.timeout) from e
+        except ValueError as e:
+            raise RegistryError(f"{self.name}: the answer of {realm} is not JSON: {e}", self.name) from e
         token = str(dig(answer, "token", default="") or dig(answer, "access_token", default=""))
         if not token:
             raise RegistryError(f"{self.name}: the answer of {realm} has no token", self.name)
         return token
+
+
+def _scan(tar: tarfile.TarFile, path: str) -> tuple[tuple[bytes, int] | None, str | None, bool]:
+    """Search the members of one layer for the path. Returns (the file, the path of a link to follow,
+    stop). stop is True if a whiteout in this layer hides the path in the lower layers."""
+    found: tuple[bytes, int] | None = None
+    target: str | None = None
+    stop = False
+    with tar:
+        for member in tar:
+            name = posixpath.normpath("/" + member.name).lstrip("/")
+            base, leaf = posixpath.split(name)
+            if leaf == ".wh..wh..opq" and (not base or path.startswith(base + "/")):
+                stop = True  # an opaque directory: the lower layers do not show in it
+            elif leaf.startswith(".wh.") and _covers(posixpath.join(base, leaf[4:]), path):
+                stop = True
+            elif member.issym() and _covers(name, path):
+                link = posixpath.join(posixpath.dirname(name), member.linkname)
+                target = posixpath.normpath("/" + link).lstrip("/") + path[len(name) :]
+            elif name == path and member.islnk():
+                target = posixpath.normpath("/" + member.linkname).lstrip("/")
+            elif name == path and member.isfile():
+                data = tar.extractfile(member)
+                assert data is not None
+                found = (data.read(), member.mode)
+            elif name == path:
+                stop = True  # a directory or a device: not a regular file
+            if found is not None or target is not None:
+                return found, target, True
+    return found, target, stop
 
 
 def _covers(name: str, path: str) -> bool:

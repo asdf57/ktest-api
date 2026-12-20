@@ -52,6 +52,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     with ktest_api.Platform(inventory=INVENTORY, ssh_key=SSH_KEY) as api:
         node = api.node(NODE)
+        if node is None:
+            raise SystemExit(f"no node {NODE} in the inventory")
         api.wait.pods_settled(node, timeout="10m")
 
         started = time.monotonic()
@@ -59,7 +61,7 @@ def main() -> None:
         ssh_back = time.monotonic() - started
         api.wait.node_ready(node, boot_id=boot.new_boot_id, timeout="10m")
         ready = time.monotonic() - started
-        settled = api.wait.pods_settled(node, timeout="15m", on_timeout="return")
+        settled = api.wait.pods_settled(node, timeout="15m", check=False)
         settled_after = time.monotonic() - started
 
         tl = node.systemd.boot_timeline(units=["containerd.service", "kubelet.service"])
@@ -72,7 +74,7 @@ def main() -> None:
         log.info("  in the new boot (seconds since the boot):")
         log.info("    userspace                    %6.1fs", tl.userspace or 0)
         for name, unit in tl.units.items():
-            log.info("    %-28s %6.1fs", name, unit.active or 0)
+            log.info("    %-28s %6.1fs", name, (unit.active if unit else None) or 0)
 
 
 if __name__ == "__main__":

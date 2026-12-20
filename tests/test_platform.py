@@ -14,7 +14,19 @@ from unittest import mock
 
 from fake.cluster import Cluster
 
-from ktest_api import Error, Kubernetes, Nodes, Platform
+from ktest_api import Error, Kubernetes, Node, Nodes, Platform
+
+
+def _host(hosts: Nodes, name: str) -> Node:
+    node = hosts.get(name)
+    assert node is not None, f"no node {name}"
+    return node
+
+
+def _node(p: Platform, name: str) -> Node:
+    node = p.node(name)
+    assert node is not None, f"no node {name}"
+    return node
 
 
 class PlatformTest(unittest.TestCase):
@@ -34,13 +46,13 @@ class PlatformTest(unittest.TestCase):
     def test_quiet_and_no_files_left(self) -> None:
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), self.session() as p:
-            p.node("a").run("touch $KTEST_FAKE_NODE/marker")
+            _node(p, "a").run("touch $KTEST_FAKE_NODE/marker")
         self.assertEqual((stdout.getvalue(), stderr.getvalue()), ("", ""))
         self.assertEqual(os.listdir(self.tmp), [])
 
     def test_close_undoes_nothing(self) -> None:
         with self.session() as p:
-            p.node("a").run("touch $KTEST_FAKE_NODE/marker")
+            _node(p, "a").run("touch $KTEST_FAKE_NODE/marker")
         self.assertTrue(self.cluster.node_file("a", "marker").exists())
 
     def test_ctrl_c_stops_the_call_and_its_command(self) -> None:
@@ -48,19 +60,19 @@ class PlatformTest(unittest.TestCase):
             threading.Timer(0.2, _thread.interrupt_main).start()  # as Ctrl-C: KeyboardInterrupt in the main thread
             start = time.monotonic()
             with self.assertRaises(KeyboardInterrupt):
-                p.node("a").run("sleep 30; touch $KTEST_FAKE_NODE/done")
+                _node(p, "a").run("sleep 30; touch $KTEST_FAKE_NODE/done")
             self.assertLess(time.monotonic() - start, 10)
             time.sleep(0.5)
             self.assertFalse(self.cluster.node_file("a", "done").exists())  # the command was killed
-            self.assertEqual(p.node("a").run("echo again").stdout, "again\n")  # later calls work
+            self.assertEqual(_node(p, "a").run("echo again").stdout, "again\n")  # later calls work
 
     def test_stderr_has_only_the_command_output(self) -> None:
         with self.session() as p:
-            self.assertEqual(p.node("a").run("echo e >&2").stderr, "e\n")
+            self.assertEqual(_node(p, "a").run("echo e >&2").stderr, "e\n")
 
     def test_each_failure_is_a_ktest_error(self) -> None:
         with self.session() as p, self.assertRaises(Error):
-            p.node("a").run("exit 3")
+            _node(p, "a").run("exit 3")
         with self.assertRaisesRegex(Error, "no kubeconfig"):
             Kubernetes(str(self.cluster.root / "missing"))
         with self.assertRaisesRegex(Error, "no inventory"):
@@ -75,16 +87,16 @@ class PlatformTest(unittest.TestCase):
     def test_shared_connections_are_optional(self) -> None:
         before = set(glob.glob(os.path.join(tempfile.gettempdir(), "ktest-api-*")))
         with Nodes(self.cluster.config()["inventory"]) as hosts:
-            self.assertEqual(hosts.get("a").run("echo hi").stdout, "hi\n")
+            self.assertEqual(_host(hosts, "a").run("echo hi").stdout, "hi\n")
             self.assertEqual(set(glob.glob(os.path.join(tempfile.gettempdir(), "ktest-api-*"))), before)
         with Nodes(self.cluster.config()["inventory"], share_connections=True) as hosts:
-            self.assertEqual(hosts.get("a").run("echo hi").stdout, "hi\n")
+            self.assertEqual(_host(hosts, "a").run("echo hi").stdout, "hi\n")
             self.assertEqual(len(set(glob.glob(os.path.join(tempfile.gettempdir(), "ktest-api-*"))) - before), 1)
         self.assertEqual(set(glob.glob(os.path.join(tempfile.gettempdir(), "ktest-api-*"))), before)
 
     def test_nodes_without_a_cluster(self) -> None:
         with Nodes(self.cluster.config()["inventory"]) as hosts:
-            self.assertEqual(hosts.get("a").run("echo hi").stdout, "hi\n")
+            self.assertEqual(_host(hosts, "a").run("echo hi").stdout, "hi\n")
 
     def test_kubernetes_without_nodes(self) -> None:
         k8s = Kubernetes(self.cluster.config()["kubeconfig"])  # the fake API server has no nodes and no pods
@@ -92,8 +104,8 @@ class PlatformTest(unittest.TestCase):
 
     def test_two_platforms_at_once(self) -> None:
         with self.session() as one, self.session() as two:
-            self.assertEqual(one.node("a").run("echo 1").stdout, "1\n")
-            self.assertEqual(two.node("b").run("echo 2").stdout, "2\n")
+            self.assertEqual(_node(one, "a").run("echo 1").stdout, "1\n")
+            self.assertEqual(_node(two, "b").run("echo 2").stdout, "2\n")
 
 
 if __name__ == "__main__":

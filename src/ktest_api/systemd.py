@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from . import _values
+from .errors import CommandFailed, JSONError
 
 if TYPE_CHECKING:
     from .node import Node
@@ -39,7 +40,7 @@ class BootTimeline:
     uptime: float
     userspace: float | None
     boot_finished: float | None
-    units: dict[str, Unit]
+    units: dict[str, Unit | None]  # by the name that systemd gives (kubelet.service); None: no such unit
     failed: list[str]
     files: dict[str, float | None]
     processes: dict[str, float | None]
@@ -73,30 +74,39 @@ _UNIT_PROPS = (
 )
 
 
-def _units(out: str) -> list[Unit]:
-    """The units in the output of `systemctl show -p _UNIT_PROPS`. A unit that is not found is not in the list."""
-    found = []
+def _units(out: str) -> dict[str, Unit | None]:
+    """The units in the output of `systemctl show -p _UNIT_PROPS`, by their Id. A unit that is not found
+    has None. Raises JSONError for a number of a wrong form."""
+    found: dict[str, Unit | None] = {}
     for block in out.split("\n\n"):
         p = _props(block)
         name = p.get("Id")
-        if not name or p.get("LoadState") == "not-found":
+        if not name:
             continue
-        found.append(
-            Unit(
-                name=name,
-                active_state=p.get("ActiveState", ""),
-                sub_state=p.get("SubState", ""),
-                result=p.get("Result", ""),
-                restarts=int(p.get("NRestarts") or 0),
-                activating=_usec(p.get("InactiveExitTimestampMonotonic")),
-                main_started=_usec(p.get("ExecMainStartTimestampMonotonic")),
-                active=_usec(p.get("ActiveEnterTimestampMonotonic")),
-                deactivating=_usec(p.get("ActiveExitTimestampMonotonic")),
-                inactive=_usec(p.get("InactiveEnterTimestampMonotonic")),
-                raw=p,
-            )
-        )
+        if p.get("LoadState") == "not-found":
+            found[name] = None
+            continue
+        try:
+            found[name] = _unit(name, p)
+        except ValueError as e:
+            raise JSONError(f"systemctl show {name}: a number of a wrong form: {e}") from e
     return found
+
+
+def _unit(name: str, p: dict[str, str]) -> Unit:
+    return Unit(
+        name=name,
+        active_state=p.get("ActiveState", ""),
+        sub_state=p.get("SubState", ""),
+        result=p.get("Result", ""),
+        restarts=int(p.get("NRestarts") or 0),
+        activating=_usec(p.get("InactiveExitTimestampMonotonic")),
+        main_started=_usec(p.get("ExecMainStartTimestampMonotonic")),
+        active=_usec(p.get("ActiveEnterTimestampMonotonic")),
+        deactivating=_usec(p.get("ActiveExitTimestampMonotonic")),
+        inactive=_usec(p.get("InactiveEnterTimestampMonotonic")),
+        raw=p,
+    )
 
 
 def _props_args(raw: bool) -> list[str]:
@@ -133,12 +143,15 @@ class Systemd:
         under sudo. With raw=True, each unit has all its properties in .raw.
 
         Returns:
-            The BootTimeline. A file or a process that is not there has None.
+            The BootTimeline. A unit, a file or a process that is not there has None. A unit has the name
+            that systemd gives it: "kubelet" gives the key "kubelet.service".
 
         Raises:
             InvalidValue: a unit name has a wrong form.
-            CommandFailed: systemctl or the read of /proc fails.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            CommandFailed: systemctl, stat, pgrep or the read of /proc fails.
+            JSONError: a value of systemctl or /proc has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         names = [_values.unit_name(u) for u in units or []]
         head = self._node.run(
             "cat /proc/sys/kernel/random/boot_id; cut -d' ' -f1 /proc/uptime; awk '/^btime/ {print $2}' /proc/stat; "
@@ -146,7 +159,10 @@ class Systemd:
             check=True,
             sudo=True,
         ).stdout.splitlines()
-        boot_id, uptime, btime = head[0], float(head[1]), int(head[2])
+        try:
+            boot_id, uptime, btime = head[0], float(head[1]), int(head[2])
+        except (IndexError, ValueError) as e:
+            raise JSONError(f"{self._node.name}: the boot ID, the uptime and btime: {head[:3]}") from e
         manager = _props("\n".join(head[3:]))
         timeline = BootTimeline(
             boot_id=boot_id,
@@ -160,24 +176,41 @@ class Systemd:
         )
         if names:
             out = self._node.run(["systemctl", "show", *_props_args(raw), "--", *names], check=True, sudo=True).stdout
-            timeline.units = {u.name: u for u in _units(out)}
+            timeline.units = _units(out)
         failed = self._node.run(
-            "systemctl list-units --state=failed --plain --no-legend --no-pager", check=False, sudo=True
+            ["systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager"], sudo=True
         ).stdout
         timeline.failed = [line.split()[0] for line in failed.splitlines() if line.strip()]
         for f in files or []:
-            res = self._node.run(f"stat -c %Y {shlex.quote(f)}", check=False, sudo=True)
-            timeline.files[f] = None
-            if res.ok:
-                timeline.files[f] = float(int(res.stdout) - btime)
+            timeline.files[f] = self._file_time(f, btime)
         for name in processes or []:
-            res = self._node.run(
-                f"pid=$(pgrep -xo {shlex.quote(name)}) && awk '{{print $22}}' /proc/$pid/stat", check=False, sudo=True
-            )
-            timeline.processes[name] = None
-            if res.ok and res.stdout.strip():
-                timeline.processes[name] = int(res.stdout) / 100  # from clock ticks (USER_HZ 100) to seconds
+            timeline.processes[name] = self._process_start(name)
         return timeline
+
+    def _file_time(self, path: str, btime: int) -> float | None:
+        """The mtime of the file in seconds since the boot, or None if the file does not exist."""
+        res = self._node.run(["stat", "-c", "%Y", "--", path], check=False, sudo=True)
+        if not res.ok and "No such file" in res.stderr:
+            return None
+        if not res.ok:
+            raise CommandFailed(self._node.name, f"stat -c %Y -- {path}", res)
+        try:
+            return float(int(res.stdout) - btime)
+        except ValueError as e:
+            raise JSONError(f"{self._node.name}: stat -c %Y {path}: not a number: {res.stdout!r}") from e
+
+    def _process_start(self, name: str) -> float | None:
+        """The start of the oldest process with the name, in seconds since the boot, or None if there is none."""
+        cmd = f"pid=$(pgrep -xo -- {shlex.quote(name)}) || exit 3\nawk '{{print $22}}' /proc/$pid/stat"
+        res = self._node.run(cmd, check=False, sudo=True)
+        if res.rc == 3 and not res.stderr.strip():
+            return None  # pgrep finds no process
+        if not res.ok:
+            raise CommandFailed(self._node.name, f"pgrep -xo {name}", res)
+        try:
+            return int(res.stdout) / 100  # from clock ticks (USER_HZ 100) to seconds
+        except ValueError as e:
+            raise JSONError(f"{self._node.name}: /proc/<pid>/stat of {name}: {res.stdout!r}") from e
 
     def unit_timeline(self, raw: bool = False) -> list[Unit]:
         """Every unit that started in the current boot, from the start of the boot to now, in the order of the
@@ -193,9 +226,12 @@ class Systemd:
 
         Raises:
             CommandFailed: systemctl fails.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            JSONError: a value of systemctl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         listed = self._node.run(["systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager"]).lines()
         names = [line.split()[0] for line in listed if line.strip()]
         out = self._node.run(["systemctl", "show", *_props_args(raw), "--", *names]).stdout
-        started = [u for u in _units(out) if u.activating is not None or u.active is not None]
+        found = [u for u in _units(out).values() if u is not None]
+        started = [u for u in found if u.activating is not None or u.active is not None]
         return sorted(started, key=lambda u: (_first(u.activating, u.active), u.name))

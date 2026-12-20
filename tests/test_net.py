@@ -6,7 +6,7 @@ import unittest
 
 from types import SimpleNamespace
 
-from ktest_api import CommandFailed, Error, Result
+from ktest_api import CommandFailed, Error, NotFound, Result
 from ktest_api.cri import Inspect, Sandbox
 from ktest_api.net import NetNS, Probe, ProbeResult, Target
 
@@ -144,14 +144,16 @@ class FailureTest(unittest.TestCase):
         netns = _netns("w1", Result(1, "", "Cannot find device", 0.0))
         with self.assertRaises(CommandFailed):
             netns.interfaces()
-        with self.assertRaises(CommandFailed):
-            netns.tc("nosuch")
+        self.assertIsNone(netns.tc("nosuch"))  # no such device: the question gives None
+        with self.assertRaisesRegex(CommandFailed, "Operation not permitted"):
+            _netns("w1", Result(1, "", "Operation not permitted", 0.0)).tc("eth0")
 
-    def test_no_ipv4_address_is_none_for_the_question_and_an_error_for_a_probe(self) -> None:
+    def test_no_ipv4_address_is_none_for_the_question_and_not_found_for_a_probe(self) -> None:
         netns = _netns("w1", Result(0, json.dumps([{"ifname": "lo", "addr_info": []}]), "", 0.0))
         self.assertIsNone(netns.address_of())
-        with self.assertRaisesRegex(Error, "no IPv4 address"):
-            netns.at("lo")
+        probe = netns.probe(netns.at("lo"))  # nothing runs yet
+        with self.assertRaisesRegex(NotFound, "no IPv4 address on lo"):
+            probe.run()
 
     def test_output_that_is_not_json_is_an_error(self) -> None:
         with self.assertRaises(Error):

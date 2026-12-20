@@ -6,14 +6,12 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from typing import Any, Literal, TYPE_CHECKING, TypeAlias, overload, TypeVar
+from typing import Any, Literal, TYPE_CHECKING, overload, TypeVar
 
 from ._kube import count_states, format_counts, pod_states
-from .errors import KubeError
-from .errors import JSONError
+from .errors import JSONError, KubeError, Unreachable, WaitTimeout
 from ._util import PROGRESS_EVERY, progress_line
 from .result import WaitResult
-from .errors import WaitTimeout
 from ._util import Duration, name_of, seconds
 
 from .kubernetes import K8sNode
@@ -25,8 +23,8 @@ if TYPE_CHECKING:
 log = logging.getLogger("ktest_api")
 T = TypeVar("T")
 
-
-OnTimeout: TypeAlias = Literal["raise", "return"]
+# The failures of an API call that do not stop a wait: the API can be down while a node reboots.
+API_DOWN = (KubeError, Unreachable, WaitTimeout, JSONError)
 
 
 class Wait:
@@ -37,22 +35,22 @@ class Wait:
         self._k8s = kubernetes
 
     @staticmethod
-    def _finish(what: str, result: WaitResult, on_timeout: OnTimeout) -> WaitResult:
-        if not result.ok and on_timeout == "raise":
+    def _finish(what: str, result: WaitResult, check: bool) -> WaitResult:
+        if not result.ok and check:
             raise WaitTimeout(what, result)
         return result
 
     def node_ready(
-        self, node: "Node | str", boot_id: str | None = None, timeout: Duration = "10m", on_timeout: OnTimeout = "raise"
+        self, node: "Node | str", boot_id: str | None = None, timeout: Duration = "10m", check: bool = True
     ) -> WaitResult:
         """Wait until the node is Ready in the API, and reports boot_id if it is given. An API error does not
         stop the wait: it goes into the state.
 
         Returns:
-            The WaitResult. With on_timeout="return", a false WaitResult if the time runs out.
+            The WaitResult. With check=False, a false WaitResult if the time runs out.
 
         Raises:
-            WaitTimeout: the time runs out (on_timeout="raise").
+            WaitTimeout: the time runs out (check=True).
             InvalidValue: `timeout` is not a duration."""
         name, limit = name_of(node), seconds(timeout)
         start = reported = time.monotonic()
@@ -60,7 +58,7 @@ class Wait:
             status = "the API does not answer"
             try:
                 st = self._k8s.node(name) or K8sNode.from_raw({})
-            except KubeError as e:
+            except API_DOWN as e:
                 last: Any = str(e)
             else:
                 last = st.to_json()
@@ -75,7 +73,7 @@ class Wait:
                 result = WaitResult(False, time.monotonic() - start, last)
                 break
             time.sleep(2)
-        return self._finish(f"{name_of(node)} Ready", result, on_timeout)
+        return self._finish(f"{name_of(node)} Ready", result, check)
 
     def pods_settled(
         self,
@@ -83,18 +81,18 @@ class Wait:
         namespace: str | None = None,
         timeout: Duration = "10m",
         interval: Duration = "5s",
-        on_timeout: OnTimeout = "raise",
+        check: bool = True,
     ) -> WaitResult:
         """Wait until each pod on the node is Running and Ready, or finished, and no pod is Terminating. An API
         error does not stop the wait: it goes into the state.
 
         Returns:
-            The WaitResult. With on_timeout="return", a false WaitResult if the time runs out.
+            The WaitResult. With check=False, a false WaitResult if the time runs out.
 
         Raises:
-            WaitTimeout: the time runs out (on_timeout="raise").
+            WaitTimeout: the time runs out (check=True).
             InvalidValue: `timeout` or `interval` is not a duration."""
-        name, limit = name_of(node), seconds(timeout)
+        name, limit, step = name_of(node), seconds(timeout), seconds(interval)
         start = reported = time.monotonic()
         while True:
             state: dict[str, Any] = {}
@@ -108,7 +106,7 @@ class Wait:
                         field_selector=f"spec.nodeName={name}",
                     )
                 )
-            except KubeError as e:
+            except API_DOWN as e:
                 state["error"] = str(e)
             else:
                 unsettled = [p for p in states if not p.settled]
@@ -129,8 +127,8 @@ class Wait:
             if time.monotonic() - start > limit:
                 result = WaitResult(False, time.monotonic() - start, state)
                 break
-            time.sleep(seconds(interval))
-        return self._finish(f"pods settled on {name_of(node)}", result, on_timeout)
+            time.sleep(step)
+        return self._finish(f"pods settled on {name_of(node)}", result, check)
 
     def new_boot(
         self,
@@ -156,7 +154,6 @@ class Wait:
                 interval=interval,
                 what=f"{name_of(node)} new boot in the API",
                 stopping=stopping,
-                on_timeout="raise",
             )
             is not None
         )
@@ -166,7 +163,7 @@ class Wait:
         try:
             status = self._k8s.node(node)
             current = status.boot_id if status is not None else ""
-        except (KubeError, JSONError):
+        except API_DOWN:
             return False  # the API can be unreachable while the node reboots
         return bool(current) and current != old_boot_id
 
@@ -177,7 +174,7 @@ class Wait:
         timeout: Duration = 600,
         interval: Duration = 5,
         what: str = "condition",
-        on_timeout: Literal["raise"] = "raise",
+        check: Literal[True] = True,
         stopping: None = None,
         status: Callable[[], object] | None = None,
         report_every: Duration = PROGRESS_EVERY,
@@ -190,7 +187,7 @@ class Wait:
         timeout: Duration = 600,
         interval: Duration = 5,
         what: str = "condition",
-        on_timeout: OnTimeout = "raise",
+        check: bool = True,
         stopping: threading.Event | None = None,
         status: Callable[[], object] | None = None,
         report_every: Duration = PROGRESS_EVERY,
@@ -202,7 +199,7 @@ class Wait:
         timeout: Duration = 600,
         interval: Duration = 5,
         what: str = "condition",
-        on_timeout: OnTimeout = "raise",
+        check: bool = True,
         stopping: threading.Event | None = None,
         status: Callable[[], object] | None = None,
         report_every: Duration = PROGRESS_EVERY,
@@ -214,12 +211,13 @@ class Wait:
 
         Returns:
             The first true value of fn(). None if `stopping` is set first, or if the time runs out with
-            on_timeout="return".
+            check=False.
 
         Raises:
-            WaitTimeout: the time runs out (on_timeout="raise").
+            WaitTimeout: the time runs out (check=True).
             InvalidValue: a duration param is not a duration.
             An exception of fn() or status() goes to the caller as it is."""
+        limit, step, every = seconds(timeout), seconds(interval), seconds(report_every)
         started = time.monotonic()
         reported = started
         stop = stopping or threading.Event()
@@ -228,12 +226,12 @@ class Wait:
             if value:
                 return value
             elapsed = time.monotonic() - started
-            if stopping is None and time.monotonic() - reported >= seconds(report_every):
+            if stopping is None and time.monotonic() - reported >= every:
                 reported = time.monotonic()
-                log.info(progress_line(what, elapsed, seconds(timeout), status() if status else None))
-            if elapsed > seconds(timeout):
-                if on_timeout == "raise":
+                log.info(progress_line(what, elapsed, limit, status() if status else None))
+            if elapsed > limit:
+                if check:
                     raise WaitTimeout(what, WaitResult(ok=False, elapsed=elapsed, state=None))
                 return None
-            stop.wait(seconds(interval))
+            stop.wait(step)
         return None

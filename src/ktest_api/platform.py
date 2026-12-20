@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from types import TracebackType
 
 from .ansible import Ansible
-from .errors import Error
+from .errors import NotFound
 from .kubernetes import Kubernetes, Pod
 from .net import NetNS
 from .node import Node, Nodes
@@ -37,8 +37,8 @@ class Platform:
     Wait(k8s) and Ansible(inventory). See Nodes and Kubernetes for
     the keywords. A program can open one Platform for each site.
 
-    Raises Error if the kubeconfig or the inventory is missing or not valid, or if the cluster does
-    not answer."""
+    Raises NotFound if the kubeconfig or the inventory does not exist, KubeError or AnsibleError if one
+    is not valid, and Unreachable or WaitTimeout if the cluster does not answer."""
 
     def __init__(
         self,
@@ -65,30 +65,30 @@ class Platform:
         self.wait = Wait(self.k8s)
         self.ansible = Ansible(inventory, project_dir=project_dir)
 
-    def node(self, name: str) -> Node:
+    def node(self, name: str) -> Node | None:
         """The node by its Kubernetes name, its inventory name or its address.
 
         Returns:
-            The Node.
+            The Node, or None if no node has the name or the address.
 
         Raises:
-            KeyError: no node has the name or the address."""
+            Nothing."""
         return self.nodes.get(name)
 
     def pod_netns(self, pod: Pod) -> NetNS:
-        """The network namespace of a pod, on its node. ktest-api enters it with nsenter, as root.
+        """The network namespace of a pod, on its node. Its commands enter it with nsenter, under sudo. It
+        makes an object for a pod that must be on a node: thus it raises NotFound, as an action does.
 
         Returns:
             The NetNS of the pod.
 
         Raises:
-            Error: the pod is not on a node yet, or its node is not in the inventory."""
+            NotFound: the pod is not on a node yet, or its node is not in the inventory."""
         if not pod.node:
-            raise Error(f"pod {pod.label} is not scheduled on a node")
-        try:
-            node = self.nodes.get(pod.node)
-        except KeyError as e:
-            raise Error(f"pod {pod.label}: its node {pod.node} is not in the inventory") from e
+            raise NotFound(f"pod {pod.label} is not scheduled on a node")
+        node = self.nodes.get(pod.node)
+        if node is None:
+            raise NotFound(f"pod {pod.label}: its node {pod.node} is not in the inventory")
         return NetNS(node, pod)
 
     def close(self) -> None:

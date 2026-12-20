@@ -23,10 +23,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, override
 
 from . import _values
-from .errors import CommandFailed, Error
+from .errors import CommandFailed, InvalidValue, JSONError, NotFound
 from .device import Device, colon_pairs, device_at
 from ._json import dig, items, plain
-from .errors import JSONError
 
 if TYPE_CHECKING:
     from ._util import Duration
@@ -103,9 +102,12 @@ class Interface:
     raw: dict[str, Any] = field(compare=False, repr=False)  # the object of ip -j -d addr
     netns: "NetNS" = field(compare=False, repr=False)
 
-    def _ethtool_run(self, *args: str) -> "tuple[str, Result]":
+    def _ethtool_run(self, *args: str, sudo: bool = False) -> "tuple[str, Result]":
         argv = ["ethtool", *args, _values.ifname(self.name)]
-        return shlex.join(argv), self.netns.run(argv, timeout=30, check=False)
+        res = self.netns.run(argv, sudo=sudo, timeout=30, check=False)
+        if not res.ok and "No such device" in res.stderr.replace("No such device or address", ""):
+            raise NotFound(f"{self.netns.label}: the interface {self.name} does not exist any more")
+        return shlex.join(argv), res
 
     def _ethtool(self, *args: str) -> str:
         cmd, res = self._ethtool_run(*args)
@@ -130,8 +132,9 @@ class Interface:
         Raises:
             InvalidValue: the interface name has a wrong form.
             CommandFailed: ethtool fails.
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         fields = colon_pairs(self._ethtool("-i"))
         return DriverInfo(
             fields.get("driver", ""),
@@ -150,8 +153,9 @@ class Interface:
         Raises:
             InvalidValue: the interface name has a wrong form.
             CommandFailed: ethtool fails.
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         fields = colon_pairs(self._ethtool())
         speed = re.match(r"(\d+)Mb/s", fields.get("Speed", ""))
         duplex = fields.get("Duplex", "").split(" ")[0].lower()
@@ -174,8 +178,9 @@ class Interface:
         Raises:
             InvalidValue: the interface name has a wrong form.
             CommandFailed: ethtool fails.
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         found: dict[str, Feature] = {}
         for line in self._ethtool("-k").splitlines()[1:]:
             name, sep, rest = line.strip().partition(": ")
@@ -193,8 +198,9 @@ class Interface:
         Raises:
             InvalidValue: the interface name has a wrong form.
             CommandFailed: ethtool fails for a cause other than "not supported".
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-g")
         return None if out is None else _limits(out)
 
@@ -207,8 +213,9 @@ class Interface:
         Raises:
             InvalidValue: the interface name has a wrong form.
             CommandFailed: ethtool fails for a cause other than "not supported".
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-l")
         return None if out is None else _limits(out)
 
@@ -222,8 +229,9 @@ class Interface:
         Raises:
             InvalidValue: the interface name has a wrong form.
             CommandFailed: ethtool fails for a cause other than "not supported".
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-c")
         if out is None:
             return None
@@ -248,8 +256,9 @@ class Interface:
         Raises:
             InvalidValue: the interface name has a wrong form.
             CommandFailed: ethtool fails for a cause other than "not supported".
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-a")
         if out is None:
             return None
@@ -264,8 +273,9 @@ class Interface:
         Raises:
             InvalidValue: the interface name has a wrong form.
             CommandFailed: ethtool fails for a cause other than "not supported".
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-S")
         if out is None:
             return None
@@ -281,11 +291,10 @@ class Interface:
         Raises:
             InvalidValue: the interface name has a wrong form.
             CommandFailed: ethtool fails for another cause.
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
-        argv = ["ethtool", "-m", _values.ifname(self.name)]
-        cmd = shlex.join(argv)
-        res = self.netns.run(argv, sudo=True, timeout=30, check=False)
+            NotFound: the interface does not exist any more, or (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        cmd, res = self._ethtool_run("-m", sudo=True)
         if res.ok:
             return colon_pairs(res.stdout)
         if any(e in res.stderr for e in ("not supported", "Input/output error", "No such device or address")):
@@ -302,7 +311,8 @@ class Interface:
         Raises:
             InvalidValue: the interface name has a wrong form.
             CommandFailed: the shell command that reads /sys fails.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         if self.netns.pod is not None:
             return None
         return device_at(self.netns.node, f"/sys/class/net/{_values.ifname(self.name)}/device")
@@ -363,7 +373,7 @@ class NetNS:
         check: bool = True,
     ) -> "Result":
         """Run argv in the namespace, as exact arguments. A shell is ["sh", "-c", script]. In the namespace of
-        a pod, the command runs as root, because nsenter needs root. The method finds the ready sandbox of
+        a pod, the command runs under sudo, because nsenter needs root. The method finds the ready sandbox of
         the pod and its pid on each call. Thus it follows a new sandbox and never uses an old pid.
 
         Returns:
@@ -371,8 +381,9 @@ class NetNS:
 
         Raises:
             CommandFailed: check=True and the exit code is not 0.
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         if self.pod is None:
             return self.node.run(argv, sudo=sudo, timeout=timeout, stdin=stdin, check=check)
         res = self.node.run(_nsenter(self.node, self.pod, argv), sudo=True, timeout=timeout, stdin=stdin, check=False)
@@ -391,8 +402,9 @@ class NetNS:
         Raises:
             InvalidValue: table is not an iptables table.
             CommandFailed: iptables-save fails.
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         return parse_iptables_save(self.run(["iptables-save", "-t", _values.table(table)], sudo=True).stdout)
 
     def interfaces(self) -> list[Interface]:
@@ -404,8 +416,9 @@ class NetNS:
         Raises:
             CommandFailed: ip fails.
             JSONError: the output of ip is not JSON, or has an unexpected form.
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         links = self.run(["ip", "-j", "-d", "addr", "show"], timeout=30).json_list()
         try:
             return [_interface(link, self) for link in links]
@@ -421,8 +434,9 @@ class NetNS:
         Raises:
             CommandFailed: ip fails.
             JSONError: the output of ip is not JSON, or has an unexpected form.
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         return next((i for i in self.interfaces() if i.name == name), None)
 
     def address_of(self, ifname: str | None = None) -> str | None:
@@ -434,8 +448,9 @@ class NetNS:
 
         Raises:
             CommandFailed: ip fails.
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         for interface in self.interfaces():
             if ifname is not None and interface.name != ifname:
                 continue
@@ -446,43 +461,46 @@ class NetNS:
 
     def at(self, ifname: str) -> "Target":
         """This namespace, addressed through one of its interfaces: probe(other.netns.at("eth0.100")).
+        Nothing runs yet: the run() of the probe reads the IPv4 address of the interface.
 
         Returns:
             The Target.
 
         Raises:
-            Error: the interface has no IPv4 address.
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
-        return Target(self, _address(self, ifname), ifname)
+            Nothing."""
+        return Target(self, "", ifname)
 
     def probe(self, destination: "NetNS | Target | str") -> "Probe":
         """Start building a probe from this namespace. Its run() sends it. The destination is a namespace (its
-        first IPv4 address), a Target (other.at(ifname)) or an address.
+        first IPv4 address), a Target (other.at(ifname)) or an address. Nothing runs yet.
 
         Returns:
             The Probe. Nothing is sent yet.
 
         Raises:
-            Error: the destination is a namespace with no IPv4 address.
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            Nothing."""
         return Probe(self, _target(destination))
 
-    def tc(self, dev: str) -> "TcState":
+    def tc(self, dev: str) -> "TcState | None":
         """The tc qdiscs and filters on one device in this namespace (tc -j -s -d), under sudo.
 
         Returns:
-            The TcState.
+            The TcState, or None if the device does not exist.
 
         Raises:
-            CommandFailed: tc fails, for example if the device does not exist.
+            CommandFailed: tc fails for another reason.
             JSONError: the output of tc is not JSON.
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
-        qdiscs = self.run(["tc", "-j", "-s", "-d", "qdisc", "show", "dev", dev], timeout=30, sudo=True)
+            NotFound: (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        argv = ["tc", "-j", "-s", "-d", "qdisc", "show", "dev", dev]
+        qdiscs = self.run(argv, timeout=30, sudo=True, check=False)
+        if not qdiscs.ok and "Cannot find device" in qdiscs.stderr:
+            return None
+        if not qdiscs.ok:
+            raise CommandFailed(self.label, shlex.join(argv), qdiscs)
         filters: dict[str, list[TcFilter]] = {}
-        for direction in ("ingress", "egress"):
+        for direction in TC_DIRECTIONS:
             out = self.run(["tc", "-j", "-s", "-d", "filter", "show", "dev", dev, direction], timeout=30, sudo=True)
             # tc shows a line for each pref with no options; the filter itself is the line with options.
             filters[direction] = [parse_filter(e, direction) for e in out.json_list() if "options" in e]
@@ -501,14 +519,17 @@ def _target(destination: "NetNS | Target | str") -> Target:
         return destination
     if isinstance(destination, str):
         return Target(None, destination)
-    return Target(destination, _address(destination, None))
+    return Target(destination, "")
 
 
-def _address(netns: NetNS, ifname: str | None) -> str:
-    address = netns.address_of(ifname)
+def _resolved(target: Target) -> Target:
+    """The target with its address. Raises NotFound if its namespace has no IPv4 address there."""
+    if target.address or target.netns is None:
+        return target
+    address = target.netns.address_of(target.ifname)
     if address is None:
-        raise Error(f"{netns.label}: no IPv4 address on {ifname or 'any interface'}")
-    return address
+        raise NotFound(f"{target.netns.label}: no IPv4 address on {target.ifname or 'any interface'}")
+    return Target(target.netns, address, target.ifname)
 
 
 class Probe:
@@ -544,16 +565,18 @@ class Probe:
         return self
 
     def describe(self) -> str:
-        """The probe in words, for check names: "source -> destination (address) via interface".
+        """The probe in words, for check names: "source -> destination (address) via interface". Before
+        run(), the address of a namespace target is not known yet: the text shows the interface.
 
         Returns:
             The text.
 
         Raises:
             Nothing."""
-        text = f"{self.source.label} -> {self.target.address}"
+        address = self.target.address or self.target.ifname or "first IPv4 address"
+        text = f"{self.source.label} -> {address}"
         if self.target.netns is not None:
-            text = f"{self.source.label} -> {self.target.netns.label} ({self.target.address})"
+            text = f"{self.source.label} -> {self.target.netns.label} ({address})"
         if self._via:
             text += f" via {self._via}"
         return text
@@ -572,14 +595,20 @@ class Probe:
 
     def run(self) -> "ProbeResult":
         """Send the probe: ip route get, then ping. If the target is a namespace, tcpdump there records the
-        interface that each echo request arrives on. A failed ip or tcpdump goes into result.errors.
+        interface that each echo request arrives on. A failed ip or tcpdump goes into result.errors. ip, ping
+        and tcpdump run under sudo.
 
         Returns:
             The ProbeResult. It is a measurement: a probe with no replies is a result, not an exception.
 
         Raises:
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: the target namespace has no IPv4 address (on the interface of at()), or (in a pod)
+                the pod has no ready sandbox.
+            CommandFailed: ip fails when it reads the address of the target namespace.
+            JSONError: the output of ip is not JSON.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        self.target = _resolved(self.target)
         result = ProbeResult(self)
         route_cmd = ["ip", "-j", "route", "get", self.target.address]
         if self._via:
@@ -775,8 +804,9 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
             The Expectation.
 
         Raises:
-            Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
-                has no ready sandbox."""
+            NotFound: (in a pod) the pod has no ready sandbox.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         fits = self._resend(mtu)
         too_big = self._resend(mtu + 1)
         ok = fits.received > 0 and too_big.received == 0
@@ -925,6 +955,9 @@ class TcFilter:
     raw: dict[str, Any] = field(compare=False, repr=False)  # the JSON object of tc
 
 
+TC_DIRECTIONS = ("ingress", "egress")
+
+
 @dataclass
 class TcState:
     """tc qdiscs and filters on one device, as read; expect_* record checks, packets() reads counters."""
@@ -935,14 +968,16 @@ class TcState:
     filters: dict[str, list[TcFilter]]  # "ingress" / "egress" -> the filters
 
     def find(self, direction: str, kind: str | None = None, match: Mapping[str, Any] | None = None) -> list[TcFilter]:
-        """The filters in `direction` of this kind whose options contain `match` (for example
-        {"keys": {"ip_proto": "icmp"}}).
+        """The filters in `direction` ("ingress" or "egress") of this kind whose options contain `match`
+        (for example {"keys": {"ip_proto": "icmp"}}).
 
         Returns:
             The filters. The list is empty if none matches.
 
         Raises:
-            Nothing."""
+            InvalidValue: direction is not "ingress" or "egress"."""
+        if direction not in TC_DIRECTIONS:
+            raise InvalidValue(f"tc direction {direction!r}: give ingress or egress")
         found: list[TcFilter] = []
         for f in self.filters.get(direction, []):
             if kind is not None and f.kind != kind:
@@ -975,7 +1010,7 @@ class TcState:
             The Expectation.
 
         Raises:
-            Nothing."""
+            InvalidValue: direction is not "ingress" or "egress"."""
         found = self.find(direction, kind, match)
         if offloaded is not None:
             found = [f for f in found if f.in_hw == offloaded]
@@ -995,19 +1030,19 @@ class TcState:
             The number of packets.
 
         Raises:
-            Nothing."""
+            InvalidValue: direction is not "ingress" or "egress"."""
         return sum(a.packets for f in self.find(direction, kind, match) for a in f.actions)
 
 
 def _nsenter(node: "Node", pod: "Pod", argv: list[str]) -> list[str]:
     """The nsenter command for argv in the network namespace of the pod: from the pid of its ready sandbox.
 
-    Raises Error if the pod has no ready sandbox, or if the runtime gives no pid."""
+    Raises NotFound if the pod has no ready sandbox, or if the runtime gives no pid."""
     sandbox = node.cri.sandbox(pod)
     if sandbox is None or sandbox.state != "ready":
-        raise Error(f"pod {pod.label}: no ready sandbox on {node.name}")
+        raise NotFound(f"pod {pod.label}: no ready sandbox on {node.name}")
     found = node.cri.inspect(sandbox)
     pid = found.pid if found is not None else None
     if pid is None:
-        raise Error(f"pod {pod.label}: crictl inspectp gives no pid for sandbox {sandbox.id} on {node.name}")
+        raise NotFound(f"pod {pod.label}: crictl inspectp gives no pid for sandbox {sandbox.id} on {node.name}")
     return ["nsenter", f"--net=/proc/{pid}/ns/net", "--", *argv]

@@ -30,16 +30,19 @@ import tarfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING, override
 
 from . import _values
-from .errors import CommandFailed, DebError
+from .errors import CommandFailed, DebError, Error, InvalidValue, NotFound
+from ._util import no_answer
 
 if TYPE_CHECKING:
     from .node import Node
 
+TAR_ERRORS = (tarfile.TarError, EOFError, OSError, zlib.error, lzma.LZMAError)  # a damaged archive
 _INDEXES = (("Packages.xz", lzma.decompress), ("Packages.gz", gzip.decompress), ("Packages", bytes))
 
 
@@ -60,6 +63,8 @@ class Package:
             try:
                 with open(self.source, "rb") as f:
                     data = f.read()
+            except FileNotFoundError as e:
+                raise NotFound(f"{self.source}: no such file") from e
             except OSError as e:
                 raise DebError(f"{self.source}: {e}") from e
         if self.sha256 and hashlib.sha256(data).hexdigest() != self.sha256:
@@ -75,8 +80,11 @@ class Package:
         members: dict[str, bytes] = {}
         pos = 8
         while pos + 60 <= len(data):
-            name = data[pos : pos + 16].decode().strip().rstrip("/")
-            size = int(data[pos + 48 : pos + 58].decode().strip())
+            try:
+                name = data[pos : pos + 16].decode().strip().rstrip("/")
+                size = int(data[pos + 48 : pos + 58].decode().strip())
+            except ValueError as e:  # also UnicodeDecodeError
+                raise DebError(f"{self.source}: an ar header of a wrong form at {pos}: {e}") from e
             members[name] = data[pos + 60 : pos + 60 + size]
             pos += 60 + size + size % 2  # each member starts at an even offset
         return members
@@ -84,23 +92,39 @@ class Package:
     def _tar(self, prefix: str) -> tarfile.TarFile:
         for name, data in self._members.items():
             if name.startswith(prefix):
-                return tarfile.open(fileobj=io.BytesIO(_decompress(self.source, name, data)))
+                try:
+                    return tarfile.open(fileobj=io.BytesIO(_decompress(self.source, name, data)))
+                except TAR_ERRORS as e:
+                    raise DebError(f"{self.source}: {name}: {e}") from e
         raise DebError(f"{self.source}: the package has no {prefix}*")
 
     @cached_property
     def _files(self) -> dict[str, tarfile.TarInfo]:
         with self._tar("data.tar") as tar:
-            return {_path(m.name): m for m in tar.getmembers()}
+            try:
+                return {_path(m.name): m for m in tar.getmembers()}
+            except TAR_ERRORS as e:
+                raise DebError(f"{self.source}: data.tar: {e}") from e
 
     @cached_property
     def control(self) -> dict[str, str]:
-        """The fields of the control file: Package, Version, Architecture, Depends, ..."""
+        """The fields of the control file: Package, Version, Architecture, Depends, ... It is a property:
+        the first read gets the package.
+
+        Raises:
+            NotFound: the file or the URL of the package does not exist.
+            DebError: the package cannot be read, or it has no control file.
+            Unreachable: the server does not answer.
+            WaitTimeout: the server does not answer in time."""
         with self._tar("control.tar") as tar:
-            member = next((m for m in tar.getmembers() if _path(m.name) == "/control"), None)
-            f = tar.extractfile(member) if member else None
-            if f is None:
-                raise DebError(f"{self.source}: the package has no control file")
-            return _fields(f.read().decode(errors="replace"))
+            try:
+                member = next((m for m in tar.getmembers() if _path(m.name) == "/control"), None)
+                f = tar.extractfile(member) if member else None
+                if f is None:
+                    raise DebError(f"{self.source}: the package has no control file")
+                return _fields(f.read().decode(errors="replace"))
+            except TAR_ERRORS as e:
+                raise DebError(f"{self.source}: control.tar: {e}") from e
 
     def files(self) -> list[str]:
         """The paths of the files in the package (no directories), sorted.
@@ -109,8 +133,11 @@ class Package:
             The paths.
 
         Raises:
-            DebError: the package cannot be read: the file or the URL fails, the sha256 is not correct,
-                or the data is not a .deb file."""
+            NotFound: the file or the URL of the package does not exist.
+            DebError: the package cannot be read: the server refuses the URL, the sha256 is not
+                correct, or the data is not a .deb file.
+            Unreachable: the server does not answer.
+            WaitTimeout: the server does not answer in time."""
         return sorted(p for p, m in self._files.items() if not m.isdir())
 
     def file(self, path: str) -> bytes | None:
@@ -120,8 +147,11 @@ class Package:
             The content, or None if the package does not have the file.
 
         Raises:
-            DebError: the package cannot be read: the file or the URL fails, the sha256 is not correct,
-                or the data is not a .deb file."""
+            NotFound: the file or the URL of the package does not exist.
+            DebError: the package cannot be read: the server refuses the URL, the sha256 is not
+                correct, or the data is not a .deb file.
+            Unreachable: the server does not answer.
+            WaitTimeout: the server does not answer in time."""
         path = _path(path)
         for _ in range(16):
             member = self._files.get(path)
@@ -134,22 +164,30 @@ class Package:
         else:
             return None
         with self._tar("data.tar") as tar:
-            f = tar.extractfile(member.name)
-            return f.read() if f else None
+            try:
+                f = tar.extractfile(member.name)
+                return f.read() if f else None
+            except TAR_ERRORS as e:
+                raise DebError(f"{self.source}: data.tar: {e}") from e
 
     def extract(self, path: str, dest: str) -> None:
         """Write a file of the package to dest, with the mode of the file.
 
         Raises:
-            DebError: the package does not have the file. Also: the package cannot be read.
-            OSError: dest cannot be written."""
+            NotFound: the package does not exist, or it does not have the file.
+            DebError: the package cannot be read.
+            Unreachable: the server does not answer.
+            WaitTimeout: the server does not answer in time.
+            Error: dest cannot be written."""
         data = self.file(path)
         if data is None:
-            raise DebError(f"{self.source}: the package has no file {path}")
-        with open(dest, "wb") as f:
-            f.write(data)
-        mode = self._files[_path(path)].mode
-        os.chmod(dest, mode & 0o7777 or 0o644)
+            raise NotFound(f"{self.source}: the package has no file {path}")
+        try:
+            with open(dest, "wb") as f:
+                f.write(data)
+            os.chmod(dest, self._files[_path(path)].mode & 0o7777 or 0o644)
+        except OSError as e:
+            raise Error(f"{self.source}: write {path} to {dest}: {e}") from e
 
 
 class Repository:
@@ -178,7 +216,10 @@ class Repository:
             The versions. The list is empty if the repository does not have the package.
 
         Raises:
-            DebError: the repository gives no Packages index."""
+            NotFound: the repository has no Packages index.
+            DebError: the server refuses the index, or the index cannot be read.
+            Unreachable: the server does not answer.
+            WaitTimeout: the server does not answer in time."""
         found = {e.get("Version", "") for e in self._entries(arch) if _matches(e, name, arch)} - {""}
         return sorted(found, key=Version, reverse=True)
 
@@ -190,7 +231,10 @@ class Repository:
             The Package, or None if the repository does not have it.
 
         Raises:
-            DebError: the repository gives no Packages index."""
+            NotFound: the repository has no Packages index.
+            DebError: the server refuses the index, or the index cannot be read.
+            Unreachable: the server does not answer.
+            WaitTimeout: the server does not answer in time."""
         versions = [version] if version else self.versions(name, arch)
         for e in self._entries(arch):
             if versions and _matches(e, name, arch) and e.get("Version") == versions[0]:
@@ -231,24 +275,31 @@ def _matches(entry: dict[str, str], name: str, arch: str) -> bool:
 
 
 def _read_index(base: str, timeout: float) -> str:
-    """The text of the Packages index at base: the first form that the server has."""
-    errors = []
+    """The text of the Packages index at base: the first form that the server has. Raises NotFound if
+    the server has none."""
     for name, decompress in _INDEXES:
         try:
-            return decompress(_get(base + name, timeout)).decode(errors="replace")
-        except DebError as e:
-            errors.append(str(e))
-    raise DebError(f"{base}: no Packages index: " + "; ".join(errors))
+            data = _get(base + name, timeout)
+        except NotFound:
+            continue
+        try:
+            return decompress(data).decode(errors="replace")
+        except (OSError, EOFError, lzma.LZMAError) as e:  # gzip raises BadGzipFile, an OSError
+            raise DebError(f"{base}{name}: {e}") from e
+    raise NotFound(f"{base}: no Packages index ({', '.join(n for n, _ in _INDEXES)})")
 
 
 def _get(url: str, timeout: float) -> bytes:
+    """The body of the URL. Raises NotFound for 404, DebError for another refusal."""
     try:
         with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout) as res:
             return bytes(res.read())
     except urllib.error.HTTPError as e:
-        raise DebError(f"GET {url}: {e.code} {e.reason}") from e
+        if e.code == 404:
+            raise NotFound(f"GET {url}: {e.code} {e.reason}") from e
+        raise DebError(f"GET {url}: {e.code} {e.reason}", e.code) from e
     except (urllib.error.URLError, OSError) as e:
-        raise DebError(f"GET {url}: {e}") from e
+        raise no_answer(f"GET {url}", e, timeout) from e
 
 
 def _decompress(source: str, name: str, data: bytes) -> bytes:
@@ -287,9 +338,12 @@ class Version:
     string: Version(pkg.version) >= "1.5"."""
 
     def __init__(self, version: str) -> None:
+        """Raises InvalidValue if the epoch (before the first ":") is not a number."""
         self.text = version
         epoch, _, rest = version.partition(":") if ":" in version else ("0", "", version)
         upstream, _, revision = rest.rpartition("-") if "-" in rest else (rest, "", "0")
+        if not (epoch or "0").isdigit():
+            raise InvalidValue(f"not a Debian version: {version!r}: the epoch is not a number")
         self._parts = (int(epoch or 0), _split(upstream), _split(revision))
 
     def __lt__(self, other: "Version | str") -> bool:
@@ -344,7 +398,8 @@ class Dpkg:
         Raises:
             InvalidValue: the pattern is not a package name or glob.
             CommandFailed: dpkg-query fails, for example if the node has no dpkg.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         cmd = ["dpkg-query", "-W", "-f", DPKG_FORMAT, "--", _values.package_pattern(pattern)]
         res = self._node.run(cmd, check=False)
         if res.rc not in (0, 1):  # 1: no package matches the pattern
@@ -360,7 +415,8 @@ class Dpkg:
         Raises:
             InvalidValue: name is not a package name.
             CommandFailed: dpkg-query fails, for example if the node has no dpkg.
-            Error: SSH does not reach the node, or the command does not end in time."""
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         found = self.packages(_values.package_name(name))
         return next((p for p in found if name in (p.name, f"{p.name}:{p.arch}")), None)
 
@@ -373,7 +429,8 @@ class Dpkg:
 
         Raises:
             CommandFailed: dpkg-query fails for another reason than "no package".
-            Error: SSH does not reach the node, or the command does not end in time."""
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         cmd = ["dpkg-query", "-S", "--", path]
         res = self._node.run(cmd, check=False)
         if res.rc not in (0, 1):
@@ -393,7 +450,8 @@ class Dpkg:
         Raises:
             InvalidValue: name is not a package name.
             CommandFailed: dpkg-query fails for another reason than "not installed".
-            Error: SSH does not reach the node, or the command does not end in time."""
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
         cmd = ["dpkg-query", "-L", "--", _values.package_name(name)]
         res = self._node.run(cmd, check=False)
         if res.rc == 1:
