@@ -35,7 +35,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, override
 
 from . import _values
-from ._current import CommandFailed, KtestError
+from ._current import CommandFailed, Error
 from ._json import Json
 
 if TYPE_CHECKING:
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 _INDEXES = (("Packages.xz", lzma.decompress), ("Packages.gz", gzip.decompress), ("Packages", bytes))
 
 
-class DebError(KtestError):
+class DebError(Error):
     """A repository or a package failed: the URL or file, and the cause."""
 
 

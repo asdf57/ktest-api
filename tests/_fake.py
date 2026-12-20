@@ -14,7 +14,7 @@ from typing import Any, TypeAlias, override
 from ktest_api import Ansible, Kubernetes, Node, Nodes, Platform, Result, Wait
 from ktest_api._inventory import Discovered
 from ktest_api._kube import ListOptions, Ref, StatusError
-from ktest_api._proc import Context, background
+from ktest_api._proc import Context
 from ktest_api._ssh import Result as SSHResult
 
 Handler: TypeAlias = Callable[..., Any]
@@ -125,15 +125,15 @@ def fake_platform(fake: Fake) -> Platform:
     """A Platform whose clients are the fakes. Its nodes come from the answer of "node_list" (a list of
     ktest_api._inventory.Node)."""
     k8s = Kubernetes.__new__(Kubernetes)
-    k8s.api = FakeKube(fake)  # ty: ignore[invalid-assignment]
-    k8s.host, k8s.ctx, k8s.nodes = FakeKube.host, background(), None
+    k8s._api = FakeKube(fake)  # ty: ignore[invalid-assignment]
+    k8s.host, k8s.nodes = FakeKube.host, None
     nodes = Nodes.__new__(Nodes)
-    nodes.kubernetes, nodes.ctx = k8s, background()
-    nodes.ssh = FakeSSH(fake)  # ty: ignore[invalid-assignment]
+    nodes.kubernetes = k8s
+    nodes._ssh = FakeSSH(fake)  # ty: ignore[invalid-assignment]
     nodes._runner = FakeRunner(fake)  # ty: ignore[invalid-assignment]
     nodes._inventory_data = nodes._group_vars = None
     nodes._lock, nodes._sockets = threading.Lock(), ""
-    nodes._nodes = [Node(spec, nodes) for spec in fake.handle("node_list", [])]
+    nodes._nodes = [Node(spec, nodes, nodes._ssh) for spec in fake.handle("node_list", [])]
     k8s.nodes = nodes
     p = Platform.__new__(Platform)
     p.k8s, p.nodes, p.wait = k8s, nodes, Wait(k8s)

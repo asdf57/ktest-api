@@ -14,7 +14,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import TypeAlias, TypeVar, overload
 
-from ._current import KtestError
+from ._current import Error
 
 D = TypeVar("D")
 
@@ -26,7 +26,7 @@ JSONInput: TypeAlias = None | bool | int | float | str | Sequence["JSONInput"] |
 Key: TypeAlias = str | int
 
 
-class JSONError(KtestError, LookupError):
+class JSONError(Error, LookupError):
     """A JSON path is missing, or it holds a type other than the type that the caller asks for."""
 
 

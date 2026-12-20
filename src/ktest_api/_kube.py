@@ -9,7 +9,7 @@ import json
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, override
 
@@ -20,14 +20,14 @@ from kubernetes.client.exceptions import ApiException
 from kubernetes.config.config_exception import ConfigException
 
 from ._progress import PROGRESS_EVERY, progress_line
-from ._current import KtestError
+from ._current import Error
 from ._proc import Context
 from ._inventory import Discovered
 
 JSON = dict[str, Any]
 
 
-class KubeError(KtestError):
+class KubeError(Error):
     """A Kubernetes API call failed."""
 
 
@@ -369,35 +369,33 @@ class Client:
             nodes.append(Discovered(str(n["metadata"]["name"]), ip, [str(a["address"]) for a in addresses]))
         return nodes
 
-    def node_status(self, ctx: Context, name: str) -> NodeStatus:
-        n = self.request(ctx, "GET", "/api/v1/nodes/" + urllib.parse.quote(name, safe="")) or {}
-        status = n.get("status") or {}
-        st = NodeStatus(
-            False,
-            str((status.get("nodeInfo") or {}).get("bootID") or ""),
-            bool((n.get("spec") or {}).get("unschedulable")),
-        )
-        for cond in status.get("conditions") or []:
-            if cond.get("type") == "Ready":
-                st.ready = cond.get("status") == "True"
-        return st
-
-    def pods_on_node(self, ctx: Context, node: str, namespace: str) -> builtins.list[PodState]:
-        path = f"/api/v1/namespaces/{namespace}/pods" if namespace else "/api/v1/pods"
-        try:
-            listing = self.request(ctx, "GET", path, {"fieldSelector": f"spec.nodeName={node}"}) or {}
-        except KubeError as e:
-            raise KubeError(f"listing pods on {node}: {e}") from None
-        out = []
-        for p in listing.get("items") or []:
-            state, settled = pod_state(p)
-            meta = p.get("metadata") or {}
-            out.append(PodState(str(meta.get("namespace") or ""), str(meta.get("name") or ""), state, settled))
-        return out
-
     def server_version(self, ctx: Context) -> str:
         info = self.request(ctx, "GET", "/version") or {}
         return str(info.get("gitVersion") or "")
+
+
+def node_status(n: JSON) -> NodeStatus:
+    """The Ready condition, the boot ID and the unschedulable flag of a Node object."""
+    status = n.get("status") or {}
+    st = NodeStatus(
+        False,
+        str((status.get("nodeInfo") or {}).get("bootID") or ""),
+        bool((n.get("spec") or {}).get("unschedulable")),
+    )
+    for cond in status.get("conditions") or []:
+        if cond.get("type") == "Ready":
+            st.ready = cond.get("status") == "True"
+    return st
+
+
+def pod_states(items: Iterable[JSON]) -> list[PodState]:
+    """The short state of each pod object, as in the STATUS column of kubectl."""
+    out = []
+    for p in items:
+        state, settled = pod_state(p)
+        meta = p.get("metadata") or {}
+        out.append(PodState(str(meta.get("namespace") or ""), str(meta.get("name") or ""), state, settled))
+    return out
 
 
 def pod_state(p: JSON) -> tuple[str, bool]:

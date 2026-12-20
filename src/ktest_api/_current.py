@@ -9,15 +9,15 @@ if TYPE_CHECKING:
     from .result import Result
 
 
-class KtestError(Exception):
+class Error(Exception):
     """A call of ktest-api failed."""
 
 
-class InvalidValue(KtestError, ValueError):
+class InvalidValue(Error, ValueError):
     """A method refuses a value before it sends anything: for example a unit name with a space."""
 
 
-class CommandFailed(KtestError):
+class CommandFailed(Error):
     """A node command exits with a code other than 0, and check=True."""
 
     def __init__(self, node: str, cmd: str, result: "Result") -> None:

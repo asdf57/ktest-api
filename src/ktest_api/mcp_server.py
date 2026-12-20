@@ -34,7 +34,7 @@ from .node import Node
 from ._values import RestartKind, Table
 from .concourse import Concourse
 from ._json import Json
-from ._current import KtestError
+from ._current import Error
 from .platform import Platform
 
 P = ParamSpec("P")
@@ -108,7 +108,7 @@ def ask(fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
     print(f"call {getattr(fn, '__qualname__', fn)}{where} {args} {kwargs}", file=sys.stderr, flush=True)
     try:
         return fn(*args, **kwargs)
-    except (KtestError, KeyError, ValueError, re.error) as e:
+    except (Error, KeyError, ValueError, re.error) as e:
         raise ToolError(str(e)) from e
 
 

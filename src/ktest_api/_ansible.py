@@ -6,14 +6,14 @@ import os
 import shutil
 from typing import Any
 
-from ._current import KtestError
+from ._current import Error
 from ._proc import Context, run_command
 from ._inventory import ansible_command, group_hosts, list_inventory
 
 log = logging.getLogger("ktest_api.ansible")
 
 
-class AnsibleError(KtestError):
+class AnsibleError(Error):
     """An Ansible run failed."""
 
 
@@ -96,7 +96,7 @@ class Runner:
     def _list(self, export: bool) -> dict[str, Any]:
         try:
             return list_inventory(self.inventory_path, "", self.project_dir or None, export=export)
-        except KtestError as e:
+        except Error as e:
             raise AnsibleError(str(e)) from e
 
 

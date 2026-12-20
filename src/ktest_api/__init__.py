@@ -32,7 +32,7 @@ from .systemd import BootTimeline, Systemd, Unit
 from .result import Boot, Handle, Result, WaitResult, WaitTimeout
 from .wait import Wait
 from ._current import CommandFailed
-from ._current import InvalidValue, KtestError
+from ._current import InvalidValue, Error
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
 from ._ansible import AnsibleError
 from ._values import RestartKind, ScaleKind, Table
@@ -68,7 +68,7 @@ __all__ = [
     "JournalEntry",
     "Json",
     "KERNEL_PROBLEMS",
-    "KtestError",
+    "Error",
     "Kubernetes",
     "Limit",
     "LinkInfo",

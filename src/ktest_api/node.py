@@ -24,7 +24,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, override, TypeVar
 
 from .cri import Cri
-from ._current import CommandFailed, KtestError
+from ._current import CommandFailed, Error
 from .device import ALL_DEVICES, Device, parse_devices
 from . import _inventory as inv
 from ._ansible import Runner
@@ -166,7 +166,7 @@ class Node:
     """A node of the site: a host of the inventory, over SSH. node.netns is its host network namespace,
     and node.cri its container runtime."""
 
-    def __init__(self, spec: inv.Node, nodes: "Nodes") -> None:
+    def __init__(self, spec: inv.Node, nodes: "Nodes", ssh: SSHClient) -> None:
         self.name: str = spec.name  # the Kubernetes name, if the node is in the cluster
         self.address: str = spec.address
         self.inventory_name: str = spec.inventory_name or spec.name  # the name in the inventory, for example an IP
@@ -180,14 +180,15 @@ class Node:
         self.inventory = InventoryHost(self, nodes)  # the entry of the node in the Ansible inventory
         self._spec = spec
         self._nodes = nodes
+        self._ssh = ssh
 
     def _k8s(self) -> "Kubernetes":
         """The cluster of the node.
 
-        Raises KtestError if the nodes have no cluster (Nodes without kubernetes=)."""
+        Raises Error if the nodes have no cluster (Nodes without kubernetes=)."""
         k = self._nodes.kubernetes
         if k is None:
-            raise KtestError(f"node {self.name}: no Kubernetes cluster: give Nodes(kubernetes=...), or use a Platform")
+            raise Error(f"node {self.name}: no Kubernetes cluster: give Nodes(kubernetes=...), or use a Platform")
         return k
 
     @override
@@ -228,7 +229,7 @@ class Node:
         "~/...", is relative to the home directory of the SSH user (also with sudo=True).
         With check=False, the caller examines .rc.
 
-        Raises ValueError for a list with cwd. Raises KtestError if cwd is not a directory on the
+        Raises ValueError for a list with cwd. Raises Error if cwd is not a directory on the
         node. Raises CommandFailed if check=True and the exit code is not 0."""
         if isinstance(cmd, list):
             if cwd:
@@ -244,28 +245,26 @@ class Node:
             full = f"cd -- {shlex.quote(where)} 2>/dev/null || {{ echo {shlex.quote(marker)} >&2; exit 1; }}\n{cmd}"
         res = self._exec(full, sudo, timeout, stdin)
         if cwd and res.rc == 1 and res.stderr.strip() == marker:
-            raise KtestError(marker.removeprefix("ktest-api: "))
+            raise Error(marker.removeprefix("ktest-api: "))
         if check and not res.ok:
             raise CommandFailed(self.name, cmd, res)
         return res
 
     def _exec(self, cmd: str | list[str], sudo: bool, timeout: Duration, stdin: str | bytes | None) -> Result:
-        n = self._nodes
-        res = n.ssh.run(n.ctx.with_timeout(seconds(timeout)), self._spec, cmd, sudo, stdin or "")
+        res = self._ssh.run(background().with_timeout(seconds(timeout)), self._spec, cmd, sudo, stdin or "")
         return Result(res.rc, res.stdout, res.stderr, res.duration)
 
     def boot_id(self) -> str:
         """The boot ID of the node, from /proc/sys/kernel/random/boot_id.
 
-        Raises KtestError if the node does not answer."""
-        n = self._nodes
-        return n.ssh.boot_id(n.ctx.with_timeout(30), self._spec)
+        Raises Error if the node does not answer."""
+        return self._ssh.boot_id(background().with_timeout(30), self._spec)
 
     def reachable(self, timeout: Duration = 30) -> bool:
         """True if the node answers over SSH now. False while the node is down or reboots."""
         try:
             return self.run("true", sudo=False, timeout=timeout, check=False).ok
-        except KtestError:
+        except Error:
             return False
 
     def reboot(self, via: Callable[[], object] | None = None, timeout: Duration = "15m") -> Boot:
@@ -279,13 +278,13 @@ class Node:
             node.reboot(via=lambda: osb.cold_boot(node))
             node.reboot(via=lambda: subprocess.run(["./bmc-cycle.sh", node.address], check=True))
 
-        Raises KtestError if the boot ID cannot be read before the reboot, or if the node does not come
+        Raises Error if the boot ID cannot be read before the reboot, or if the node does not come
         back with a new boot ID in `timeout`. An exception of via() goes to the caller."""
         name = _start_name(via) if via else "ssh"
         try:
             old = self.boot_id()
-        except KtestError as e:
-            raise KtestError(f"reading the boot ID of {self.name} before the reboot: {e}") from e
+        except Error as e:
+            raise Error(f"reading the boot ID of {self.name} before the reboot: {e}") from e
         requested = time.time()
         deadline = time.monotonic() + seconds(timeout)
         log.info("rebooting %s via %s (boot_id %s)", self.name, name, old)
@@ -298,7 +297,7 @@ class Node:
         while True:
             try:
                 new = self.boot_id()
-            except KtestError:
+            except Error:
                 if down is None:
                     down = timestamp()
                     log.info("%s is down", self.name)
@@ -308,7 +307,7 @@ class Node:
                     log.info("%s is back with boot_id %s, %.0fs after the request", self.name, new, after)
                     return Boot(self.name, old, new, issued, down, timestamp())
             if time.monotonic() > deadline:
-                raise KtestError(
+                raise Error(
                     f"reboot of {self.name}: boot ID still {old} after {seconds(timeout):g}s"
                     f" (down seen: {'yes' if down else 'no'})"
                 )
@@ -319,8 +318,9 @@ class Node:
         as root). Only regular files inside `remote` are copied.
 
         Raises CommandFailed if tar fails on the node."""
-        n = self._nodes
-        res = n.ssh.run(n.ctx.with_timeout(seconds(timeout)), self._spec, ["tar", "-C", remote, "-cf", "-", "."], True)
+        res = self._ssh.run(
+            background().with_timeout(seconds(timeout)), self._spec, ["tar", "-C", remote, "-cf", "-", "."], True
+        )
         if res.rc != 0:
             raise CommandFailed(self.name, f"tar -C {remote} -cf - .", Result(res.rc, "", res.stderr, res.duration))
         os.makedirs(local, exist_ok=True)
@@ -511,7 +511,7 @@ class Nodes:
 
     A node command runs as the SSH user. With sudo=True, it runs under sudo (not for the user root).
 
-    Raises KtestError if the inventory does not exist, if ansible-inventory cannot read it, or if the
+    Raises Error if the inventory does not exist, if ansible-inventory cannot read it, or if the
     cluster does not answer."""
 
     def __init__(
@@ -527,10 +527,9 @@ class Nodes:
     ) -> None:
         path = abs_path(inventory)
         if not os.path.exists(path):
-            raise KtestError(f"no inventory at {inventory}")
+            raise Error(f"no inventory at {inventory}")
         self.kubernetes = kubernetes
-        self.ctx = background()
-        self.ssh = SSHClient(abs_path(ssh_key) if ssh_key else "", list(ssh_options))
+        self._ssh = SSHClient(abs_path(ssh_key) if ssh_key else "", list(ssh_options))
         self._runner = Runner(path, abs_path(project_dir) if project_dir else os.path.dirname(path))
         self._inventory_data: Json | None = None
         self._group_vars: Json | None = None
@@ -538,12 +537,12 @@ class Nodes:
         discovered = kubernetes.discover() if kubernetes is not None else None
         specs = inv.inventory_nodes(path, "")
         self._nodes = sorted(
-            (Node(inv.node(spec, user or "", discovered), self) for spec in specs), key=lambda n: n.name
+            (Node(inv.node(spec, user or "", discovered), self, self._ssh) for spec in specs), key=lambda n: n.name
         )
         self._sockets = ""
         if share_connections:
             self._sockets = tempfile.mkdtemp(prefix="ktest-api-")
-            self.ssh.multiplex(self._sockets)
+            self._ssh.multiplex(self._sockets)
             atexit.register(self.close)
         if kubernetes is not None:
             kubernetes.nodes = self
@@ -552,7 +551,7 @@ class Nodes:
         """The hosts of the inventory with their groups and hostvars: {"hosts": {host: {"groups",
         "hostvars"}}}. ansible-inventory runs one time, at the first call.
 
-        Raises KtestError if ansible-inventory fails."""
+        Raises Error if ansible-inventory fails."""
         with self._lock:  # the nodes can ask from many threads at the same time
             if self._inventory_data is None:
                 self._inventory_data = Json(self._runner.inventory())
@@ -564,7 +563,7 @@ class Nodes:
         if not self._sockets:
             return
         try:
-            self.ssh.close_masters([n._spec for n in self._nodes])  # pylint: disable=protected-access
+            self._ssh.close_masters([n._spec for n in self._nodes])  # pylint: disable=protected-access
         finally:
             shutil.rmtree(self._sockets, ignore_errors=True)
             self._sockets = ""
@@ -617,9 +616,9 @@ class Nodes:
         """The nodes in an inventory group, sorted by name. t.nodes.group("workers")[0] selects one
         node.
 
-        Raises KtestError if the group has no node."""
+        Raises Error if the group has no node."""
         found = NodeGroup(sorted((n for n in self._nodes if name in n.inventory.groups), key=lambda n: n.name))
         if not found:
             groups = sorted({g for n in self._nodes for g in n.inventory.groups})
-            raise KtestError(f"no node in the inventory group {name!r} (groups: {', '.join(groups) or 'none'})")
+            raise Error(f"no node in the inventory group {name!r} (groups: {', '.join(groups) or 'none'})")
         return found

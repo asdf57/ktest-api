@@ -12,7 +12,7 @@ import threading
 import unittest
 from typing import override
 
-from ktest_api import KtestError
+from ktest_api import Error
 from ktest_api.registry import Image, Reference, RegistryError
 
 TOKEN = "anonymous-token"
@@ -177,7 +177,7 @@ class RegistryTest(unittest.TestCase):
             _ = Image(f"{self.host}/demo/tool:v1", platform="linux/s390x").digest
 
     def test_registry_errors_are_ktest_errors_with_the_status(self) -> None:
-        with self.assertRaises(KtestError) as caught:
+        with self.assertRaises(Error) as caught:
             _ = Image(f"{self.host}/demo/tool:v2").digest
         assert isinstance(caught.exception, RegistryError)
         self.assertEqual(caught.exception.status, 404)

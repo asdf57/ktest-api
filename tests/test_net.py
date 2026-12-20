@@ -6,7 +6,7 @@ import unittest
 
 from types import SimpleNamespace
 
-from ktest_api import CommandFailed, KtestError, Result
+from ktest_api import CommandFailed, Error, Result
 from ktest_api._json import Json
 from ktest_api.cri import Sandbox
 from ktest_api.net import NetNS, Probe, ProbeResult, Target
@@ -80,11 +80,11 @@ class TestRun(unittest.TestCase):
 
     def test_pod_without_a_ready_sandbox(self) -> None:
         for cri in (_Cri(None), _Cri(_sandbox("notready"))):
-            with self.assertRaisesRegex(KtestError, "demo/a: no ready sandbox on w1"):
+            with self.assertRaisesRegex(Error, "demo/a: no ready sandbox on w1"):
                 _pod_netns(_Node("w1", Result(0, "", "", 0.0), cri)).run(["true"])
 
     def test_pod_without_a_pid(self) -> None:
-        with self.assertRaisesRegex(KtestError, "no pid for sandbox sb1"):
+        with self.assertRaisesRegex(Error, "no pid for sandbox sb1"):
             _pod_netns(_Node("w1", Result(0, "", "", 0.0), _Cri(_sandbox(), pid=None))).run(["true"])
 
     def test_a_failed_command_raises(self) -> None:

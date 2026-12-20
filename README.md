@@ -265,8 +265,8 @@ The rules for a client:
   do its work. A change returns a `Handle`. A check has the name
   `expect_<expected result>` and returns an `Expectation`. It records nothing.
 - **Fresh data:** each method reads the system again. Thus a wait sees new data.
-- **Errors:** raise `KtestError` or a subclass. The message tells what failed,
-  where, and the cause. Keep the cause: `raise KtestError(...) from e`.
+- **Errors:** raise `ktest_api.Error` or a subclass. The message tells what failed,
+  where, and the cause. Keep the cause: `raise Error(...) from e`.
 - **No core changes:** do not add the kinds or the labels of a product to the
   core `k8s` API.
 - **Tests:** test a client with the fake clients in `tests/_fake.py`, or with a
@@ -595,7 +595,7 @@ A method is a question or an action:
 - Some actions have a form that does not raise: `run(check=False)` and
   `wait.node_ready(on_timeout="return")`.
 
-Each exception of ktest-api is a subclass of `KtestError`:
+Each exception of ktest-api is a subclass of `ktest_api.Error`:
 
 | Exception       | When                                                     | Data                            |
 |-----------------|----------------------------------------------------------|---------------------------------|

@@ -9,7 +9,7 @@ from unittest import mock
 
 from _fake import SDKTestCase
 
-from ktest_api import CommandFailed, KtestError, Node, Result
+from ktest_api import CommandFailed, Error, Node, Result
 from ktest_api._inventory import Node as SiteNode
 
 NODES = [
@@ -159,7 +159,7 @@ class NodeCommandTest(SDKTestCase):
         self.assertEqual(self.node.run("pwd", cwd="/").stdout, "/\n")
         home = self.node.run("pwd").stdout
         self.assertEqual(self.node.run("pwd", cwd="~").stdout, home)
-        with self.assertRaisesRegex(KtestError, "nope is not a directory on w1"):
+        with self.assertRaisesRegex(Error, "nope is not a directory on w1"):
             self.node.run("true", cwd=f"{self.dir}/nope")
         res = self.node.run("exit 1", cwd=self.dir, check=False)  # the exit code of the command itself
         self.assertEqual(res.rc, 1)
@@ -269,7 +269,7 @@ class RebootTest(SDKTestCase):
 
     def test_no_new_boot_in_time_raises(self) -> None:
         self.answer("boot_id", "boot-1")
-        with self.assertRaisesRegex(KtestError, "boot ID still boot-1"):
+        with self.assertRaisesRegex(Error, "boot ID still boot-1"):
             self.node.reboot(via=_fail_never, timeout=0.01)
 
 
@@ -293,7 +293,7 @@ def _fail_on_w1_and_extra(node: Node, finished: list[str]) -> None:
 
 
 def _down(**_: object) -> None:
-    raise KtestError("ssh: connect to host w1: Connection refused")
+    raise Error("ssh: connect to host w1: Connection refused")
 
 
 def _power_cycle(node: Node, started: list[str]) -> None:

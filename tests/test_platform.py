@@ -2,6 +2,7 @@
 
 import _thread
 import contextlib
+import glob
 import io
 import os
 import tempfile
@@ -13,7 +14,7 @@ from unittest import mock
 
 from fake.cluster import Cluster
 
-from ktest_api import KtestError, Kubernetes, Nodes, Platform
+from ktest_api import Error, Kubernetes, Nodes, Platform
 
 
 class PlatformTest(unittest.TestCase):
@@ -58,11 +59,11 @@ class PlatformTest(unittest.TestCase):
             self.assertEqual(p.node("a").run("echo e >&2").stderr, "e\n")
 
     def test_each_failure_is_a_ktest_error(self) -> None:
-        with self.session() as p, self.assertRaises(KtestError):
+        with self.session() as p, self.assertRaises(Error):
             p.node("a").run("exit 3")
-        with self.assertRaisesRegex(KtestError, "no kubeconfig"):
+        with self.assertRaisesRegex(Error, "no kubeconfig"):
             Kubernetes(str(self.cluster.root / "missing"))
-        with self.assertRaisesRegex(KtestError, "no inventory"):
+        with self.assertRaisesRegex(Error, "no inventory"):
             Nodes(str(self.cluster.root / "missing.yaml"))
 
     def test_the_user_replaces_ansible_user(self) -> None:
@@ -72,19 +73,19 @@ class PlatformTest(unittest.TestCase):
             self.assertEqual([n.user for n in hosts], ["admin", "admin"])
 
     def test_shared_connections_are_optional(self) -> None:
+        before = set(glob.glob(os.path.join(tempfile.gettempdir(), "ktest-api-*")))
         with Nodes(self.cluster.config()["inventory"]) as hosts:
-            self.assertEqual(hosts.ssh.control_dir, "")
             self.assertEqual(hosts.get("a").run("echo hi").stdout, "hi\n")
+            self.assertEqual(set(glob.glob(os.path.join(tempfile.gettempdir(), "ktest-api-*"))), before)
         with Nodes(self.cluster.config()["inventory"], share_connections=True) as hosts:
-            directory = hosts.ssh.control_dir
-            self.assertTrue(os.path.isdir(directory))
             self.assertEqual(hosts.get("a").run("echo hi").stdout, "hi\n")
-        self.assertFalse(os.path.exists(directory))
+            self.assertEqual(len(set(glob.glob(os.path.join(tempfile.gettempdir(), "ktest-api-*"))) - before), 1)
+        self.assertEqual(set(glob.glob(os.path.join(tempfile.gettempdir(), "ktest-api-*"))), before)
 
     def test_nodes_without_a_cluster(self) -> None:
         with Nodes(self.cluster.config()["inventory"]) as hosts:
             self.assertEqual(hosts.get("a").run("echo hi").stdout, "hi\n")
-            with self.assertRaisesRegex(KtestError, "no Kubernetes cluster"):
+            with self.assertRaisesRegex(Error, "no Kubernetes cluster"):
                 hosts.get("a").cordon()
 
     def test_kubernetes_without_nodes(self) -> None:

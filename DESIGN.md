@@ -70,7 +70,7 @@ consumer (ktest, a script, the MCP server)
   changes nothing on the site. Python calls `close()` at exit (`atexit`). This is the one automatic
   step, and it is local only.
 - **Clients below** (the private modules `_ssh`, `_kube`, `_ansible`): the SSH, Kubernetes and Ansible clients. They know nothing about
-  tests or consumers. They log with the logging module, and they raise `KtestError` subclasses.
+  tests or consumers. They log with the logging module, and they raise `ktest_api.Error` subclasses.
 - **Data** (`_json.py`): data from the site is a `Json`: a dict with typed reads along a path.
 - **Network** (`net.py`): a node has a host network namespace (`node.netns`), and a pod has one
   network namespace (`pod.netns`). Both are a `NetNS`. A command or a probe runs in the namespace,
@@ -129,7 +129,7 @@ old state. The handle keeps the old state in memory. `handle.undo()` restores it
 
 ## 6. Errors
 
-- Each exception of ktest-api is a subclass of `KtestError`. `except KtestError` catches each
+- Each exception of ktest-api is a subclass of `ktest_api.Error`. `except ktest_api.Error` catches each
   ktest-api failure and nothing else.
 - A subclass exists only when a caller must handle it in code: `CommandFailed` (`.result`),
   `WaitTimeout` (`.result`), `JSONError`, `RegistryError`, `AnsibleError`.

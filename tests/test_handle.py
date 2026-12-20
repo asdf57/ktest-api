@@ -8,7 +8,7 @@ from typing import override
 from _fake import SDKTestCase
 from test_nodes import NODES
 
-from ktest_api import JSONValue, KtestError, Result
+from ktest_api import JSONValue, Error, Result
 from ktest_api.kubernetes import inverse_merge
 
 
@@ -65,7 +65,7 @@ class K8sHandleTest(SDKTestCase):
     def test_a_json_patch_has_no_undo(self) -> None:
         self.answer("k8s_patch", {})
         h = self.t.k8s.patch("v1", "Node", "w1", [{"op": "remove", "path": "/x"}], type="json")
-        with self.assertRaisesRegex(KtestError, "no undo"):
+        with self.assertRaisesRegex(Error, "no undo"):
             h.undo()
 
 

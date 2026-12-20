@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, override
 
 from . import _values
-from ._current import CommandFailed, KtestError
+from ._current import CommandFailed, Error
 from .device import Device, colon_pairs, device_at
 from ._json import JSON, Json, JSONInput, JSONValue, plain
 
@@ -273,7 +273,7 @@ class NetNS:
         In the namespace of a pod, the command runs as root, because nsenter needs root. The method finds the
         ready sandbox of the pod and its pid on each call. Thus it follows a new sandbox and never uses an old pid.
 
-        Raises KtestError if the pod has no ready sandbox. Raises CommandFailed if check=True and the exit code
+        Raises Error if the pod has no ready sandbox. Raises CommandFailed if check=True and the exit code
         is not 0."""
         if self.pod is None:
             return self.node.run(argv, sudo=sudo, timeout=timeout, stdin=stdin, check=check)
@@ -650,12 +650,12 @@ class TcState:
 def _nsenter(node: "Node", pod: "Pod", argv: list[str]) -> list[str]:
     """The nsenter command for argv in the network namespace of the pod: from the pid of its ready sandbox.
 
-    Raises KtestError if the pod has no ready sandbox, or if the runtime gives no pid."""
+    Raises Error if the pod has no ready sandbox, or if the runtime gives no pid."""
     sandbox = node.cri.sandbox(pod)
     if sandbox is None or sandbox.state != "ready":
-        raise KtestError(f"pod {pod.label}: no ready sandbox on {node.name}")
+        raise Error(f"pod {pod.label}: no ready sandbox on {node.name}")
     info = node.cri.inspect(sandbox)
     pid = info.int("info", "pid", default=None) if info is not None else None
     if not pid:
-        raise KtestError(f"pod {pod.label}: crictl inspectp gives no pid for sandbox {sandbox.id} on {node.name}")
+        raise Error(f"pod {pod.label}: crictl inspectp gives no pid for sandbox {sandbox.id} on {node.name}")
     return ["nsenter", f"--net=/proc/{pid}/ns/net", "--", *argv]

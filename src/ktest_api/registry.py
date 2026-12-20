@@ -29,7 +29,7 @@ from collections.abc import Buffer
 from functools import cached_property
 from typing import override
 
-from ._current import KtestError
+from ._current import Error
 from ._json import Json
 
 DOCKER_HUB = "docker.io"
@@ -39,7 +39,7 @@ _MANIFESTS = ("application/vnd.oci.image.manifest.v1+json", "application/vnd.doc
 _MAX_LINKS = 16
 
 
-class RegistryError(KtestError):
+class RegistryError(Error):
     """The registry did not give an image, a manifest or a blob, or the data is not correct.
     `status` is the HTTP status, or 0 if there is no HTTP answer."""
 

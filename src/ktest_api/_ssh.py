@@ -8,7 +8,7 @@ import subprocess
 import threading
 from dataclasses import dataclass
 
-from ._current import KtestError
+from ._current import Error
 from ._proc import Context, run_command
 from ._inventory import Node
 
@@ -54,7 +54,7 @@ class Client:
         A str runs with sh -c. A list is an exact command: the program and its arguments, with no
         shell, so that a sudoers rule can allow exactly that command.
 
-        Raises KtestError if ssh does not reach the node, or if ctx ends."""
+        Raises Error if ssh does not reach the node, or if ctx ends."""
         exact = isinstance(cmd, list)
         remote = shlex.join(cmd) if isinstance(cmd, list) else "sh -c " + quote(cmd)
         if sudo and n.user != "root":
@@ -65,15 +65,15 @@ class Client:
         try:
             done = run_command(ctx, args, stdin=data if data else None)
         except OSError as e:  # for example: no ssh program
-            raise KtestError(f"ssh {n.name}: {e}") from e
+            raise Error(f"ssh {n.name}: {e}") from e
         stderr = _KNOWN_HOSTS_LINE.sub("", done.stderr.decode(errors="replace"))
         res = Result(done.rc, done.stdout.decode(errors="replace"), stderr, done.duration, done.stdout)
         e = ctx.err()
         if e is not None:
-            raise KtestError(f"ssh {n.name}: {e}")
+            raise Error(f"ssh {n.name}: {e}")
         if done.rc == 255:  # ssh did not reach the node. A remote command with exit code 255 gives the same error.
             cause = res.stderr.strip() or "exit 255 and no message from ssh"
-            raise KtestError(f"ssh to {n.name} failed: {cause}")
+            raise Error(f"ssh to {n.name} failed: {cause}")
         if done.rc < 0:  # a signal killed the command
             res.rc = -1
         return res
@@ -81,10 +81,10 @@ class Client:
     def boot_id(self, ctx: Context, n: Node) -> str:
         res = self.run(ctx, n, "cat /proc/sys/kernel/random/boot_id", False)
         if res.rc != 0:
-            raise KtestError(f"reading boot_id on {n.name}: rc={res.rc} {res.stderr.strip()}")
+            raise Error(f"reading boot_id on {n.name}: rc={res.rc} {res.stderr.strip()}")
         bid = res.stdout.strip()
         if not bid:
-            raise KtestError(f"empty boot_id on {n.name}")
+            raise Error(f"empty boot_id on {n.name}")
         return bid
 
     def _args(self, n: Node) -> list[str]:

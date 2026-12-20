@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any
 
-from ._current import KtestError
+from ._current import Error
 
 
 @dataclass
@@ -85,12 +85,12 @@ def node(spec: NodeSpec, user: str, discovered: list[Discovered] | None) -> Node
 def group_hosts(inv: dict[str, Any], group: str, seen: set[str]) -> list[str]:
     """The hosts of a group and of its child groups, from the output of `ansible-inventory --list`.
 
-    Raises KtestError if the group is not in the inventory."""
+    Raises Error if the group is not in the inventory."""
     if group in seen:
         return []
     seen.add(group)
     if group not in inv:
-        raise KtestError(f'inventory has no group "{group}"')
+        raise Error(f'inventory has no group "{group}"')
     g: dict[str, Any] = inv[group] or {}
     hosts: list[str] = [str(h) for h in g.get("hosts") or []]
     for child in g.get("children") or []:
@@ -115,7 +115,7 @@ def list_inventory(inventory: str, binary: str = "", cwd: str | None = None, exp
     With export=True, the command also gets --export. Then each group has its own "vars", and the
     hostvars contain only the vars of the host itself. Ansible does not merge them.
 
-    Raises KtestError if ansible-inventory is not found, fails, or gives output that is not JSON."""
+    Raises Error if ansible-inventory is not found, fails, or gives output that is not JSON."""
     binary = binary or ansible_command("ansible-inventory")
     try:
         proc = subprocess.run(
@@ -126,15 +126,15 @@ def list_inventory(inventory: str, binary: str = "", cwd: str | None = None, exp
             timeout=300,
         )
     except FileNotFoundError:
-        raise KtestError(f"{binary} not found") from None
+        raise Error(f"{binary} not found") from None
     except subprocess.TimeoutExpired:
-        raise KtestError(f"{binary}: no answer in 300 s") from None
+        raise Error(f"{binary}: no answer in 300 s") from None
     if proc.returncode != 0:
-        raise KtestError("ansible-inventory: " + proc.stderr.decode(errors="replace").strip())
+        raise Error("ansible-inventory: " + proc.stderr.decode(errors="replace").strip())
     try:
         return json.loads(proc.stdout)
     except ValueError as e:
-        raise KtestError(f"ansible-inventory --list: {e}") from None
+        raise Error(f"ansible-inventory --list: {e}") from None
 
 
 def inventory_nodes(inventory: str, group: str) -> list[NodeSpec]:

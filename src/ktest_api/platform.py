@@ -33,7 +33,7 @@ class Platform:
     wait (Wait) and ansible (Ansible) for the same cluster and inventory. See Nodes and Kubernetes for
     the keywords. A program can open one Platform for each site.
 
-    Raises KtestError if the kubeconfig or the inventory is missing or not valid, or if the cluster does
+    Raises Error if the kubeconfig or the inventory is missing or not valid, or if the cluster does
     not answer."""
 
     def __init__(

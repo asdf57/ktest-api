@@ -25,7 +25,7 @@ import shlex
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from ._current import CommandFailed, KtestError
+from ._current import CommandFailed, Error
 from ._json import Json, JSONValue
 
 if TYPE_CHECKING:
@@ -188,7 +188,7 @@ class Cri:
 
         The method also works for an exited container and when the API server is down. The text includes the stdout
         and the stderr of the container. tail gives only the last lines. Returns None if the ID does not exist.
-        Raises KtestError if crictl fails.
+        Raises Error if crictl fails.
         """
         flags = f"--tail {int(tail)} " if tail is not None else ""
         cmd = f"crictl logs {flags}{shlex.quote(_cid(container))} 2>&1"
@@ -197,7 +197,7 @@ class Cri:
             return res.stdout
         if _not_found(res.stdout):
             return None
-        raise KtestError(f"{self.node.name}: `{cmd}` exited {res.rc}: {res.stdout.strip()[-500:]}")
+        raise Error(f"{self.node.name}: `{cmd}` exited {res.rc}: {res.stdout.strip()[-500:]}")
 
     def images(self) -> list[Image]:
         """Returns the images on the node. Raises CommandFailed if crictl fails."""
@@ -353,7 +353,7 @@ def parse_status(out: str, boot: float) -> ContainerStatus:
     try:
         raw = Json(json.loads(out))
     except ValueError as e:
-        raise KtestError(f"crictl inspect: the output is not JSON: {out[:200]!r}") from e
+        raise Error(f"crictl inspect: the output is not JSON: {out[:200]!r}") from e
     st = raw.obj("status")
     return ContainerStatus(
         id=_id(st, "inspect"),
@@ -448,16 +448,16 @@ def _items(out: str, key: str, command: str) -> list[Json]:
     try:
         data = json.loads(out)
     except ValueError as e:
-        raise KtestError(f"crictl {command}: the output is not JSON: {out[:200]!r}") from e
+        raise Error(f"crictl {command}: the output is not JSON: {out[:200]!r}") from e
     if not isinstance(data, dict):
-        raise KtestError(f"crictl {command}: the output is not a JSON object: {out[:200]!r}")
+        raise Error(f"crictl {command}: the output is not a JSON object: {out[:200]!r}")
     return [Json(item) for item in data.get(key) or [] if isinstance(item, dict)]
 
 
 def _id(raw: Json, command: str) -> str:
     value = raw.str("id", default="")
     if not value:
-        raise KtestError(f"crictl {command}: an item has no id: {json.dumps(dict(raw))[:300]}")
+        raise Error(f"crictl {command}: an item has no id: {json.dumps(dict(raw))[:300]}")
     return value
 
 

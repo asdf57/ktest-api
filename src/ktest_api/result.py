@@ -5,11 +5,11 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ._current import KtestError
+from ._current import Error
 from ._json import Json, JSONValue, get_dict, get_list, loads
 
 
-class WaitTimeout(KtestError, TimeoutError):
+class WaitTimeout(Error, TimeoutError):
     """A wait runs out of time. .result.state holds the last state that the wait saw."""
 
     def __init__(self, what: str, result: "WaitResult") -> None:
@@ -30,7 +30,7 @@ class Handle:
     def undo(self) -> None:
         """Restore the state from before the change.
 
-        Raises KtestError if the restore fails. Then a second undo() tries again."""
+        Raises Error if the restore fails. Then a second undo() tries again."""
         if self._restore is not None:
             self._restore()
             self._restore = None

@@ -9,7 +9,7 @@ from typing import override
 from _fake import SDKTestCase
 
 from ktest_api._inventory import Node as SiteNode
-from ktest_api import KtestError
+from ktest_api import Error
 from ktest_api.concourse import Concourse
 from ktest_api.osb import Osb
 from ktest_api.shields import API_VERSION, KIND, NAMESPACE, POD_SELECTOR, Shields
@@ -47,7 +47,7 @@ class OsbTest(SDKTestCase):
         self.assertEqual(entry.raw.str("path"), "/nodes/w1")
 
     def test_an_unreachable_api_raises_a_ktest_error(self) -> None:
-        with self.assertRaisesRegex(KtestError, "OSB entry of w1: GET http://127.0.0.1:1/nodes/w1"):
+        with self.assertRaisesRegex(Error, "OSB entry of w1: GET http://127.0.0.1:1/nodes/w1"):
             Osb("http://127.0.0.1:1").entry(self.t.node("w1"))
 
 
@@ -123,7 +123,7 @@ class ConcourseTest(unittest.TestCase):
         self.assertIsNone(ci.build_log("deploy", "unit", build=12))  # build 12 has no events
 
     def test_a_wrong_password_raises_a_ktest_error(self) -> None:
-        with self.assertRaisesRegex(KtestError, "login as ktest: 401"):
+        with self.assertRaisesRegex(Error, "login as ktest: 401"):
             Concourse(self.url, username="ktest", password="bad").build_log("deploy", "unit", build=12)
 
 

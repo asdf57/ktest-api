@@ -3,7 +3,7 @@
 import pathlib
 import unittest
 
-from ktest_api import KtestError, Pod
+from ktest_api import Error, Pod
 from ktest_api._json import Json
 from ktest_api.cri import (
     exec_status,
@@ -157,11 +157,11 @@ class TestEncodings(unittest.TestCase):
         self.assertEqual(parse_containers('{"containers": null}', 0.0), [])
 
     def test_output_that_is_not_json_raises(self) -> None:
-        with self.assertRaisesRegex(KtestError, "crictl ps: the output is not JSON"):
+        with self.assertRaisesRegex(Error, "crictl ps: the output is not JSON"):
             parse_containers("level=fatal msg=...", 0.0)
 
     def test_an_item_without_an_id_raises(self) -> None:
-        with self.assertRaisesRegex(KtestError, "crictl pods: an item has no id"):
+        with self.assertRaisesRegex(Error, "crictl pods: an item has no id"):
             parse_sandboxes('{"items": [{"state": "SANDBOX_READY"}]}', 0.0)
 
 

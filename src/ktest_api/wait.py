@@ -8,8 +8,8 @@ import time
 from collections.abc import Callable
 from typing import Any, Literal, TYPE_CHECKING, TypeAlias, overload, TypeVar
 
-from ._current import KtestError
-from ._kube import KubeError, count_states, format_counts
+from ._current import Error
+from ._kube import count_states, format_counts, node_status, pod_states
 from ._json import JSONError, JSONValue
 from ._progress import PROGRESS_EVERY, progress_line
 from .result import WaitResult, WaitTimeout
@@ -50,8 +50,8 @@ class Wait:
         while True:
             status = "the API does not answer"
             try:
-                st = self._k8s.api.node_status(self._k8s.ctx.with_timeout(30), name)
-            except KubeError as e:
+                st = node_status(self._k8s.get("v1", "Node", name) or {})
+            except Error as e:
                 last: JSONValue = str(e)
             else:
                 last = st.to_json()
@@ -84,8 +84,16 @@ class Wait:
         while True:
             state: dict[str, Any] = {}
             try:
-                states = self._k8s.api.pods_on_node(self._k8s.ctx.with_timeout(60), name, namespace or "")
-            except KubeError as e:
+                states = pod_states(
+                    self._k8s.list(
+                        "v1",
+                        "Pod",
+                        namespace=namespace,
+                        all_namespaces=namespace is None,
+                        field_selector=f"spec.nodeName={name}",
+                    )
+                )
+            except Error as e:
                 state["error"] = str(e)
             else:
                 unsettled = [p for p in states if not p.settled]
@@ -137,7 +145,7 @@ class Wait:
         """True if the API reports a boot ID other than old_boot_id."""
         try:
             current = self._k8s.boot_id(node)
-        except (KtestError, JSONError):
+        except (Error, JSONError):
             return False  # the API can be unreachable while the node reboots
         return bool(current) and current != old_boot_id
 

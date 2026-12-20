@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from ktest_api import Json, KtestError
+from ktest_api import Json, Error
 
 # The client ID and secret of fly. Concourse accepts them for the password grant. They are public.
 _FLY_CLIENT = "Basic " + base64.b64encode(b"fly:Zmx5").decode()
@@ -41,7 +41,7 @@ class Concourse:
         """The log text of a build of a job, or None if the build does not exist. attempt 0 is the
         build itself. attempt N is its Nth rerun (Concourse names it build.N).
 
-        Raises KtestError if the login fails or Concourse does not answer."""
+        Raises Error if the login fails or Concourse does not answer."""
         name = str(build) if attempt == 0 else f"{build}.{attempt}"
         team, pipeline, job, name = (urllib.parse.quote(p, safe="") for p in (self.team, pipeline, job, name))
         path = f"/api/v1/teams/{team}/pipelines/{pipeline}/jobs/{job}/builds/{name}"
@@ -66,9 +66,9 @@ class Concourse:
             if e.code == 404:
                 return None
             body = e.read(300).decode(errors="replace").strip()
-            raise KtestError(f"concourse {self.url}: GET {path}: {e.code} {e.reason}: {body or 'no message'}") from e
+            raise Error(f"concourse {self.url}: GET {path}: {e.code} {e.reason}: {body or 'no message'}") from e
         except (urllib.error.URLError, OSError) as e:
-            raise KtestError(f"concourse {self.url}: GET {path}: {e}") from e
+            raise Error(f"concourse {self.url}: GET {path}: {e}") from e
         assert isinstance(res, http.client.HTTPResponse)
         return res
 
@@ -88,11 +88,11 @@ class Concourse:
                 answer = Json(json.load(res))
         except urllib.error.HTTPError as e:
             body = e.read(300).decode(errors="replace").strip()
-            raise KtestError(
+            raise Error(
                 f"concourse {self.url}: login as {self.username}: {e.code} {e.reason}: {body or 'no message'}"
             ) from e
         except (urllib.error.URLError, OSError) as e:
-            raise KtestError(f"concourse {self.url}: login as {self.username}: {e}") from e
+            raise Error(f"concourse {self.url}: login as {self.username}: {e}") from e
         self._token = answer.str("access_token")  # the API refuses the ID token (Concourse 7.11)
         return self._token
 

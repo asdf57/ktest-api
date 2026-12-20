@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, get_args
 
 from . import _values
-from ._current import InvalidValue, KtestError
+from ._current import InvalidValue, Error
 from . import _inventory as inv
 from ._kube import Client as KubeClient
 from ._kube import ListOptions, Ref, StatusError, applyable, decode
@@ -72,7 +72,7 @@ class Pod:
 
     @classmethod
     def from_raw(cls, raw: Json, nodes: "Nodes | None" = None) -> "Pod":
-        """The pod of an API object. Without nodes, run() raises KtestError."""
+        """The pod of an API object. Without nodes, run() raises Error."""
         main = raw.objs("status", "containerStatuses")
         statuses = raw.objs("status", "initContainerStatuses") + main
         deleting = bool(raw.str("metadata", "deletionTimestamp", default=""))
@@ -108,12 +108,12 @@ class Pod:
     def netns(self) -> NetNS:
         """The network namespace of the pod, on its node. ktest-api enters it with nsenter, as root.
 
-        Raises KtestError if the pod is not on a node yet, or if it came from a Kubernetes client without
+        Raises Error if the pod is not on a node yet, or if it came from a Kubernetes client without
         Nodes (use a Platform)."""
         if self._nodes is None:
-            raise KtestError(f"pod {self.label}: no SSH access to its node: get it from Platform.k8s.pods()")
+            raise Error(f"pod {self.label}: no SSH access to its node: get it from Platform.k8s.pods()")
         if not self.node:
-            raise KtestError(f"pod {self.label} is not scheduled on a node")
+            raise Error(f"pod {self.label} is not scheduled on a node")
         return NetNS(self._nodes.get(self.node), self)
 
     @property
@@ -139,28 +139,27 @@ class Kubernetes:
     kubeconfig: the kubeconfig file. Default: $KUBECONFIG, then ~/.kube/config.
     context: the context of the kubeconfig to use. Default: its current-context.
 
-    Raises KtestError if there is no kubeconfig, or if it is not valid."""
+    Raises Error if there is no kubeconfig, or if it is not valid."""
 
     def __init__(self, kubeconfig: str | None = None, *, context: str | None = None) -> None:
         path = kubeconfig or os.environ.get("KUBECONFIG") or "~/.kube/config"
         if not os.path.exists(os.path.expanduser(path)):
-            raise KtestError(f"no kubeconfig at {path}: give kubeconfig or set KUBECONFIG")
-        self.api = KubeClient(abs_path(path), context or "")
-        self.host: str = self.api.host  # the URL of the API server
-        self.ctx = background()
+            raise Error(f"no kubeconfig at {path}: give kubeconfig or set KUBECONFIG")
+        self._api = KubeClient(abs_path(path), context or "")
+        self.host: str = self._api.host  # the URL of the API server
         self.nodes: "Nodes | None" = None  # Nodes(kubernetes=self) sets it: then pod.run works
 
     def version(self) -> str:
         """The version of the API server, for example "v1.31.2".
 
-        Raises KtestError if the API does not answer."""
-        return self.api.server_version(self.ctx.with_timeout(30))
+        Raises Error if the API does not answer."""
+        return self._api.server_version(background().with_timeout(30))
 
     def discover(self) -> builtins.list[inv.Discovered]:
         """The nodes of the cluster, with their addresses (for Nodes(kubernetes=...)).
 
-        Raises KtestError if the API does not answer."""
-        return self.api.discover_nodes(self.ctx.with_timeout(60))
+        Raises Error if the API does not answer."""
+        return self._api.discover_nodes(background().with_timeout(60))
 
     def apply(self, manifest: str | Mapping[str, JSONInput] | Sequence[Mapping[str, JSONInput]]) -> Handle:
         """Server-side apply YAML or JSON text, a dict, or a list of dicts, as it is. handle.undo()
@@ -175,9 +174,9 @@ class Kubernetes:
         objs = decode(text)
         changes: builtins.list[tuple[Ref, JSON | None]] = []
         for obj in objs:
-            ref = self.api.ref_of(self.ctx, obj)
-            old = self.api.get(self.ctx, ref)
-            self.api.apply(self.ctx, obj)
+            ref = self._api.ref_of(background(), obj)
+            old = self._api.get(background(), ref)
+            self._api.apply(background(), obj)
             changes.append((ref, old))
         return Handle(lambda: self._restore(changes))
 
@@ -186,16 +185,16 @@ class Kubernetes:
         an object that did not exist (and wait until it is gone)."""
         for ref, old in reversed(changes):
             if old is None:
-                self.api.delete(self.ctx, ref, RESTORE_DELETE_WAIT, log.info)
+                self._api.delete(background(), ref, RESTORE_DELETE_WAIT, log.info)
             else:
-                self.api.apply(self.ctx, applyable(old))
+                self._api.apply(background(), applyable(old))
 
     def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> Json | None:
         """The object, or None if it does not exist.
 
         Raises InvalidValue for an apiVersion, a kind, a name or a namespace of a wrong form."""
         _values.object_ref(api_version, kind, name, namespace)
-        found = self.api.get(self.ctx, Ref(api_version, kind, name, namespace or ""))
+        found = self._api.get(background(), Ref(api_version, kind, name, namespace or ""))
         return Json(found) if found is not None else None
 
     def logs(
@@ -206,7 +205,7 @@ class Kubernetes:
         gives the log of the last container that ended, for example before a restart. None if the pod
         does not exist.
 
-        Raises InvalidValue for a namespace, a pod or a container name of a wrong form. Raises KtestError
+        Raises InvalidValue for a namespace, a pod or a container name of a wrong form. Raises Error
         if the API refuses, for example when there is no earlier container."""
         _values.object_ref("v1", "Pod", pod, namespace)
         if container is not None:
@@ -217,7 +216,7 @@ class Kubernetes:
         ns, name = urllib.parse.quote(namespace, safe=""), urllib.parse.quote(pod, safe="")
         path = f"/api/v1/namespaces/{ns}/pods/{name}/log"
         try:
-            data = self.api.request_bytes(self.ctx, "GET", path, {k: v for k, v in query.items() if v})
+            data = self._api.request_bytes(background(), "GET", path, {k: v for k, v in query.items() if v})
         except StatusError as e:
             if is_not_found(e) and self.get("v1", "Pod", pod, namespace) is None:
                 return None
@@ -240,7 +239,7 @@ class Kubernetes:
         opts = ListOptions(
             api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector or ""
         )
-        return [Json(get_dict(i)) for i in self.api.list(self.ctx, opts)]
+        return [Json(get_dict(i)) for i in self._api.list(background(), opts)]
 
     def pods(
         self,
@@ -318,28 +317,28 @@ class Kubernetes:
         """Patch an object (type "merge", "strategic" or "json"). For a merge or a strategic patch,
         handle.undo() sets the old values of the changed keys again, with a merge patch.
 
-        Raises InvalidValue for a reference or a type of a wrong form. Raises KtestError from
+        Raises InvalidValue for a reference or a type of a wrong form. Raises Error from
         handle.undo() for a json patch: it has no undo."""
         _values.object_ref(api_version, kind, name, namespace)
         _values.one_of(type, ("merge", "strategic", "json"), "patch type")
         body = plain(patch)
         ref = Ref(api_version, kind, name, namespace or "")
-        old = self.api.get(self.ctx, ref)
-        self.api.patch(self.ctx, ref, type, body)
+        old = self._api.get(background(), ref)
+        self._api.patch(background(), ref, type, body)
         return Handle(lambda: self._unpatch(ref, type, old or {}, body))
 
     def _unpatch(self, ref: Ref, type: str, old: JSONValue, body: JSONValue) -> None:
         """Set the old values of the keys that a patch changed, with a merge patch."""
         if type == "json":
-            raise KtestError(f"{ref.kind} {ref.name}: a json patch has no undo")
-        self.api.patch(self.ctx, ref, "merge", inverse_merge(old, body))
+            raise Error(f"{ref.kind} {ref.name}: a json patch has no undo")
+        self._api.patch(background(), ref, "merge", inverse_merge(old, body))
 
     def delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Duration = 0) -> None:
         """Delete the object. With wait, wait until it is gone.
 
         Raises InvalidValue for an apiVersion, a kind, a name or a namespace of a wrong form."""
         _values.object_ref(api_version, kind, name, namespace)
-        self.api.delete(self.ctx, Ref(api_version, kind, name, namespace or ""), seconds(wait))
+        self._api.delete(background(), Ref(api_version, kind, name, namespace or ""), seconds(wait))
 
     def scale(self, kind: ScaleKind, name: str, namespace: str, replicas: int) -> Handle:
         """Set the replicas of a Deployment, StatefulSet or ReplicaSet. handle.undo() sets the old

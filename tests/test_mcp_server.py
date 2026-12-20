@@ -10,7 +10,7 @@ from unittest import mock
 from _fake import SDKTestCase
 from mcp.server.mcpserver.exceptions import ToolError
 
-from ktest_api import Json, KtestError, Result
+from ktest_api import Json, Error, Result
 from ktest_api import Journal
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.mcp_server import ReadTools, WriteTools, ask, build, event_row, file_refusal, node_row, tool_names
@@ -45,7 +45,7 @@ HOSTILE = "x'; touch /tmp/pwned #$(id)`id`\n--output=/tmp/pwned"
 
 
 def fail() -> None:
-    raise KtestError("node1: journalctl: no permission")
+    raise Error("node1: journalctl: no permission")
 
 
 def answer_exec(cmd: str | list[str], **_: object) -> Result:

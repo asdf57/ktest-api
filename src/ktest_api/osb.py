@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
-from ktest_api import Duration, Json, KtestError, Node, seconds
+from ktest_api import Duration, Json, Error, Node, seconds
 
 
 @dataclass(frozen=True)
@@ -45,7 +45,7 @@ class Osb:
     def entry(self, node: Node, timeout: float = 30) -> OsbEntry:
         """The entry of the node: GET <url>/nodes/<node name>.
 
-        Raises KtestError if the API does not answer, or if the answer is not a JSON object."""
+        Raises Error if the API does not answer, or if the answer is not a JSON object."""
         url = f"{self.url}/nodes/{urllib.parse.quote(node.name)}"
         context = None
         if url.startswith("https:"):
@@ -56,9 +56,9 @@ class Osb:
             with urllib.request.urlopen(url, timeout=timeout, context=context) as response:
                 found = json.loads(response.read().decode())
         except (OSError, ValueError) as e:  # URLError and HTTPError are OSErrors. Invalid JSON is a ValueError.
-            raise KtestError(f"OSB entry of {node.name}: GET {url}: {e}") from e
+            raise Error(f"OSB entry of {node.name}: GET {url}: {e}") from e
         if not isinstance(found, dict):
-            raise KtestError(f"OSB entry of {node.name}: GET {url}: the answer is not a JSON object")
+            raise Error(f"OSB entry of {node.name}: GET {url}: the answer is not a JSON object")
         raw = Json(found)
         return OsbEntry(lom=raw.str("lom"), raw=raw)
 
@@ -67,15 +67,15 @@ class Osb:
         machine. It returns when the script ends. It does not wait for the new boot:
         node.reboot(via=lambda: o.cold_boot(node)) does.
 
-        Raises KtestError if the entry is not available, or if the script fails."""
+        Raises Error if the entry is not available, or if the script fails."""
         cmd = [self.cold_boot_script, self.entry(node).lom]
         try:
             done = subprocess.run(cmd, capture_output=True, text=True, timeout=seconds(timeout), check=False)
         except (OSError, subprocess.TimeoutExpired) as e:
-            raise KtestError(f"cold boot of {node.name}: {shlex.join(cmd)}: {e}") from e
+            raise Error(f"cold boot of {node.name}: {shlex.join(cmd)}: {e}") from e
         if done.returncode != 0:
             cause = done.stderr.strip() or done.stdout.strip() or "no output"
-            raise KtestError(f"cold boot of {node.name}: {shlex.join(cmd)} exited {done.returncode}: {cause[:500]}")
+            raise Error(f"cold boot of {node.name}: {shlex.join(cmd)} exited {done.returncode}: {cause[:500]}")
 
 
 __all__ = ["Osb", "OsbEntry"]
