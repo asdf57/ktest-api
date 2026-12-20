@@ -12,7 +12,8 @@ containerd 2 speaks only CRI v1. Then the method raises CommandFailed with the c
 
 crictl needs root. Thus each method uses sudo.
 
-The times are seconds since the boot of the node, as in node.systemd.unit_timeline(). A negative time is before the boot.
+The times are seconds since the boot of the node, as in node.systemd.unit_timeline(). A negative time is before
+the boot.
 For example, an exited container of the last boot has a negative time.
 """
 
