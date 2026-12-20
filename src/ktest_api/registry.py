@@ -100,7 +100,7 @@ class Image:
                 manifest). The image is the object of the call, so this is NotFound also for a question.
             RegistryError: the registry refuses the image, the manifest, a layer or the token (.code), the
                 image has no manifest for the platform, or the data is not correct (a wrong digest, a manifest
-                that is not a JSON object, a layer that is not a tar or is zstd, more than 16 links).
+                that is not a JSON object, a layer that is not a tar or is zstd).
             Unreachable: the registry does not answer.
             WaitTimeout: the registry does not answer in time."""
         return self._manifest[0]
@@ -110,14 +110,15 @@ class Image:
 
         Returns:
             The content, or None if the image exists but has no regular file at the path: no file, a
-            directory, a device, a file that a whiteout removes, or a link to a path that does not exist.
+            directory, a device, a file that a whiteout removes, a link to a path that does not exist, or
+            more than 16 links in a row.
 
         Raises:
             NotFound: the registry has no image with this name and tag or digest (HTTP 404 for the
                 manifest). The image is the object of the call, so this is NotFound also for a question.
             RegistryError: the registry refuses the image, the manifest, a layer or the token (.code), the
                 image has no manifest for the platform, or the data is not correct (a wrong digest, a manifest
-                that is not a JSON object, a layer that is not a tar or is zstd, more than 16 links).
+                that is not a JSON object, a layer that is not a tar or is zstd).
             Unreachable: the registry does not answer.
             WaitTimeout: the registry does not answer in time."""
         found = self._find(path)
@@ -128,10 +129,10 @@ class Image:
 
         Raises:
             NotFound: the registry has no image with this name and tag or digest (HTTP 404 for the
-                manifest), or the image has no regular file at the path.
+                manifest), or the image has no regular file at the path (as file() gives None).
             RegistryError: the registry refuses the image, the manifest, a layer or the token (.code), the
                 image has no manifest for the platform, or the data is not correct (a wrong digest, a manifest
-                that is not a JSON object, a layer that is not a tar or is zstd, more than 16 links).
+                that is not a JSON object, a layer that is not a tar or is zstd).
             Unreachable: the registry does not answer.
             WaitTimeout: the registry does not answer in time.
             Error: dest cannot be written."""
@@ -206,10 +207,10 @@ class Image:
 
     def _find(self, path: str) -> tuple[bytes, int] | None:
         """The data and the mode of the regular file at the path. It follows symbolic links and hard
-        links inside the image. Returns None if the image has no regular file at the path.
+        links inside the image. Returns None if the image has no regular file at the path, also after
+        more than _MAX_LINKS links in a row.
 
-        Raises RegistryError if there are more than _MAX_LINKS links, and NotFound, RegistryError,
-        Unreachable or WaitTimeout as _manifest and _search do."""
+        Raises NotFound, RegistryError, Unreachable or WaitTimeout as _manifest and _search do."""
         path = posixpath.normpath("/" + path).lstrip("/")
         layers = items(self._manifest[1], "layers")
         for _ in range(_MAX_LINKS):
@@ -221,7 +222,7 @@ class Image:
             if found is not None or target is None:
                 return found
             path = target
-        raise RegistryError(f"{self.name}: more than {_MAX_LINKS} links for {path}", self.name)
+        return None
 
     def _search(self, layer: dict[str, Any], path: str) -> tuple[tuple[bytes, int] | None, str | None, bool]:
         """Search one layer for the path. Returns (the file, the path of a link to follow, stop).

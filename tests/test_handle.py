@@ -8,7 +8,7 @@ from typing import Any, override
 from _fake import SDKTestCase
 from test_nodes import NODES
 
-from ktest_api import Error, NotFound, Result
+from ktest_api import InvalidValue, NotFound, Result
 from ktest_api.kubernetes import inverse_merge
 
 
@@ -62,12 +62,11 @@ class K8sHandleTest(SDKTestCase):
         h.undo()
         self.assertEqual(self.calls[-1][1]["patch"], {"spec": {"unschedulable": None}})
 
-    def test_a_json_patch_has_no_undo(self) -> None:
-        self.answer("k8s_get", {"spec": {}})
-        self.answer("k8s_patch", {})
-        h = self.t.k8s.patch("v1", "Node", "w1", [{"op": "remove", "path": "/x"}], type="json")
-        with self.assertRaisesRegex(Error, "no undo"):
-            h.undo()
+    def test_a_json_patch_is_refused_before_anything_is_sent(self) -> None:
+        patch: Any = [{"op": "remove", "path": "/x"}]  # a JSON patch is a list: ty does not allow it
+        with self.assertRaisesRegex(InvalidValue, "a JSON patch cannot be undone"):
+            self.t.k8s.patch("v1", "Node", "w1", patch, type="json")
+        self.assertEqual([m for m, _ in self.calls if m.startswith("k8s_")], [])
 
 
 class ReplaceFileTest(SDKTestCase):
@@ -95,6 +94,28 @@ class ReplaceFileTest(SDKTestCase):
             self.node.restore_file(str(self.path))
         self.node.restore_file(str(self.path), ignore_not_found=True)  # no original: nothing to do
         self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), ["conf"])
+
+    def test_a_path_with_a_single_quote(self) -> None:
+        path = self.path.parent / "it's a conf"
+        path.write_text("old\n", encoding="utf-8")
+        h = self.node.replace_file(str(path), b"new\n")
+        self.assertEqual(path.read_text(encoding="utf-8"), "new\n")
+        h.undo()
+        self.assertEqual(path.read_text(encoding="utf-8"), "old\n")
+        self.assertEqual(sorted(p.name for p in path.parent.iterdir()), ["conf", "it's a conf"])
+
+    def test_a_missing_path_raises_not_found(self) -> None:
+        missing = self.path.parent / "nosuch"
+        with self.assertRaisesRegex(NotFound, "nosuch does not exist"):
+            self.node.replace_file(str(missing), b"new\n")
+        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), ["conf"])
+
+    def test_a_bad_mode_runs_nothing(self) -> None:
+        for mode in ("rw-r--r--", "0999", "644; id", ""):
+            with self.assertRaises(InvalidValue):
+                self.node.replace_file(str(self.path), b"new\n", mode=mode)
+        self.assertEqual([m for m, _ in self.calls if m == "exec"], [])
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "old\n")
 
 
 def _run_here(cmd: str | list[str], stdin: str | None = None, **_: object) -> Result:

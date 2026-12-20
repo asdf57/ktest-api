@@ -209,9 +209,7 @@ class NodeJournal:
 
         Raises:
             InvalidValue: since/until is in seconds and boot is None; grep or group is not a valid regexp;
-                or a unit name, a priority or a time string has a wrong form. With since/until in
-                seconds, the check of a unit, a priority or a time string comes after the command that
-                reads the start of the boot.
+                or a unit name, a priority or a time string has a wrong form. Nothing runs then.
             CommandFailed: journalctl fails, and its stderr has a line that is not in JOURNAL_NOTES.
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
@@ -221,6 +219,13 @@ class NodeJournal:
             grouping = re.compile(group) if group else None
         except re.error as e:
             raise InvalidValue(f"{self._node.name}: not a valid regexp: {e}") from e
+        for unit in units or []:
+            _values.unit_name(unit)
+        if priority:
+            _values.priority(priority)
+        for value in (since, until):
+            if isinstance(value, str):
+                _values.journal_time(value)
         base = None
         if isinstance(since, (int, float)) or isinstance(until, (int, float)):
             if boot is None:

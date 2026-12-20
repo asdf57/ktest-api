@@ -43,6 +43,7 @@ from ktest_api import (
     WaitTimeout,
 )
 from ktest_api import errors
+from ktest_api.kubernetes import Event, K8sNode, Workload
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.ansible import Ansible, InventoryEntry
 from ktest_api.concourse import Concourse
@@ -113,6 +114,7 @@ POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "sp
 LOST_POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "spec": {"nodeName": "gone"}})
 PENDING = {"metadata": {"name": "a", "namespace": "n"}, "status": {"phase": "Pending"}}
 NODES = [SiteNode("w1", "10.0.0.3", in_cluster=True)]
+NO_PATH = {"test -e": fails("", 1)}  # a sysfs path that is not there: the device or the interface is gone
 
 
 class Exec:
@@ -268,16 +270,20 @@ CONTRACT: dict[str, Entry] = {
     "Ansible.group_vars": Entry("question", static="runs ansible-inventory on a file: tests/test_inventory.py"),
     # Data classes and builders: they read data in memory and run nothing.
     "BootTimeline.since": OTHER,
-    "Event.from_raw": OTHER,
+    "Event.from_raw": Entry("other", corrupt=Case(lambda e: Event.from_raw({"count": "many"}), expect=JSONError)),
     "Journal.first": OTHER,
-    "K8sNode.from_raw": OTHER,
+    "K8sNode.from_raw": Entry(
+        "other", corrupt=Case(lambda e: K8sNode.from_raw({"spec": {"taints": "x"}}), expect=JSONError)
+    ),
     "K8sNode.to_json": OTHER,
-    "Pod.from_raw": OTHER,
+    "Pod.from_raw": Entry("other", corrupt=Case(lambda e: Pod.from_raw({"status": {"podIPs": [1]}}), expect=JSONError)),
     "Pod.label": OTHER,
     "Pod.runtime_uid": OTHER,
     "Pod.running": OTHER,
     "Workload.rolled_out": OTHER,
-    "Workload.from_raw": OTHER,
+    "Workload.from_raw": Entry(
+        "other", corrupt=Case(lambda e: Workload.from_raw({"spec": {"replicas": "x"}}), expect=JSONError)
+    ),
     "Shield.from_raw": OTHER,
     "Reference.parse": OTHER,
     "Result.ok": OTHER,
@@ -320,16 +326,23 @@ CONTRACT: dict[str, Entry] = {
     "Device.interfaces": Entry(
         "question",
         missing=Case(lambda e: device(e, "pf").interfaces(), run({"ls -1": fails("No such file or directory", 2)}), []),
+        gone=Case(
+            lambda e: device(e, "pf").interfaces(), run({"ls -1": fails("No such file", 2), **NO_PATH}), NotFound
+        ),
         failure=Case(lambda e: device(e, "pf").interfaces(), run({"ls -1": DENIED}), CommandFailed),
     ),
     "Device.pf": Entry(
         "question",
         missing=Case(lambda e: device(e, "pf").pf(), expect=None),
+        gone=Case(lambda e: device(e, "vf").pf(), run(NO_PATH), NotFound),
         failure=Case(lambda e: device(e, "vf").pf(), run({"readlink": DENIED}), CommandFailed),
     ),
     "Device.vf_count": Entry(
         "question",
         missing=Case(lambda e: device(e, "vf").vf_count(), expect=None),
+        gone=Case(
+            lambda e: device(e, "pf").vf_count(), run({"sriov_numvfs": fails("No such file"), **NO_PATH}), NotFound
+        ),
         failure=Case(lambda e: device(e, "pf").vf_count(), run({"sriov_numvfs": DENIED}), CommandFailed),
         corrupt=Case(lambda e: device(e, "pf").vf_count(), run({"sriov_numvfs": ok("x\n")}), JSONError),
     ),
@@ -341,12 +354,18 @@ CONTRACT: dict[str, Entry] = {
     "Device.devlink_info": Entry(
         "question",
         missing=Case(lambda e: device(e, "device", bus="virtio").devlink_info(), expect=None),
+        gone=Case(
+            lambda e: device(e, "pf").devlink_info(), run({"devlink": fails("No such device"), **NO_PATH}), NotFound
+        ),
         failure=Case(lambda e: device(e, "pf").devlink_info(), run({"devlink": DENIED}), CommandFailed),
         corrupt=Case(lambda e: device(e, "pf").devlink_info(), run({"devlink": ok("x")}), JSONError),
     ),
     "Device.devlink_params": Entry(
         "question",
         missing=Case(lambda e: device(e, "device", bus="virtio").devlink_params(), expect=[]),
+        gone=Case(
+            lambda e: device(e, "pf").devlink_params(), run({"devlink": fails("No such device"), **NO_PATH}), NotFound
+        ),
         failure=Case(lambda e: device(e, "pf").devlink_params(), run({"devlink": DENIED}), CommandFailed),
     ),
     "Device.mlx": Entry(
@@ -356,11 +375,13 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Mlx.firmware": Entry(
         "question",
+        gone=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").firmware(), run({"mstflint": fails("x"), **NO_PATH}), NotFound),
         failure=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").firmware(), run({"mstflint": DENIED}), CommandFailed),
         static="the card is the object that is called: there is nothing to miss",
     ),
     "Mlx.config": Entry(
         "question",
+        gone=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").config(), run({"mlxconfig": fails("x"), **NO_PATH}), NotFound),
         failure=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").config(), run({"mlxconfig": DENIED}), CommandFailed),
         static="the card is the object that is called: there is nothing to miss",
     ),
@@ -414,6 +435,7 @@ CONTRACT: dict[str, Entry] = {
     "Interface.device": Entry(
         "question",
         missing=Case(lambda e: eth(e).device(), run({"ip -j -d addr": ok(IP_ADDR)}), None),
+        gone=Case(lambda e: eth(e).device(), run({"ip -j -d addr": ok(IP_ADDR), **NO_PATH}), NotFound),
         failure=Case(lambda e: eth(e).device(), run({"ip -j -d addr": ok(IP_ADDR), "readlink": DENIED}), CommandFailed),
     ),
     # The inventory
@@ -698,8 +720,13 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Node.replace_file": Entry(
         "action",
+        missing=Case(
+            lambda e: w1(e).replace_file("/x", b"new"),
+            run({"mountinfo": fails("ktest-api: /x does not exist on w1")}),
+            NotFound,
+        ),
         failure=Case(lambda e: w1(e).replace_file("/x", b"new"), run({"mountinfo": DENIED}), CommandFailed),
-        static="it makes the new file: no object to miss",
+        bad=Case(lambda e: w1(e).replace_file("/x", b"new", mode="rw-r--r--"), expect=InvalidValue),
     ),
     "Node.restore_file": Entry(
         "action",

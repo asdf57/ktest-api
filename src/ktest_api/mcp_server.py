@@ -35,7 +35,7 @@ from .node import Node
 from .kubernetes import Event
 from ._values import RestartKind, Table
 from .concourse import Concourse
-from .errors import Error
+from .errors import Error, JSONError
 from .platform import Platform
 
 P = ParamSpec("P")
@@ -118,6 +118,38 @@ def ask(fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
         return fn(*args, **kwargs)
     except Error as e:
         raise ToolError(str(e)) from e
+
+
+def parse_meminfo(node: str, text: str) -> dict[str, int]:
+    """Read /proc/meminfo: "Name:   1234 kB" lines.
+
+    Returns:
+        The values in MiB, by name. An empty text gives {}.
+
+    Raises:
+        JSONError: a line has no colon, or its value is not a number."""
+    found: dict[str, int] = {}
+    for line in text.splitlines():
+        name, sep, value = line.partition(":")
+        words = value.split()
+        if not sep or not words or not words[0].isdigit():
+            raise JSONError(f"{node}: /proc/meminfo: a line of a wrong form: {line[:100]!r}")
+        found[name.strip()] = int(words[0]) // 1024
+    return found
+
+
+def parse_loadavg(node: str, text: str) -> dict[str, str]:
+    """Read /proc/loadavg: "0.10 0.20 0.30 1/234 5678".
+
+    Returns:
+        The load of 1, 5 and 15 minutes, and the running and the total count of tasks.
+
+    Raises:
+        JSONError: the text has fewer than 4 fields."""
+    words = text.split()
+    if len(words) < 4:
+        raise JSONError(f"{node}: /proc/loadavg: a wrong form: {text[:100]!r}")
+    return {"1m": words[0], "5m": words[1], "15m": words[2], "running/total": words[3]}
 
 
 def as_dicts(items: list[Any]) -> list[dict[str, Any]]:
@@ -341,16 +373,16 @@ class ReadTools:
             not have it.
 
         Raises:
-            ToolError: the node is not in the site. A failure of ktest-api (SSH, a command, the API, the time)
-                also gives a ToolError with its message."""
+            ToolError: the node is not in the site, or /proc/meminfo or /proc/loadavg has a wrong form. A
+                failure of ktest-api (SSH, a command, the API, the time) also gives a ToolError with its
+                message."""
         n = self._node(node)
-        meminfo = ask(n.file, "/proc/meminfo") or ""
-        mem = {k: int(v.split()[0]) // 1024 for k, v in (line.split(":", 1) for line in meminfo.splitlines())}
-        load = (ask(n.file, "/proc/loadavg") or "").split()
+        mem = ask(parse_meminfo, n.name, ask(n.file, "/proc/meminfo") or "")
+        load = ask(parse_loadavg, n.name, ask(n.file, "/proc/loadavg") or "")
         keys = ("MemTotal", "MemAvailable", "Cached", "SwapTotal", "SwapFree")
         return {
             "memory_mib": {k: mem.get(k) for k in keys},
-            "load": {"1m": load[0], "5m": load[1], "15m": load[2], "running/total": load[3]},
+            "load": load,
             "cpus_online": (ask(n.file, "/sys/devices/system/cpu/online") or "").strip(),
             "pressure": {x: ask(n.file, f"/proc/pressure/{x}") for x in PRESSURE},
         }

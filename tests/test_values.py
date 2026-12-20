@@ -75,6 +75,9 @@ class MethodTest(SDKTestCase):
             lambda: self.node.journal.entries(units=["kubelet; id"]),
             lambda: self.node.journal.entries(priority="high"),
             lambda: self.node.journal.entries(since="$(id)"),
+            lambda: self.node.journal.entries(since=10, units=["kubelet; id"]),  # before the start of the boot
+            lambda: self.node.journal.entries(since=10, priority="high"),
+            lambda: self.node.journal.entries(since=10, until="$(id)"),
             lambda: self.node.dpkg.packages("--admindir=/tmp"),
             lambda: self.node.dpkg.package("kube*"),
             lambda: self.node.dpkg.files("--admindir=/tmp"),

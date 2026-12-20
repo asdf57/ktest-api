@@ -65,3 +65,71 @@ def items(value: Any, *path: str | int) -> list[dict[str, Any]]:
     gives []. Items that are not objects are left out. Raises nothing."""
     found = dig(value, *path, default=[])
     return [v for v in found if isinstance(v, dict)] if isinstance(found, list) else []
+
+
+def _at(raw: Any, what: str, path: tuple[str, ...], kind: type) -> Any:
+    """Returns the value at a path of object keys in an API object, or kind() if a part of the path is
+    missing or null. what names the object in the error. Raises JSONError if a part of the path is not an
+    object, or the value is not of the kind."""
+    value = raw
+    for i, key in enumerate(path):
+        if value is None:
+            return kind()
+        if not isinstance(value, dict):
+            where = ".".join(path[:i]) or "the object"
+            raise JSONError(f"{what}: {where} is not an object: {str(value)[:100]!r}")
+        value = value.get(key)
+    if value is None:
+        return kind()
+    if not isinstance(value, kind):
+        where = ".".join(path) or "the object"
+        raise JSONError(f"{what}: {where} is not a {kind.__name__}: {str(value)[:100]!r}")
+    return value
+
+
+def field_dict(raw: Any, what: str, *path: str) -> dict[str, Any]:
+    """Returns the object at a path of keys in an API object, or {} if a part is missing or null. Raises
+    JSONError if a part of the path, or the value, is not an object."""
+    return _at(raw, what, path, dict)
+
+
+def field_list(raw: Any, what: str, *path: str) -> list[dict[str, Any]]:
+    """Returns the list of objects at a path of keys in an API object, or [] if a part is missing or null.
+    Raises JSONError if a part of the path is not an object, the value is not a list, or an item is not
+    an object."""
+    found = _at(raw, what, path, list)
+    for item in found:
+        if not isinstance(item, dict):
+            raise JSONError(f"{what}: an item of {'.'.join(path)} is not an object: {str(item)[:100]!r}")
+    return found
+
+
+def field_int(value: Any, what: str, name: str, default: int = 0) -> int:
+    """Returns a count of an API object as an int, or default if the value is missing, null or "". name
+    names the field in the error. Raises JSONError if the value is not a whole number."""
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool) or isinstance(value, float) and not value.is_integer():
+        raise JSONError(f"{what}: {name} is not a whole number: {value!r}")
+    try:
+        return int(value)
+    except (TypeError, ValueError) as e:
+        raise JSONError(f"{what}: {name} is not a whole number: {str(value)[:100]!r}") from e
+
+
+def field_values(raw: Any, what: str, *path: str) -> list[Any]:
+    """Returns the list at a path of keys in an API object, or [] if a part is missing or null. Raises
+    JSONError if a part of the path is not an object, or the value is not a list."""
+    return _at(raw, what, path, list)
+
+
+def api_object(raw: Any, kind: str) -> tuple[dict[str, Any], str]:
+    """Returns the API object and its name for an error message, for example "Pod demo/a". kind is the
+    kind if the object does not tell it. Raises JSONError if raw is not an object."""
+    kind = str(dig(raw, "kind", default=kind))
+    namespace = dig(raw, "metadata", "namespace", default="")
+    name = dig(raw, "metadata", "name", default="?")
+    what = f"{kind} {namespace}/{name}" if namespace else f"{kind} {name}"
+    if not isinstance(raw, dict):
+        raise JSONError(f"{kind}: the API object is not a JSON object: {str(raw)[:100]!r}")
+    return raw, what

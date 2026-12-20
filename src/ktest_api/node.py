@@ -28,6 +28,7 @@ from .cri import Cri
 from .errors import CommandFailed, Error, InvalidValue, JSONError, NotFound, Unreachable, WaitTimeout
 from .device import ALL_DEVICES, Device, parse_devices
 from . import _inventory as inv
+from . import _values
 from .ansible import Ansible, InventoryEntry
 from ._proc import Deadline, timestamp
 from ._ssh import Client as SSHClient
@@ -459,30 +460,43 @@ class Node:
             undo() tries again.
 
         Raises:
-            CommandFailed: `path` does not exist (ln fails), a file is mounted over `path`, the original of
-                an earlier replace_file is still there (call restore_file first), or a write, check or
-                rename fails. The new file is removed in each case.
+            InvalidValue: `mode` is not an octal file mode, for example "0644". Nothing runs.
+            NotFound: `path` does not exist. Nothing changes.
+            CommandFailed: a file is mounted over `path`, the original of an earlier replace_file is still
+                there (call restore_file first), or a write, check, link or rename fails. The new file is
+                removed in each case.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time (60 seconds; 300 seconds for the write)."""
+        _values.file_mode(mode)
         q = shlex.quote(path)
         new, orig = _replace_paths(path)
-        self.run(
-            f"if grep -q ' {path} ' /proc/self/mountinfo; then echo 'a file is mounted over {path}' >&2;"
-            f" exit 3; fi\nif [ -e {orig} ]; then echo '{orig} exists: an earlier replace_file of"
-            f" {path} is not restored (call restore_file)' >&2; exit 3; fi",
+        missing = f"ktest-api: {path} does not exist on {self.name}"
+        mounted = f"a file is mounted over {path}"
+        restore = f"an earlier replace_file of {path} is not restored (call restore_file)"
+        res = self.run(
+            f"if [ ! -e {q} ]; then echo {shlex.quote(missing)} >&2; exit 1; fi\n"
+            f"if grep -qF -- {shlex.quote(f' {path} ')} /proc/self/mountinfo; then"
+            f" echo {shlex.quote(mounted)} >&2; exit 3; fi\n"
+            f"if [ -e {orig} ]; then echo {shlex.quote(restore)} >&2; exit 3; fi",
             sudo=True,
+            check=False,
         )
+        if res.rc == 1 and res.stderr.strip() == missing:
+            raise NotFound(missing.removeprefix("ktest-api: "))
+        if not res.ok:
+            raise CommandFailed(self.name, f"replace_file {path}: the checks", res)
         sha = hashlib.sha256(content).hexdigest()
         try:
             self.run(
-                f"set -e\nbase64 -d > {new}\nchmod {mode} {new}\necho '{sha}  {new}' | sha256sum -c >/dev/null",
+                f"set -e\nbase64 -d > {new}\nchmod {mode} -- {new}\n"
+                f"printf '%s  %s\\n' {sha} {new} | sha256sum -c >/dev/null",
                 stdin=base64.b64encode(content).decode(),
                 timeout=300,
                 sudo=True,
             )
-            self.run(f"set -e\nln {q} {orig}\nmv -f {new} {q}", sudo=True)
+            self.run(f"set -e\nln -- {q} {orig}\nmv -f -- {new} {q}", sudo=True)
         finally:
-            self.run(f"rm -f {new}", sudo=True, check=False)
+            self.run(f"rm -f -- {new}", sudo=True, check=False)
         return Handle(lambda: self.restore_file(path))
 
     def restore_file(self, path: str, ignore_not_found: bool = False) -> None:

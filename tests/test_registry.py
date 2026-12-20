@@ -138,6 +138,8 @@ class RegistryTest(unittest.TestCase):
                 _link("usr/bin/tool", "../../bin/tool"),
                 _link("lib", "data"),
                 _link("bin/hard", "bin/tool", tarfile.LNKTYPE),
+                _link("loop/a", "b"),
+                _link("loop/b", "a"),
                 _dir("bin"),
             ]
         )
@@ -161,6 +163,11 @@ class RegistryTest(unittest.TestCase):
     def test_a_directory_or_a_missing_file_is_none(self) -> None:
         self.assertIsNone(self.image.file("/bin"))
         self.assertIsNone(self.image.file("/no/such/file"))
+
+    def test_more_than_16_links_is_none(self) -> None:
+        self.assertIsNone(self.image.file("/loop/a"))
+        with self.assertRaisesRegex(NotFound, "no file /loop/a"):
+            self.image.extract("/loop/a", "/nonexistent/dest")
 
     def test_extract_writes_the_file_with_its_mode(self) -> None:
         with tempfile.TemporaryDirectory() as d:

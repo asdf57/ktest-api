@@ -165,7 +165,7 @@ class Package:
 
         Returns:
             The content, or None if the package exists but has no regular file at the path: no member, a
-            directory, a link to a missing member, or more than 16 links in a row.
+            directory, a link to a path that does not exist, or more than 16 links in a row.
 
         Raises:
             NotFound: the file or the URL of the package does not exist. The package is the object of the
@@ -197,7 +197,7 @@ class Package:
 
         Raises:
             NotFound: the file or the URL of the package does not exist, or the package has no regular
-                file at the path.
+                file at the path (as file() gives None).
             DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
                 correct, or the data is not a .deb file.
             Unreachable: the server does not answer.
@@ -349,13 +349,17 @@ def _get(url: str, timeout: float) -> bytes:
 
 def _decompress(source: str, name: str, data: bytes) -> bytes:
     """Returns the data of a .zst member decompressed, and each other member as it is. Raises DebError if
-    the member is zstd and Python is older than 3.14."""
+    the member is zstd and Python is older than 3.14, or if the zstd data has a wrong form (ZstdError)."""
     if name.endswith(".zst"):
         try:
             zstd = importlib.import_module("compression.zstd")  # Python 3.14 and later
         except ImportError as e:
             raise DebError(f"{source}: {name} is zstd; Python 3.14 or later reads zstd") from e
-        return bytes(zstd.decompress(data))
+        zstd_error = getattr(zstd, "ZstdError", ValueError)  # the module tells its error class
+        try:
+            return bytes(zstd.decompress(data))
+        except zstd_error as e:
+            raise DebError(f"{source}: {name}: the zstd data has a wrong form: {e}") from e
     return data  # tarfile reads gz, xz, bz2 and plain tar itself
 
 

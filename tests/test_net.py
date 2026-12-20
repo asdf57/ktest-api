@@ -3,10 +3,11 @@ probe reads its capture."""
 
 import json
 import unittest
+from typing import override
 
 from types import SimpleNamespace
 
-from ktest_api import CommandFailed, Error, NotFound, Result
+from ktest_api import CommandFailed, Error, NotFound, Result, Unreachable
 from ktest_api.cri import Inspect, Sandbox
 from ktest_api.net import NetNS, Probe, ProbeResult, Target
 
@@ -49,6 +50,18 @@ class _Node:
         if check and not self.result.ok:
             raise CommandFailed(self.name, str(cmd), self.result)
         return self.result
+
+
+class _FailingNode(_Node):
+    """A node whose run() raises one exception."""
+
+    def __init__(self, name: str, error: Exception) -> None:
+        super().__init__(name, Result(0, "", "", 0.0))
+        self.error = error
+
+    @override
+    def run(self, cmd: object, sudo: bool = False, check: bool = True, **__: object) -> Result:
+        raise self.error
 
 
 def _netns(name: str, result: Result) -> NetNS:
@@ -133,6 +146,19 @@ class TestArrivals(unittest.TestCase):
             check = capture(result).expect_path(arrives_on="eth0")
             self.assertFalse(check.ok)
             self.assertIn(why, json.dumps(check.evidence))
+
+
+class ProbeThreadTest(unittest.TestCase):
+    def test_an_exception_of_the_tcpdump_thread_comes_to_the_caller(self) -> None:
+        for error, expected in ((Unreachable("w2: ssh: no route"), Unreachable), (RuntimeError("bug"), Error)):
+            target = NetNS(_FailingNode("w2", error))  # ty: ignore[invalid-argument-type]  # a fake node
+            probe = Probe(_pod(), Target(target, "10.244.2.7"))
+            with self.assertRaises(expected) as caught:
+                probe.run()
+            if expected is Unreachable:
+                self.assertIs(caught.exception, error)
+            else:
+                self.assertIs(caught.exception.__cause__, error)
 
 
 if __name__ == "__main__":

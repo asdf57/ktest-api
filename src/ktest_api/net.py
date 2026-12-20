@@ -23,8 +23,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, override
 
 from . import _values
-from .errors import CommandFailed, InvalidValue, JSONError, NotFound
-from .device import Device, colon_pairs, device_at
+from .errors import CommandFailed, Error, InvalidValue, JSONError, NotFound
+from .device import Device, colon_pairs, device_at, raise_if_gone
 from ._json import dig, items, plain
 
 if TYPE_CHECKING:
@@ -345,19 +345,23 @@ class Interface:
         """The hardware behind the interface: its PCI function (or other bus device).
 
         Returns:
-            The Device, or None for an interface with no device (veth, bridge, vxlan, lo) and for an
-            interface in a pod (nothing runs). The method does not detect an interface that is gone: it
-            then also returns None, because /sys/class/net/<name>/device does not exist.
+            The Device, or None for an interface that exists and has no device (veth, bridge, vxlan, lo),
+            and for an interface in a pod (nothing runs).
 
         Raises:
+            NotFound: the interface does not exist any more: /sys/class/net/<name> is not there.
             InvalidValue: the interface name has a wrong form. Nothing runs.
-            CommandFailed: the shell command that reads /sys fails.
+            CommandFailed: the shell command that reads /sys fails, or `test -e` fails.
             JSONError: the numa_node of the device is not a number.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         if self.netns.pod is not None:
             return None
-        return device_at(self.netns.node, f"/sys/class/net/{_values.ifname(self.name)}/device")
+        path = f"/sys/class/net/{_values.ifname(self.name)}"
+        found = device_at(self.netns.node, f"{path}/device")
+        if found is None:
+            raise_if_gone(self.netns.node, path, f"the interface {self.name}")
+        return found
 
 
 def _limits(text: str) -> dict[str, Limit]:
@@ -674,9 +678,8 @@ class Probe:
 
         Returns:
             The ProbeResult. It is a measurement: a probe with no replies is a result, not an exception.
-            A failed ip route get or tcpdump is in result.errors, not an exception. The tcpdump on the
-            target runs in a thread: an exception there (for example Unreachable) does not come to the
-            caller. The thread stops, and result.arrivals and result.errors get nothing from it.
+            A failed ip route get or tcpdump (a command that ends with an exit code that is not 0) is in
+            result.errors, not an exception.
 
         Raises:
             NotFound: the target namespace has no IPv4 address (on the interface of at()), or the source
@@ -685,7 +688,10 @@ class Probe:
                 crictl fails.
             JSONError: the output of ip is not JSON, or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node of the source or of the target.
-            WaitTimeout: a command does not end in time."""
+            WaitTimeout: a command does not end in time.
+            Error: the tcpdump thread on the target stops with an exception that is not an Error. The
+                exception is the cause. An Error of the thread (one of the classes above) is raised as
+                it is, after the ping."""
         self.target = _resolved(self.target)
         result = ProbeResult(self)
         route_cmd = ["ip", "-j", "route", "get", self.target.address]
@@ -699,15 +705,30 @@ class Probe:
             result.out_interface = str(routes[0].get("dev") or "")
             result.source_address = str(routes[0].get("prefsrc") or "")
         watcher = None
+        failures: list[Exception] = []
         if self.target.netns is not None:
-            watcher = threading.Thread(target=result._watch_arrivals, daemon=True)  # pylint: disable=protected-access
+            watcher = threading.Thread(target=_watch, args=(result, failures), daemon=True)
             watcher.start()
             time.sleep(1)  # let tcpdump start before the first packet
         result.output = self._ping(None)
         result.sent, result.received, result.rtt_avg, result.rtt_max = _parse_ping(result.output)
         if watcher is not None:
             watcher.join(timeout=REPLY_WAIT + 10)
+        if failures:
+            failure = failures[0]
+            if isinstance(failure, Error):
+                raise failure
+            raise Error(f"{self.describe()}: tcpdump on the target fails: {failure!r}") from failure
         return result
+
+
+def _watch(result: "ProbeResult", failures: list[Exception]) -> None:
+    """Run result._watch_arrivals() in the thread of Probe.run(). Keep its exception in failures: Probe.run()
+    raises it after the join. Raises nothing."""
+    try:
+        result._watch_arrivals()  # pylint: disable=protected-access  # one unit with ProbeResult
+    except Exception as e:  # pylint: disable=broad-exception-caught  # Probe.run() raises it again
+        failures.append(e)
 
 
 def _why(result: "Result") -> str:
@@ -756,7 +777,8 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         """Run tcpdump on each interface of the target namespace that is up, under sudo, and add each
         echo request seen to self.arrivals. A failed tcpdump goes into self.errors. Nothing happens for a
         target with no namespace. It runs in a thread of Probe.run(). Raises each error of NetNS.run
-        (NotFound, CommandFailed, JSONError, Unreachable, WaitTimeout): the thread then stops."""
+        (NotFound, CommandFailed, JSONError, Unreachable, WaitTimeout): _watch keeps it, and Probe.run()
+        raises it again."""
         target = self.probe.target
         if target.netns is None:
             return

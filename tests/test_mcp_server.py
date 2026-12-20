@@ -11,7 +11,7 @@ from unittest import mock
 from _fake import SDKTestCase
 from mcp.server.mcpserver.exceptions import ToolError
 
-from ktest_api import Error, Result
+from ktest_api import Error, JSONError, Result
 from ktest_api import Journal
 from ktest_api._inventory import Node as SiteNode
 from ktest_api import Event
@@ -159,6 +159,35 @@ class ServerTest(unittest.TestCase):
     def test_ktest_error_goes_to_the_agent(self) -> None:
         with self.assertRaisesRegex(ToolError, "no permission"):
             ask(fail)
+
+    def test_proc_files_of_a_wrong_form_go_to_the_agent(self) -> None:
+        good_meminfo, good_loadavg = "MemTotal:  2048 kB\n", "0.1 0.2 0.3 1/2 3\n"
+        for meminfo, loadavg, why in (
+            ("MemTotal: lots\n", good_loadavg, "/proc/meminfo: a line of a wrong form"),
+            ("no colon\n", good_loadavg, "/proc/meminfo: a line of a wrong form"),
+            (good_meminfo, "0.1 0.2\n", "/proc/loadavg: a wrong form"),
+        ):
+            api = mock.Mock()
+            api.node.return_value.name = "w1"
+            api.node.return_value.file.side_effect = lambda path, m=meminfo, la=loadavg: {
+                "/proc/meminfo": m,
+                "/proc/loadavg": la,
+            }.get(path)
+            with self.subTest(meminfo=meminfo, loadavg=loadavg):
+                with self.assertRaisesRegex(ToolError, why) as caught:
+                    ReadTools(api).node_resources("w1")
+                self.assertIsInstance(caught.exception.__cause__, JSONError)
+
+    def test_node_resources(self) -> None:
+        api = mock.Mock()
+        api.node.return_value.name = "w1"
+        api.node.return_value.file.side_effect = {
+            "/proc/meminfo": "MemTotal:  2048 kB\nHugepagesize:    2048 kB\n",
+            "/proc/loadavg": "0.1 0.2 0.3 1/2 3\n",
+        }.get
+        found = ReadTools(api).node_resources("w1")
+        self.assertEqual(found["memory_mib"]["MemTotal"], 2)
+        self.assertEqual(found["load"]["running/total"], "1/2")
 
     def test_a_wrong_node_name_goes_to_the_agent(self) -> None:
         api = mock.Mock()

@@ -15,11 +15,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, get_args
 
 from . import _values
-from .errors import Error, InvalidValue, KubeNotFound, NotFound, StatusError
+from .errors import InvalidValue, KubeNotFound, NotFound, StatusError
 from ._kube import Client as KubeClient
 from ._kube import ListOptions, Ref, applyable, decode, is_not_found
 from ._proc import Deadline
-from ._json import dig, items, plain
+from ._json import api_object, dig, field_dict, field_int, field_list, field_values, plain
 from .result import Handle
 from ._util import Duration, abs_path, name_of, seconds
 from ._values import RestartKind, ScaleKind
@@ -99,28 +99,34 @@ class K8sNode:
             The K8sNode.
 
         Raises:
-            Nothing for an object of the API. A field of another type (for example a condition that is
-            not an object) raises AttributeError or TypeError."""
-        meta, spec, status = raw.get("metadata") or {}, raw.get("spec") or {}, raw.get("status") or {}
-        info = status.get("nodeInfo") or {}
-        conditions = {str(c.get("type")): str(c.get("status")) for c in status.get("conditions") or [] if c.get("type")}
-        addresses = [a for a in status.get("addresses") or [] if a.get("address")]
+            JSONError: a field has a wrong type, for example a condition that is not an object. The
+                message names the node and the field."""
+        raw, what = api_object(raw, "Node")
+        meta, spec = field_dict(raw, what, "metadata"), field_dict(raw, what, "spec")
+        info = field_dict(raw, what, "status", "nodeInfo")
+        conditions = {
+            str(c.get("type")): str(c.get("status"))
+            for c in field_list(raw, what, "status", "conditions")
+            if c.get("type")
+        }
+        addresses = [a for a in field_list(raw, what, "status", "addresses") if a.get("address")]
+        cidrs = field_values(raw, what, "spec", "podCIDRs") or ([spec["podCIDR"]] if spec.get("podCIDR") else [])
         return cls(
             name=str(meta.get("name") or ""),
-            labels={str(k): str(v) for k, v in (meta.get("labels") or {}).items()},
-            annotations={str(k): str(v) for k, v in (meta.get("annotations") or {}).items()},
+            labels={str(k): str(v) for k, v in field_dict(raw, what, "metadata", "labels").items()},
+            annotations={str(k): str(v) for k, v in field_dict(raw, what, "metadata", "annotations").items()},
             unschedulable=bool(spec.get("unschedulable")),
             taints=[
                 Taint(str(t.get("key") or ""), str(t.get("value") or ""), str(t.get("effect") or ""))
-                for t in spec.get("taints") or []
+                for t in field_list(raw, what, "spec", "taints")
             ],
-            pod_cidrs=[str(c) for c in spec.get("podCIDRs") or ([spec["podCIDR"]] if spec.get("podCIDR") else [])],
+            pod_cidrs=[str(c) for c in cidrs],
             ready=conditions.get("Ready") == "True",
             conditions=conditions,
             internal_ip=next((str(a.get("address")) for a in addresses if a.get("type") == "InternalIP"), ""),
             addresses=[str(a.get("address")) for a in addresses],
-            capacity={str(k): str(v) for k, v in (status.get("capacity") or {}).items()},
-            allocatable={str(k): str(v) for k, v in (status.get("allocatable") or {}).items()},
+            capacity={str(k): str(v) for k, v in field_dict(raw, what, "status", "capacity").items()},
+            allocatable={str(k): str(v) for k, v in field_dict(raw, what, "status", "allocatable").items()},
             boot_id=str(info.get("bootID") or ""),
             kubelet_version=str(info.get("kubeletVersion") or ""),
             kernel_version=str(info.get("kernelVersion") or ""),
@@ -175,26 +181,28 @@ class Workload:
             The Workload.
 
         Raises:
-            Nothing for an object of the API. A count that is not a number raises ValueError or
-            TypeError."""
-        meta, spec, status = raw.get("metadata") or {}, raw.get("spec") or {}, raw.get("status") or {}
+            JSONError: a field has a wrong type, for example a count that is not a number. The message
+                names the workload and the field."""
+        raw, what = api_object(raw, "workload")
+        meta, spec = field_dict(raw, what, "metadata"), field_dict(raw, what, "spec")
+        status = field_dict(raw, what, "status")
         kind = str(raw.get("kind") or "")
         if kind == "DaemonSet":
             keys = ("desiredNumberScheduled", "numberReady", "updatedNumberScheduled", "numberAvailable")
-            desired = int(status.get(keys[0]) or 0)
+            desired = field_int(status.get(keys[0]), what, f"status.{keys[0]}")
         else:
             keys = ("replicas", "readyReplicas", "updatedReplicas", "availableReplicas")
-            desired = int(spec.get("replicas", 1) or 0)
+            desired = field_int(spec.get("replicas", 1), what, "spec.replicas")
         return cls(
             kind=kind,
             namespace=str(meta.get("namespace") or ""),
             name=str(meta.get("name") or ""),
             desired=desired,
-            ready=int(status.get(keys[1]) or 0),
-            updated=int(status.get(keys[2]) or 0),
-            available=int(status.get(keys[3]) or 0),
-            generation=int(meta.get("generation") or 0),
-            observed_generation=int(status.get("observedGeneration") or 0),
+            ready=field_int(status.get(keys[1]), what, f"status.{keys[1]}"),
+            updated=field_int(status.get(keys[2]), what, f"status.{keys[2]}"),
+            available=field_int(status.get(keys[3]), what, f"status.{keys[3]}"),
+            generation=field_int(meta.get("generation"), what, "metadata.generation"),
+            observed_generation=field_int(status.get("observedGeneration"), what, "status.observedGeneration"),
             raw=raw,
         )
 
@@ -221,10 +229,12 @@ class Event:
             The Event.
 
         Raises:
-            Nothing for an object of the API. A count that is not a number raises ValueError or
-            TypeError."""
-        obj = raw.get("involvedObject") or {}
-        when = raw.get("lastTimestamp") or raw.get("eventTime") or (raw.get("metadata") or {}).get("creationTimestamp")
+            JSONError: a field has a wrong type, for example a count that is not a number. The message
+                names the event and the field."""
+        raw, what = api_object(raw, "Event")
+        obj = field_dict(raw, what, "involvedObject")
+        created = field_dict(raw, what, "metadata").get("creationTimestamp")
+        when = raw.get("lastTimestamp") or raw.get("eventTime") or created
         return cls(
             time=str(when or ""),
             type=str(raw.get("type") or ""),
@@ -233,7 +243,7 @@ class Event:
             namespace=str(obj.get("namespace") or ""),
             name=str(obj.get("name") or ""),
             message=str(raw.get("message") or ""),
-            count=int(raw.get("count") or 1),
+            count=field_int(raw.get("count") or 1, what, "count"),
             raw=raw,
         )
 
@@ -262,31 +272,33 @@ class Pod:
             The Pod.
 
         Raises:
-            Nothing for an object of the API. A restart count that is not a number raises ValueError or
-            TypeError."""
-        main = items(raw, "status", "containerStatuses")
-        statuses = items(raw, "status", "initContainerStatuses") + main
-        deleting = bool(dig(raw, "metadata", "deletionTimestamp"))
-        phase = str(dig(raw, "status", "phase", default="Unknown"))
+            JSONError: a field has a wrong type, for example a container status that is not an object or
+                a restart count that is not a number. The message names the pod and the field."""
+        raw, what = api_object(raw, "Pod")
+        meta = field_dict(raw, what, "metadata")
+        main = field_list(raw, what, "status", "containerStatuses")
+        statuses = field_list(raw, what, "status", "initContainerStatuses") + main
+        deleting = bool(meta.get("deletionTimestamp"))
+        phase = str(field_dict(raw, what, "status").get("phase") or "Unknown")
         state = "Terminating" if deleting else phase
         if not deleting:
             for s in statuses:
-                reason = str(dig(s, "state", "waiting", "reason", default=""))
+                reason = str(field_dict(s, what, "state", "waiting").get("reason") or "")
                 if reason:
                     state = reason
                     break
-        node = dig(raw, "spec", "nodeName")
+        node = field_dict(raw, what, "spec").get("nodeName")
         return cls(
-            namespace=str(dig(raw, "metadata", "namespace", default="")),
-            name=str(dig(raw, "metadata", "name", default="")),
-            uid=str(dig(raw, "metadata", "uid", default="")),
+            namespace=str(meta.get("namespace") or ""),
+            name=str(meta.get("name") or ""),
+            uid=str(meta.get("uid") or ""),
             node=str(node) if node else None,
             phase=phase,
             state=state,
             ready=bool(main) and all(s.get("ready") is True for s in main),
-            restarts=sum(int(s.get("restartCount") or 0) for s in statuses),
+            restarts=sum(field_int(s.get("restartCount"), what, "restartCount") for s in statuses),
             deleting=deleting,
-            ips=[str(p.get("ip")) for p in items(raw, "status", "podIPs") if p.get("ip")],
+            ips=[str(p.get("ip")) for p in field_list(raw, what, "status", "podIPs") if p.get("ip")],
             raw=raw,
         )
 
@@ -509,7 +521,7 @@ class Kubernetes:
         Raises:
             InvalidValue: the namespace has a wrong form, or `name` is not a valid regexp.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
-            JSONError: the answer of the API is not a JSON object.
+            JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
         try:
@@ -630,31 +642,32 @@ class Kubernetes:
         api_version: str,
         kind: str,
         name: str,
-        patch: Mapping[str, Any] | Sequence[Any],
+        patch: Mapping[str, Any],
         namespace: str | None = None,
         type: str = "merge",
         ignore_not_found: bool = False,
     ) -> Handle:
-        """Patch an object (type "merge", "strategic" or "json"). With ignore_not_found=True, an object that
-        does not exist is not an error: the call changes nothing. It reads the object before the patch,
-        for the undo.
+        """Patch an object (type "merge" or "strategic"). With ignore_not_found=True, an object that does not
+        exist is not an error: the call changes nothing. It reads the object before the patch, for the
+        undo. A JSON patch (type "json") is refused, because it cannot be undone.
 
         Returns:
-            A Handle. For a merge or a strategic patch, its undo() sets the old values of the changed keys
-            again, with a merge patch. It raises KubeNotFound if the object is gone, and the other errors
-            of Handle.undo(). For a json patch, its undo() raises Error: a json patch has no undo. With
+            A Handle. Its undo() sets the old values of the changed keys again, with a merge patch. It
+            raises KubeNotFound if the object is gone, and the other errors of Handle.undo(). With
             ignore_not_found=True and no object, a Handle whose undo() does nothing.
 
         Raises:
-            InvalidValue: a reference or the type has a wrong form, or the patch has a value that is not
-                JSON.
+            InvalidValue: a reference has a wrong form, the type is "json" or another value, or the patch
+                has a value that is not JSON. Nothing is sent.
             KubeNotFound: the object does not exist. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
+        if type == "json":
+            raise InvalidValue('a JSON patch cannot be undone; use type="merge" or "strategic"')
         _values.object_ref(api_version, kind, name, namespace)
-        _values.one_of(type, ("merge", "strategic", "json"), "patch type")
+        _values.one_of(type, ("merge", "strategic"), "patch type")
         body = plain(patch)
         ref = Ref(api_version, kind, name, namespace or "")
         old = self._api.get(Deadline(), ref)
@@ -666,15 +679,7 @@ class Kubernetes:
             if ignore_not_found:
                 return Handle()
             raise
-        return Handle(lambda: self._unpatch(ref, type, old, body))
-
-    def _unpatch(self, ref: Ref, type: str, old: Any, body: Any) -> None:
-        """Set the old values of the keys that a patch changed, with a merge patch. Returns nothing.
-        Raises Error for a json patch: it has no undo. Raises KubeNotFound if the object is gone, and
-        KubeError, JSONError, Unreachable and WaitTimeout as the patch does."""
-        if type == "json":
-            raise Error(f"{ref.kind} {ref.name}: a json patch has no undo")
-        self._api.patch(Deadline(), ref, "merge", inverse_merge(old, body))
+        return Handle(lambda: self._api.patch(Deadline(), ref, "merge", inverse_merge(old, body)))
 
     def delete(
         self,
@@ -754,7 +759,7 @@ class Kubernetes:
         Raises:
             InvalidValue: the node name has a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
-            JSONError: the answer of the API is not a JSON object.
+            JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
         raw = self.get("v1", "Node", name_of(node))
@@ -768,7 +773,7 @@ class Kubernetes:
 
         Raises:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
-            JSONError: the answer of the API is not a JSON object.
+            JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
         return [K8sNode.from_raw(raw) for raw in self.list("v1", "Node")]
@@ -819,7 +824,7 @@ class Kubernetes:
         Raises:
             InvalidValue: another kind, or a name or namespace of a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
-            JSONError: the answer of the API is not a JSON object.
+            JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
         _values.one_of(kind, get_args(RestartKind), "kind of workload")
@@ -838,7 +843,7 @@ class Kubernetes:
         Raises:
             InvalidValue: another kind, or a namespace of a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
-            JSONError: the answer of the API is not a JSON object.
+            JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
         _values.one_of(kind, get_args(RestartKind), "kind of workload")
@@ -859,7 +864,7 @@ class Kubernetes:
         Raises:
             InvalidValue: the namespace or the object name has a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
-            JSONError: the answer of the API is not a JSON object.
+            JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
         selectors = []

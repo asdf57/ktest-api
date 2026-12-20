@@ -17,10 +17,12 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from . import _values
 from ._json import dig, items
-from .errors import CommandFailed, JSONError
+from ._util import Duration
+from .errors import CommandFailed, JSONError, NotFound
 
 if TYPE_CHECKING:
     from .node import Node
+    from .result import Result
 
 Role = Literal["pf", "vf", "device"]
 MLX_DRIVERS = ("mlx5_core", "mlx4_core")
@@ -163,12 +165,12 @@ class Device:
 
         Returns:
             The interface names. The list is empty if the device has no interface: the stderr of ls has
-            "No such file" (a text match). The method does not detect a device that is gone: it then
-            also returns [].
+            "No such file" (a text match) and the device exists.
 
         Raises:
+            NotFound: the device does not exist any more: its sysfs path is not there.
             InvalidValue: the bus or the address has a wrong form. Nothing runs.
-            CommandFailed: ls fails for another reason, for example no access.
+            CommandFailed: ls fails for another reason, for example no access, or `test -e` fails.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         argv = ["ls", "-1", "--", f"{self._path()}/net"]
@@ -176,6 +178,7 @@ class Device:
         if res.ok:
             return res.lines()
         if "No such file" in res.stderr:
+            raise_if_gone(self.node, self._path(), f"the device {self.address}")
             return []
         raise CommandFailed(self.node.name, shlex.join(argv), res)
 
@@ -183,18 +186,22 @@ class Device:
         """The PF of a VF.
 
         Returns:
-            The PF, or None if the device is not a VF (nothing runs). Also None if the VF or its physfn
-            link is gone: the method does not detect this.
+            The PF, or None if the device is not a VF (nothing runs), or if the VF exists and has no
+            physfn link.
 
         Raises:
+            NotFound: the VF does not exist any more: its sysfs path is not there.
             InvalidValue: the bus or the address has a wrong form. Nothing runs.
-            CommandFailed: the shell command that reads /sys fails.
+            CommandFailed: the shell command that reads /sys fails, or `test -e` fails.
             JSONError: the numa_node of the PF is not a number.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         if self.role != "vf":
             return None
-        return device_at(self.node, f"{self._path()}/physfn")
+        found = device_at(self.node, f"{self._path()}/physfn")
+        if found is None:
+            raise_if_gone(self.node, self._path(), f"the device {self.address}")
+        return found
 
     def vf_count(self) -> VfCount | None:
         """The enabled and the most VFs of a PF.
@@ -203,14 +210,16 @@ class Device:
             The VfCount, or None if the device is not a PF (nothing runs).
 
         Raises:
+            NotFound: the device does not exist any more: cat fails and the sysfs path is not there.
             InvalidValue: the bus or the address has a wrong form. Nothing runs.
-            CommandFailed: the sysfs files cannot be read, also when the device is gone.
+            CommandFailed: the sysfs files cannot be read for another reason, or `test -e` fails.
             JSONError: a sysfs file does not hold a number.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         if self.role != "pf":
             return None
-        lines = self.node.run(["cat", "--", f"{self._path()}/sriov_numvfs", f"{self._path()}/sriov_totalvfs"]).lines()
+        argv = ["cat", "--", f"{self._path()}/sriov_numvfs", f"{self._path()}/sriov_totalvfs"]
+        lines = run_on_device(self.node, argv, self._path(), f"the device {self.address}").lines()
         try:
             return VfCount(enabled=int(lines[0]), total=int(lines[1]))
         except (IndexError, ValueError) as e:
@@ -252,15 +261,19 @@ class Device:
             no info for the device, the fields are empty.
 
         Raises:
+            NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
-            CommandFailed: devlink fails or is not installed, also when the device is gone.
+            CommandFailed: devlink fails or is not installed, or `test -e` fails.
             JSONError: the output of devlink has an unexpected form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         if self.bus != "pci":
             return None
         handle = f"pci/{_values.device_address(self.address)}"
-        info = dig(self.node.run(["devlink", "-j", "dev", "info", handle]).json(), "info", handle, default={})
+        res = run_on_device(
+            self.node, ["devlink", "-j", "dev", "info", handle], self._path(), f"the device {self.address}"
+        )
+        info = dig(res.json(), "info", handle, default={})
         if not isinstance(info, dict):
             raise JSONError(f"{self.node.name}: devlink dev info: unexpected output for {handle}")
         return parse_devlink_info(info)
@@ -273,15 +286,19 @@ class Device:
             bus (nothing runs).
 
         Raises:
+            NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
-            CommandFailed: devlink fails or is not installed, also when the device is gone.
+            CommandFailed: devlink fails or is not installed, or `test -e` fails.
             JSONError: the output of devlink has an unexpected form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         if self.bus != "pci":
             return []
         handle = f"pci/{_values.device_address(self.address)}"
-        found = items(self.node.run(["devlink", "-j", "dev", "param", "show", handle]).json(), "param", handle)
+        res = run_on_device(
+            self.node, ["devlink", "-j", "dev", "param", "show", handle], self._path(), f"the device {self.address}"
+        )
+        found = items(res.json(), "param", handle)
         return [parse_devlink_param(p) for p in found]
 
     def mlx(self) -> "Mlx | None":
@@ -314,12 +331,16 @@ class Mlx:
             The MlxFirmware. A field that mstflint does not show is "".
 
         Raises:
+            NotFound: the card does not exist any more: mstflint fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
-            CommandFailed: mstflint fails or is not installed, also when the card is gone.
+            CommandFailed: mstflint fails or is not installed, or `test -e` fails.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         address = _values.device_address(self.address)
-        fields = colon_pairs(self.node.run(["mstflint", "-d", address, "query"], sudo=True, timeout=60).stdout)
+        argv = ["mstflint", "-d", address, "query"]
+        fields = colon_pairs(
+            run_on_device(self.node, argv, pci_path(address), f"the card {address}", sudo=True, timeout=60).stdout
+        )
         return MlxFirmware(
             version=fields.get("FW Version", ""),
             psid=fields.get("PSID", ""),
@@ -335,13 +356,65 @@ class Mlx:
             The settings by name. It is empty if the output has no rows after "Configurations:".
 
         Raises:
+            NotFound: the card does not exist any more: mlxconfig fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
-            CommandFailed: mlxconfig fails or is not installed, also when the card is gone.
+            CommandFailed: mlxconfig fails or is not installed, or `test -e` fails.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         address = _values.device_address(self.address)
-        out = self.node.run(["mlxconfig", "-d", address, "-e", "query"], sudo=True, timeout=120).stdout
+        argv = ["mlxconfig", "-d", address, "-e", "query"]
+        out = run_on_device(self.node, argv, pci_path(address), f"the card {address}", sudo=True, timeout=120).stdout
         return parse_mlxconfig(out)
+
+
+def pci_path(address: str) -> str:
+    """The sysfs path of a PCI device. The caller checks the address.
+
+    Returns:
+        The path, for example /sys/bus/pci/devices/0000:3b:00.0.
+
+    Raises:
+        Nothing."""
+    return f"/sys/bus/pci/devices/{address}"
+
+
+def raise_if_gone(node: "Node", path: str, what: str) -> None:
+    """Raise NotFound if the sysfs path of a device does not exist. It runs `test -e <path>` as the SSH
+    user.
+
+    Returns:
+        None: the path exists.
+
+    Raises:
+        NotFound: the path does not exist (test gives 1).
+        CommandFailed: test fails (exit code 2 or more).
+        Unreachable: SSH does not reach the node.
+        WaitTimeout: the command does not end in time."""
+    res = node.run(["test", "-e", path], check=False)
+    if res.rc == 1:
+        raise NotFound(f"{node.name}: {what} does not exist any more: {path} is not there")
+    if not res.ok:
+        raise CommandFailed(node.name, shlex.join(["test", "-e", path]), res)
+
+
+def run_on_device(
+    node: "Node", argv: list[str], path: str, what: str, sudo: bool = False, timeout: Duration = 60
+) -> "Result":
+    """Run a command about a device. If it fails, find out if the device is gone.
+
+    Returns:
+        The Result of the command, with exit code 0.
+
+    Raises:
+        NotFound: the command fails and the sysfs path of the device does not exist.
+        CommandFailed: the command fails and the device exists, or `test -e` fails.
+        Unreachable: SSH does not reach the node.
+        WaitTimeout: a command does not end in time."""
+    res = node.run(argv, sudo=sudo, timeout=timeout, check=False)
+    if not res.ok:
+        raise_if_gone(node, path, what)
+        raise CommandFailed(node.name, shlex.join(argv), res)
+    return res
 
 
 def device_at(node: "Node", path: str) -> Device | None:

@@ -8,7 +8,7 @@ from typing import Any, override
 from _fake import SDKTestCase
 
 from ktest_api import CommandFailed, NotFound, Result, VfCount
-from ktest_api.device import parse_devlink_param, parse_mlxconfig
+from ktest_api.device import Device, Mlx, parse_devlink_param, parse_mlxconfig
 from ktest_api._inventory import Node as SiteNode
 
 IP_ADDR = json.dumps([{"ifname": "enp59s0f0", "mtu": 1500, "flags": ["UP"], "addr_info": []}])
@@ -239,6 +239,54 @@ class NicTest(SDKTestCase):
         self.assertEqual((config["SRIOV_EN"].default, config["SRIOV_EN"].current), ("False(0)", "True(1)"))
         self.assertIn("sudo", str([p for m, p in self.calls if m == "exec"][-1]))
         self.assertEqual(self.node.ofed_version(), "MLNX_OFED_LINUX-5.8-1.1.2.1")
+
+    def test_a_device_that_is_gone_raises_not_found(self) -> None:
+        no_file = Result(1, "", "No such file or directory", 0.0)
+        self.exec.table = {
+            "ip -j -d addr": ok(IP_ADDR),
+            "test -e": Result(1, "", "", 0.0),
+            "sh -c 'for p in": ok(""),
+            "ls -1": Result(2, "", "ls: cannot access: No such file or directory", 0.0),
+            "sriov_numvfs": no_file,
+            "devlink": Result(1, "", "devlink answers: No such device", 0.0),
+            "mstflint": Result(1, "", "mstflint: cannot open the device", 0.0),
+            "mlxconfig": Result(1, "", "mlxconfig: cannot open the device", 0.0),
+        }
+        pf = Device(node=self.node, address="0000:3b:00.0", bus="pci", driver="mlx5_core", role="pf", numa_node=0)
+        vf = Device(node=self.node, address="0000:3b:00.2", bus="pci", driver="mlx5_core", role="vf", numa_node=0)
+        mlx = Mlx(self.node, "0000:3b:00.0")
+        for question in (
+            pf.interfaces,
+            vf.pf,
+            pf.vf_count,
+            pf.devlink_info,
+            pf.devlink_params,
+            mlx.firmware,
+            mlx.config,
+        ):
+            with self.assertRaisesRegex(NotFound, "does not exist any more"):
+                question()
+        eth = self.node.netns.interface("enp59s0f0")
+        assert eth is not None
+        with self.assertRaisesRegex(NotFound, "the interface enp59s0f0 does not exist any more"):
+            eth.device()
+
+    def test_a_value_that_does_not_apply_to_an_existing_device(self) -> None:
+        self.exec.table = {
+            "ip -j -d addr": ok(IP_ADDR),
+            "test -e": ok(""),
+            "sh -c 'for p in": ok(""),
+            "ls -1": Result(2, "", "ls: cannot access: No such file or directory", 0.0),
+            "devlink": Result(1, "", "devlink: Operation not permitted", 0.0),
+        }
+        vf = Device(node=self.node, address="0000:3b:00.2", bus="pci", driver="mlx5_core", role="vf", numa_node=0)
+        self.assertEqual(vf.interfaces(), [])  # no net/ directory
+        self.assertIsNone(vf.pf())  # no physfn link
+        eth = self.node.netns.interface("enp59s0f0")
+        assert eth is not None
+        self.assertIsNone(eth.device())  # a virtual interface
+        with self.assertRaisesRegex(CommandFailed, "Operation not permitted"):
+            vf.devlink_info()  # the device exists: the failure is not NotFound
 
     def test_devlink_param(self) -> None:
         param = parse_devlink_param(

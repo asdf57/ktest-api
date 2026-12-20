@@ -26,9 +26,8 @@ class Handle:
         - k8s.apply(), k8s.namespace(): for each object, the newest first, apply the old object again, or
           delete an object that did not exist and wait up to 600 s until it is gone. An object that is
           gone already is not an error.
-        - k8s.label(), k8s.annotate(), k8s.patch() (merge or strategic), k8s.scale(), k8s.cordon(),
-          k8s.uncordon(): set the old values of the changed keys with a merge patch.
-        - k8s.patch(type="json"): raises Error, because a json patch has no undo.
+        - k8s.label(), k8s.annotate(), k8s.patch(), k8s.scale(), k8s.cordon(), k8s.uncordon(): set the old
+          values of the changed keys with a merge patch.
         - node.replace_file(): node.restore_file(path) moves the saved original back.
         - A Handle of an action with ignore_not_found=True that found no object: nothing.
 
@@ -40,8 +39,7 @@ class Handle:
             CommandFailed: the move of restore_file() fails.
             Unreachable: the API or SSH does not answer.
             WaitTimeout: the API or the command does not answer in time, or a deleted object is still
-                there after 600 s.
-            Error: the Handle is of a json patch."""
+                there after 600 s."""
         if self._restore is not None:
             self._restore()
             self._restore = None

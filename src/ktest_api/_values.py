@@ -21,6 +21,7 @@ KIND = re.compile(r"[A-Z][A-Za-z0-9]{0,62}")  # "Pod", "Deployment"
 PACKAGE_PATTERN = re.compile(r"[a-z0-9.+*?\[\]:-]{1,128}")  # a dpkg name with glob characters
 IFNAME = re.compile(r"[A-Za-z0-9_.@+-]{1,15}")  # a Linux interface name: "eth0", "eth0.100", "flannel.1"
 DEVICE_ADDRESS = re.compile(r"[A-Za-z0-9:._-]{1,64}")  # a sysfs device name: "0000:3b:00.0", "virtio0"
+FILE_MODE = re.compile(r"[0-7]{3,4}")  # an octal file mode for chmod: "644", "0644", "4755"
 
 
 def unit_name(name: str) -> str:
@@ -45,6 +46,13 @@ def journal_time(value: str) -> str:
     if not JOURNAL_TIME.fullmatch(value):
         raise InvalidValue(f"{value!r} is not a journalctl time, for example -10m or 2026-12-15 10:00:00")
     return value
+
+
+def file_mode(mode: str) -> str:
+    """Returns the mode if it is an octal file mode ("0644", "755"). Raises InvalidValue if not."""
+    if not FILE_MODE.fullmatch(mode):
+        raise InvalidValue(f"{mode!r} is not an octal file mode, for example 0644")
+    return mode
 
 
 def package_name(name: str) -> str:

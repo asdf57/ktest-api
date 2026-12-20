@@ -12,7 +12,9 @@ import sys
 import tarfile
 import tempfile
 import threading
+import types
 import unittest
+from unittest import mock
 from typing import Literal, override
 
 from ktest_api.deb import Package, Repository, Version, parse_installed
@@ -33,10 +35,13 @@ def tar(files: dict[str, bytes], mode: Literal["w:gz", "w:xz"], links: dict[str,
     return out.getvalue()
 
 
-def deb(version: str, files: dict[str, bytes], data_name: str = "data.tar.xz") -> bytes:
+def deb(
+    version: str, files: dict[str, bytes], data_name: str = "data.tar.xz", links: dict[str, str] | None = None
+) -> bytes:
     """A .deb file: an ar archive with debian-binary, control.tar.gz and the data tar."""
     control = f"Package: cni\nVersion: {version}\nArchitecture: amd64\nDescription: a test\n more text\n"
-    data = tar(files, "w:xz", {"/opt/cni/bin/latest": "portmap"}) if data_name.endswith(".xz") else b"x"
+    links = links if links is not None else {"/opt/cni/bin/latest": "portmap"}
+    data = tar(files, "w:xz", links) if data_name.endswith(".xz") else b"x"
     members = [("debian-binary", b"2.0\n"), ("control.tar.gz", tar({"control": control.encode()}, "w:gz"))]
     members.append((data_name, data))
     out = b"!<arch>\n"
@@ -137,6 +142,38 @@ class PackageTest(unittest.TestCase):
             f.flush()
             with self.assertRaisesRegex(DebError, "zstd; Python 3.14 or later reads zstd"):
                 Package(f.name).files()
+
+    def test_corrupt_zstd_data_raises_deb_error(self) -> None:
+        zstd = types.SimpleNamespace(ZstdError=_ZstdError, decompress=_broken_zstd)  # compression.zstd of 3.14
+        with tempfile.NamedTemporaryFile(suffix=".deb") as f:
+            f.write(deb("1.0-1", {}, data_name="data.tar.zst"))
+            f.flush()
+            with mock.patch("ktest_api.deb.importlib.import_module", return_value=zstd):
+                with self.assertRaisesRegex(DebError, "the zstd data has a wrong form") as caught:
+                    Package(f.name).files()
+            self.assertIsInstance(caught.exception.__cause__, _ZstdError)
+
+    @unittest.skipIf(sys.version_info < (3, 14), "Python 3.14 reads zstd")
+    def test_corrupt_zstd_data_raises_deb_error_with_the_real_module(self) -> None:
+        with tempfile.NamedTemporaryFile(suffix=".deb") as f:
+            f.write(deb("1.0-1", {}, data_name="data.tar.zst"))
+            f.flush()
+            with self.assertRaisesRegex(DebError, "the zstd data has a wrong form"):
+                Package(f.name).files()
+
+    def test_more_than_16_links_is_none(self) -> None:
+        with tempfile.NamedTemporaryFile(suffix=".deb") as f:
+            f.write(deb("1.0-1", {}, links={"/opt/a": "b", "/opt/b": "a"}))
+            f.flush()
+            self.assertIsNone(Package(f.name).file("/opt/a"))
+
+
+class _ZstdError(Exception):
+    """The error class of a fake zstd module."""
+
+
+def _broken_zstd(_data: bytes) -> bytes:
+    raise _ZstdError("Unknown frame descriptor")
 
 
 class VersionTest(unittest.TestCase):
