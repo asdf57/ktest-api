@@ -347,8 +347,9 @@ class Kubernetes:
     kubeconfig: the kubeconfig file. Default: $KTEST_KUBECONFIG. ktest-api does not read $KUBECONFIG
         or ~/.kube/config.
     context: the context of the kubeconfig to use. Default: its current-context.
-    limits: the guards that the client enforces (ktest_api.Limits): read_only, kinds, max_items and
-        max_log_bytes. A refused request raises Refused, and the client sends nothing. Default: no limits.
+    limits: the guards that the client enforces (ktest_api.Limits): read_only, kinds, max_items,
+        max_log_bytes and max_seconds. A refused request raises Refused, and the client does not send it.
+        Default: no limits.
 
     Raises InvalidValue if no kubeconfig is given, NotFound if the file does not exist, and KubeError if
     it is not valid."""

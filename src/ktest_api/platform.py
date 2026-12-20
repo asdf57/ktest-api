@@ -40,8 +40,9 @@ class Platform:
     A program can open one Platform for each site.
 
     limits (ktest_api.Limits) go to the Kubernetes client and to the nodes. A refused call raises Refused
-    and sends nothing. The limits have no effect on node.run() and on Ansible. With Limits.kinds, the
-    kinds must include Node: the Platform lists the nodes at its start.
+    and does not send the refused request. On a node, only max_seconds applies to node.run(). The limits
+    have no effect on Ansible. With Limits.kinds, the kinds must include Node: the Platform lists the
+    nodes at its start.
 
     The inventory, the SSH key and the kubeconfig come from the keywords, else from $KTEST_INVENTORY,
     $KTEST_SSH_KEY and $KTEST_KUBECONFIG. The constructors read no other environment variable.
