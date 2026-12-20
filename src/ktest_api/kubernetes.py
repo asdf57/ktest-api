@@ -67,7 +67,7 @@ class NodeStatus:
     kubelet_version: str  # status.nodeInfo.kubeletVersion, or ""
     capacity: dict[str, str]  # status.capacity: {"pods": "110", "cpu": "4", ...}, or {}
     allocatable: dict[str, str]  # status.allocatable, or {}
-    raw: dict[str, Any]  # the API object
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the API object
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> "NodeStatus":
@@ -118,7 +118,7 @@ class Pod:
     restarts: int
     deleting: bool
     ips: list[str]  # status.podIPs: the IP addresses of the pod (IPv4 and IPv6); empty before it has one
-    raw: dict[str, Any]  # the API object
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the API object
     _nodes: "Nodes | None" = field(default=None, compare=False, repr=False)  # None: the pod cannot run commands
 
     @classmethod

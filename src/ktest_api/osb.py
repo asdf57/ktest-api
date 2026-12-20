@@ -16,7 +16,7 @@ import ssl
 import subprocess
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from typing import Any
 
@@ -28,7 +28,7 @@ class OsbEntry:
     """The OSB entry of a node."""
 
     lom: str  # the LOM address
-    raw: dict[str, Any]  # the whole entry
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the whole entry
 
 
 class Osb:

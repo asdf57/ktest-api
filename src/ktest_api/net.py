@@ -96,6 +96,7 @@ class Interface:
     mtu: int
     up: bool
     addresses: list[str]  # IPv4 and IPv6, without prefix length
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the object of ip -j -d addr
     netns: "NetNS" = field(compare=False, repr=False)
 
     def _ethtool_run(self, *args: str) -> "tuple[str, Result]":
@@ -810,6 +811,7 @@ def _interface(link: dict[str, Any], netns: NetNS) -> "Interface":
         addresses=[
             str(a.get("local")) for a in items(link, "addr_info") if a.get("scope") != "host" and a.get("local")
         ],
+        raw=link,
         netns=netns,
     )
 

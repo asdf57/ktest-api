@@ -22,7 +22,7 @@ import datetime
 import json
 import re
 import shlex
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .errors import CommandFailed, Error
@@ -62,7 +62,7 @@ class Sandbox:
     labels: dict[str, str]
     annotations: dict[str, str]
     runtime_handler: str | None  # None: this crictl version does not show it
-    raw: dict[str, Any]
+    raw: dict[str, Any] = field(compare=False, repr=False)
 
 
 @dataclass
@@ -80,7 +80,7 @@ class Container:
     attempt: int  # the restart count of this container in its pod
     labels: dict[str, str]
     annotations: dict[str, str]
-    raw: dict[str, Any]
+    raw: dict[str, Any] = field(compare=False, repr=False)
 
 
 @dataclass
@@ -95,7 +95,9 @@ class ContainerStatus:
     created: float | None
     started: float | None
     finished: float | None
-    raw: dict[str, Any]  # all the output of crictl inspect, with the "info" of the runtime
+    raw: dict[str, Any] = field(
+        compare=False, repr=False
+    )  # all the output of crictl inspect, with the "info" of the runtime
 
 
 @dataclass
@@ -105,7 +107,7 @@ class Image:
     digests: list[str]
     size: int  # bytes
     pinned: bool | None  # None: this crictl version does not show it
-    raw: dict[str, Any]
+    raw: dict[str, Any] = field(compare=False, repr=False)
 
 
 @dataclass
@@ -116,7 +118,7 @@ class ContainerStats:
     cpu_ns: int | None  # the CPU time of the container, in nanoseconds
     memory_bytes: int | None  # the working set
     writable_layer_bytes: int | None
-    raw: dict[str, Any]
+    raw: dict[str, Any] = field(compare=False, repr=False)
 
 
 class Cri:

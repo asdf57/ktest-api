@@ -59,6 +59,7 @@ class Vf:
     spoof_check: bool
     trust: bool
     link_state: str  # "auto", "enable", "disable"
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the VF object of ip -j -d link
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,7 @@ class MlxFirmware:
     version: str  # "FW Version"
     psid: str  # "PSID": the board ID that a firmware image must match
     release_date: str  # "FW Release Date"
-    fields: dict[str, str]  # all the "key: value" lines of mstflint query
+    raw: dict[str, str] = field(compare=False, repr=False)  # all the "key: value" lines of mstflint query
 
 
 @dataclass(frozen=True)
@@ -233,7 +234,7 @@ class Mlx:
             version=fields.get("FW Version", ""),
             psid=fields.get("PSID", ""),
             release_date=fields.get("FW Release Date", ""),
-            fields=fields,
+            raw=fields,
         )
 
     def config(self) -> dict[str, MlxParam]:
@@ -319,4 +320,5 @@ def _vf(vf: dict[str, Any], addresses: dict[int, str]) -> "Vf":
         spoof_check=vf.get("spoofchk") is True,
         trust=vf.get("trust") is True,
         link_state=str(vf.get("link_state") or ""),
+        raw=vf,
     )
