@@ -73,8 +73,9 @@ consumer (ktest, a script, the MCP server)
   tests or consumers. They log with the logging module, and they raise `ktest_api.Error` subclasses.
 - **Data**: an object that ktest-api understands is a typed class (`Pod`, `Sandbox`, `Interface`,
   `Unit`, ...). Raw data (Kubernetes objects, `.json()`, inventory vars, the `.raw` field of a
-  class) is a plain `dict`. The parsers read command output with `.get()` and `[]`, and turn
-  output of a wrong form into `JSONError` (the private helpers in `_json.py`).
+  class) is a plain `dict`. Code reads raw data with `.get()`, not with `[]` chains, and checks
+  the result. A parser raises `JSONError` if a value that it needs is missing (the private
+  helpers in `_json.py`).
 - **Network** (`net.py`): a node has a host network namespace (`node.netns`), and a pod has one
   network namespace (`pod.netns`). Both are a `NetNS`. A command or a probe runs in the namespace,
   with the tools of the node; a pod namespace is entered with `nsenter`. Thus a pod needs no tools.

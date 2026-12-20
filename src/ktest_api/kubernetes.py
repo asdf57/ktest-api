@@ -103,7 +103,7 @@ class Pod:
             ready=bool(main) and all(s.get("ready") is True for s in main),
             restarts=sum(int(s.get("restartCount") or 0) for s in statuses),
             deleting=deleting,
-            ips=[str(p["ip"]) for p in items(raw, "status", "podIPs") if p.get("ip")],
+            ips=[str(p.get("ip")) for p in items(raw, "status", "podIPs") if p.get("ip")],
             raw=raw,
             _nodes=nodes,
         )

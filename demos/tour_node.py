@@ -33,7 +33,7 @@ with session() as api:
         "kubelet",
         obj.get("status", {}).get("nodeInfo", {}).get("kubeletVersion", "?"),
         "| taints",
-        [t["key"] for t in obj.get("spec", {}).get("taints", [])],
+        [t.get("key") for t in obj.get("spec", {}).get("taints", [])],
         "| groups",
         node.inventory.groups,
         "| ansible_host",

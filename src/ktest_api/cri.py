@@ -381,7 +381,7 @@ def parse_sandboxes(out: str, boot: float) -> list[Sandbox]:
                 attempt=_int(meta.get("attempt")),
                 labels=_strings(raw.get("labels")),
                 annotations=_strings(raw.get("annotations")),
-                runtime_handler=raw["runtimeHandler"] if isinstance(raw.get("runtimeHandler"), str) else None,
+                runtime_handler=handler if isinstance(handler := raw.get("runtimeHandler"), str) else None,
                 raw=raw,
             )
         )

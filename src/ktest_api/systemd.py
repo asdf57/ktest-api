@@ -75,11 +75,12 @@ def _units(out: str) -> list[Unit]:
     found = []
     for block in out.split("\n\n"):
         p = _props(block)
-        if not p.get("Id") or p.get("LoadState") == "not-found":
+        name = p.get("Id")
+        if not name or p.get("LoadState") == "not-found":
             continue
         found.append(
             Unit(
-                name=p["Id"],
+                name=name,
                 active_state=p.get("ActiveState", ""),
                 sub_state=p.get("SubState", ""),
                 result=p.get("Result", ""),

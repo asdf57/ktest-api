@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import TypeAlias, TYPE_CHECKING
 
 from . import _values
-from .errors import CommandFailed, InvalidValue
+from .errors import CommandFailed, InvalidValue, JSONError
 from ._util import utc_seconds
 
 if TYPE_CHECKING:
@@ -303,7 +303,10 @@ class NodeJournal:
         if not lines:
             return None
         e = json.loads(lines[-1])
-        return (int(e["__REALTIME_TIMESTAMP"]) - int(e["__MONOTONIC_TIMESTAMP"])) / 1e6
+        wall, mono = e.get("__REALTIME_TIMESTAMP"), e.get("__MONOTONIC_TIMESTAMP")
+        if wall is None or mono is None:
+            raise JSONError(f"{self._node.name}: journalctl -b {boot} gives an entry with no timestamps")
+        return (int(wall) - int(mono)) / 1e6
 
 
 # The stderr notes of journalctl that come with "nothing matches" or "no such boot". They are no failure.

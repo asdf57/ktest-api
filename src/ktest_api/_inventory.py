@@ -149,14 +149,20 @@ def inventory_nodes(inventory: str, group: str) -> list[NodeSpec]:
         if v.get("ansible_connection") == "local":
             continue
         n = NodeSpec(name=h)
-        if isinstance(v.get("ansible_host"), str):
-            n.address = v["ansible_host"]
-        if isinstance(v.get("ansible_user"), str):
-            n.user = v["ansible_user"]
-        if isinstance(v.get("ansible_port"), (int, float)) and not isinstance(v.get("ansible_port"), bool):
-            n.port = int(v["ansible_port"])
-        if isinstance(v.get("ansible_ssh_common_args"), str):
-            n.options = ssh_options(v["ansible_ssh_common_args"])
+        host, user, port, args = (
+            v.get("ansible_host"),
+            v.get("ansible_user"),
+            v.get("ansible_port"),
+            v.get("ansible_ssh_common_args"),
+        )
+        if isinstance(host, str):
+            n.address = host
+        if isinstance(user, str):
+            n.user = user
+        if isinstance(port, (int, float)) and not isinstance(port, bool):
+            n.port = int(port)
+        if isinstance(args, str):
+            n.options = ssh_options(args)
         key = v.get("ansible_ssh_private_key_file")
         if isinstance(key, str) and key:
             n.options.append("IdentityFile=" + _expand_home(key))

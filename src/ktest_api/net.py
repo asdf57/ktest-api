@@ -798,13 +798,18 @@ def _interface(link: dict[str, Any], netns: NetNS) -> "Interface":
     """One interface of the output of ip -j -d addr."""
     kind = str(dig(link, "linkinfo", "info_kind", default=""))
     vlan_id = dig(link, "linkinfo", "info_data", "id") if kind == "vlan" else None
+    name = link.get("ifname")
+    if not name:
+        raise JSONError(f"{netns.label}: ip -j -d addr gives an interface with no name")
     return Interface(
-        name=str(link["ifname"]),
+        name=str(name),
         kind=kind,
         vlan_id=vlan_id if isinstance(vlan_id, int) else None,
         mtu=int(link.get("mtu") or 0),
         up="UP" in (link.get("flags") or []),
-        addresses=[str(a["local"]) for a in items(link, "addr_info") if a.get("scope") != "host" and "local" in a],
+        addresses=[
+            str(a.get("local")) for a in items(link, "addr_info") if a.get("scope") != "host" and a.get("local")
+        ],
         netns=netns,
     )
 

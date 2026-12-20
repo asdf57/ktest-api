@@ -25,8 +25,8 @@ def not_ready(nodes: list[ktest_api.Node]) -> list[str]:
     names = []
     for n in nodes:
         conditions = (n.k8s_object() or {}).get("status", {}).get("conditions", [])
-        ready = [c for c in conditions if c["type"] == "Ready"]
-        if not ready or ready[0]["status"] != "True":
+        ready = [c for c in conditions if c.get("type") == "Ready"]
+        if not ready or ready[0].get("status") != "True":
             names.append(n.name)
     return names
 

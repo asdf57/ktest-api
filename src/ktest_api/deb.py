@@ -179,7 +179,7 @@ class Repository:
 
         Raises:
             DebError: the repository gives no Packages index."""
-        found = {e["Version"] for e in self._entries(arch) if _matches(e, name, arch)}
+        found = {e.get("Version", "") for e in self._entries(arch) if _matches(e, name, arch)} - {""}
         return sorted(found, key=Version, reverse=True)
 
     def package(self, name: str, version: str = "", arch: str = "amd64") -> Package | None:
@@ -193,8 +193,8 @@ class Repository:
             DebError: the repository gives no Packages index."""
         versions = [version] if version else self.versions(name, arch)
         for e in self._entries(arch):
-            if versions and _matches(e, name, arch) and e["Version"] == versions[0]:
-                return Package(self.url + e["Filename"], sha256=e.get("SHA256", ""), timeout=self.timeout)
+            if versions and _matches(e, name, arch) and e.get("Version") == versions[0]:
+                return Package(self.url + e.get("Filename", ""), sha256=e.get("SHA256", ""), timeout=self.timeout)
         return None
 
 

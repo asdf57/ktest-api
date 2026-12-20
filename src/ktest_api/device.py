@@ -264,13 +264,14 @@ def parse_devices(node: "Node", text: str) -> list[Device]:
     found: dict[str, Device] = {}
     for block in text.split("\n\n"):
         fields = dict(line.partition("=")[::2] for line in block.splitlines() if "=" in line)
-        if "address" not in fields or fields["address"] in found:
+        address = fields.get("address")
+        if not address or address in found:
             continue
         role: Role = "vf" if "physfn" in fields else "pf" if "sriov" in fields else "device"
         numa = int(fields.get("numa", "-1"))
-        found[fields["address"]] = Device(
+        found[address] = Device(
             node=node,
-            address=fields["address"],
+            address=address,
             bus=fields.get("bus", ""),
             driver=fields.get("driver", ""),
             role=role,
@@ -306,7 +307,9 @@ def colon_pairs(text: str) -> dict[str, str]:
 
 def _vf(vf: dict[str, Any], addresses: dict[int, str]) -> "Vf":
     """One VF of the vfinfo_list of ip -j -d link."""
-    index = int(vf["vf"])
+    index = vf.get("vf")
+    if not isinstance(index, int):
+        raise JSONError(f"ip -j -d link: a VF with no index: {vf}")
     vlans = items(vf, "vlan_list")
     return Vf(
         index=index,

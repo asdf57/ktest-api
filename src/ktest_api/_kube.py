@@ -352,8 +352,11 @@ class Client:
         nodes = []
         for n in listing.get("items") or []:
             addresses = [a for a in (n.get("status") or {}).get("addresses") or [] if a.get("address")]
-            ip = next((str(a["address"]) for a in addresses if a.get("type") == "InternalIP"), "")
-            nodes.append(Discovered(str(n["metadata"]["name"]), ip, [str(a["address"]) for a in addresses]))
+            ip = next((str(a.get("address")) for a in addresses if a.get("type") == "InternalIP"), "")
+            name = (n.get("metadata") or {}).get("name")
+            if not name:
+                raise KubeError("listing nodes: a Node with no name")
+            nodes.append(Discovered(str(name), ip, [str(a.get("address")) for a in addresses]))
         return nodes
 
     def server_version(self, ctx: Context) -> str:
@@ -393,8 +396,9 @@ def pod_state(p: JSON) -> tuple[str, bool]:
         return "Terminating", False
     for s in [*(status.get("initContainerStatuses") or []), *(status.get("containerStatuses") or [])]:
         waiting = (s.get("state") or {}).get("waiting")
-        if waiting is not None and waiting.get("reason"):
-            return str(waiting["reason"]), False
+        reason = (waiting or {}).get("reason")
+        if reason:
+            return str(reason), False
     phase = str(status.get("phase") or "")
     if phase in ("Succeeded", "Failed"):
         return phase, True

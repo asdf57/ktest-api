@@ -167,7 +167,8 @@ inventory). A pod has `pod.netns`.
 Each object that ktest-api understands is a typed class (`Pod`, `Sandbox`, `Container`,
 `Interface`, `Unit`, `Process`, ...). Use its fields first. Raw data is a plain `dict`: the
 `.raw` field of a class, `k8s.get()` and `k8s.list()`, `result.json()`, `node.inventory.hostvars`
-and `nodes.group_vars()`. Read it with `[]` and `.get()`, for example `pod.raw["spec"]["nodeName"]`.
+and `nodes.group_vars()`. Read raw data with `.get()`, not with `[]` chains, and check the
+result: `pod.raw.get("spec", {}).get("nodeName")` gives `None` if a level is missing.
 
 - `api.nodes`, `api.node(name)`: the nodes. `node.run(cmd, sudo=..., cwd=...)`, `node.reboot(via=...)`,
   `node.journal.entries()`, `node.systemd.boot_timeline()`, `node.systemd.unit_timeline()` (every unit that started in
@@ -294,7 +295,7 @@ function. All the methods are questions. They change nothing.
 eth = node.netns.interface("enp59s0f0")   # None if there is no such interface
 eth.driver()                              # DriverInfo(driver="mlx5_core", version=..., firmware="16.35.2000 (...)", bus="0000:3b:00.0")
 eth.link()                                # LinkInfo(speed_mbps=25000, duplex="full", autoneg=True, up=True)
-eth.features()["tcp-segmentation-offload"]  # Feature(on=True, fixed=False)      (ethtool -k)
+eth.features().get("tcp-segmentation-offload")  # Feature(on=True, fixed=False)      (ethtool -k)
 eth.rings(), eth.channels()               # {"rx": Limit(current=1024, max=8192), ...}  (ethtool -g, -l)
 eth.coalesce(), eth.pause(), eth.stats()  # ethtool -c, -a, -S
 eth.module()                              # the transceiver data (ethtool -m, under sudo)
@@ -311,7 +312,7 @@ node.devices()                            # the devices behind all the interface
 
 if (mlx := dev.mlx()):                    # None if the driver is not mlx4 or mlx5
     mlx.firmware()                        # MlxFirmware(version="16.35.2000", psid="MT_0000000080", ...)  (sudo mstflint query)
-    mlx.config()["NUM_OF_VFS"]            # MlxParam(default="0", current="8", next_boot="16")  (sudo mlxconfig -e query)
+    mlx.config().get("NUM_OF_VFS")        # MlxParam(default="0", current="8", next_boot="16")  (sudo mlxconfig -e query)
 node.ofed_version()                       # "MLNX_OFED_LINUX-5.8-1.1.2.1", or None if OFED is not installed
 ```
 
@@ -434,7 +435,7 @@ repo.versions("kubernetes-cni")       # ["1.5.1-1.1", "1.5.0-2.1"]: the newest f
 pkg = repo.package("kubernetes-cni", version="1.5.1-1.1", arch="amd64")  # None if it is not there
 pkg = Package("./kubernetes-cni_1.5.1-1.1_amd64.deb")   # or a file, or a URL
 
-pkg.control["Version"]               # the fields of the control file
+pkg.control.get("Version")           # the fields of the control file
 pkg.files()                           # the paths of the files
 pkg.file("/opt/cni/bin/portmap")      # the bytes, or None if the package does not have the file
 pkg.extract("/opt/cni/bin/portmap", "./portmap")   # writes the file with its mode

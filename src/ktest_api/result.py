@@ -46,7 +46,7 @@ class Result:
         return self.rc == 0
 
     def json(self) -> dict[str, Any]:
-        """Read stdout as a JSON object, for example .json()["items"]. Use it for crictl -o json, kubectl
+        """Read stdout as a JSON object, for example .json().get("items", []). Use it for crictl -o json, kubectl
         -o json and similar commands.
 
         Returns:

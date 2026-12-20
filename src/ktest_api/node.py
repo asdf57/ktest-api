@@ -24,7 +24,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, override, TypeVar
 
 from .cri import Cri
-from .errors import CommandFailed, Error, InvalidValue
+from .errors import CommandFailed, Error, InvalidValue, JSONError
 from .device import ALL_DEVICES, Device, parse_devices
 from . import _inventory as inv
 from .ansible import Ansible
@@ -106,8 +106,11 @@ def parse_df(text: str) -> "list[Filesystem]":
 def parse_x509(path: str, text: str) -> Certificate:
     """The certificate in the output of `openssl x509 -noout -subject -issuer -enddate`."""
     fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
-    end = utc_seconds(" ".join(fields["notAfter"].split()), "%b %d %H:%M:%S %Y GMT")
-    return Certificate(path, fields["subject"].strip(), fields["issuer"].strip(), end)
+    subject, issuer, not_after = fields.get("subject"), fields.get("issuer"), fields.get("notAfter")
+    if subject is None or issuer is None or not_after is None:
+        raise JSONError(f"{path}: openssl x509 gives no subject, issuer or notAfter")
+    end = utc_seconds(" ".join(not_after.split()), "%b %d %H:%M:%S %Y GMT")
+    return Certificate(path, subject.strip(), issuer.strip(), end)
 
 
 # The default start of node.reboot(): systemctl reboot over SSH. The reboot starts two seconds later,

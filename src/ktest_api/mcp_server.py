@@ -515,7 +515,10 @@ def main() -> None:
         parser.error(str(e))
     ci = None
     if a.concourse_url:
-        ci = Concourse(a.concourse_url, a.concourse_user, os.environ["CONCOURSE_PASSWORD"], team=a.concourse_team)
+        password = os.environ.get("CONCOURSE_PASSWORD")
+        if password is None:
+            parser.error("--concourse-url needs the environment variable CONCOURSE_PASSWORD")
+        ci = Concourse(a.concourse_url, a.concourse_user, password, team=a.concourse_team)
     # stdout carries the MCP messages, so the log goes to stderr.
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     with Platform(

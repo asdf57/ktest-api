@@ -23,10 +23,10 @@ with session() as api:
     os_name, kernel, uptime, cpus, mem_mb, containerd, cgroupfs = host
     cgroup = "v2" if cgroupfs == "cgroup2fs" else "v1"
 
-    # The data of the API for the same node. A typed accessor reads each field.
+    # The data of the API for the same node: a plain dict. Read it with .get().
     status = (node.k8s_object() or {}).get("status", {})
     kubelet = status.get("nodeInfo", {}).get("kubeletVersion", "?")
-    conditions = {c["type"]: c["status"] for c in status.get("conditions", [])}
+    conditions = {c.get("type"): c.get("status") for c in status.get("conditions", [])}
     allocatable = status.get("allocatable", {})
 
     pods = node.pods()

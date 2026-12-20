@@ -25,11 +25,11 @@ with session() as api:
             f" {'UP' if i.up else 'down':<4} {' '.join(i.addresses)}"
         )
 
-    # The JSON output of a tool: .json(), then the typed accessors.
+    # The JSON output of a tool: .json_list() gives plain dicts. Read them with .get().
     print("routes:")
     for route in node.run("ip -j route", check=False).json_list():
         via = route.get("gateway", "")
-        print(f"  {route['dst']:<18} dev {route['dev']:<12} {'via ' + via if via else ''}")
+        print(f"  {route.get('dst', ''):<18} dev {route.get('dev', ''):<12} {'via ' + via if via else ''}")
 
     # Text output: .lines().
     nat = node.run("iptables-save -t nat", sudo=True, check=False).lines()
@@ -45,9 +45,8 @@ with session() as api:
     for dev in ("flannel.1", "cni0"):
         if node.has_file(f"/sys/class/net/{dev}"):
             tc = node.netns.tc(dev)
-            print(
-                f"tc {dev}: qdiscs {[q['kind'] for q in tc.qdiscs]}, {sum(len(f) for f in tc.filters.values())} filters"
-            )
+            kinds = [q.get("kind") for q in tc.qdiscs]
+            print(f"tc {dev}: qdiscs {kinds}, {sum(len(f) for f in tc.filters.values())} filters")
 
     # Files: a method too. The lease of Flannel, as the node has it.
     subnet = node.file("/run/flannel/subnet.env")
