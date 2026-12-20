@@ -2,10 +2,10 @@
 
 Back to the [README](../README.md).
 
-A client is a plain class over the public API (`import ktest_api`). Its
-constructor takes its settings: a platform, a URL, a certificate. Its methods
-take the node or the object. ktest-api calls none of it: give its values to
-`t.check`, `wait.until` and `node.reboot(via=...)`.
+A client is a plain class over the public API (`import ktest_api`). Its constructor takes its
+settings: a platform, a URL, a certificate. Its methods take the node or the object. ktest-api
+calls no code of a client. Give the values of a client to `t.check`, `wait.until` and
+`node.reboot(via=...)`.
 
 ```python
 from ktest_api import osb, shields
@@ -21,36 +21,35 @@ api.wait.until(lambda: s.expect_all_protected(namespace="a"), timeout="1m")
 
 The rules for a client:
 
-- **One module for each system** at the top of `ktest_api`, like `net` and
-  `registry`. Put the constants of the system (API version, kind, namespace) at
-  the top of the module.
-- **Only the public API:** import from `ktest_api`, not from the private modules
-  (`_api`, `_json`). A client outside ktest-api has the same API.
-- **Explicit settings:** the constructor takes them. A client reads no
-  environment variables.
-- **Questions, actions and checks:** a question returns data, or `None` for "not
-  there". An action has a verb as its name and raises an exception if it cannot
-  do its work. A change returns a `Handle`. A check has the name
-  `expect_<expected result>` and returns an `Expectation`. It records nothing.
+- **One module for each system:** put the module at the top of `ktest_api`, as `net` and
+  `registry`. Put the constants of the system (API version, kind, namespace) at the top of the
+  module.
+- **Only the public API:** import from `ktest_api`, not from the private modules (`_kube`,
+  `_json`). A client outside ktest-api has the same API.
+- **Explicit settings:** the constructor takes the settings. A client reads no environment
+  variables.
+- **Questions, actions and checks:** a question returns data, or `None` for "not there". The name
+  of an action is a verb. If an action cannot do its work, it raises an exception. A change returns
+  a `Handle`. The name of a check is `expect_<expected result>`. A check returns an `Expectation`
+  and records nothing.
 - **Fresh data:** each method reads the system again. Thus a wait sees new data.
-- **Errors:** raise a subclass of `ktest_api.Error`, defined in `ktest_api.errors` (one class for the
-  client, with `.code` for an HTTP status). The message tells what failed, where, and the cause.
-  Keep the cause: `raise OsbError(...) from e`. Follow [the rules](../README.md#results-not-found-and-errors).
-- **No core changes:** do not add the kinds or the labels of a product to the
-  core `k8s` API.
-- **Tests:** test a client with the fake clients in `tests/_fake.py`, or with a
-  local HTTP server (`tests/test_clients.py`).
-- **Where:** a client for a public system goes in `ktest_api`. A client for a
-  private system goes in a private package. A client for one family of tests goes
-  next to those tests.
+- **Errors:** raise a subclass of `ktest_api.Error`. Define it in `ktest_api.errors`: one class for
+  the client, with `.code` for an HTTP status. The message tells what failed, where, and the cause.
+  Keep the cause: `raise OsbError(...) from e`. Follow
+  [the rules](../README.md#results-not-found-and-errors).
+- **No core changes:** do not add the kinds or the labels of a product to the core `k8s` API.
+- **Tests:** test a client with the fake clients in `tests/_fake.py`, or with a local HTTP server
+  (`tests/test_clients.py`).
+- **Where:** put a client for a public system in `ktest_api`. Put a client for a private system in
+  a private package. Put a client for one family of tests next to those tests.
 
-Shields (`shields.ktest.io/v1`) is a product on the cluster. The client does not
-install it. In ktest, `make kind` installs it (`hack/shields.yaml`).
+Shields (`shields.ktest.io/v1`) is a product on the cluster. The client does not install it. In
+ktest, `make kind` installs it (`hack/shields.yaml`).
 
 ## Concourse build logs
 
-`ktest_api.concourse` reads the log of a build. It needs no
-platform. It logs in as a local Concourse user, and sends the token only to that Concourse.
+`ktest_api.concourse` reads the log of a build. It needs no platform. It logs in as a local
+Concourse user. It sends the token only to that Concourse.
 
 ```python
 from ktest_api.concourse import Concourse
@@ -63,20 +62,20 @@ lines = ci.build_log_lines("deploy", "unit", build=12)         # the lines one a
 first = list(itertools.islice(lines, 100))                     # the first 100; the rest is not read
 ```
 
-Concourse sends a log as one stream from its start: it cannot send only a part. `build_log()` keeps
-all the text in memory. For a large log, use `build_log_lines()`: it gives each line as it arrives,
-and the download stops when the loop stops. `build_log_tail()` reads all the stream, but keeps only
-the last lines in memory.
+Concourse sends a log as one stream from its start. It cannot send only a part. `build_log()`
+keeps all the text in memory. For a large log, use `build_log_lines()`. It gives each line when the
+line arrives, and the download stops when the loop stops. `build_log_tail()` reads all the stream,
+but it keeps only the last lines in memory.
 
-The text is the log of all steps in their order, as Concourse gives it, with its color codes. A
-build that still runs has no end: the call waits until the build ends, or until one read takes
+The text is the log of all the steps in their order, as Concourse gives it, with its color codes. A
+build that still runs has no end. The call waits until the build ends, or until one read takes
 longer than `timeout`.
 
 ## Files from container images
 
-`ktest_api.registry` gets one file from an image in a registry. It does not
-need Docker, a Docker socket or a platform. It uses only the Python standard
-library, so it also works in a small container (for example Alpine).
+`ktest_api.registry` gets one file from an image in a registry. It does not need Docker, a Docker
+socket or a platform. It uses only the Python standard library. Thus it also works in a small
+container (for example Alpine).
 
 ```python
 from ktest_api.registry import Image
@@ -87,22 +86,20 @@ img.file("/flannel")                  # the bytes, or None if the image does not
 img.extract("/flannel", "./flannel")  # writes the file with its mode
 ```
 
-- The pull is anonymous. If the registry asks for a token, ktest-api gets a
-  pull token. The token goes only to the registry, not to a CDN after a redirect.
-- `Image(name, platform="linux/arm64")` selects another platform from an index.
-- ktest-api reads the layers from the top layer down, and stops at the first
-  layer that has the file. It obeys whiteouts and follows links inside the image.
+- The pull is anonymous. If the registry asks for a token, ktest-api gets a pull token. The token
+  goes only to the registry, not to a CDN after a redirect.
+- `Image(name, platform="linux/arm64")` selects a different platform from an index.
+- ktest-api reads the layers from the top layer down. It stops at the first layer that has the
+  file. It obeys whiteouts, and it follows links in the image.
 - ktest-api checks the sha256 digest of each manifest and layer that it reads.
-- Not supported: credentials (private images), zstd layers, and plain HTTP
-  (except for localhost).
+- Not supported: credentials (private images), zstd layers, and plain HTTP (except for localhost).
 
-`python demos/image_file.py` gets the Flannel CNI plugin, runs it and shows its
-version.
+`python demos/image_file.py` gets the Flannel CNI plugin, runs it and shows its version.
 
 ## Files from Debian packages
 
-`ktest_api.deb` gets files from a .deb package. It does not need apt, dpkg or a
-platform. It uses only the Python standard library.
+`ktest_api.deb` gets files from a .deb package. It does not need apt, dpkg or a platform. It uses
+only the Python standard library.
 
 ```python
 from ktest_api.deb import Package, Repository
@@ -119,15 +116,15 @@ pkg.file("/opt/cni/bin/portmap")      # the bytes, or None if the package does n
 pkg.extract("/opt/cni/bin/portmap", "./portmap")   # writes the file with its mode
 ```
 
-- The repository has a Packages index (`.xz`, `.gz` or plain). ktest-api uses
-  the first form that the server has.
+- The repository has a Packages index (`.xz`, `.gz` or plain). ktest-api uses the first form that
+  the server has.
 - Without a version, `package()` selects the newest version in the order of dpkg.
 - ktest-api checks the sha256 of the package against the index.
-- Not supported: the GPG signature of the repository, credentials, and zstd
-  packages on Python older than 3.14. Ubuntu 21.10 and later compresses its own
-  packages with zstd. pkgs.k8s.io and Debian use xz.
-- `kubernetes-cni` 1.2 and later has no flannel plugin. The flannel plugin comes
-  from its image (`ktest_api.registry`).
+- Not supported: the GPG signature of the repository, credentials, and zstd packages on Python
+  older than 3.14. Ubuntu 21.10 and later compresses its own packages with zstd. pkgs.k8s.io and
+  Debian use xz.
+- `kubernetes-cni` 1.2 and later has no flannel plugin. Get the flannel plugin from its image
+  (`ktest_api.registry`).
 
-`python demos/deb_file.py` gets the portmap plugin of kubernetes-cni, runs it
-and shows its version.
+`python demos/deb_file.py` gets the portmap plugin of kubernetes-cni, runs it and shows its
+version.

@@ -2,8 +2,8 @@
 
 Back to the [README](../README.md).
 
-`node.dpkg` reads the dpkg database of the node with `dpkg-query`. They
-change nothing, and they need no sudo.
+`node.dpkg` reads the dpkg database of the node with `dpkg-query`. Its methods are questions.
+They change nothing, and they need no sudo.
 
 ```python
 from ktest_api.deb import Repository, Version
@@ -20,12 +20,11 @@ pkg.version == newest                         # the installed version against th
 ```
 
 - A removed package that has only its config files (`rc`) is not installed.
-- With a merged `/usr`, dpkg knows a file by its `/usr` path: ask
-  `package_of("/usr/bin/x")`, not `/bin/x`.
-- "No match" and "not installed" give `None` or an empty list. Each other
-  failure raises `CommandFailed` with the stderr of dpkg, for example on a node
-  without dpkg.
+- With a merged `/usr`, dpkg knows a file by its `/usr` path. Ask `package_of("/usr/bin/x")`, not
+  `/bin/x`.
+- "No match" and "not installed" give `None` or an empty list. Each other failure raises
+  `CommandFailed` with the stderr of dpkg, for example on a node without dpkg.
 - Not supported: RPM (rpm) nodes.
 
-`python demos/packages.py` shows the Kubernetes packages on each node against the
-newest in the repository.
+`python demos/packages.py` shows the Kubernetes packages on each node against the newest in the
+repository.

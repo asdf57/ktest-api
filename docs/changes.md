@@ -12,13 +12,11 @@ A change returns a `Handle`. The handle keeps the old state in memory:
 | `k8s.cordon(node)`, `k8s.uncordon(node)` | sets the old value of `spec.unschedulable` |
 | `node.replace_file(path, content)` | moves the original file back (also `node.restore_file(path)`) |
 
-Nothing calls `undo()` unless the caller calls it. If the process stops, the
-handles are lost. A program that must clean up after a crash cleans up at its
-start: it deletes its own objects by their names, and it sets known good
-values. `k8s.delete()`, `node.restore_file()` and the other actions raise `NotFound`
-if there is nothing to remove. A cleanup passes `ignore_not_found=True`: then it can call them
-in each case.
+Nothing calls `undo()` unless the caller calls it. If the process stops, the handles are lost. A
+program that must clean up after a crash does the cleanup at its start. It deletes its own objects
+by their names, and it sets known good values. `k8s.delete()`, `node.restore_file()` and the other
+actions raise `NotFound` if there is nothing to remove. Thus a cleanup gives
+`ignore_not_found=True`. Then the cleanup can call these actions in each case.
 
-`node.run()` and `ansible.play()` return no handle: the caller knows how to
-undo its own command or play.
-
+`node.run()` and `ansible.play()` return no handle. The caller knows how to undo its own command or
+play.

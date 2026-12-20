@@ -3,12 +3,11 @@
 Back to the [README](../README.md).
 
 `demos/` has short programs. Each demo is a complete example in one file. It makes its own
-`Platform` in its code, and it reports with a logger (`logging`), not with `print`. The log
-lines of ktest-api (the logger "ktest_api") show in the same output. A demo has no
-command-line options. Run a demo from the root of the checkout, for example
-`uv run python demos/tour_node.py`.
+`Platform` in its code. It reports with a logger (`logging`), not with `print`. The log lines of
+ktest-api (the logger "ktest_api") show in the same output. A demo has no command-line options.
+Run a demo from the root of the checkout, for example `uv run python demos/tour_node.py`.
 
-The settings are constants at the top of each demo. The defaults are the reboot lab. For a
+The settings are constants at the top of each demo. The defaults are for the reboot lab. For a
 different cluster, set these environment variables:
 
 - `KTEST_INVENTORY`: the Ansible inventory.
@@ -16,8 +15,8 @@ different cluster, set these environment variables:
 - `KTEST_NODE`: the node that the demo uses.
 - `KUBECONFIG`: the kubeconfig.
 - `KTEST_REBOOT_COMMAND`: a reboot command on this machine (only `reboot.py` and
-  `reboot_timeline.py`). If it is not set, the demo uses the operator script of the lab if it
-  exists, if not `systemctl reboot` over SSH.
+  `reboot_timeline.py`). If it is not set, the demo uses the operator script of the lab. If that
+  script does not exist, the demo uses `systemctl reboot` over SSH.
 - `CONCOURSE_URL`, `CONCOURSE_USER`, `CONCOURSE_PASSWORD`, `CONCOURSE_TEAM`, `CONCOURSE_PIPELINE`,
   `CONCOURSE_JOB`, `CONCOURSE_BUILD`, `CONCOURSE_ATTEMPT`: the build for `concourse_log.py`.
 

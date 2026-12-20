@@ -2,10 +2,10 @@
 
 Back to the [README](../README.md).
 
-An `Interface` is a Linux network interface (a `net_device`): `node.netns.interface(name)`
-or `api.pod_netns(pod).interface(name)`. Its methods run `ethtool` in the same network namespace.
-A `Device` is the hardware behind an interface: one device on a bus, mostly a PCI
-function. All the methods are questions. They change nothing.
+An `Interface` is a Linux network interface (a `net_device`): `node.netns.interface(name)` or
+`api.pod_netns(pod).interface(name)`. Its methods run `ethtool` in the same network namespace. A
+`Device` is the hardware behind an interface: one device on a bus, usually a PCI function. All the
+methods are questions. They change nothing.
 
 ```python
 eth = node.netns.interface("enp59s0f0")   # None if there is no such interface
@@ -32,20 +32,19 @@ if (mlx := dev.mlx()):                    # None if not mlx4 or mlx5, not PCI, o
 node.ofed_version()                       # "MLNX_OFED_LINUX-5.8-1.1.2.1", or None if OFED is not installed
 ```
 
-- A question that the driver does not support returns `None`, for example
-  `rings()` on a veth. `module()` also returns `None` if no module is plugged in.
-- A missing tool raises `CommandFailed` with "command not found". The node must
-  have `ethtool`, and for the other methods `devlink`, `mstflint`, `mlxconfig` or
-  `ofed_info`.
-- A question that does not apply to the device returns `None` or `[]`: `vf_count()` and `vfs()` on a
-  device that is not a PF, `devlink_info()` and `devlink_params()` off the PCI bus, `pf()` on a device
-  that is not a VF. `mlx()` on a VF returns `None`, because the firmware belongs to the card: use
-  `vf.pf().mlx()`.
+- A question that the driver does not support returns `None`, for example `rings()` on a veth.
+  `module()` also returns `None` if no module is plugged in.
+- A missing tool raises `CommandFailed` with "command not found". The node must have `ethtool`.
+  The other methods need `devlink`, `mstflint`, `mlxconfig` or `ofed_info`.
+- A question that does not apply to the device returns `None` or `[]`. Examples: `vf_count()` and
+  `vfs()` on a device that is not a PF, `devlink_info()` and `devlink_params()` off the PCI bus,
+  `pf()` on a device that is not a VF.
+- `mlx()` on a VF returns `None`, because the firmware belongs to the card. Use `vf.pf().mlx()`.
 - A question on an interface that is gone raises `NotFound`. `interfaces()` returns `[]` only if
-  the device has no `net/` directory. Another failure raises `CommandFailed`.
-- A Mellanox PF with SR-IOV off in its firmware has no `sriov_totalvfs`, so its
-  role is `"device"`.
-- The Mellanox parsers follow the documented output of `mstflint` and `mlxconfig`.
-  They are not tested on a real card yet.
+  the device has no `net/` directory. A different failure raises `CommandFailed`.
+- A Mellanox PF with SR-IOV off in its firmware has no `sriov_totalvfs`. Thus its role is
+  `"device"`.
+- The Mellanox parsers follow the documented output of `mstflint` and `mlxconfig`. Nobody tested
+  them on a real card yet.
 
 `python demos/nic.py` shows the interfaces, the devices and the Mellanox data of a node.

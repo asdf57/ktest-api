@@ -1,16 +1,16 @@
 # ktest-api
 
-ktest-api controls the nodes and the cluster of a Kubernetes site from Python.
-It runs commands on the nodes over SSH, applies and reads Kubernetes objects,
-waits for nodes and pods, and reboots nodes.
+ktest-api controls the nodes and the cluster of a Kubernetes site from Python. It runs commands
+on the nodes over SSH. It applies and reads Kubernetes objects. It waits for nodes and pods, and it
+reboots nodes.
 
 ktest-api is a mechanism with no opinions. It does exactly what the caller asks:
 
 - It sends the manifest and the command of the caller as they are. It adds no labels or names.
-- It records nothing and undoes nothing by itself. A change returns a `Handle`
-  with the old state. `handle.undo()` restores the old state when the caller calls it.
+- It records nothing and undoes nothing by itself. A change returns a `Handle` with the old state.
+  `handle.undo()` restores the old state when the caller calls it.
 - It has no guards and no prompts. A reboot does not ask, and it does not check the other nodes.
-- It installs no signal handler. Ctrl-C raises `KeyboardInterrupt`, as in any Python program.
+- It installs no signal handler. Ctrl-C raises `KeyboardInterrupt`, as in each Python program.
 
 [DESIGN.md](DESIGN.md) gives the rules.
 
@@ -25,6 +25,11 @@ uv add "ktest-api @ git+https://github.com/asdf57/ktest-api"
 ```
 
 ## Quick start
+
+Start with one of three classes. `Kubernetes` reaches the cluster. `Nodes` reaches the hosts over
+SSH. `Platform` reaches both, and links them. The example asks a question (`api.node()`), does
+actions (`node.run()`, `api.k8s.namespace()`), and undoes a change with its `Handle`.
+[Kubernetes, Nodes and Platform](docs/platform.md) tells the settings.
 
 ```python
 import ktest_api
@@ -52,23 +57,26 @@ with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as 
 
 These rules apply to each public function and method of ktest-api:
 
-- A question has a noun, an adjective, or `is_` or `has_` as its name (`node.file()`, `k8s.get()`,
-  `node.reachable()`). It changes nothing. If the object is not there, it returns `None`. If it
-  finds none, it returns `[]`. If the answer is no, it returns `False`. It never raises for "not there".
-- A question still raises for each other failure: SSH does not reach the node, a command fails for
-  another cause (permission denied, a missing tool), the API refuses the call (403, 500), the output
-  has a wrong form, or the time runs out. Thus `None` always means "not there", never "unknown".
-- An action has a verb as its name (`k8s.delete()`, `node.reboot()`). It raises a subclass of
-  `ktest_api.Error` if it cannot do its work. This includes an object that does not exist: `NotFound`.
+- The name of a question is a noun, an adjective, or a name with `is_` or `has_` (`node.file()`,
+  `k8s.get()`, `node.reachable()`). A question changes nothing.
+- If the object is not there, a question returns `None`. If it finds none, it returns `[]`. If the
+  answer is no, it returns `False`. A question never raises for "not there".
+- A question raises for each other failure. Examples: SSH does not reach the node. A command fails
+  for a different cause (permission denied, a missing tool). The API refuses the call (403, 500).
+  The output has a wrong form. The time runs out. Thus `None` always means "not there", never
+  "unknown".
+- The name of an action is a verb (`k8s.delete()`, `node.reboot()`). If an action cannot do its
+  work, it raises a subclass of `ktest_api.Error`. An object that does not exist gives `NotFound`.
 - An action on an object that must exist takes `ignore_not_found=True`, as `kubectl delete
-  --ignore-not-found`. Then only `NotFound` is skipped. Each other failure still raises.
-- `check=False` is the one form that returns the result in place of an exception
-  (`node.run()`, `netns.run()`, `cri.exec()`, the waits).
-- `except ktest_api.Error` catches each failure of ktest-api and nothing else. All classes are in
-  `ktest_api.errors`, and the package exports each one.
-- A returned object is a typed class. Its `.raw` has the source data (the API object, the output).
-- `None` tells that the thing you ask about is not there. `NotFound` tells that the object that you
-  ask is not there:
+  --ignore-not-found`. Then the action skips only `NotFound`. Each other failure still raises.
+- `check=False` is the one form that returns the result in place of an exception (`node.run()`,
+  `netns.run()`, `cri.exec()`, the waits).
+- `except ktest_api.Error` catches each failure of ktest-api and nothing else. All the classes are
+  in `ktest_api.errors`, and the package exports each class.
+- A returned object is a typed class. Its `.raw` field has the source data (the API object, the
+  output).
+- `None` tells that the thing that you ask about is not there. `NotFound` tells that the object that
+  you call is not there:
 
 ```python
 eth = node.netns.interface("eth1")  # None: there is no eth1
@@ -93,8 +101,8 @@ eth.rings()                         # None: the driver shows no ring sizes; NotF
 | `OsbError`      | The OSB API refuses a request, or a cold boot command fails.              | `.code`: the HTTP status, or 0    |
 | `ConcourseError`| The Concourse API refuses a request.                                      | `.code`: the HTTP status, or 0    |
 
-`WaitTimeout` is also a `TimeoutError`. `JSONError` is also a `LookupError`. `InvalidValue` is
-also a `ValueError`. Each exception keeps its cause in `__cause__`.
+`WaitTimeout` is also a `TimeoutError`. `JSONError` is also a `LookupError`. `InvalidValue` is also
+a `ValueError`. Each exception keeps its cause in `__cause__`.
 
 Each situation has one result:
 
@@ -104,16 +112,16 @@ Each situation has one result:
 | The object that you call is gone (a pod namespace, an interface, an image) | `NotFound` | `NotFound`          |
 | A value of the caller has a wrong form      | `InvalidValue`, before anything runs | `InvalidValue`, before anything runs |
 | A command fails                             | `CommandFailed`              | `CommandFailed` (`check=False`: the result) |
-| SSH or the API does not answer              | `Unreachable`                | `Unreachable`                           |
+| SSH, the API or an HTTP server does not answer | `Unreachable`             | `Unreachable`                           |
 | The time runs out                           | `WaitTimeout`                | `WaitTimeout` (a wait with `check=False`: the result) |
 | The API refuses the call                    | `StatusError` (`.code`)      | `StatusError` (`.code`)                 |
 | The output has a wrong form                 | `JSONError`, or the class of the client | `JSONError`, or the class of the client |
 
-A wrong output never gives a bare `ValueError`, `KeyError`, `TypeError` or `IndexError`, and never
-an empty result. The `Raises:` section of each docstring lists each class that the method raises
-(`help(node.file)`). `tests/test_contract.py` checks these rules for each public method.
+A wrong output never gives a bare `ValueError`, `KeyError`, `TypeError` or `IndexError`. It never
+gives an empty result. The `Raises:` section of each docstring lists each class that the method
+raises (`help(node.file)`). `tests/test_contract.py` checks these rules for each public method.
 `tests/test_docs.py` checks that each function has a docstring that tells its returns and its
-raises, and that each class in a `raise` statement of the function is in the docstring.
+raises. It also checks that the docstring has each class in a `raise` statement of the function.
 
 ```python
 from ktest_api import NotFound, StatusError
@@ -144,30 +152,32 @@ ktest-api runs each node command over SSH, as the SSH user. It selects the user 
 
 A command runs as root only in two cases:
 
-- The caller passes `sudo=True` (`node.run(cmd, sudo=True)`, `netns.run(argv, sudo=True)`).
+- The caller gives `sudo=True` (`node.run(cmd, sudo=True)`, `netns.run(argv, sudo=True)`).
 - A method needs root for its own work. Its docstring says "under sudo". These methods are:
-  `node.reboot()` (the default `via`), `node.pull()`, `node.replace_file()`, `node.restore_file()`,
-  `node.has_file()`, `node.file()`, `node.real_path()` and `node.certificate()` (`sudo=False` reads as
-  the SSH user), `node.journal.entries()`, `boots()` and `kernel_problems()` (also `sudo=False`),
-  `node.systemd.boot_timeline()`, all `node.cri` methods, `netns.iptables()`, `netns.tc()`,
-  each call in the namespace of a pod (nsenter), `Interface.module()`, `Probe.run()` (ip, ping, tcpdump), and
-  `Mlx.firmware()` and `Mlx.config()`.
+  - `node.reboot()` (the default `via`), `node.pull()`, `node.replace_file()`,
+    `node.restore_file()`, `node.has_file()`;
+  - `node.file()`, `node.real_path()` and `node.certificate()` (`sudo=False` reads as the SSH
+    user);
+  - `node.journal.entries()`, `boots()` and `kernel_problems()` (also `sudo=False`);
+  - `node.systemd.boot_timeline()` and all the `node.cri` methods;
+  - `netns.iptables()`, `netns.tc()`, and each call in the namespace of a pod (nsenter);
+  - `Interface.module()`, `Probe.run()` (ip, ping, tcpdump), `Mlx.firmware()` and `Mlx.config()`.
 
-ktest-api adds sudo in exactly this form, and only when the SSH user is not `root`:
+ktest-api adds sudo only when the SSH user is not `root`. It adds sudo in exactly this form:
 
 - a list command: `sudo -n -- <the exact arguments>`;
 - a str command: `sudo -n sh -c '<the command>'`.
 
 `sudo -n` never asks for a password. If sudo needs a password, the command fails at once with
-`CommandFailed`. Thus the SSH user needs a sudoers rule that allows the commands that it must run as
-root without a password. A list command is an exact argv, so a sudoers rule can allow exactly that
-command. ktest-api never adds sudo that the caller did not ask for, other than in the methods above.
-It logs in as root only if `user=` or the inventory gives `root`.
+`CommandFailed`. Thus the SSH user needs a sudoers rule without a password for each command that
+must run as root. A list command is an exact argv, so a sudoers rule can allow exactly that
+command. ktest-api adds sudo only when the caller asks for it, or in the methods above. It logs in
+as root only if `user=` or the inventory gives `root`.
 
 ## Logging
 
 ktest-api logs with the `logging` module of Python, to the logger `ktest_api` and its children
-(`ktest_api.ansible`). It configures no handler, so the program decides where the log goes:
+(`ktest_api.ansible`). It configures no handler. Thus the program decides where the log goes:
 
 ```python
 import logging
@@ -178,7 +188,7 @@ logging.getLogger("ktest_api.ansible").setLevel(logging.WARNING)  # no play outp
 The progress lines (reboots, waits, the "still waiting" lines) and the play output are at `INFO`.
 Without a logging configuration, Python prints only the warnings, to stderr.
 
-`logging.getLogger("ktest_api")` in your program gives the same logger object that ktest-api uses.
+`logging.getLogger("ktest_api")` in your program gives the logger object that ktest-api uses.
 Python keeps one logger for each name in a process. Thus each change to this object also changes
 the log of ktest-api:
 
@@ -191,22 +201,21 @@ lg.addHandler(logging.FileHandler("ktest.log"))    # also write the log to a fil
 lg.propagate = False                               # do not send the log to the root logger
 ```
 
-A child logger (`ktest_api.ansible`) uses the settings of `ktest_api`. Set a level on the child to
-change only the child. ktest-api does not change the settings of a logger.
+A child logger (`ktest_api.ansible`) uses the settings of `ktest_api`. To change only the child,
+set a level on the child. ktest-api does not change the settings of a logger.
 
 ## Ctrl-C
 
-ktest-api installs no signal handler. Ctrl-C raises `KeyboardInterrupt` in the
-main thread, as in any Python program. A running call stops at once: ktest-api
-kills its local child processes (`ssh`, `ansible-playbook`), so the remote
-command also stops. The `with` and `finally` blocks of the program run, and
-later calls work. A change that was running can be half done: a program that
-must clean up does it at its next start.
+ktest-api installs no signal handler. Ctrl-C raises `KeyboardInterrupt` in the main thread, as in
+each Python program. A running call stops at once. ktest-api kills its local child processes
+(`ssh`, `ansible-playbook`), so the remote command also stops. The `with` and `finally` blocks of
+the program run, and later calls work. A change that was running can be half done. A program that
+must clean up does the cleanup at its next start.
 
 ## Tools for an agent
 
-[ktest-mcp](https://github.com/asdf57/ktest-mcp) is an MCP server that gives an agent read tools on a
-site. It is a consumer of ktest-api, as ktest is, and it uses only the public API of ktest-api.
+[ktest-mcp](https://github.com/asdf57/ktest-mcp) is an MCP server that gives an agent read tools on
+a site. It is a consumer of ktest-api, as ktest is. It uses only the public API of ktest-api.
 
 ## Standards
 
@@ -224,15 +233,17 @@ ktest-api follows these Python standards:
 
 ## Reference
 
-- [Kubernetes, Nodes and Platform](docs/platform.md)
-- [Changes and undo](docs/changes.md)
-- [The objects](docs/objects.md)
-- [Reboots](docs/reboots.md)
-- [Network interfaces and devices](docs/network.md)
-- [Clients for other systems](docs/clients.md)
-- [Installed packages on a node](docs/packages.md)
-- [Checked values](docs/values.md)
-- [Demos](docs/demos.md)
+- [Kubernetes, Nodes and Platform](docs/platform.md): the settings of each class, `node.run()`,
+  `netns.run()`, and IPython.
+- [Changes and undo](docs/changes.md): the `Handle` of each change, and a cleanup after a crash.
+- [The objects](docs/objects.md): the parts of a node, the typed classes, and `.raw`.
+- [Reboots](docs/reboots.md): `node.reboot(via=...)` and the start of a reboot.
+- [Network interfaces and devices](docs/network.md): ethtool, SR-IOV, devlink and Mellanox data.
+- [Clients for other systems](docs/clients.md): the rules for a client, OSB, Shields, Concourse,
+  container images and Debian packages.
+- [Installed packages on a node](docs/packages.md): the dpkg database of a node.
+- [Checked values](docs/values.md): the values that ktest-api checks before it sends them to a node.
+- [Demos](docs/demos.md): the programs in `demos/` and their settings.
 
 ## Development
 
