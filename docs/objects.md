@@ -47,6 +47,17 @@ not have yet is always in `.raw`. `.raw` is not part of `==`, `hash()` or `repr(
   - `node.filesystems()`: the size, the use and the inodes, as `df`.
   - `node.certificate(path)`: the subject and the end date.
   - `node.real_path(path)`: the path after the symlinks, or None.
+  - `node.kernel_cmdline()`: the parameters of the kernel command line (`/proc/cmdline`).
+    It returns a `KernelCmdline`.
+    `params` has the last value of each parameter.
+    `params_all` has each value, in the order of the line.
+    A flag (a parameter with no `=`) has the value `None`.
+    `get(name)` gives the value, and `has(name)` tells if the parameter is on the line.
+    The quotes are read as the kernel reads them: `a="b c"` gives `b c`.
+  - `node.cgroup_version()`: 2 for the unified hierarchy, 1 for the legacy or hybrid hierarchy.
+    It reads the filesystem type of `/sys/fs/cgroup`: `cgroup2fs` is 2, `tmpfs` is 1.
+    A parameter of the kernel command line is only a request.
+    The mount shows the version that the node uses.
   - The network methods (`ktest_api.net`).
 - `api.k8s.node(node)` and `api.k8s.nodes()`: the Node object of the API as a typed `K8sNode`.
   `node()` returns `None` if the node is not in the cluster. A `K8sNode` is the whole object, as

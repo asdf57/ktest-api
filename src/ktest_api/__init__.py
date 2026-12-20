@@ -28,7 +28,7 @@ from ._util import Duration, seconds
 from .ansible import Ansible, InventoryEntry
 from .kubernetes import Event, K8sNode, Kubernetes, Pod, Taint, Workload
 from .journal import KERNEL_PROBLEMS, Journal, JournalBoot, JournalEntry, NodeJournal
-from .node import Certificate, Filesystem, InventoryHost, Node, NodeGroup, Nodes, Process
+from .node import Certificate, Filesystem, InventoryHost, KernelCmdline, Node, NodeGroup, Nodes, Process
 from .systemd import BootTimeline, Systemd, Unit
 from .result import Boot, Handle, Result, WaitResult
 from .wait import Wait
@@ -75,6 +75,7 @@ __all__ = [
     "Boot",
     "BootTimeline",
     "Certificate",
+    "KernelCmdline",
     "CommandFailed",
     "ConcourseError",
     "DebError",

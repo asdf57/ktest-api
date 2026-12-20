@@ -94,6 +94,78 @@ class Certificate:
     raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
 
 
+@dataclass(frozen=True)
+class KernelCmdline:
+    """The parameters of the kernel command line (/proc/cmdline). A flag (a parameter with no "=") has
+    the value None."""
+
+    params: dict[str, str | None]  # the last value of each parameter
+    params_all: dict[str, list[str | None]]  # each value of each parameter, in the order of the line
+    raw: str = field(compare=False, repr=False)  # the line, without the newline
+
+    def get(self, name: str) -> str | None:
+        """The last value of a parameter.
+
+        Returns:
+            The value, or None if the parameter is a flag or is not on the line.
+
+        Raises:
+            Nothing."""
+        return self.params.get(name)
+
+    def has(self, name: str) -> bool:
+        """Tells if a parameter is on the line, as a flag or with a value.
+
+        Returns:
+            True if the parameter is on the line, else False.
+
+        Raises:
+            Nothing."""
+        return name in self.params
+
+
+def parse_cmdline(line: str) -> KernelCmdline:
+    """Read a kernel command line as the kernel does (next_arg in lib/cmdline.c). A space in double
+    quotes does not end a parameter. The kernel removes the quotes around a value (a="b c") and around a
+    whole parameter ("a=b c").
+
+    Returns:
+        The KernelCmdline. A parameter that is on the line more than once has its last value in params.
+
+    Raises:
+        Nothing."""
+    raw = line.rstrip("\n")
+    params_all: dict[str, list[str | None]] = {}
+    rest = raw.lstrip()
+    while rest:
+        name, value, rest = _next_param(rest)
+        params_all.setdefault(name, []).append(value)
+    return KernelCmdline({k: v[-1] for k, v in params_all.items()}, params_all, raw)
+
+
+def _next_param(text: str) -> tuple[str, str | None, str]:
+    """Returns the name and the value of the first parameter of text, and the text after it (without the
+    leading spaces). The value is None for a flag. Raises nothing."""
+    quoted = text.startswith('"')
+    if quoted:
+        text = text[1:]
+    in_quote, equals, end = quoted, -1, 0
+    while end < len(text) and (in_quote or not text[end].isspace()):
+        if equals < 0 and text[end] == "=":
+            equals = end
+        if text[end] == '"':
+            in_quote = not in_quote
+        end += 1
+    word, rest = text[:end], text[end:].lstrip()
+    value_quoted = equals >= 0 and word[equals + 1 : equals + 2] == '"'
+    if word.endswith('"') and (quoted or value_quoted) and len(word) > equals + 2:
+        word = word[:-1]
+    if equals < 0:
+        return word, None, rest
+    value = word[equals + 1 :]
+    return word[:equals], value[1:] if value_quoted else value, rest
+
+
 DF_FIELDS = "source,fstype,size,used,avail,itotal,iused,target"
 
 
@@ -266,6 +338,41 @@ class Node:
             WaitTimeout: a command does not end in time."""
         names = self.run(["ls", "-1", "--", "/sys/class/net"]).lines()
         return read_devices(self, [f"/sys/class/net/{name}/device" for name in names])
+
+    def kernel_cmdline(self) -> KernelCmdline:
+        """The parameters of the kernel command line of the running kernel, from the exact command
+        `cat /proc/cmdline` as the SSH user.
+
+        Returns:
+            The KernelCmdline.
+
+        Raises:
+            CommandFailed: cat fails.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        return parse_cmdline(self.run(["cat", "/proc/cmdline"]).stdout)
+
+    def cgroup_version(self) -> int:
+        """The cgroup version that the node uses: 2 for the unified hierarchy, 1 for the legacy or the
+        hybrid hierarchy. It reads the filesystem type of /sys/fs/cgroup with the exact command
+        `stat -f -c %T /sys/fs/cgroup` as the SSH user: "cgroup2fs" is 2, "tmpfs" is 1. A hybrid system
+        has tmpfs with cgroup2 only at /sys/fs/cgroup/unified: that is 1. The method does not read the
+        kernel command line: a parameter there is only a request, and the mount shows the fact.
+
+        Returns:
+            1 or 2.
+
+        Raises:
+            CommandFailed: stat fails.
+            JSONError: the filesystem type is not cgroup2fs or tmpfs.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        fstype = self.run(["stat", "-f", "-c", "%T", "/sys/fs/cgroup"]).stdout.strip()
+        if fstype == "cgroup2fs":
+            return 2
+        if fstype == "tmpfs":
+            return 1
+        raise JSONError(f"{self.name}: stat -f /sys/fs/cgroup: an unexpected filesystem type {fstype!r}")
 
     def ofed_version(self) -> str | None:
         """The version of the installed Mellanox OFED (ofed_info -s), for example

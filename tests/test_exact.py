@@ -12,7 +12,7 @@ import ktest_api
 from ktest_api import InvalidValue, Result
 from ktest_api.journal import parse_journal_boots
 from ktest_api.net import parse_iptables_save
-from ktest_api.node import parse_df
+from ktest_api.node import parse_cmdline, parse_df
 from ktest_api import _kube as kube, _ssh as ssh
 from ktest_api._proc import Completed, Deadline
 from ktest_api._inventory import Node as SiteNode
@@ -83,6 +83,30 @@ class ExactCommandTest(unittest.TestCase):
             self.assertEqual(boots[1].first_entry, 1797204903.0)  # 2026-12-13 23:35:03 UTC
             self.assertEqual(boots[1].last_entry - boots[1].first_entry, 2 * 86400 + 13 * 3600 + 18 * 60 + 33)
 
+    def test_the_kernel_cmdline_as_the_kernel_reads_it(self) -> None:
+        line = 'BOOT_IMAGE=/vmlinuz root=UUID=1 ro a="b c" "d=e f" x=1 x=2 empty= y="" "q" intel_iommu=on\n'
+        found = parse_cmdline(line)
+        self.assertEqual(found.raw, line.rstrip("\n"))
+        self.assertEqual(
+            found.params,
+            {
+                "BOOT_IMAGE": "/vmlinuz",
+                "root": "UUID=1",
+                "ro": None,
+                "a": "b c",
+                "d": "e f",
+                "x": "2",
+                "empty": "",
+                "y": "",
+                "q": None,
+                "intel_iommu": "on",
+            },
+        )
+        self.assertEqual(found.params_all["x"], ["1", "2"])
+        self.assertEqual((found.get("root"), found.get("ro"), found.get("nosuch")), ("UUID=1", None, None))
+        self.assertEqual((found.has("ro"), found.has("nosuch")), (True, False))
+        self.assertEqual(parse_cmdline("").params, {})
+
     def test_df_keeps_spaces_in_the_mount_point(self) -> None:
         text = (
             "Filesystem Type 1B-blocks Used Avail Inodes IUsed Mounted on\n"
@@ -144,6 +168,15 @@ class NodeReadTest(SDKTestCase):
         self.assertTrue(all(isinstance(c, list) for c in sent), sent)
         self.assertIn(["crictl", "exec", "c1", "ls", "-l"], sent)
         self.assertIn(["cat", "--", "/proc/42/stat"], sent)
+
+    def test_kernel_cmdline_and_cgroup_version_are_exact_commands(self) -> None:
+        self.answer("exec", Result(0, "ro quiet\n", "", 0.0))
+        self.assertTrue(self.node_named("w1").kernel_cmdline().has("quiet"))
+        self.assertEqual((self.calls[-1][1]["cmd"], self.calls[-1][1]["sudo"]), (["cat", "/proc/cmdline"], False))
+        for fstype, version in (("cgroup2fs", 2), ("tmpfs", 1)):
+            self.answer("exec", Result(0, fstype + "\n", "", 0.0))
+            self.assertEqual(self.node_named("w1").cgroup_version(), version)
+        self.assertEqual(self.calls[-1][1]["cmd"], ["stat", "-f", "-c", "%T", "/sys/fs/cgroup"])
 
     def test_processes_have_their_state_and_command_line(self) -> None:
         line = f"{os.getpid()}     1   12 Sl   kube-apiserver  kube-apiserver --secure-port=6443 --v=2\n"

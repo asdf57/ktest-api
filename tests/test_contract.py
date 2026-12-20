@@ -44,6 +44,7 @@ from ktest_api import (
     WaitTimeout,
 )
 from ktest_api import errors, shields
+from ktest_api.node import parse_cmdline
 from ktest_api.kubernetes import Event, K8sNode, Workload
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.ansible import Ansible, InventoryEntry
@@ -276,6 +277,8 @@ CONTRACT: dict[str, Entry] = {
     "BootTimeline.since": OTHER,
     "Event.from_raw": Entry("other", corrupt=Case(lambda e: Event.from_raw({"count": "many"}), expect=JSONError)),
     "Journal.first": OTHER,
+    "KernelCmdline.get": Entry("question", missing=Case(lambda e: parse_cmdline("ro").get("x"), expect=None)),
+    "KernelCmdline.has": Entry("question", missing=Case(lambda e: parse_cmdline("ro").has("x"), expect=False)),
     "K8sNode.from_raw": Entry(
         "other", corrupt=Case(lambda e: K8sNode.from_raw({"spec": {"taints": "x"}}), expect=JSONError)
     ),
@@ -694,6 +697,17 @@ CONTRACT: dict[str, Entry] = {
             ),
             JSONError,
         ),
+    ),
+    "Node.kernel_cmdline": Entry(
+        "question",
+        failure=Case(lambda e: w1(e).kernel_cmdline(), run({"/proc/cmdline": DENIED}), CommandFailed),
+        static="each Linux node has /proc/cmdline: there is nothing to miss",
+    ),
+    "Node.cgroup_version": Entry(
+        "question",
+        failure=Case(lambda e: w1(e).cgroup_version(), run({"/sys/fs/cgroup": DENIED}), CommandFailed),
+        corrupt=Case(lambda e: w1(e).cgroup_version(), run({"/sys/fs/cgroup": ok("ext4\n")}), JSONError),
+        static="each Linux node has a cgroup version: there is nothing to miss",
     ),
     "Node.ofed_version": Entry(
         "question",
