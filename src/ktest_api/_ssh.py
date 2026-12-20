@@ -8,7 +8,7 @@ import subprocess
 import threading
 from dataclasses import dataclass
 
-from ._current import Error
+from .errors import Error
 from ._proc import Context, run_command
 from ._inventory import Node
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import TypeAlias, TYPE_CHECKING
 
 from . import _values
-from ._current import CommandFailed, InvalidValue
+from .errors import CommandFailed, InvalidValue
 from ._util import utc_seconds
 
 if TYPE_CHECKING:

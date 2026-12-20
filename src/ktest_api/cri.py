@@ -25,7 +25,7 @@ import shlex
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ._current import CommandFailed, Error
+from .errors import CommandFailed, Error
 from ._json import dig, loads_dict
 
 if TYPE_CHECKING:

@@ -29,16 +29,18 @@ from .kubernetes import Kubernetes, Pod
 from .journal import KERNEL_PROBLEMS, Journal, JournalBoot, JournalEntry, NodeJournal
 from .node import Certificate, Filesystem, InventoryHost, Node, NodeGroup, Nodes, Process
 from .systemd import BootTimeline, Systemd, Unit
-from .result import Boot, Handle, Result, WaitResult, WaitTimeout
+from .result import Boot, Handle, Result, WaitResult
+from .errors import WaitTimeout
 from .wait import Wait
-from ._current import CommandFailed
-from ._current import InvalidValue, Error
-from ._json import JSONError
-from ._ansible import AnsibleError
-from ._kube import KubeError, StatusError
+from .errors import CommandFailed
+from .errors import InvalidValue, Error
+from .errors import JSONError
+from .errors import AnsibleError
+from .errors import KubeError, StatusError
 from ._values import RestartKind, ScaleKind, Table
-from .deb import DebError, Dpkg
-from .registry import RegistryError
+from .deb import Dpkg
+from .errors import DebError
+from .errors import RegistryError
 from .device import Device, Mlx, MlxFirmware, MlxParam, Vf, VfCount
 from .net import DriverInfo, Expectation, Feature, Interface, Limit, LinkInfo, NetNS, ProbeResult
 from .platform import Platform

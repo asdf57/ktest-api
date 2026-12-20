@@ -7,7 +7,7 @@ import os
 import re
 from typing import TYPE_CHECKING, TypeAlias
 
-from ._current import InvalidValue
+from .errors import InvalidValue
 
 if TYPE_CHECKING:
     from .node import Node
@@ -53,3 +53,12 @@ def abs_path(p: str) -> str:
 def utc_seconds(text: str, fmt: str) -> float:
     """The Unix time of a UTC time in the format fmt."""
     return datetime.datetime.strptime(text, fmt).replace(tzinfo=datetime.UTC).timestamp()
+
+
+PROGRESS_EVERY = 60.0  # seconds between the "still waiting" lines of a wait
+
+
+def progress_line(what: str, elapsed: float, timeout: float, status: object = None) -> str:
+    """The "still waiting" line of a long wait."""
+    line = f"still waiting: {what} ({elapsed:.0f}s of {timeout:.0f}s)"
+    return f"{line}: {status}" if status is not None else line

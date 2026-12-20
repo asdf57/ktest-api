@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any
 
-from ._current import Error
+from .errors import Error
 
 
 @dataclass

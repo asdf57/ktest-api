@@ -8,10 +8,12 @@ import time
 from collections.abc import Callable
 from typing import Any, Literal, TYPE_CHECKING, TypeAlias, overload, TypeVar
 
-from ._kube import KubeError, count_states, format_counts, node_status, pod_states
-from ._json import JSONError
-from ._progress import PROGRESS_EVERY, progress_line
-from .result import WaitResult, WaitTimeout
+from ._kube import count_states, format_counts, node_status, pod_states
+from .errors import KubeError
+from .errors import JSONError
+from ._util import PROGRESS_EVERY, progress_line
+from .result import WaitResult
+from .errors import WaitTimeout
 from ._util import Duration, name_of, seconds
 
 if TYPE_CHECKING:

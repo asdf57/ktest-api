@@ -1,21 +1,25 @@
-"""Ansible plays on the hosts of an inventory."""
+"""Ansible plays on the hosts of an inventory, with their output in the log, and the groups and the
+vars of the inventory (ansible-playbook and ansible-inventory)."""
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import shutil
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from ._ansible import AnsibleError, Runner
-from ._proc import background
+from .errors import AnsibleError, Error
+from ._inventory import ansible_command, group_hosts, list_inventory
+from ._proc import background, run_command
 from ._json import plain
 from ._util import abs_path, name_of
 
 if TYPE_CHECKING:
     from .node import Node
 
-log = logging.getLogger("ktest_api")
+log = logging.getLogger("ktest_api.ansible")
 
 
 def _optional_name(node: "Node | str | None") -> str | None:
@@ -32,17 +36,17 @@ def _plain_map(m: Mapping[str, Any] | None) -> dict[str, Any] | None:
 
 
 class Ansible:
-    """Ansible plays on the hosts of an inventory, with ansible-playbook. Each output line goes to the log
-    ("ansible| ...").
+    """Ansible plays on the hosts of an inventory, with ansible-playbook, and the groups and vars of the
+    inventory, with ansible-inventory. Each output line of a play goes to the log ("ansible| ...").
 
     inventory: the Ansible inventory file.
-    project_dir: the directory of the plays. A relative play path is relative to it. Default: the
-        directory of the inventory."""
+    project_dir: the directory of the plays, where ansible-playbook and ansible-inventory run. A relative
+        play path is relative to it. Default: the directory of the inventory."""
 
     def __init__(self, inventory: str, *, project_dir: str | None = None) -> None:
-        path = abs_path(inventory)
-        self._runner = Runner(path, abs_path(project_dir) if project_dir else os.path.dirname(path))
-        self._ctx = background()
+        self.inventory_path = abs_path(inventory)
+        self.project_dir = abs_path(project_dir) if project_dir else os.path.dirname(self.inventory_path)
+        self._playbook = ansible_command("ansible-playbook")
 
     def play(
         self,
@@ -56,8 +60,90 @@ class Ansible:
 
         Raises:
             AnsibleError: ansible-playbook is not found, the play does not exist, or the play fails."""
-        self._runner.available()
-        path = self._runner.resolve(play)
+        if shutil.which(self._playbook) is None:
+            raise AnsibleError(f"{self._playbook} not found")
+        path = play if os.path.isabs(play) else os.path.join(self.project_dir, play)
         if not os.path.exists(path):
             raise AnsibleError(f"play {play}: {path} does not exist")
-        self._runner.play(self._ctx, play, _optional_name(limit) or "", _plain_map(vars), dict(env) if env else None)
+        args = [path, "-i", self.inventory_path]
+        name = _optional_name(limit)
+        if name:
+            args += ["-l", name]
+        extra = _plain_map(vars)
+        if extra:
+            args += ["-e", json.dumps(extra)]
+        environ = dict(os.environ)
+        environ.update({"ANSIBLE_FORCE_COLOR": "0", "PYTHONUNBUFFERED": "1"})
+        environ.update(env or {})
+        log.info("ansible| %s %s", self._playbook, " ".join(args))
+        tail: list[str] = []
+        try:
+            done = run_command(
+                background(),
+                [self._playbook, *args],
+                cwd=self.project_dir,
+                env=environ,
+                on_line=lambda text: _line(text, tail),
+                merge_stderr=True,
+            )
+        except FileNotFoundError as e:
+            raise AnsibleError(f"running {self._playbook}: {e}") from None
+        if done.rc != 0:
+            status = "killed" if done.killed else f"exit status {done.rc}"
+            raise AnsibleError(f"play {play} failed ({status}); last lines:\n" + "\n".join(tail))
+
+    def inventory(self) -> dict[str, Any]:
+        """The hosts of the inventory with their groups and hostvars, from ansible-inventory --list.
+
+        Returns:
+            {"hosts": {host: {"groups": [...], "hostvars": {...}}}}.
+
+        Raises:
+            AnsibleError: ansible-inventory fails."""
+        return parse_inventory(self._list(export=False))
+
+    def group_vars(self) -> dict[str, dict[str, Any]]:
+        """The vars of each inventory group, not merged with the vars of the hosts or of other groups.
+
+        Returns:
+            {group: {var: value}}.
+
+        Raises:
+            AnsibleError: ansible-inventory fails."""
+        return parse_group_vars(self._list(export=True))
+
+    def _list(self, export: bool) -> dict[str, Any]:
+        try:
+            return list_inventory(self.inventory_path, "", self.project_dir, export=export)
+        except Error as e:
+            raise AnsibleError(str(e)) from e
+
+
+def _line(text: str, tail: list[str]) -> None:
+    """Log a line of a play, and keep the last 20 lines in `tail`."""
+    if not text.strip():
+        return
+    log.info("ansible| %s", text)
+    tail.append(text)
+    del tail[:-20]
+
+
+def parse_group_vars(listing: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Returns the vars of each group from the output of `ansible-inventory --list --export`."""
+    return {group: dict(data.get("vars") or {}) for group, data in listing.items() if group != "_meta"}
+
+
+def parse_inventory(listing: dict[str, Any]) -> dict[str, Any]:
+    """Returns the output of `ansible-inventory --list` as {"hosts": {host: {"groups", "hostvars"}}}."""
+    hostvars: dict[str, Any] = (listing.get("_meta") or {}).get("hostvars") or {}
+    hosts: dict[str, dict[str, Any]] = {name: {"groups": [], "hostvars": v or {}} for name, v in hostvars.items()}
+    for group in listing:
+        if group == "_meta":
+            continue
+        for name in group_hosts(listing, group, set()):
+            h = hosts.setdefault(name, {"groups": [], "hostvars": {}})
+            if group != "all" and group not in h["groups"]:
+                h["groups"].append(group)
+    for h in hosts.values():
+        h["groups"].sort()
+    return {"hosts": hosts}

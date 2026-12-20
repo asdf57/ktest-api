@@ -33,7 +33,7 @@ from mcp.types import ToolAnnotations
 from .node import Node
 from ._values import RestartKind, Table
 from .concourse import Concourse
-from ._current import Error
+from .errors import Error
 from .platform import Platform
 
 P = ParamSpec("P")

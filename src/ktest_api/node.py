@@ -24,10 +24,10 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, override, TypeVar
 
 from .cri import Cri
-from ._current import CommandFailed, Error, InvalidValue
+from .errors import CommandFailed, Error, InvalidValue
 from .device import ALL_DEVICES, Device, parse_devices
 from . import _inventory as inv
-from ._ansible import Runner
+from .ansible import Ansible
 from ._proc import background, timestamp
 from ._ssh import Client as SSHClient
 from ._json import dig
@@ -39,7 +39,6 @@ from .result import Boot, Handle, Result
 from ._util import Duration, abs_path, name_of, seconds, utc_seconds
 
 if TYPE_CHECKING:
-    from .ansible import Ansible
     from .kubernetes import Kubernetes, Pod
     from .wait import Wait
 
@@ -654,7 +653,7 @@ class Nodes:
             raise Error(f"no inventory at {inventory}")
         self.kubernetes = kubernetes
         self._ssh = SSHClient(abs_path(ssh_key) if ssh_key else "", list(ssh_options))
-        self._runner = Runner(path, abs_path(project_dir) if project_dir else os.path.dirname(path))
+        self._ansible = Ansible(path, project_dir=project_dir)
         self._inventory_data: dict[str, Any] | None = None
         self._group_vars: dict[str, dict[str, Any]] | None = None
         self._lock = threading.Lock()
@@ -682,7 +681,7 @@ class Nodes:
             AnsibleError: ansible-inventory cannot read the inventory."""
         with self._lock:  # the nodes can ask from many threads at the same time
             if self._inventory_data is None:
-                self._inventory_data = self._runner.inventory()
+                self._inventory_data = self._ansible.inventory()
             return self._inventory_data
 
     def close(self) -> None:
@@ -759,7 +758,7 @@ class Nodes:
             AnsibleError: ansible-inventory cannot read the inventory."""
         with self._lock:
             if self._group_vars is None:
-                self._group_vars = self._runner.group_vars()
+                self._group_vars = self._ansible.group_vars()
             found = self._group_vars
         return copy.deepcopy(found[name]) if name in found else None
 

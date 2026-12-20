@@ -19,25 +19,12 @@ from kubernetes import config as kube_config
 from kubernetes.client.exceptions import ApiException
 from kubernetes.config.config_exception import ConfigException
 
-from ._progress import PROGRESS_EVERY, progress_line
-from ._current import Error
+from ._util import PROGRESS_EVERY, progress_line
+from .errors import KubeError, StatusError
 from ._proc import Context
 from ._inventory import Discovered
 
 JSON = dict[str, Any]
-
-
-class KubeError(Error):
-    """A Kubernetes API call failed."""
-
-
-class StatusError(KubeError):
-    """An error response of the API. str() is the Status message."""
-
-    def __init__(self, code: int, reason: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.reason = reason
 
 
 def is_not_found(e: BaseException) -> bool:

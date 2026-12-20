@@ -4,7 +4,7 @@ before it runs a command. A bad value raises InvalidValue, and the node gets not
 import re
 from typing import Literal, cast, get_args
 
-from ._current import InvalidValue
+from .errors import InvalidValue
 
 Table = Literal["filter", "nat", "mangle", "raw", "security"]  # the tables of iptables
 ScaleKind = Literal["Deployment", "StatefulSet", "ReplicaSet"]  # the kinds that k8s.scale() changes

@@ -15,8 +15,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from . import _values
-from ._current import InvalidValue
-from ._json import JSONError, dig, items
+from .errors import InvalidValue
+from ._json import dig, items
+from .errors import JSONError
 
 if TYPE_CHECKING:
     from .node import Node

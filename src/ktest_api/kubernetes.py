@@ -15,10 +15,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, get_args
 
 from . import _values
-from ._current import InvalidValue, Error
+from .errors import InvalidValue, Error
 from . import _inventory as inv
 from ._kube import Client as KubeClient
-from ._kube import ListOptions, Ref, StatusError, applyable, decode
+from ._kube import ListOptions, Ref, applyable, decode
+from .errors import StatusError
 from ._kube import is_not_found
 from ._proc import background
 from ._json import dig, items, plain

@@ -15,7 +15,8 @@ import threading
 import unittest
 from typing import Literal, override
 
-from ktest_api.deb import DebError, Package, Repository, Version, parse_installed
+from ktest_api.deb import Package, Repository, Version, parse_installed
+from ktest_api.errors import DebError
 
 
 def tar(files: dict[str, bytes], mode: Literal["w:gz", "w:xz"], links: dict[str, str] | None = None) -> bytes:

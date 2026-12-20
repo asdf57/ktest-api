@@ -35,16 +35,12 @@ from functools import cached_property
 from typing import TYPE_CHECKING, override
 
 from . import _values
-from ._current import CommandFailed, Error
+from .errors import CommandFailed, DebError
 
 if TYPE_CHECKING:
     from .node import Node
 
 _INDEXES = (("Packages.xz", lzma.decompress), ("Packages.gz", gzip.decompress), ("Packages", bytes))
-
-
-class DebError(Error):
-    """A repository or a package failed: the URL or file, and the cause."""
 
 
 class Package:

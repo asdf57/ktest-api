@@ -601,7 +601,8 @@ A method is a question or an action:
   `wait.node_ready(on_timeout="return")`.
 
 Each exception of ktest-api is a subclass of `ktest_api.Error`. `except ktest_api.Error` catches
-each failure of ktest-api and nothing else:
+each failure of ktest-api and nothing else. All of them are in `ktest_api.errors`, and the package
+exports each one (`ktest_api.KubeError`):
 
 | Exception       | When                                                                  | Data                            |
 |-----------------|-----------------------------------------------------------------------|---------------------------------|

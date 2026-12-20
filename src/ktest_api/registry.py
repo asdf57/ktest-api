@@ -29,7 +29,7 @@ from collections.abc import Buffer
 from functools import cached_property
 from typing import Any, override
 
-from ._current import Error
+from .errors import RegistryError
 from ._json import dig, items
 
 DOCKER_HUB = "docker.io"
@@ -37,16 +37,6 @@ _DOCKER_HUB_API = "registry-1.docker.io"
 _INDEXES = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
 _MANIFESTS = ("application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json")
 _MAX_LINKS = 16
-
-
-class RegistryError(Error):
-    """The registry did not give an image, a manifest or a blob, or the data is not correct.
-    `status` is the HTTP status, or 0 if there is no HTTP answer."""
-
-    def __init__(self, message: str, image: str, status: int = 0) -> None:
-        super().__init__(message)
-        self.image = image
-        self.status = status
 
 
 @dataclass(frozen=True)

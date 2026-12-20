@@ -1,23 +1,11 @@
 """The results of calls: command results, wait results, boots and handles."""
 
 import builtins
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from ._current import Error
 from ._json import loads_dict, loads_list
-
-
-class WaitTimeout(Error, TimeoutError):
-    """A wait runs out of time. .result.state holds the last state that the wait saw."""
-
-    def __init__(self, what: str, result: "WaitResult") -> None:
-        super().__init__(
-            f"{what} not reached after {result.elapsed:.0f}s; last state: {json.dumps(result.state)[:1000]}"
-        )
-        self.result = result
 
 
 class Handle:

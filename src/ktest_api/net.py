@@ -23,9 +23,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, override
 
 from . import _values
-from ._current import CommandFailed, Error
+from .errors import CommandFailed, Error
 from .device import Device, colon_pairs, device_at
-from ._json import JSONError, dig, items, plain
+from ._json import dig, items, plain
+from .errors import JSONError
 
 if TYPE_CHECKING:
     from ._util import Duration

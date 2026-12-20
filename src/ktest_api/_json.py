@@ -5,11 +5,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from ._current import Error
-
-
-class JSONError(Error, LookupError):
-    """A text is not JSON, or it does not have the form that the parser expects."""
+from .errors import JSONError
 
 
 def loads(text: str, what: str = "the text") -> Any:

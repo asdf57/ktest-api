@@ -51,7 +51,7 @@ consumer (ktest, a script, the MCP server)
    ├─ Kubernetes(kubeconfig)          ─► _kube.py      a small REST client for the API server
    ├─ Nodes(inventory, kubernetes=)   ─► _ssh.py       OpenSSH; optional master connections
    │                                     _inventory.py the inventory hosts, matched to the cluster
-   ├─ Ansible(inventory)              ─► _ansible.py   ansible-playbook and ansible-inventory
+   ├─ Ansible(inventory)              ─► ansible.py    ansible-playbook and ansible-inventory
    ├─ Wait(kubernetes)
    └─ Platform(...): all of them for one site, linked
  Node, Pod, NodeGroup, net, registry, deb, osb, shields, concourse
@@ -69,7 +69,7 @@ consumer (ktest, a script, the MCP server)
   The default is off: each command opens its own SSH connection. `close()` stops the processes and
   changes nothing on the site. Python calls `close()` at exit (`atexit`). This is the one automatic
   step, and it is local only.
-- **Clients below** (the private modules `_ssh`, `_kube`, `_ansible`): the SSH, Kubernetes and Ansible clients. They know nothing about
+- **Clients below** (the private modules `_ssh` and `_kube`): the SSH and Kubernetes clients. They know nothing about
   tests or consumers. They log with the logging module, and they raise `ktest_api.Error` subclasses.
 - **Data**: an object that ktest-api understands is a typed class (`Pod`, `Sandbox`, `Interface`,
   `Unit`, ...). Raw data (Kubernetes objects, `.json()`, inventory vars, the `.raw` field of a

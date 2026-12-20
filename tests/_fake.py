@@ -13,7 +13,8 @@ from typing import Any, TypeAlias, override
 
 from ktest_api import Ansible, Kubernetes, Node, Nodes, Platform, Result, Wait
 from ktest_api._inventory import Discovered
-from ktest_api._kube import ListOptions, Ref, StatusError
+from ktest_api._kube import ListOptions, Ref
+from ktest_api.errors import StatusError
 from ktest_api._proc import Context
 from ktest_api._ssh import Result as SSHResult
 
@@ -130,7 +131,7 @@ def fake_platform(fake: Fake) -> Platform:
     nodes = Nodes.__new__(Nodes)
     nodes.kubernetes = k8s
     nodes._ssh = FakeSSH(fake)  # ty: ignore[invalid-assignment]
-    nodes._runner = FakeRunner(fake)  # ty: ignore[invalid-assignment]
+    nodes._ansible = FakeRunner(fake)  # ty: ignore[invalid-assignment]
     nodes._inventory_data = nodes._group_vars = None
     nodes._lock, nodes._sockets = threading.Lock(), ""
     nodes._nodes = [Node(spec, nodes, nodes._ssh) for spec in fake.handle("node_list", [])]
