@@ -71,6 +71,16 @@ class PlatformTest(unittest.TestCase):
         with Nodes(self.cluster.config()["inventory"], user="admin") as hosts:
             self.assertEqual([n.user for n in hosts], ["admin", "admin"])
 
+    def test_shared_connections_are_optional(self) -> None:
+        with Nodes(self.cluster.config()["inventory"]) as hosts:
+            self.assertEqual(hosts.ssh.control_dir, "")
+            self.assertEqual(hosts.get("a").run("echo hi").stdout, "hi\n")
+        with Nodes(self.cluster.config()["inventory"], share_connections=True) as hosts:
+            directory = hosts.ssh.control_dir
+            self.assertTrue(os.path.isdir(directory))
+            self.assertEqual(hosts.get("a").run("echo hi").stdout, "hi\n")
+        self.assertFalse(os.path.exists(directory))
+
     def test_nodes_without_a_cluster(self) -> None:
         with Nodes(self.cluster.config()["inventory"]) as hosts:
             self.assertEqual(hosts.get("a").run("echo hi").stdout, "hi\n")

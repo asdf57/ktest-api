@@ -49,7 +49,7 @@ If yes, the feature is policy. Put it in the consumer.
 consumer (ktest, a script, the MCP server)
    │
    ├─ Kubernetes(kubeconfig)          ─► _kube.py      a small REST client for the API server
-   ├─ Nodes(inventory, kubernetes=)   ─► _ssh.py       OpenSSH, one master connection per node
+   ├─ Nodes(inventory, kubernetes=)   ─► _ssh.py       OpenSSH; optional master connections
    │                                     _inventory.py the inventory hosts, matched to the cluster
    ├─ Ansible(inventory)              ─► _ansible.py   ansible-playbook and ansible-inventory
    ├─ Wait(kubernetes)
@@ -65,9 +65,10 @@ consumer (ktest, a script, the MCP server)
   gets the Kubernetes name. A node can then answer Kubernetes questions (`node.pods()`,
   `node.cordon()`), and a pod can run commands in its network namespace (`pod.netns.run()`). `Platform` makes this
   link, and adds `wait` and `ansible`.
-- **Close** (`Nodes.close()`, `Platform.close()`): stops the local SSH master processes. It
-  changes nothing on the site. A client that the consumer did not close closes when Python exits
-  (`atexit`). This is the one automatic step, and it is local only.
+- **Shared connections** (`share_connections=True`): one local SSH master process for each node.
+  The default is off: each command opens its own SSH connection. `close()` stops the processes and
+  changes nothing on the site. Python calls `close()` at exit (`atexit`). This is the one automatic
+  step, and it is local only.
 - **Clients below** (the private modules `_ssh`, `_kube`, `_ansible`): the SSH, Kubernetes and Ansible clients. They know nothing about
   tests or consumers. They log with the logging module, and they raise `KtestError` subclasses.
 - **Data** (`_json.py`): data from the site is a `Json`: a dict with typed reads along a path.

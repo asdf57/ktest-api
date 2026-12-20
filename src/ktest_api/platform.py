@@ -9,9 +9,8 @@
 
 For only the cluster, use ktest_api.Kubernetes. For only the hosts, use ktest_api.Nodes.
 
-A platform records nothing and undoes nothing by itself. close() stops the local SSH master
-processes; it changes nothing on the site. Without `with`, call close(), or the platform closes
-when Python exits."""
+A platform records nothing and undoes nothing by itself. With share_connections=True, close() stops
+the local SSH master processes. It changes nothing on the site."""
 
 from collections.abc import Sequence
 from types import TracebackType
@@ -47,6 +46,7 @@ class Platform:
         kubeconfig: str | None = None,
         context: str | None = None,
         project_dir: str | None = None,
+        share_connections: bool = False,
     ) -> None:
         self.k8s = Kubernetes(kubeconfig, context=context)
         self.nodes = Nodes(
@@ -56,6 +56,7 @@ class Platform:
             ssh_options=ssh_options,
             project_dir=project_dir,
             kubernetes=self.k8s,
+            share_connections=share_connections,
         )
         self.wait = Wait(self.k8s)
         self.ansible = Ansible(inventory, project_dir=project_dir)
@@ -67,8 +68,7 @@ class Platform:
         return self.nodes.get(name)
 
     def close(self) -> None:
-        """Stop the local SSH master processes. It changes nothing on the site. A second close() does
-        nothing."""
+        """Stop the local SSH master processes of share_connections. It changes nothing on the site."""
         self.nodes.close()
 
     def __enter__(self) -> "Platform":

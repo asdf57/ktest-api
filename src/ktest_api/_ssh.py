@@ -9,7 +9,7 @@ import threading
 from dataclasses import dataclass
 
 from ._current import KtestError
-from ._proc import Context, background, run_command
+from ._proc import Context, run_command
 from ._inventory import Node
 
 # The line that ssh logs for each new host key when it does not record the keys (UserKnownHostsFile=/dev/null).
@@ -48,15 +48,6 @@ class Client:
 
     def multiplex(self, directory: str) -> None:
         self.control_dir = directory
-
-    def warm(self, nodes: list[Node]) -> None:
-        """Open the master connection of each node now, in the background. Thus the first commands
-        do not wait for the SSH connection. The first command to a node that does not answer reports
-        the error."""
-        if not self.control_dir:
-            return
-        for n in nodes:
-            threading.Thread(target=self._ensure_master, args=(background(), n), daemon=True).start()
 
     def run(self, ctx: Context, n: Node, cmd: str | list[str], sudo: bool, stdin: str | bytes = "") -> Result:
         """Run cmd on the node, under sudo if sudo is true. A node with the user root needs no sudo.

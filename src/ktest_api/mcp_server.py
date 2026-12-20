@@ -519,7 +519,12 @@ def main() -> None:
     # stdout carries the MCP messages, so the log goes to stderr.
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     with Platform(
-        inventory=a.inventory, ssh_key=a.ssh_key, kubeconfig=a.kubeconfig, context=a.context, user=a.user
+        inventory=a.inventory,
+        ssh_key=a.ssh_key,
+        kubeconfig=a.kubeconfig,
+        context=a.context,
+        user=a.user,
+        share_connections=True,
     ) as api:
         build(ReadTools(api, ci), WriteTools(api), a.allow_write).run("stdio")
 

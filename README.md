@@ -47,7 +47,6 @@ with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as 
     finally:
         demo.undo()                        # deletes the namespace, because this call made it
         node.run("sysctl -w net.ipv4.tcp_keepalive_time=7200", sudo=True)
-# close() only stops the local SSH connections. It changes nothing on the site.
 ```
 
 `Kubernetes(kubeconfig=None, context=None)` reaches the cluster through its API:
@@ -55,7 +54,8 @@ with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519") as 
 - `kubeconfig`: the kubeconfig file. The default is `$KUBECONFIG`, then `~/.kube/config`.
 - `context`: the context of the kubeconfig. The default is its `current-context`.
 
-`Nodes(inventory, ssh_key=None, user=None, ssh_options=(), project_dir=None, kubernetes=None)`
+`Nodes(inventory, ssh_key=None, user=None, ssh_options=(), project_dir=None, kubernetes=None,
+share_connections=False)`
 reaches the hosts of an Ansible inventory over SSH:
 
 - `inventory`: an Ansible inventory file, INI or YAML. Its hosts are the nodes, with
@@ -77,21 +77,22 @@ reaches the hosts of an Ansible inventory over SSH:
   Hostname). Then `node.name` is the Kubernetes name, `node.address` is the address for SSH, and
   `node.inventory_name` is the name in the inventory. `nodes.get()` accepts each of the three. The
   Kubernetes questions of a node (`node.pods()`, `node.cordon()`) and `pod.netns` need the cluster.
+- `share_connections`: keep one local SSH master process for each node. All commands to the node
+  go through it, so a command needs no new SSH login (about 5 ms in place of 100 to 300 ms). Use
+  it for a program that runs many commands. Stop the processes with `with` or `close()`. Python
+  also calls `close()` at exit. Without it, each command opens its own SSH connection, unless
+  `~/.ssh/config` sets `ControlMaster`.
 
 `Platform(inventory=..., kubeconfig=..., ...)` is `Kubernetes` and `Nodes(..., kubernetes=k8s)`
 for one site, with `api.wait` (`Wait`) and `api.ansible` (`Ansible`). It takes the keywords of both.
 
-`Nodes` and `Platform` hold one SSH master connection for each node. Use `with`, or call
-`close()`. One that is not closed closes when Python exits. Each client is independent, so a
-program can open one for each site:
+Each client is independent, so a program can open one for each site:
 
 ```python
 lab = ktest_api.Platform(inventory="lab.yaml", ssh_key="~/.ssh/lab")
 prod = ktest_api.Platform(inventory="prod.yaml", kubeconfig="~/.kube/prod")
 lab.node("beelink").run("uname -r")
 prod.k8s.pods("kube-system")
-lab.close()
-prod.close()
 ```
 
 ### Logging
@@ -636,7 +637,6 @@ from ktest_api import Platform
 api = Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519")
 node = api.node("beelink")
 node.cri.containers(state="exited")
-api.close()
 ```
 
 ## Development

@@ -484,8 +484,7 @@ class NodeGroup(builtins.list[Node]):
 
 
 class Nodes:
-    """The hosts of an Ansible inventory, over SSH. It holds one SSH master connection for each node
-    until close().
+    """The hosts of an Ansible inventory, over SSH.
 
         with ktest_api.Nodes("hosts.yaml", ssh_key="~/.ssh/id_ed25519") as hosts:
             hosts.get("worker-1").run("uname -r")
@@ -501,6 +500,10 @@ class Nodes:
         They replace the defaults. Without StrictHostKeyChecking or UserKnownHostsFile, ssh does not
         check the host keys and does not record them.
     project_dir: the directory of ansible-inventory. Default: the directory of the inventory.
+    share_connections: keep one local SSH master process for each node, and send all commands to the
+        node through it. A command then needs no new SSH login. close() stops the processes. Python
+        calls close() at exit. Default: False. Each command opens its own SSH connection, unless
+        ~/.ssh/config sets ControlMaster.
     kubernetes: the cluster of the nodes. Then a node that is in the cluster has its Kubernetes name
         (it matches by name or address), the Kubernetes questions of a node work (node.pods(),
         node.cordon()), and the pods of kubernetes.pods() can run commands (pod.run). The inventory
@@ -520,6 +523,7 @@ class Nodes:
         ssh_options: Sequence[str] = (),
         project_dir: str | None = None,
         kubernetes: "Kubernetes | None" = None,
+        share_connections: bool = False,
     ) -> None:
         path = abs_path(inventory)
         if not os.path.exists(path):
@@ -536,9 +540,11 @@ class Nodes:
         self._nodes = sorted(
             (Node(inv.node(spec, user or "", discovered), self) for spec in specs), key=lambda n: n.name
         )
-        self._sockets = tempfile.mkdtemp(prefix="ktest-api-")
-        self.ssh.multiplex(self._sockets)
-        atexit.register(self.close)
+        self._sockets = ""
+        if share_connections:
+            self._sockets = tempfile.mkdtemp(prefix="ktest-api-")
+            self.ssh.multiplex(self._sockets)
+            atexit.register(self.close)
         if kubernetes is not None:
             kubernetes.nodes = self
 
@@ -553,8 +559,8 @@ class Nodes:
             return self._inventory_data
 
     def close(self) -> None:
-        """Stop the local SSH master processes. It changes nothing on the nodes. A second close() does
-        nothing."""
+        """Stop the local SSH master processes of share_connections. It changes nothing on the nodes.
+        Without share_connections, and at a second call, it does nothing."""
         if not self._sockets:
             return
         try:
