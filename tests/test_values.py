@@ -30,6 +30,8 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(_values.object_name(name), name)
         for version in ("v1", "apps/v1", "rbac.authorization.k8s.io/v1", "flowcontrol.apiserver.k8s.io/v1beta3"):
             self.assertEqual(_values.api_version(version), version)
+        for name in ("SRIOV_EN", "NUM_PF_MSIX[1]", "PF_BAR2_SIZE", "ESWITCH_HAIRPIN_DESCRIPTORS[0..2]"):
+            self.assertEqual(_values.mlx_setting(name), name)
 
     def test_bad_values(self) -> None:
         bad: list[tuple[Any, str]] = [
@@ -55,6 +57,10 @@ class CheckTest(unittest.TestCase):
             (_values.api_version, "1"),
             (_values.kind, "pods"),
             (_values.kind, "Pod/exec"),
+            (_values.mlx_setting, "-y"),
+            (_values.mlx_setting, "sriov_en"),
+            (_values.mlx_setting, "SRIOV_EN=1"),
+            (_values.mlx_setting, "NUM[1"),
         ]
         for check, value in bad:
             with self.assertRaises(InvalidValue, msg=f"{check.__name__}({value!r})"):

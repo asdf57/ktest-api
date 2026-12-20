@@ -265,7 +265,21 @@ class NicTest(SDKTestCase):
         self.assertEqual(config["NUM_OF_VFS"].next_boot, "16")
         self.assertEqual((config["SRIOV_EN"].default, config["SRIOV_EN"].current), ("False(0)", "True(1)"))
         self.assertIn("sudo", str([p for m, p in self.calls if m == "exec"][-1]))
+        mlx.config(["SRIOV_EN", "NUM_PF_MSIX[1]", "ESWITCH_HAIRPIN_DESCRIPTORS[0..2]"])
+        self.assertEqual(
+            [p for m, p in self.calls if m == "exec"][-1]["cmd"][-4:],
+            ["query", "SRIOV_EN", "NUM_PF_MSIX[1]", "ESWITCH_HAIRPIN_DESCRIPTORS[0..2]"],
+        )
         self.assertEqual(self.node.ofed_version(), "MLNX_OFED_LINUX-5.8-1.1.2.1")
+
+    def test_mlxconfig_leaves_out_a_name_that_the_card_does_not_have(self) -> None:
+        unknown = Result(3, "-E- Failed to find Param / TLV with name 'NOSUCH' port 0 module -1\n", "", 0.0)
+        self.exec.table = {"query SRIOV_EN NOSUCH": unknown, "query NOSUCH": unknown, "mlxconfig": ok(MLXCONFIG)}
+        mlx = Mlx(self.node, "0000:3b:00.0")
+        self.assertIn("SRIOV_EN", mlx.config(["SRIOV_EN", "NOSUCH"]))
+        self.assertEqual(self.exec.commands[-1].split("query")[-1], " SRIOV_EN")
+        self.assertEqual(mlx.config(["NOSUCH"]), {})
+        self.assertTrue(self.exec.commands[-1].endswith("query NOSUCH"))  # no query of all settings
 
     def test_a_device_that_is_gone_raises_not_found(self) -> None:
         no_file = Result(1, "", "No such file or directory", 0.0)

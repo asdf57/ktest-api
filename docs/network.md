@@ -29,6 +29,7 @@ node.devices()                            # the devices behind all the interface
 if (mlx := dev.mlx()):                    # None if not mlx4 or mlx5, not PCI, or a VF
     mlx.firmware()                        # MlxFirmware(version="16.35.2000", psid="MT_0000000080", ...)  (mstflint query, under sudo)
     mlx.config().get("NUM_OF_VFS")        # MlxParam(default="0", current="8", next_boot="16")  (mlxconfig -e query, under sudo)
+    mlx.config(["SRIOV_EN", "NUM_OF_VFS"]) # only these settings: quicker than the full query
 node.ofed_version()                       # "MLNX_OFED_LINUX-5.8-1.1.2.1", or None if OFED is not installed
 ```
 
@@ -44,7 +45,10 @@ node.ofed_version()                       # "MLNX_OFED_LINUX-5.8-1.1.2.1", or No
   the device has no `net/` directory. A different failure raises `CommandFailed`.
 - A Mellanox PF with SR-IOV off in its firmware has no `sriov_totalvfs`. Thus its role is
   `"device"`.
-- The Mellanox parsers follow the documented output of `mstflint` and `mlxconfig`. Nobody tested
-  them on a real card yet.
+- `mlx.config()` reads all settings. This takes about 4 seconds for each card.
+- `mlx.config(names)` reads only the named settings.
+  A name can select an item of an array (`NUM_PF_MSIX[1]`) or a range (`ESWITCH_HAIRPIN_DESCRIPTORS[0..2]`).
+  A name that the card does not have is not in the result.
+- The Mellanox parsers were tested on a ConnectX-5 (firmware 16.35, mstflint 4.36).
 
 `python demos/nic.py` shows the interfaces, the devices and the Mellanox data of a node.

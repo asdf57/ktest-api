@@ -392,7 +392,12 @@ CONTRACT: dict[str, Entry] = {
         "question",
         gone=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").config(), run({"mlxconfig": fails("x"), **NO_PATH}), NotFound),
         failure=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").config(), run({"mlxconfig": DENIED}), CommandFailed),
-        static="the card is the object that is called: there is nothing to miss",
+        missing=Case(
+            lambda e: Mlx(w1(e), "0000:3b:00.0").config(["NOSUCH"]),
+            run({"mlxconfig": fails("", 3, "-E- Failed to find Param / TLV with name 'NOSUCH' port 0 module -1\n")}),
+            {},
+        ),
+        bad=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").config(["--yes"]), expect=InvalidValue),
     ),
     # dpkg
     "Dpkg.packages": Entry(

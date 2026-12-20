@@ -11,6 +11,8 @@ import logging
 import ktest_api
 from ktest_api import Device, Node
 
+SETTINGS = ["SRIOV_EN", "NUM_OF_VFS"]
+
 log = logging.getLogger("mellanox")
 
 
@@ -58,6 +60,8 @@ def show_card(dev: Device) -> None:
         return
     fw = mlx.firmware()
     log.info("  firmware %s, PSID %s, release date %s", fw.version, fw.psid, fw.release_date)
+    for name, p in mlx.config(SETTINGS).items():  # a quick read of a few settings
+        log.info("  %s: current %s, next boot %s", name, p.current, p.next_boot)
     for name, p in mlx.config().items():
         pending = "" if p.current == p.next_boot else f" (next boot: {p.next_boot})"
         log.info("  mlxconfig %s = %s, default %s%s", name, p.current, p.default, pending)

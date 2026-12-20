@@ -12,8 +12,10 @@ mlxconfig tools (from mstflint or MFT) on the node.
 """
 
 import posixpath
+import re
 import shlex
 from dataclasses import dataclass, field
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
 from . import _values
@@ -361,23 +363,42 @@ class Mlx:
             raw=fields,
         )
 
-    def config(self) -> dict[str, MlxParam]:
-        """The firmware settings of the card (mlxconfig -d <address> -e query, under sudo), for example
-        {"SRIOV_EN": MlxParam("False(0)", "True(1)", "True(1)")}.
+    def config(self, names: Sequence[str] | None = None) -> dict[str, MlxParam]:
+        """The firmware settings of the card (mlxconfig -d <address> -e query [names], under sudo), for
+        example {"SRIOV_EN": MlxParam("False(0)", "True(1)", "True(1)")}. The query of all settings takes
+        about 4 seconds for each card. names reads only these settings. A name can select one item of an
+        array ("ESWITCH_HAIRPIN_DESCRIPTORS[1]") or a range of items ("ESWITCH_HAIRPIN_DESCRIPTORS[0..2]").
+        mlxconfig stops at the first name that the card does not have ("Failed to find Param"). Then the
+        method runs mlxconfig again without that name.
 
         Returns:
-            The settings by name. It is empty if the output has no rows after "Configurations:".
+            The settings by name (each item of a range by its own name). A name that the card does not have
+            is not in the result. It is empty if the output has no rows after "Configurations:", or if the
+            card has none of the names.
 
         Raises:
             NotFound: the card does not exist any more: mlxconfig fails and the sysfs path is not there.
-            InvalidValue: the address has a wrong form. Nothing runs.
+            InvalidValue: the address or a name has a wrong form. Nothing runs.
             CommandFailed: mlxconfig fails or is not installed, or `test -e` fails.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: a command does not end in time."""
         address = _values.device_address(self.address)
-        argv = ["mlxconfig", "-d", address, "-e", "query"]
-        out = run_on_device(self.node, argv, pci_path(address), f"the card {address}", sudo=True, timeout=120).stdout
-        return parse_mlxconfig(out)
+        wanted = [_values.mlx_setting(n) for n in names] if names is not None else None
+        while True:
+            if wanted == []:
+                return {}  # the card has none of the names; an empty list must not query all settings
+            argv = ["mlxconfig", "-d", address, "-e", "query", *(wanted or [])]
+            res = self.node.run(argv, sudo=True, timeout=120, check=False)
+            if res.ok:
+                return parse_mlxconfig(res.stdout)
+            unknown = _UNKNOWN_SETTING.search(res.stdout + res.stderr)
+            if wanted is None or unknown is None or unknown.group(1) not in wanted:
+                raise_if_gone(self.node, pci_path(address), f"the card {address}")
+                raise CommandFailed(self.node.name, shlex.join(argv), res)
+            wanted.remove(unknown.group(1))
+
+
+_UNKNOWN_SETTING = re.compile(r"Failed to find Param / TLV with name '([^']*)'")  # an mlxconfig error
 
 
 def pci_path(address: str) -> str:
