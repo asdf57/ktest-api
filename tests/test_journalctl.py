@@ -36,6 +36,11 @@ class JournalctlTest(unittest.TestCase):
         ):
             self.assertIn(arg, cmd)
 
+    def test_limit_becomes_n(self) -> None:
+        cmd = journalctl_args(limit=50)
+        self.assertEqual(cmd[cmd.index("-n") :], ["-n", "50"])
+        self.assertNotIn("-n", journalctl_args())
+
     def test_seconds_since_boot_become_a_wider_wall_clock_window(self) -> None:
         cmd = journalctl_args(since=10.0, until=20.0, boot_wall=1000.0)
         self.assertIn(f"--since=@{int(1010 - CLOCK_MARGIN)}", cmd)

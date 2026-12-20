@@ -78,6 +78,7 @@ class ListOptions:
     all_namespaces: bool = False
     label_selector: str = ""
     field_selector: str = ""
+    limit: int = 0  # 0: all objects; else the API gives at most this many (the first page)
 
 
 @dataclass
@@ -340,6 +341,8 @@ class Client:
             query["labelSelector"] = o.label_selector
         if o.field_selector:
             query["fieldSelector"] = o.field_selector
+        if o.limit:
+            query["limit"] = str(o.limit)
         try:
             listing = self.request(deadline, "GET", self._url(m, namespace), query) or {}
         except (KubeError, Unreachable) as e:

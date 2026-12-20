@@ -93,6 +93,7 @@ def journalctl_args(
     fields: dict[str, str] | None = None,
     boot_wall: float | None = None,
     raw: bool = False,
+    limit: int | None = None,
 ) -> list[str]:
     """Make the journalctl command for node.journal.entries(). Seconds since the boot need boot_wall.
 
@@ -116,6 +117,8 @@ def journalctl_args(
         cmd += ["-p", _values.priority(priority)]
     if grep:
         cmd += ["--case-sensitive=true", "-g", grep]
+    if limit is not None:
+        cmd += ["-n", str(limit)]
     for flag, value, margin in (("--since", since, -CLOCK_MARGIN), ("--until", until, CLOCK_MARGIN)):
         if isinstance(value, str):
             cmd.append(f"{flag}={_values.journal_time(value)}")
@@ -183,6 +186,7 @@ class NodeJournal:
         max_entries: int = 500,
         sudo: bool = True,
         raw: bool = False,
+        limit: int | None = None,
     ) -> Journal:
         """The journal entries of a boot (0: the current boot, -1: the previous boot, None: all boots). The
         times are in seconds since that boot. journalctl runs under sudo. With sudo=False, it runs as the
@@ -202,6 +206,8 @@ class NodeJournal:
         `group` counts the matches by the first capture group. `matched` counts all matches. `entries`
         holds the first max_entries. Each entry has .raw: the JSON entry of journalctl. It holds only the
         fields that the class reads, unless raw=True: then journalctl sends all fields (more data).
+        limit: journalctl sends only the newest `limit` entries that match (-n). Then `matched` counts
+        only these entries. Use it to limit the data that comes over SSH.
 
         Returns:
             The Journal. It is empty if nothing matches or the boot is not in the journal. journalctl
@@ -209,7 +215,8 @@ class NodeJournal:
 
         Raises:
             InvalidValue: since/until is in seconds and boot is None; grep or group is not a valid regexp;
-                or a unit name, a priority or a time string has a wrong form. Nothing runs then.
+                a unit name, a priority or a time string has a wrong form; or limit is less than 1. Nothing
+                runs then.
             CommandFailed: journalctl fails, and its stderr has a line that is not in JOURNAL_NOTES.
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
@@ -219,6 +226,8 @@ class NodeJournal:
             grouping = re.compile(group) if group else None
         except re.error as e:
             raise InvalidValue(f"{self._node.name}: not a valid regexp: {e}") from e
+        if limit is not None and limit < 1:
+            raise InvalidValue(f"limit {limit}: give 1 or more")
         for unit in units or []:
             _values.unit_name(unit)
         if priority:
@@ -245,6 +254,7 @@ class NodeJournal:
             fields=fields,
             boot_wall=base,
             raw=raw,
+            limit=limit,
         )
         res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
         if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # a journalctl without PCRE2

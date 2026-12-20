@@ -40,6 +40,8 @@ not have yet is always in `.raw`. `.raw` is not part of `==`, `hash()` or `repr(
   - `node.processes(comm)`: the processes, with the state and the command line.
   - `node.netns.iptables(table)`: the rules by chain.
   - `node.journal.boots()`: the boots in the journal, for `entries(boot=...)`.
+  - `node.journal.entries(limit=n)`: journalctl sends only the newest `n` entries that match. Thus
+    less data comes over SSH.
   - `node.journal.kernel_problems(boot)`: a short form of `entries()` for common kernel problems
     (hung tasks, OOM kills, Oops).
   - `node.filesystems()`: the size, the use and the inodes, as `df`.
@@ -54,8 +56,11 @@ not have yet is always in `.raw`. `.raw` is not part of `==`, `hash()` or `repr(
   `container_runtime`, and `raw`. It has only the fields that each Kubernetes version since 1.23
   has. A field that the kubelet did not report yet is empty. `api.k8s.pods(node=node)` gives the
   pods on a node. `api.k8s.cordon(node)` and `uncordon(node)` return a `Handle`.
-- `api.k8s.logs(namespace, pod, container=None, tail=None, previous=False)`: the log of a container
-  from the API. It also gives the log before a restart.
+- `api.k8s.logs(namespace, pod, container=None, tail=None, previous=False, limit_bytes=None)`: the log
+  of a container from the API. It also gives the log before a restart. With `limit_bytes`, the API
+  sends at most that many bytes.
+- `api.k8s.list(api_version, kind, ..., limit=None)`: with `limit`, the API sends at most `limit`
+  objects (the first page of the list).
 - The inventory:
   - `api.ansible.inventory()` gives each host as an `InventoryEntry` (`name`, `groups`,
     `hostvars`).

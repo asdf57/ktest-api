@@ -446,11 +446,18 @@ class Kubernetes:
         return self._api.get(Deadline(), Ref(api_version, kind, name, namespace or ""))
 
     def logs(
-        self, namespace: str, pod: str, container: str | None = None, tail: int | None = None, previous: bool = False
+        self,
+        namespace: str,
+        pod: str,
+        container: str | None = None,
+        tail: int | None = None,
+        previous: bool = False,
+        limit_bytes: int | None = None,
     ) -> str | None:
         """The log of a container of a pod, from the API: the stdout and the stderr in order. container is
         needed for a pod with more than one container. tail gives only the last lines. previous=True gives
-        the log of the last container that ended, for example before a restart.
+        the log of the last container that ended, for example before a restart. limit_bytes: the API sends
+        at most this many bytes of the log (limitBytes), from the start of the lines that tail selects.
 
         Returns:
             The log ("" if the container wrote nothing), or None in these cases:
@@ -461,7 +468,8 @@ class Kubernetes:
               a match of the message text: a 400 with another message raises StatusError.
 
         Raises:
-            InvalidValue: a namespace, a pod or a container name has a wrong form.
+            InvalidValue: a namespace, a pod or a container name has a wrong form, or limit_bytes is less
+                than 1.
             KubeNotFound: the API answers 404, but the pod exists.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
@@ -470,7 +478,13 @@ class Kubernetes:
         _values.object_ref("v1", "Pod", pod, namespace)
         if container is not None:
             _values.container(container)
-        query = {"container": container or "", "tailLines": str(tail) if tail is not None else ""}
+        if limit_bytes is not None and limit_bytes < 1:
+            raise InvalidValue(f"limit_bytes {limit_bytes}: give 1 or more")
+        query = {
+            "container": container or "",
+            "tailLines": str(tail) if tail is not None else "",
+            "limitBytes": str(limit_bytes) if limit_bytes is not None else "",
+        }
         if previous:
             query["previous"] = "true"
         ns, name = urllib.parse.quote(namespace, safe=""), urllib.parse.quote(pod, safe="")
@@ -493,21 +507,25 @@ class Kubernetes:
         all_namespaces: bool = False,
         label_selector: str | None = None,
         field_selector: str | None = None,
+        limit: int | None = None,
     ) -> builtins.list[dict[str, Any]]:
-        """The objects of a kind, in one namespace or in all namespaces.
+        """The objects of a kind, in one namespace or in all namespaces. With limit, the API sends at most
+        limit objects: the first page of the list. The call does not read the other pages.
 
         Returns:
             The objects. The list is empty if there is none, also if the namespace does not exist.
 
         Raises:
-            InvalidValue: an apiVersion, a kind or a namespace has a wrong form.
+            InvalidValue: an apiVersion, a kind or a namespace has a wrong form, or limit is less than 1.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
         _values.object_ref(api_version, kind, None, namespace)
+        if limit is not None and limit < 1:
+            raise InvalidValue(f"limit {limit}: give 1 or more")
         opts = ListOptions(
-            api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector or ""
+            api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector or "", limit or 0
         )
         return self._api.list(Deadline(), opts)
 
