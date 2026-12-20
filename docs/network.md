@@ -30,7 +30,7 @@ if (mlx := dev.mlx()):                    # None if not mlx4 or mlx5, not PCI, o
     mlx.firmware()                        # MlxFirmware(version="16.35.2000", psid="MT_0000000080", ...)  (mstflint query, under sudo)
     mlx.config().get("NUM_OF_VFS")        # MlxParam(default="0", current="8", next_boot="16")  (mlxconfig -e query, under sudo)
     mlx.config(["SRIOV_EN", "NUM_OF_VFS"]) # only these settings: quicker than the full query
-node.ofed_version()                       # "MLNX_OFED_LINUX-5.8-1.1.2.1", or None if OFED is not installed
+node.mlnx_ofed_version()                  # "MLNX_OFED_LINUX-5.8-1.1.2.1", or None if OFED is not installed
 ```
 
 - A question that the driver does not support returns `None`, for example `rings()` on a veth.

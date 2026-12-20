@@ -374,7 +374,7 @@ class Node:
             return 1
         raise JSONError(f"{self.name}: stat -f /sys/fs/cgroup: an unexpected filesystem type {fstype!r}")
 
-    def ofed_version(self) -> str | None:
+    def mlnx_ofed_version(self) -> str | None:
         """The version of the installed Mellanox OFED (ofed_info -s), for example
         "MLNX_OFED_LINUX-5.8-1.1.2.1".
 

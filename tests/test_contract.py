@@ -714,10 +714,10 @@ CONTRACT: dict[str, Entry] = {
         corrupt=Case(lambda e: w1(e).cgroup_version(), run({"/sys/fs/cgroup": ok("ext4\n")}), JSONError),
         static="each Linux node has a cgroup version: there is nothing to miss",
     ),
-    "Node.ofed_version": Entry(
+    "Node.mlnx_ofed_version": Entry(
         "question",
-        missing=Case(lambda e: w1(e).ofed_version(), run({"ofed_info": fails("not found", 127)}), None),
-        failure=Case(lambda e: w1(e).ofed_version(), run({"ofed_info": DENIED}), CommandFailed),
+        missing=Case(lambda e: w1(e).mlnx_ofed_version(), run({"ofed_info": fails("not found", 127)}), None),
+        failure=Case(lambda e: w1(e).mlnx_ofed_version(), run({"ofed_info": DENIED}), CommandFailed),
     ),
     "Node.run": Entry(
         "action",

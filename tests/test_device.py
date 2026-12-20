@@ -270,7 +270,7 @@ class NicTest(SDKTestCase):
             [p for m, p in self.calls if m == "exec"][-1]["cmd"][-4:],
             ["query", "SRIOV_EN", "NUM_PF_MSIX[1]", "ESWITCH_HAIRPIN_DESCRIPTORS[0..2]"],
         )
-        self.assertEqual(self.node.ofed_version(), "MLNX_OFED_LINUX-5.8-1.1.2.1")
+        self.assertEqual(self.node.mlnx_ofed_version(), "MLNX_OFED_LINUX-5.8-1.1.2.1")
 
     def test_mlxconfig_leaves_out_a_name_that_the_card_does_not_have(self) -> None:
         unknown = Result(3, "-E- Failed to find Param / TLV with name 'NOSUCH' port 0 module -1\n", "", 0.0)
@@ -337,7 +337,7 @@ class NicTest(SDKTestCase):
 
     def test_ofed_not_installed(self) -> None:
         self.exec.table = {"ofed_info": Result(127, "", "sh: 1: ofed_info: not found", 0.0)}
-        self.assertIsNone(self.node.ofed_version())
+        self.assertIsNone(self.node.mlnx_ofed_version())
 
     def test_mlxconfig_skips_other_lines(self) -> None:
         self.assertEqual(set(parse_mlxconfig(MLXCONFIG)), {"MEMIC_BAR_SIZE", "SRIOV_EN", "NUM_OF_VFS"})

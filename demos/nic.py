@@ -55,7 +55,7 @@ def main() -> None:
                 pending = {k: p for k, p in mlx.config().items() if p.current != p.next_boot}
                 log.info("  mlxconfig changes that wait for a reboot: %s", pending or "none")
 
-        log.info("OFED: %s", node.ofed_version() or "not installed")
+        log.info("OFED: %s", node.mlnx_ofed_version() or "not installed")
 
 
 if __name__ == "__main__":
