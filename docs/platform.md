@@ -95,8 +95,7 @@ ktest-api enforces them.
 limits = ktest_api.Limits(
     read_only=True,
     kinds=frozenset({"Pod", "Node", "Event"}),
-    allowed_file_paths=("/etc/", "/var/log/", "/proc/meminfo"),
-    exclude_file_paths=("/etc/shadow*", "*.key"),
+    allowed_file_paths=("/etc/hosts", "/var/log/*", "/proc/meminfo"),
     max_file_bytes=65536,
     max_items=500,
     max_entries=1000,
@@ -110,8 +109,7 @@ api = ktest_api.Platform(limits=limits)
 |-------|-------|--------|
 | `read_only` | each Kubernetes request | Refuses each method other than GET. Refuses a GET of `exec`, `attach`, `portforward` and `proxy`. |
 | `kinds` | each Kubernetes request for an object | Refuses each other kind. A pod log is of the kind `Pod`. |
-| `allowed_file_paths` | `node.file()` | Reads only these paths (see below). |
-| `exclude_file_paths` | `node.file()` | Refuses a path that matches a glob (fnmatch, `*` also matches `/`). The match ignores case. |
+| `allowed_file_paths` | `node.file()` | Reads only a path that matches a pattern (see below). |
 | `max_file_bytes` | `node.file()` | Reads at most this many bytes. `.truncated` tells if the file is longer. |
 | `max_items` | each Kubernetes list (`list`, `pods`, `nodes`, `events`) | The API limit is the smaller of `limit` and `max_items`. |
 | `max_entries` | `node.journal.entries()`, `kernel_problems()` | `journalctl -n` is the smaller of `limit` and `max_entries`. |
@@ -124,19 +122,18 @@ The client sends nothing then.
 A value of the caller over a limit is not an error.
 ktest-api uses the limit.
 
-An entry of `exclude_file_paths` is an fnmatch glob: `*` also matches `/`.
+An entry of `allowed_file_paths` is an fnmatch glob pattern.
+In a pattern, `*` also matches `/`.
+The match is case-sensitive.
+`None` is no file limit.
+`()` allows no file.
 
-An entry of `allowed_file_paths` has one of two forms:
-
-- A directory ends with `/`. The path must be under it.
-- A file does not end with `/`. The path must be the same.
-
-With `allowed_file_paths` or `exclude_file_paths`, `node.file()` does these steps:
+With `allowed_file_paths`, `node.file()` does these steps:
 
 1. The path must be absolute and normalized: no `.`, `..` or `//`.
-2. The limits must allow the path.
+2. The path must match a pattern.
 3. `realpath -e -- <path>` resolves the path on the node.
-4. The limits must also allow the real path. Thus a symlink cannot lead to a path that the limits refuse.
+4. The real path must also match a pattern. Thus a symlink cannot lead to a path that the limits refuse.
 
 With `max_file_bytes`, the read is `timeout -k 2 <timeout> head -c <max_file_bytes + 1> -- <path>`.
 `<timeout>` is the `timeout` of `node.file()`, at most `max_seconds`.

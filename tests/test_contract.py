@@ -504,7 +504,6 @@ CONTRACT: dict[str, Entry] = {
         static="the name of the node is a value of the caller: an unknown name is InvalidValue",
     ),
     "Platform.node": Entry("question", missing=Case(lambda e: e.p.node("nosuch"), expect=None)),
-    "Limits.guards_files": Entry("question", missing=Case(lambda e: ktest_api.Limits().guards_files(), expect=False)),
     "Limits.file_refusal": Entry(
         "question", missing=Case(lambda e: ktest_api.Limits().file_refusal("/etc/hostname"), expect=None)
     ),
