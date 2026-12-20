@@ -252,13 +252,12 @@ class Device:
         except (KeyError, TypeError, ValueError) as e:
             raise JSONError(f"{self.node.name}: ip -j -d link: unexpected output: {e!r}") from e
 
-    def devlink_info(self) -> DevlinkInfo | None:
-        """The devlink information of the device (devlink -j dev info): the driver, the serial number, and the
-        running and stored firmware versions.
+    def _devlink_handle(self) -> str | None:
+        """The devlink handle of the device (pci/<address>), if its driver has a devlink instance for it.
 
         Returns:
-            The DevlinkInfo, or None if the device is not on the PCI bus (nothing runs). If devlink shows
-            no info for the device, the fields are empty.
+            The handle, or None if the device is not on the PCI bus (nothing runs), or if `devlink dev show`
+            does not list the device: the driver has no devlink instance for it.
 
         Raises:
             NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
@@ -270,6 +269,30 @@ class Device:
         if self.bus != "pci":
             return None
         handle = f"pci/{_values.device_address(self.address)}"
+        res = run_on_device(self.node, ["devlink", "-j", "dev", "show"], self._path(), f"the device {self.address}")
+        listed = res.json().get("dev", {})
+        if not isinstance(listed, dict):
+            raise JSONError(f"{self.node.name}: devlink dev show: unexpected output")
+        return handle if handle in listed else None
+
+    def devlink_info(self) -> DevlinkInfo | None:
+        """The devlink information of the device (devlink -j dev info): the driver, the serial number, and the
+        running and stored firmware versions.
+
+        Returns:
+            The DevlinkInfo, or None if the device is not on the PCI bus (nothing runs), or if its driver
+            has no devlink instance for it. If devlink shows no info for the device, the fields are empty.
+
+        Raises:
+            NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
+            InvalidValue: the address has a wrong form. Nothing runs.
+            CommandFailed: devlink fails or is not installed, or `test -e` fails.
+            JSONError: the output of devlink has an unexpected form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        handle = self._devlink_handle()
+        if handle is None:
+            return None
         res = run_on_device(
             self.node, ["devlink", "-j", "dev", "info", handle], self._path(), f"the device {self.address}"
         )
@@ -282,8 +305,8 @@ class Device:
         """The devlink parameters of the device (devlink -j dev param show).
 
         Returns:
-            The parameters. The list is empty if the driver has none, or if the device is not on the PCI
-            bus (nothing runs).
+            The parameters. The list is empty if the driver has none, if the driver has no devlink
+            instance for the device, or if the device is not on the PCI bus (nothing runs).
 
         Raises:
             NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
@@ -292,9 +315,9 @@ class Device:
             JSONError: the output of devlink has an unexpected form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        if self.bus != "pci":
+        handle = self._devlink_handle()
+        if handle is None:
             return []
-        handle = f"pci/{_values.device_address(self.address)}"
         res = run_on_device(
             self.node, ["devlink", "-j", "dev", "param", "show", handle], self._path(), f"the device {self.address}"
         )

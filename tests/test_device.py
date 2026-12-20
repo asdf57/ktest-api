@@ -79,6 +79,7 @@ Configurations:                                      Default         Current    
 *        NUM_OF_VFS                                  0               8               16
 The '*' shows parameters with next value different from default/current value.
 """
+DEVLINK_SHOW = '{"dev":{"pci/0000:3b:00.0":{"index":0},"auxiliary/mlx5_core.eth.0":{"index":1}}}'
 DEVLINK_INFO = json.dumps(
     {
         "info": {
@@ -136,6 +137,7 @@ class NicTest(SDKTestCase):
                 "virtfn": ok("0 0000:3b:00.2\n1 0000:3b:00.3\n"),
                 "ls -1": ok("enp59s0f0\n"),
                 "ip -j -d link": ok(IP_LINK_VFS),
+                "devlink -j dev show": ok(DEVLINK_SHOW),
                 "devlink -j dev info": ok(DEVLINK_INFO),
                 "mstflint": ok(MSTFLINT),
                 "mlxconfig": ok(MLXCONFIG),
@@ -221,6 +223,12 @@ class NicTest(SDKTestCase):
             [(v.index, v.address, v.vlan, v.spoof_check, v.trust) for v in vfs],
             [(0, "0000:3b:00.2", 100, True, False), (1, "0000:3b:00.3", 0, False, True)],
         )
+
+    def test_devlink_without_instance(self) -> None:
+        vf = self.node.devices()[1]  # devlink dev show does not list it: the driver has no devlink instance
+        self.assertIsNone(vf.devlink_info())
+        self.assertEqual(vf.devlink_params(), [])
+        self.assertFalse(any("dev info" in c for c in self.exec.commands))
 
     def test_devlink_and_mellanox(self) -> None:
         pf = self.node.devices()[0]
