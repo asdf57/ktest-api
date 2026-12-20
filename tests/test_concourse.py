@@ -36,6 +36,12 @@ class ConcourseTest(unittest.TestCase):
         body = event("a\nb") + event("c part1") + event(" part2\nd\n") + event("e") + "event: end\ndata: \n\n"
         self.assertEqual(list(_log_lines(stream(body), 5)), ["a", "bc part1 part2", "d", "e"])
 
+    def test_max_bytes_stops_after_the_line_that_reaches_it(self) -> None:
+        events = stream(event("aa\nbb\ncc\ndd\n") + "event: end\ndata: \n\n")
+        self.assertEqual(list(_log_lines(events, 5, max_bytes=6)), ["aa", "bb"])
+        self.assertTrue(events.is_closed)
+        self.assertEqual(list(_log_lines(stream(event("aa\n")), 5, max_bytes=100)), ["aa"])
+
     def test_the_stream_closes_when_the_caller_stops(self) -> None:
         events = stream(event("1\n2\n3\n") + "event: end\ndata: \n\n")
         lines = _log_lines(events, 5)

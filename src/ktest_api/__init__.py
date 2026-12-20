@@ -28,7 +28,7 @@ from ._util import Duration, seconds
 from .ansible import Ansible, InventoryEntry
 from .kubernetes import Event, K8sNode, Kubernetes, Pod, Taint, Workload
 from .journal import KERNEL_PROBLEMS, Journal, JournalBoot, JournalEntry, NodeJournal
-from .node import Certificate, Filesystem, InventoryHost, KernelCmdline, Node, NodeGroup, Nodes, Process
+from .node import Certificate, FileContent, Filesystem, InventoryHost, KernelCmdline, Node, NodeGroup, Nodes, Process
 from .systemd import BootTimeline, Systemd, Unit
 from .result import Boot, Handle, Result, WaitResult
 from .wait import Wait
@@ -44,7 +44,7 @@ from .errors import (
     KubeNotFound,
     NotFound,
     OsbError,
-    ReadOnlyError,
+    Refused,
     RegistryError,
     StatusError,
     Unreachable,
@@ -67,6 +67,7 @@ from .net import (
     TcFilter,
     TcState,
 )
+from .limits import Limits
 from .platform import Platform
 
 __all__ = [
@@ -89,6 +90,7 @@ __all__ = [
     "Event",
     "Expectation",
     "Feature",
+    "FileContent",
     "Filesystem",
     "Handle",
     "Interface",
@@ -105,6 +107,7 @@ __all__ = [
     "KubeNotFound",
     "Kubernetes",
     "Limit",
+    "Limits",
     "LinkInfo",
     "Mlx",
     "MlxFirmware",
@@ -121,7 +124,7 @@ __all__ = [
     "ProbeResult",
     "Process",
     "Qdisc",
-    "ReadOnlyError",
+    "Refused",
     "RegistryError",
     "RestartKind",
     "Result",

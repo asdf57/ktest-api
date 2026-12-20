@@ -31,6 +31,8 @@ COMPUTED = {
     "TcState",
     "VfCount",
     "WaitResult",
+    "FileContent",  # .text is the data as the node sends it
+    "Limits",  # settings of the caller, not data of a site
     "Arrival",
     "Reference",
     "Nodes",

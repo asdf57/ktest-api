@@ -25,12 +25,13 @@ from .errors import (
     JSONError,
     KubeError,
     KubeNotFound,
-    ReadOnlyError,
+    Refused,
     StatusError,
     Unreachable,
     WaitTimeout,
 )
 from ._json import loads_dict
+from .limits import Limits, at_most
 from .result import WaitResult
 from ._proc import Deadline
 
@@ -123,16 +124,18 @@ def refused_read_only(method: str, path: str) -> bool:
 
 
 class Client:
-    def __init__(self, kubeconfig: str, context: str = "", read_only: bool = False) -> None:
-        """Read the kubeconfig. Sends no request. With read_only, request_bytes() refuses each request
-        that refused_read_only() names. Raises KubeError if the kubeconfig cannot be read, is not valid,
-        or has no such context."""
+    def __init__(self, kubeconfig: str, context: str = "", limits: Limits | None = None) -> None:
+        """Read the kubeconfig. Sends no request. The client enforces the limits: with read_only,
+        request_bytes() refuses each request that refused_read_only() names; with kinds, _mapping()
+        refuses each other kind; with max_items, list() asks for at most max_items; with max_log_bytes,
+        pod_log() asks for at most max_log_bytes; with max_seconds, each request ends in max_seconds.
+        Raises KubeError if the kubeconfig cannot be read, is not valid, or has no such context."""
         try:
             self._api = kube_config.new_client_from_config(config_file=kubeconfig, context=context or None)
         except (ConfigException, OSError, yaml.YAMLError) as e:
             raise KubeError(f"kubeconfig {kubeconfig}: {e}") from e
         self._api.user_agent = "ktest-api"
-        self.read_only = read_only
+        self.limits = limits or Limits()
         self.host: str = self._api.configuration.host
         self._lock = threading.Lock()
         self._mappings: dict[tuple[str, str], dict[str, _Mapping]] = {}
@@ -169,12 +172,14 @@ class Client:
         """Do one API call. Returns the body of the answer as it is (for example a pod log), b"" if
         it has none. body is a JSON value: the client encodes it.
 
-        Raises ReadOnlyError before it sends anything if the client is read-only and refused_read_only()
+        Raises Refused before it sends anything if the limits are read-only and refused_read_only()
         refuses the request. Raises StatusError if the API answers with a code of 400 or more,
         KubeNotFound for the code 404. Raises Unreachable if the API does not answer (connection, DNS,
-        TLS), and WaitTimeout if the deadline ends before or during the call."""
-        if self.read_only and refused_read_only(method, path):
-            raise ReadOnlyError(f"{method} {path}: the client is read-only (read_only=True)")
+        TLS), and WaitTimeout if the deadline ends before or during the call. The deadline is at most
+        Limits.max_seconds: each request comes here, so this is the one cap for the API."""
+        deadline = deadline.capped(self.limits.max_seconds)
+        if self.limits.read_only and refused_read_only(method, path):
+            raise Refused(f"{method} {path}: the client is read-only (Limits.read_only)")
         start = time.monotonic()
         if deadline.expired():
             raise WaitTimeout(f'{method.title()} "{self.host}{path}": an answer', WaitResult(False, 0.0, None))
@@ -248,9 +253,13 @@ class Client:
         return found
 
     def _mapping(self, deadline: Deadline, api_version: str, kind: str, retry: bool = True) -> _Mapping:
-        """Returns the resource of a kind. With retry, a kind that is not in the cache reads discovery
-        again. Raises InvalidValue if api_version has more than one "/". Raises KubeError if the API does
-        not have the kind. Raises the errors of _resources()."""
+        """Returns the resource of a kind. Each request for an object comes here first: thus this is the
+        one check of Limits.kinds. With retry, a kind that is not in the cache reads discovery again.
+        Raises Refused before it sends anything if Limits.kinds does not have the kind. Raises
+        InvalidValue if api_version has more than one "/". Raises KubeError if the API does not have the
+        kind. Raises the errors of _resources()."""
+        if self.limits.kinds is not None and kind not in self.limits.kinds:
+            raise Refused(f"kind {kind}: the limits allow only the kinds {', '.join(sorted(self.limits.kinds))}")
         if api_version.count("/") > 1:
             raise InvalidValue(f"unexpected GroupVersion string: {api_version}")
         found = self._resources(deadline, api_version).get(kind)
@@ -330,7 +339,8 @@ class Client:
 
     def list(self, deadline: Deadline, o: ListOptions) -> list[JSON]:
         """Returns the objects of a kind, each with apiVersion and kind. [] if there is none. A
-        namespace that does not exist has no objects: []. Raises InvalidValue or KubeError (an unknown
+        namespace that does not exist has no objects: []. The API limit is the smaller of o.limit and
+        Limits.max_items. Raises Refused as _mapping() does. Raises InvalidValue or KubeError (an unknown
         kind, no discovery retry) as _mapping() does. Raises StatusError if the API refuses the list,
         Unreachable, WaitTimeout and JSONError as request() does, and JSONError if an item is not an
         object."""
@@ -341,8 +351,9 @@ class Client:
             query["labelSelector"] = o.label_selector
         if o.field_selector:
             query["fieldSelector"] = o.field_selector
-        if o.limit:
-            query["limit"] = str(o.limit)
+        limit = at_most(o.limit or None, self.limits.max_items)
+        if limit is not None:
+            query["limit"] = str(limit)
         try:
             listing = self.request(deadline, "GET", self._url(m, namespace), query) or {}
         except (KubeError, Unreachable) as e:
@@ -416,6 +427,19 @@ class Client:
             deadline.sleep(1)
 
     # --- typed reads ---
+
+    def pod_log(self, deadline: Deadline, namespace: str, pod: str, query: dict[str, str]) -> bytes:
+        """Returns the log of a pod as the API sends it. The query has the options of the API
+        (container, tailLines, limitBytes, previous). limitBytes is the smaller of the query value and
+        Limits.max_log_bytes. Raises Refused, InvalidValue or KubeError as _mapping() does. Raises
+        StatusError, KubeNotFound, Unreachable and WaitTimeout as request_bytes() does."""
+        m = self._mapping(deadline, "v1", "Pod")
+        given = query.get("limitBytes")
+        limit = at_most(int(given) if given else None, self.limits.max_log_bytes)
+        sent = dict(query)
+        if limit is not None:
+            sent["limitBytes"] = str(limit)
+        return self.request_bytes(deadline, "GET", self._url(m, namespace, pod, "log"), sent)
 
     def server_version(self, deadline: Deadline) -> str:
         """Returns the gitVersion of the API server, or "" if the answer has none. Raises StatusError,

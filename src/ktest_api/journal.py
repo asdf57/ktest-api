@@ -12,6 +12,7 @@ from typing import Any, TypeAlias, TYPE_CHECKING
 from . import _values
 from .errors import CommandFailed, InvalidValue, JSONError
 from ._json import loads_dict
+from .limits import at_most
 from ._util import utc_seconds
 
 if TYPE_CHECKING:
@@ -183,7 +184,7 @@ class NodeJournal:
         priority: str | None = None,
         identifiers: list[str] | None = None,
         fields: dict[str, str] | None = None,
-        max_entries: int = 500,
+        max_entries: int | None = 500,
         sudo: bool = True,
         raw: bool = False,
         limit: int | None = None,
@@ -204,10 +205,11 @@ class NodeJournal:
         - A journalctl time string ("-5m", "2026-12-08 10:00:00"). It is the local time of the node,
           unless it ends in UTC.
         `group` counts the matches by the first capture group. `matched` counts all matches. `entries`
-        holds the first max_entries. Each entry has .raw: the JSON entry of journalctl. It holds only the
-        fields that the class reads, unless raw=True: then journalctl sends all fields (more data).
+        holds the first max_entries (None: each entry). Each entry has .raw: the JSON entry of journalctl.
+        It holds only the fields that the class reads, unless raw=True: then journalctl sends all fields (more data).
         limit: journalctl sends only the newest `limit` entries that match (-n). Then `matched` counts
-        only these entries. Use it to limit the data that comes over SSH.
+        only these entries. Use it to limit the data that comes over SSH. With Limits.max_entries of the
+        node, -n is the smaller of limit and max_entries (max_entries if limit is None).
 
         Returns:
             The Journal. It is empty if nothing matches or the boot is not in the journal. journalctl
@@ -228,6 +230,7 @@ class NodeJournal:
             raise InvalidValue(f"{self._node.name}: not a valid regexp: {e}") from e
         if limit is not None and limit < 1:
             raise InvalidValue(f"limit {limit}: give 1 or more")
+        limit = at_most(limit, self._node.limits.max_entries)
         for unit in units or []:
             _values.unit_name(unit)
         if priority:
@@ -258,12 +261,21 @@ class NodeJournal:
         )
         res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
         if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # a journalctl without PCRE2
-            res = self._node.run(
-                [a for a in cmd if a not in ("-g", grep, "--case-sensitive=true")],
-                timeout=300,
-                check=False,
-                sudo=sudo,
+            # The same command without -g: Python applies the pattern.
+            cmd = journalctl_args(
+                boot=boot,
+                units=units,
+                kernel=kernel,
+                since=since,
+                until=until,
+                priority=priority,
+                identifiers=identifiers,
+                fields=fields,
+                boot_wall=base,
+                raw=raw,
+                limit=limit,
             )
+            res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
         # journalctl --grep exits 1 if nothing matches. A boot that is not in the journal is also not a
         # failure. The answer is then an empty Journal. Only other stderr lines are a failure.
         if res.rc != 0 and _journal_errors(res.stderr):
@@ -293,7 +305,7 @@ class NodeJournal:
                     if m.groups():
                         key = m.group(1)
                     out.groups[key] = out.groups.get(key, 0) + 1
-            if len(out.entries) < max_entries:
+            if max_entries is None or len(out.entries) < max_entries:
                 out.entries.append(
                     JournalEntry(
                         t=round(t, 3),
@@ -321,10 +333,11 @@ class NodeJournal:
         cmd = ["env", "TZ=UTC", "journalctl", "--list-boots", "--no-pager"]
         return parse_journal_boots(self._node.run(cmd, sudo=sudo).stdout)
 
-    def kernel_problems(self, boot: int | None = 0, max_entries: int = 500, sudo: bool = True) -> "Journal":
+    def kernel_problems(self, boot: int | None = 0, max_entries: int | None = 500, sudo: bool = True) -> "Journal":
         """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
-        entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, ...). Use entries() for other messages or for
-        a time range around a problem. journalctl runs under sudo, as in entries().
+        entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, ...). Limits.max_entries applies as in
+        entries(). Use entries() for other messages or for a time range around a problem. journalctl runs
+        under sudo, as in entries().
 
         Returns:
             The Journal. It is empty if nothing matches or the boot is not in the journal.

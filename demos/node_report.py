@@ -48,7 +48,8 @@ def main() -> None:
         # /proc/pressure: the part of the last 10 s in which some task waited for the resource.
         pressure = {}
         for resource in ("cpu", "memory", "io"):
-            line = node.file(f"/proc/pressure/{resource}") or ""
+            found = node.file(f"/proc/pressure/{resource}")
+            line = found.text if found else ""
             pressure[resource] = line.split("avg10=")[1].split()[0] if "avg10=" in line else "n/a"
 
         timeline = node.systemd.boot_timeline(units=["containerd.service", "kubelet.service"])

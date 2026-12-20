@@ -69,7 +69,7 @@ def main() -> None:
 
         # Files: a method too. The lease of Flannel, as the node has it.
         subnet = node.file("/run/flannel/subnet.env")
-        log.info("flannel subnet.env: %s", ", ".join(subnet.split()) if subnet else "missing")
+        log.info("flannel subnet.env: %s", ", ".join(subnet.text.split()) if subnet else "missing")
 
 
 if __name__ == "__main__":

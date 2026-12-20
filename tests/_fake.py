@@ -6,11 +6,10 @@ runner of a Platform send their calls to plain Python functions. Each call has a
 
 import threading
 import unittest
-import urllib.parse
 from collections.abc import Callable
 from typing import Any, TypeAlias, override
 
-from ktest_api import Ansible, Kubernetes, Node, Nodes, Platform, Result, Wait
+from ktest_api import Ansible, Kubernetes, Limits, Node, Nodes, Platform, Result, Wait
 from ktest_api._kube import ListOptions, Ref
 from ktest_api.errors import KubeNotFound
 from ktest_api._proc import Deadline
@@ -89,11 +88,10 @@ class FakeKube:
     def server_version(self, _deadline: Deadline) -> str:
         return str(self.fake.handle("k8s_version", "v1.31.0"))
 
-    def request_bytes(self, _deadline: Deadline, _method: str, path: str, query: dict[str, str]) -> bytes:
-        parts = path.split("/")  # /api/v1/namespaces/<ns>/pods/<pod>/log
+    def pod_log(self, _deadline: Deadline, namespace: str, pod: str, query: dict[str, str]) -> bytes:
         params = {
-            "namespace": urllib.parse.unquote(parts[4]),
-            "pod": urllib.parse.unquote(parts[6]),
+            "namespace": namespace,
+            "pod": pod,
             "container": query.get("container"),
             "tail": int(query["tailLines"]) if "tailLines" in query else None,
             "previous": query.get("previous") == "true",
@@ -132,6 +130,7 @@ def fake_platform(fake: Fake) -> Platform:
     nodes._ansible = FakeRunner(fake)  # ty: ignore[invalid-assignment]
     nodes._inventory_data = nodes._group_vars = None
     nodes._lock, nodes._sockets = threading.Lock(), ""
+    nodes.limits = Limits()
     nodes._nodes = [Node(spec, nodes, nodes._ssh) for spec in fake.handle("node_list", [])]
     p = Platform.__new__(Platform)
     p.k8s, p.nodes, p.wait = k8s, nodes, Wait(k8s)

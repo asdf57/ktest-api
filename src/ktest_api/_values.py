@@ -101,6 +101,14 @@ def object_name(name: str) -> str:
     return name
 
 
+def selector_value(name: str) -> str:
+    """Returns an object name as a value of a field selector: object_name() checks it, and a backslash,
+    "," and "=" get a backslash before them (as fields.EscapeValue of Kubernetes). Thus a name cannot add
+    a term to the selector. Raises InvalidValue if the name is not an object name."""
+    escaped = object_name(name).replace("\\", "\\\\")
+    return escaped.replace(",", "\\,").replace("=", "\\=")
+
+
 def api_version(value: str) -> str:
     """Returns the value if it has the form of an apiVersion ("v1", "apps/v1"). Raises InvalidValue if not."""
     if not API_VERSION.fullmatch(value):

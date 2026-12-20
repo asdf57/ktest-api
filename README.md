@@ -141,7 +141,7 @@ A wrong output never gives an empty result.
 | `KubeError`     | The Kubernetes API does not know the kind, or refuses the call.           |                                   |
 | `StatusError`   | A `KubeError` with an error answer of the API.                            | `.code`, `.reason`                |
 | `KubeNotFound`  | A `StatusError` with the code 404. It is also a `NotFound`.               | `.code`, `.reason`                |
-| `ReadOnlyError` | A read-only client (`read_only=True`) refuses a request. Nothing is sent. |                                   |
+| `Refused`       | The `Limits` of a client refuse a call. Nothing is sent.                  |                                   |
 | `AnsibleError`  | `ansible-playbook` or `ansible-inventory` fails.                          |                                   |
 | `RegistryError` | A registry refuses a request, or an image layer has a wrong form.         | `.code`: the HTTP status, or 0    |
 | `DebError`      | An apt repository or a .deb package refuses a request or has a wrong form. | `.code`: the HTTP status, or 0    |
@@ -231,7 +231,8 @@ ktest-api adds sudo only when the caller asks for it, or in these methods:
 - `node.reboot()` (the default `via`)
 - `node.pull()`
 - `node.replace_file()`, `node.restore_file()`, `node.has_file()`
-- `node.file()`, `node.real_path()`, `node.certificate()` (`sudo=False` reads as the SSH user)
+- `node.real_path()`, `node.certificate()` (`sudo=False` reads as the SSH user)
+- `node.file()` only with `sudo=True`
 - `node.journal.entries()`, `boots()`, `kernel_problems()` (also `sudo=False`)
 - `node.systemd.boot_timeline()`
 - all the `node.cri` methods
@@ -279,10 +280,24 @@ each Python program. A running call stops at once. ktest-api kills its local chi
 the program run, and later calls work. A change that was running can be half done. A program that
 must clean up does the cleanup at its next start.
 
+## Limits
+
+ktest-api has no guards unless the caller turns them on with `ktest_api.Limits`.
+The caller selects the values.
+ktest-api enforces them, and raises `Refused` before it sends anything.
+[Limits](docs/platform.md#limits) tells each field.
+
+Limits does not make `node.run()` safe.
+ktest-api cannot judge an arbitrary command.
+A consumer that must be safe never gives `node.run()` to its users.
+
 ## Tools for an agent
 
 [ktest-mcp](https://github.com/asdf57/ktest-mcp) is an MCP server that gives an agent read tools on
 a site. It is a consumer of ktest-api, as ktest is. It uses only the public API of ktest-api.
+ktest-mcp selects the `Limits` of its profile.
+ktest-api enforces them.
+ktest-mcp decides which methods an agent can reach: never `node.run()`.
 
 ## Standards
 

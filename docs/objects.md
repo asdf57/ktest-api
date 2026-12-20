@@ -46,6 +46,8 @@ not have yet is always in `.raw`. `.raw` is not part of `==`, `hash()` or `repr(
     (hung tasks, OOM kills, Oops).
   - `node.filesystems()`: the size, the use and the inodes, as `df`.
   - `node.certificate(path)`: the subject and the end date.
+  - `node.file(path)`: a `FileContent` (`.text`, `.truncated`), or None. It reads as the SSH user.
+    `sudo=True` reads under sudo. The `Limits` of `Nodes` apply.
   - `node.real_path(path)`: the path after the symlinks, or None.
   - `node.kernel_cmdline()`: the parameters of the kernel command line (`/proc/cmdline`).
     It returns a `KernelCmdline`.

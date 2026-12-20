@@ -69,23 +69,28 @@ class Concourse:
         return "".join(_log_payloads(events, self.timeout))
 
     def build_log_lines(
-        self, pipeline: str, job: str, build: int, attempt: int = 0
+        self, pipeline: str, job: str, build: int, attempt: int = 0, max_bytes: int | None = None
     ) -> Generator[str, None, None] | None:
         """The log lines of a build, one at a time, without the line end. The lines come as Concourse sends
         them, so the first lines come quickly also for a large log. Stop the loop (or call close()) to
-        stop the download.
+        stop the download. max_bytes: the generator stops after the line that reaches max_bytes (each
+        line counts its UTF-8 bytes and 1 for the line end), and stops the download. A caller that counts
+        the same way gets max_bytes or more only if the log is that long.
 
         Returns:
             A generator of the lines, or None if the build does not exist (Concourse answers 404 for the
             build or for its events). The call reads the build and opens the stream before it returns.
 
         Raises:
+            InvalidValue: max_bytes is less than 1. Nothing is sent.
             ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code).
             JSONError: an answer is not JSON, or has no build id or token. Also during the loop.
             Unreachable: Concourse does not answer. Also during the loop, if the connection breaks.
             WaitTimeout: Concourse does not answer in time. Also during the loop."""
+        if max_bytes is not None and max_bytes < 1:
+            raise InvalidValue(f"build_log_lines: max_bytes must be 1 or more, not {max_bytes}")
         events = self._events(pipeline, job, build, attempt)
-        return _log_lines(events, self.timeout) if events is not None else None
+        return _log_lines(events, self.timeout, max_bytes) if events is not None else None
 
     def build_log_tail(
         self, pipeline: str, job: str, build: int, attempt: int = 0, lines: int = 200
@@ -179,16 +184,22 @@ def _log_payloads(events: httpx.Response, timeout: float) -> Generator[str, None
                     yield str((data.get("data") or {}).get("payload") or "")
 
 
-def _log_lines(events: httpx.Response, timeout: float) -> Generator[str, None, None]:
-    """Yields the log lines of an event stream, without the line end. The stream closes at the end, or
-    when the caller stops the loop. Returns nothing at the end. Raises what _log_payloads raises:
-    JSONError, WaitTimeout, Unreachable or ConcourseError."""
+def _log_lines(events: httpx.Response, timeout: float, max_bytes: int | None = None) -> Generator[str, None, None]:
+    """Yields the log lines of an event stream, without the line end. With max_bytes, it stops after the
+    line that reaches max_bytes. The stream closes at the end, or when the caller stops the loop. Returns
+    nothing at the end. Raises what _log_payloads raises: JSONError, WaitTimeout, Unreachable or
+    ConcourseError."""
     payloads = _log_payloads(events, timeout)
+    size = 0
     with contextlib.closing(payloads):
         rest = ""
         for payload in payloads:
             *done, rest = (rest + payload).split("\n")
-            yield from done
+            for line in done:
+                yield line
+                size += len(line.encode()) + 1
+                if max_bytes is not None and size >= max_bytes:
+                    return
         if rest:
             yield rest
 

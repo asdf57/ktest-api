@@ -5,7 +5,7 @@ from unittest import mock
 
 import pytest
 
-from ktest_api import KubeNotFound, StatusError, Unreachable, WaitTimeout
+from ktest_api import KubeNotFound, Limits, StatusError, Unreachable, WaitTimeout
 from ktest_api._kube import Client, Ref, _Mapping, _status_error
 from ktest_api._proc import Deadline
 
@@ -15,7 +15,9 @@ PODS = _Mapping("/api/v1", "pods", True)
 
 def client() -> Client:
     """A client with no kubeconfig: the tests replace its requests."""
-    return Client.__new__(Client)
+    c = Client.__new__(Client)
+    c.limits = Limits()
+    return c
 
 
 def test_an_api_error_keeps_its_code_and_reason() -> None:

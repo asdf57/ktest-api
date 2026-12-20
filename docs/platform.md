@@ -22,21 +22,17 @@ other environment variable. A program that gives each keyword does not depend on
 
 ## Kubernetes
 
-`Kubernetes(kubeconfig=None, *, context=None, read_only=False)` reaches the cluster through its API:
+`Kubernetes(kubeconfig=None, *, context=None, limits=None)` reaches the cluster through its API:
 
 - `kubeconfig`: the kubeconfig file. The default is `$KTEST_KUBECONFIG`. ktest-api does not read
   `$KUBECONFIG` or `~/.kube/config`.
 - `context`: the context of the kubeconfig. The default is its `current-context`.
-- `read_only`: `True` makes the client refuse each request that is not a GET. It also refuses a GET
-  of the subresources `exec`, `attach`, `portforward` and `proxy`. The client raises `ReadOnlyError`
-  and sends nothing. Thus each question works, and each action raises `ReadOnlyError`. Use it for a
-  program that must not change the cluster, for example an MCP server for an agent. The check is in
-  the client. The rights of the kubeconfig user stay the same.
+- `limits`: the guards of the client (`ktest_api.Limits`). See [Limits](#limits).
 
 ## Nodes
 
 `Nodes(inventory=None, *, ssh_key=None, user=None, ssh_options=(), project_dir=None, k8s_nodes=None,
-share_connections=False)` reaches the hosts of an Ansible inventory over SSH:
+share_connections=False, limits=None)` reaches the hosts of an Ansible inventory over SSH:
 
 - `inventory`: an Ansible inventory file, INI or YAML. The default is `$KTEST_INVENTORY`. Its hosts are the nodes, with
   `ansible_host`, `ansible_port`, `ansible_user`, `ansible_ssh_common_args` and
@@ -65,6 +61,7 @@ share_connections=False)` reaches the hosts of an Ansible inventory over SSH:
   ms). Use it for a program that runs many commands. Stop the processes with `with` or `close()`.
   Python also calls `close()` at exit. Without `share_connections`, each command opens its own SSH
   connection, unless `~/.ssh/config` sets `ControlMaster`.
+- `limits`: the guards of the nodes (`ktest_api.Limits`). See [Limits](#limits).
 
 ## Platform
 
@@ -72,8 +69,8 @@ share_connections=False)` reaches the hosts of an Ansible inventory over SSH:
 `Platform(inventory=..., kubeconfig=..., ...)` builds the four for one site (`api.k8s`,
 `api.nodes`, `api.wait`, `api.ansible`). It also has the calls that need two of them:
 `api.pod_netns(pod)` (a pod in the API, entered over SSH on its node). It takes the keywords of
-`Kubernetes` and `Nodes`. It gives `k8s_nodes` to `Nodes` itself. `read_only=True` goes to
-`Kubernetes`. It does not change the nodes or Ansible: `node.run()` still runs each command.
+`Kubernetes` and `Nodes`. It gives `k8s_nodes` to `Nodes` itself. `limits` goes to `Kubernetes`
+and to `Nodes`.
 
 Each class is independent. Thus a program can open one for each site:
 
@@ -83,6 +80,80 @@ prod = ktest_api.Platform(inventory="prod.yaml", ssh_key="~/.ssh/prod", kubeconf
 lab.node("beelink").run("uname -r")
 prod.k8s.pods("kube-system")
 ```
+
+## Limits
+
+ktest-api has no guards by itself.
+A caller turns guards on with `ktest_api.Limits`.
+The caller selects the values.
+ktest-api enforces them.
+
+`Limits()` is no limit: each field is off.
+`None` (or `False`, or `()`) is no limit for one field.
+
+```python
+limits = ktest_api.Limits(
+    read_only=True,
+    kinds=frozenset({"Pod", "Node", "Event"}),
+    allowed_file_dirs=("/etc/", "/var/log/", "/proc/meminfo"),
+    exclude_files=("/etc/shadow*", "*.key"),
+    max_file_bytes=65536,
+    max_items=500,
+    max_entries=1000,
+    max_log_bytes=1 << 20,
+    max_seconds=30,
+)
+api = ktest_api.Platform(limits=limits)
+```
+
+| Field | Where | Effect |
+|-------|-------|--------|
+| `read_only` | each Kubernetes request | Refuses each method other than GET. Refuses a GET of `exec`, `attach`, `portforward` and `proxy`. |
+| `kinds` | each Kubernetes request for an object | Refuses each other kind. A pod log is of the kind `Pod`. |
+| `allowed_file_dirs` | `node.file()` | Reads only these paths. An entry that ends with `/` is a directory. Another entry is one exact file. |
+| `exclude_files` | `node.file()` | Refuses a path that matches a glob (fnmatch, `*` also matches `/`). The match ignores case. |
+| `max_file_bytes` | `node.file()` | Reads at most this many bytes. `.truncated` tells if the file is longer. |
+| `max_items` | each Kubernetes list (`list`, `pods`, `nodes`, `events`) | The API limit is the smaller of `limit` and `max_items`. |
+| `max_entries` | `node.journal.entries()`, `kernel_problems()` | `journalctl -n` is the smaller of `limit` and `max_entries`. |
+| `max_log_bytes` | `k8s.logs()` | `limitBytes` is the smaller of `limit_bytes` and `max_log_bytes`. |
+| `max_seconds` | each node command (also `node.run()`), each Kubernetes request | The timeout is the smaller of the timeout of the call and `max_seconds`. |
+
+A refused call raises `Refused`.
+The client sends nothing then.
+
+A value of the caller over a limit is not an error.
+ktest-api uses the limit.
+
+With `allowed_file_dirs` or `exclude_files`, `node.file()` does these steps:
+
+1. The path must be absolute and normalized: no `.`, `..` or `//`.
+2. The limits must allow the path.
+3. `realpath -e -- <path>` resolves the path on the node.
+4. The limits must also allow the real path. Thus a symlink cannot lead to a path that the limits refuse.
+
+With `max_file_bytes`, the read is `timeout -k 2 <timeout> head -c <max_file_bytes + 1> -- <path>`.
+`<timeout>` is the `timeout` of `node.file()`, at most `max_seconds`.
+`-k 2` is the time between SIGTERM and SIGKILL on the node.
+The node ends a read that blocks, for example a FIFO.
+
+`max_seconds` caps the local timeout of the other node commands.
+ktest-api does not wrap them in `timeout` on the node.
+When the local timeout ends, ktest-api kills the local ssh client.
+The readers of the output stop at most 2 s later, also if the SSH master holds the pipe open.
+
+### What Limits does not do
+
+Limits does not make `node.run()` safe.
+ktest-api cannot judge an arbitrary command.
+A consumer that must be safe never gives `node.run()` to its users.
+
+This is the line between ktest-api and a consumer such as ktest-mcp:
+
+- ktest-api guards the Kubernetes requests, the file reads and the sizes.
+- The consumer decides which methods its users can call.
+
+Limits has no effect on Ansible, on `node.certificate()` and on the other node methods.
+Each of them runs a fixed command.
 
 ## Commands
 

@@ -44,8 +44,10 @@ class Client:
     With a control directory, all commands to a node use one OpenSSH master connection. Thus many reads
     at the same time do not reach the MaxStartups limit of sshd."""
 
-    def __init__(self, identity: str = "", options: list[str] | None = None) -> None:
-        """Keep the settings. It runs nothing. Raises nothing."""
+    def __init__(self, identity: str = "", options: list[str] | None = None, max_seconds: float | None = None) -> None:
+        """Keep the settings. max_seconds (Limits.max_seconds) caps the deadline of each command. It runs
+        nothing. Raises nothing."""
+        self.max_seconds = max_seconds
         self.identity = identity
         self.options = list(options or [])
         self.control_dir = ""
@@ -66,7 +68,9 @@ class Client:
         signal stopped the ssh client. Raises Unreachable if ssh does not reach the node, if the ssh
         program cannot start, or if the exit code is 255: ssh gives 255 for its own failure, and a
         remote command with the exit code 255 looks the same. Raises WaitTimeout if the deadline ends
-        before the command: the command is killed."""
+        before the command: the command is killed. The deadline is at most max_seconds: each node
+        command comes here, so this is the one cap of Limits.max_seconds for the nodes."""
+        deadline = deadline.capped(self.max_seconds)
         exact = isinstance(cmd, list)
         remote = shlex.join(cmd) if isinstance(cmd, list) else "sh -c " + quote(cmd)
         if sudo and n.user != "root":

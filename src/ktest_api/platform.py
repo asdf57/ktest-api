@@ -18,6 +18,7 @@ from types import TracebackType
 from .ansible import Ansible
 from .errors import InvalidValue, NotFound
 from .kubernetes import Kubernetes, Pod
+from .limits import Limits
 from .net import NetNS
 from .node import Node, Nodes
 from .wait import Wait
@@ -34,12 +35,13 @@ class Platform:
             pod = lab.k8s.pods("kube-system")[0]
             lab.pod_netns(pod).interfaces()
 
-    It is Kubernetes(kubeconfig, context=context, read_only=read_only), Nodes(inventory, ...,
-    k8s_nodes=k8s.nodes()), Wait(k8s) and Ansible(inventory). See Nodes and Kubernetes for the keywords.
+    It is Kubernetes(kubeconfig, context=context, limits=limits), Nodes(inventory, ...,
+    k8s_nodes=k8s.nodes(), limits=limits), Wait(k8s) and Ansible(inventory). See Nodes and Kubernetes for the keywords.
     A program can open one Platform for each site.
 
-    read_only=True makes the Kubernetes client read-only: each k8s action raises ReadOnlyError and
-    sends nothing. It has no effect on the nodes and on Ansible.
+    limits (ktest_api.Limits) go to the Kubernetes client and to the nodes. A refused call raises Refused
+    and sends nothing. The limits have no effect on node.run() and on Ansible. With Limits.kinds, the
+    kinds must include Node: the Platform lists the nodes at its start.
 
     The inventory, the SSH key and the kubeconfig come from the keywords, else from $KTEST_INVENTORY,
     $KTEST_SSH_KEY and $KTEST_KUBECONFIG. The constructors read no other environment variable.
@@ -58,7 +60,7 @@ class Platform:
         context: str | None = None,
         project_dir: str | None = None,
         share_connections: bool = False,
-        read_only: bool = False,
+        limits: Limits | None = None,
     ) -> None:
         """Build the parts for the site. It reads the kubeconfig, lists the nodes of the API, and runs
         ansible-inventory. It changes nothing on the site.
@@ -70,12 +72,13 @@ class Platform:
             KubeError: the kubeconfig is not valid, or the API refuses the node list (a StatusError).
             JSONError: the answer of the API or the output of ansible-inventory has a wrong form.
             AnsibleError: ansible-inventory is not found or cannot read the inventory.
+            Refused: Limits.kinds does not have the kind Node.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s, or ansible-inventory does not end in 300 s."""
         given = setting(inventory, "KTEST_INVENTORY")
         if given is None:
             raise InvalidValue("no inventory: pass inventory= or set KTEST_INVENTORY")
-        self.k8s = Kubernetes(kubeconfig, context=context, read_only=read_only)
+        self.k8s = Kubernetes(kubeconfig, context=context, limits=limits)
         self.nodes = Nodes(
             given,
             ssh_key=ssh_key,
@@ -84,6 +87,7 @@ class Platform:
             project_dir=project_dir,
             k8s_nodes=self.k8s.nodes(),
             share_connections=share_connections,
+            limits=limits,
         )
         self.wait = Wait(self.k8s)
         self.ansible = Ansible(given, project_dir=project_dir)

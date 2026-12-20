@@ -9,7 +9,7 @@ from unittest import mock
 
 from _fake import SDKTestCase
 
-from ktest_api import InvalidValue, CommandFailed, Error, Node, Result, Unreachable, WaitTimeout
+from ktest_api import InvalidValue, CommandFailed, Error, FileContent, Node, Result, Unreachable, WaitTimeout
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.ansible import InventoryEntry
 
@@ -124,8 +124,8 @@ class NodeCommandTest(SDKTestCase):
         self.node = self.node_named("w1")
 
     def test_file_content_or_none(self) -> None:
-        self.assertEqual(self.node.file(f"{self.dir}/hostname"), "w1\n")
-        self.assertEqual(self.node.file(f"{self.dir}/empty"), "")
+        self.assertEqual(self.node.file(f"{self.dir}/hostname"), FileContent(f"{self.dir}/hostname", "w1\n", False))
+        self.assertEqual(self.node.file(f"{self.dir}/empty"), FileContent(f"{self.dir}/empty", "", False))
         self.assertIsNone(self.node.file(f"{self.dir}/nope"))
 
     def test_has_file(self) -> None:

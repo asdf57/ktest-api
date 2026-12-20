@@ -9,7 +9,6 @@ import logging
 import os
 import re
 import time
-import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, get_args
@@ -18,6 +17,7 @@ from . import _values
 from .errors import InvalidValue, KubeNotFound, NotFound, StatusError
 from ._kube import Client as KubeClient
 from ._kube import ListOptions, Ref, applyable, decode, is_not_found
+from .limits import Limits
 from ._proc import Deadline
 from ._json import api_object, dig, field_dict, field_int, field_list, field_values, plain
 from .result import Handle
@@ -347,14 +347,15 @@ class Kubernetes:
     kubeconfig: the kubeconfig file. Default: $KTEST_KUBECONFIG. ktest-api does not read $KUBECONFIG
         or ~/.kube/config.
     context: the context of the kubeconfig to use. Default: its current-context.
-    read_only: True makes the client refuse each request other than GET, and a GET of the subresources
-        exec, attach, portforward and proxy. It raises ReadOnlyError and sends nothing. Thus each action
-        raises ReadOnlyError, and each question works. Default: False.
+    limits: the guards that the client enforces (ktest_api.Limits): read_only, kinds, max_items and
+        max_log_bytes. A refused request raises Refused, and the client sends nothing. Default: no limits.
 
     Raises InvalidValue if no kubeconfig is given, NotFound if the file does not exist, and KubeError if
     it is not valid."""
 
-    def __init__(self, kubeconfig: str | None = None, *, context: str | None = None, read_only: bool = False) -> None:
+    def __init__(
+        self, kubeconfig: str | None = None, *, context: str | None = None, limits: Limits | None = None
+    ) -> None:
         """Read the kubeconfig. Sends no request to the API.
 
         Raises:
@@ -366,7 +367,7 @@ class Kubernetes:
             raise InvalidValue("no kubeconfig: pass kubeconfig= or set KTEST_KUBECONFIG")
         if not os.path.exists(os.path.expanduser(path)):
             raise NotFound(f"no kubeconfig at {path}")
-        self._api = KubeClient(abs_path(path), context or "", read_only)
+        self._api = KubeClient(abs_path(path), context or "", limits)
         self.host: str = self._api.host  # the URL of the API server
 
     def version(self) -> str:
@@ -379,7 +380,6 @@ class Kubernetes:
             KubeError: the API refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
             WaitTimeout: the API does not answer in 30 s."""
         return self._api.server_version(Deadline(30))
 
@@ -402,7 +402,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the apply (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
+            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         if isinstance(manifest, Mapping):
             text = json.dumps(plain(manifest))
@@ -442,6 +442,7 @@ class Kubernetes:
             404).
 
         Raises:
+            Refused: Limits.kinds does not have the kind. Nothing is sent.
             InvalidValue: an apiVersion, a kind, a name or a namespace has a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
@@ -463,6 +464,7 @@ class Kubernetes:
         needed for a pod with more than one container. tail gives only the last lines. previous=True gives
         the log of the last container that ended, for example before a restart. limit_bytes: the API sends
         at most this many bytes of the log (limitBytes), from the start of the lines that tail selects.
+        With Limits.max_log_bytes, the API sends at most the smaller of the two.
 
         Returns:
             The log ("" if the container wrote nothing), or None in these cases:
@@ -473,6 +475,7 @@ class Kubernetes:
               a match of the message text: a 400 with another message raises StatusError.
 
         Raises:
+            Refused: Limits.kinds does not have the kind. Nothing is sent.
             InvalidValue: a namespace, a pod or a container name has a wrong form, or limit_bytes is less
                 than 1.
             KubeNotFound: the API answers 404, but the pod exists.
@@ -492,10 +495,8 @@ class Kubernetes:
         }
         if previous:
             query["previous"] = "true"
-        ns, name = urllib.parse.quote(namespace, safe=""), urllib.parse.quote(pod, safe="")
-        path = f"/api/v1/namespaces/{ns}/pods/{name}/log"
         try:
-            data = self._api.request_bytes(Deadline(), "GET", path, {k: v for k, v in query.items() if v})
+            data = self._api.pod_log(Deadline(), namespace, pod, {k: v for k, v in query.items() if v})
         except StatusError as e:
             if is_not_found(e) and self.get("v1", "Pod", pod, namespace) is None:
                 return None
@@ -515,12 +516,14 @@ class Kubernetes:
         limit: int | None = None,
     ) -> builtins.list[dict[str, Any]]:
         """The objects of a kind, in one namespace or in all namespaces. With limit, the API sends at most
-        limit objects: the first page of the list. The call does not read the other pages.
+        limit objects: the first page of the list. The call does not read the other pages. With
+        Limits.max_items, the limit is the smaller of limit and max_items (max_items if limit is None).
 
         Returns:
             The objects. The list is empty if there is none, also if the namespace does not exist.
 
         Raises:
+            Refused: Limits.kinds does not have the kind. Nothing is sent.
             InvalidValue: an apiVersion, a kind or a namespace has a wrong form, or limit is less than 1.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
@@ -544,12 +547,13 @@ class Kubernetes:
     ) -> builtins.list[Pod]:
         """The pods by namespace (None: all namespaces), label selector, node, and name regexp. With limit,
         the API sends at most limit pods: the first page of the list. The name regexp then selects from
-        this page.
+        this page. Limits.max_items applies as in list().
 
         Returns:
             The pods. The list is empty if no pod matches.
 
         Raises:
+            Refused: Limits.kinds does not have the kind. Nothing is sent.
             InvalidValue: the namespace has a wrong form, `name` is not a valid regexp, or limit is less
                 than 1.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
@@ -562,7 +566,7 @@ class Kubernetes:
             raise InvalidValue(f"pods(name={name!r}): not a valid regexp: {e}") from e
         fields = None
         if node:
-            fields = f"spec.nodeName={name_of(node)}"
+            fields = f"spec.nodeName={_values.selector_value(name_of(node))}"
         objs = self.list(
             "v1",
             "Pod",
@@ -591,6 +595,7 @@ class Kubernetes:
             The running pods. The list is empty if no pod matches.
 
         Raises:
+            Refused: Limits.kinds does not have the kind. Nothing is sent.
             InvalidValue: the namespace has a wrong form, or `name` is not a valid regexp.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
@@ -611,7 +616,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
+            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         metadata: dict[str, Any] = {"name": name}
         if labels:
@@ -641,6 +646,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
+            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         patch = {"metadata": {"labels": dict(labels)}}
         return self.patch(api_version, kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
@@ -667,7 +673,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
+            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         patch = {"metadata": {"annotations": dict(annotations)}}
         return self.patch(api_version, kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
@@ -698,7 +704,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
+            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         if type == "json":
             raise InvalidValue('a JSON patch cannot be undone; use type="merge" or "strategic"')
@@ -736,7 +742,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the delete (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
+            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s, or the object is still there after `wait`."""
         _values.object_ref(api_version, kind, name, namespace)
         try:
@@ -761,7 +767,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
+            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         _values.one_of(kind, get_args(ScaleKind), "kind that scale() changes")
         if replicas < 0:
@@ -780,7 +786,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
+            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         _values.one_of(kind, get_args(RestartKind), "kind that rollout_restart() restarts")
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -796,6 +802,7 @@ class Kubernetes:
             The K8sNode, or None if the node is not in the API.
 
         Raises:
+            Refused: Limits.kinds does not have the kind. Nothing is sent.
             InvalidValue: the node name has a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
@@ -806,12 +813,13 @@ class Kubernetes:
 
     def nodes(self, limit: int | None = None) -> builtins.list[K8sNode]:
         """The Node objects of each node in the API. With limit, the API sends at most limit nodes: the
-        first page of the list.
+        first page of the list. Limits.max_items applies as in list().
 
         Returns:
             The K8sNode of each node. The list is empty if the API has no node.
 
         Raises:
+            Refused: Limits.kinds does not have the kind. Nothing is sent.
             InvalidValue: limit is less than 1.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
@@ -833,7 +841,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
+            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         patch = {"spec": {"unschedulable": True}}
         return self.patch("v1", "Node", name_of(node), patch, ignore_not_found=ignore_not_found)
@@ -853,7 +861,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            ReadOnlyError: the client is read-only (read_only=True). Nothing is sent.
+            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         patch = {"spec": {"unschedulable": False}}
         return self.patch("v1", "Node", name_of(node), patch, ignore_not_found=ignore_not_found)
@@ -865,6 +873,7 @@ class Kubernetes:
             The Workload, or None if it does not exist.
 
         Raises:
+            Refused: Limits.kinds does not have the kind. Nothing is sent.
             InvalidValue: another kind, or a name or namespace of a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
@@ -884,6 +893,7 @@ class Kubernetes:
             The workloads. The list is empty if none matches.
 
         Raises:
+            Refused: Limits.kinds does not have the kind. Nothing is sent.
             InvalidValue: another kind, or a namespace of a wrong form.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
@@ -905,12 +915,13 @@ class Kubernetes:
         """The events, oldest first. namespace None: all namespaces. object_name: only the events of that
         object. warnings_only: only the events of type Warning. With limit, the API sends at most limit
         events: the first page of the list, in the order of the API, not the oldest. The method then sorts
-        this page.
+        this page. Limits.max_items applies as in list().
 
         Returns:
             The events. The list is empty if none matches.
 
         Raises:
+            Refused: Limits.kinds does not have the kind. Nothing is sent.
             InvalidValue: the namespace or the object name has a wrong form, or limit is less than 1.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
@@ -918,7 +929,7 @@ class Kubernetes:
             WaitTimeout: the API does not answer in 60 s."""
         selectors = []
         if object_name:
-            selectors.append(f"involvedObject.name={_values.object_name(object_name)}")
+            selectors.append(f"involvedObject.name={_values.selector_value(object_name)}")
         if warnings_only:
             selectors.append("type=Warning")
         objs = self.list(

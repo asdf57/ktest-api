@@ -26,9 +26,9 @@ class NotFound(Error):
     None, [] or False."""
 
 
-class ReadOnlyError(Error):
-    """A read-only Kubernetes client (read_only=True) refuses a request that can change the cluster or
-    run a command in it. It sends nothing."""
+class Refused(Error):
+    """The Limits of a client refuse the call: a change in a read-only Kubernetes client, a kind that is
+    not in Limits.kinds, or a file that node.file() must not read. The client sends nothing."""
 
 
 class Unreachable(Error):

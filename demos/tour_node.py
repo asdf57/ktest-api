@@ -25,11 +25,10 @@ def main() -> None:
             raise SystemExit(f"no node {NODE} in the inventory")
 
         # Files (sysctls are files under /proc/sys).
-        log.info("ip_forward: %s", (node.file("/proc/sys/net/ipv4/ip_forward") or "?").strip())
-        log.info(
-            "bridge-nf-call-iptables: %s",
-            (node.file("/proc/sys/net/bridge/bridge-nf-call-iptables") or "module not loaded").strip(),
-        )
+        forward = node.file("/proc/sys/net/ipv4/ip_forward")
+        log.info("ip_forward: %s", forward.text.strip() if forward else "?")
+        bridge = node.file("/proc/sys/net/bridge/bridge-nf-call-iptables")
+        log.info("bridge-nf-call-iptables: %s", bridge.text.strip() if bridge else "module not loaded")
         log.info("CNI configs: %s", node.run("ls /etc/cni/net.d", check=False).lines())
         log.info("has /etc/containerd/config.toml: %s", node.has_file("/etc/containerd/config.toml"))
         log.info("/etc/resolv.conf is %s", node.real_path("/etc/resolv.conf"))  # the path after the symlinks

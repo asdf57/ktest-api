@@ -32,8 +32,13 @@ policy.
 - **No added data.** ktest-api adds no labels, annotations or names of a consumer to the objects
   of the caller. A consumer that wants its own data adds it.
 - **No consumer policy.** Guards, confirmations, health checks and retries are policy. ktest-api
-  has none. A consumer that wants one writes it as code before its call. Example: a consumer that
+  has none by itself. A consumer that wants one writes it as code before its call. Example: a consumer that
   must not have two nodes down checks the other nodes before it calls `node.reboot()`.
+- **Limits are a mechanism.** A caller can turn on guards with `Limits`: read-only Kubernetes, the
+  kinds, the file paths and the sizes. The caller selects the values. ktest-api enforces them at its
+  choke points: the Kubernetes request, the kind mapping, the list, the pod log, `node.file()` and
+  the journal. ktest-api never adds a guard by itself. Limits does not make `node.run()` safe: an
+  arbitrary command cannot be judged.
 - **No callbacks.** ktest-api calls no code of the consumer at its own events. The consumer calls
   ktest-api, never the reverse. The one function that ktest-api calls is the one that the caller
   gives for that call, for example `node.reboot(via=...)` and `wait.until(fn)`.
