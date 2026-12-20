@@ -11,15 +11,16 @@ The product must be installed. make kind in ktest installs it on the kind cluste
     python3 demos/crd_extension.py
 """
 
+from typing import Any
+
 from lab import session, report
 
-from ktest_api import JSONInput
 from ktest_api.shields import API_VERSION, KIND, Shields
 
 NAMESPACE = "ktest-api-demo-shields"
 
 
-def shield(name: str, namespace: str, protect: bool) -> dict[str, JSONInput]:
+def shield(name: str, namespace: str, protect: bool) -> dict[str, Any]:
     return {
         "apiVersion": API_VERSION,
         "kind": KIND,
@@ -41,7 +42,7 @@ def main() -> None:
         try:
             api.k8s.apply([shield("a", NAMESPACE, True), shield("b", NAMESPACE, False)])
             api.wait.until(
-                lambda: len([o for o in shields.objects(NAMESPACE) if o.has("status")]) == 2,
+                lambda: len([o for o in shields.objects(NAMESPACE) if "status" in o]) == 2,
                 timeout=60,
                 interval=1,
                 what="the controller sees both shields",

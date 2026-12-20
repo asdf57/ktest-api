@@ -36,7 +36,6 @@ from typing import TYPE_CHECKING, override
 
 from . import _values
 from ._current import CommandFailed, Error
-from ._json import Json
 
 if TYPE_CHECKING:
     from .node import Node
@@ -98,14 +97,14 @@ class Package:
             return {_path(m.name): m for m in tar.getmembers()}
 
     @cached_property
-    def control(self) -> Json:
+    def control(self) -> dict[str, str]:
         """The fields of the control file: Package, Version, Architecture, Depends, ..."""
         with self._tar("control.tar") as tar:
             member = next((m for m in tar.getmembers() if _path(m.name) == "/control"), None)
             f = tar.extractfile(member) if member else None
             if f is None:
                 raise DebError(f"{self.source}: the package has no control file")
-            return Json(_fields(f.read().decode(errors="replace")))
+            return _fields(f.read().decode(errors="replace"))
 
     def files(self) -> list[str]:
         """The paths of the files in the package (no directories), sorted.

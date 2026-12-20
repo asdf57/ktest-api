@@ -20,9 +20,9 @@ with ktest_api.Platform(inventory=args.inventory, ssh_key=args.ssh_key) as api:
     for node in api.nodes:
         # A command runs as the SSH user, exactly as written. These commands need no root.
         kernel, uptime = node.run("uname -r; cut -d' ' -f1 /proc/uptime").stdout.split()
-        obj = node.k8s_object() or ktest_api.Json()
-        kubelet = obj.str("status", "nodeInfo", "kubeletVersion", default="?")
-        conditions = {c.str("type"): c.str("status") for c in obj.objs("status", "conditions")}
+        status = (node.k8s_object() or {}).get("status", {})
+        kubelet = status.get("nodeInfo", {}).get("kubeletVersion", "?")
+        conditions = {c["type"]: c["status"] for c in status.get("conditions", [])}
         pods = node.pods()
         restarts = Counter({p.name: p.restarts for p in pods if p.restarts})
         # node.journal.entries() needs root for its own work, so it uses sudo itself. Its docstring tells this.

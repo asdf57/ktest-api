@@ -28,8 +28,8 @@ with session() as api:
     # The JSON output of a tool: .json(), then the typed accessors.
     print("routes:")
     for route in node.run("ip -j route", check=False).json_list():
-        via = route.str("gateway", default="")
-        print(f"  {route.str('dst'):<18} dev {route.str('dev'):<12} {'via ' + via if via else ''}")
+        via = route.get("gateway", "")
+        print(f"  {route['dst']:<18} dev {route['dev']:<12} {'via ' + via if via else ''}")
 
     # Text output: .lines().
     nat = node.run("iptables-save -t nat", sudo=True, check=False).lines()
@@ -46,8 +46,7 @@ with session() as api:
         if node.has_file(f"/sys/class/net/{dev}"):
             tc = node.netns.tc(dev)
             print(
-                f"tc {dev}: qdiscs {[q.str('kind') for q in tc.qdiscs]}, "
-                f"{sum(len(f) for f in tc.filters.values())} filters"
+                f"tc {dev}: qdiscs {[q['kind'] for q in tc.qdiscs]}, {sum(len(f) for f in tc.filters.values())} filters"
             )
 
     # Files: a method too. The lease of Flannel, as the node has it.

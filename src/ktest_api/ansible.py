@@ -5,11 +5,11 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ._ansible import AnsibleError, Runner
 from ._proc import background
-from ._json import JSON, JSONInput, plain
+from ._json import plain
 from ._util import abs_path, name_of
 
 if TYPE_CHECKING:
@@ -24,7 +24,7 @@ def _optional_name(node: "Node | str | None") -> str | None:
     return name_of(node)
 
 
-def _plain_map(m: Mapping[str, JSONInput] | None) -> JSON | None:
+def _plain_map(m: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """Returns a mapping of JSON-shaped values as a dict of plain JSON values."""
     if m is None:
         return None
@@ -48,7 +48,7 @@ class Ansible:
         self,
         play: str,
         limit: "Node | str | None" = None,
-        vars: Mapping[str, JSONInput] | None = None,
+        vars: Mapping[str, Any] | None = None,
         env: dict[str, str] | None = None,
     ) -> None:
         """Run an Ansible play. A relative path is relative to project_dir. A play has no undo: to undo a play,

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from typing import Any, Literal, TYPE_CHECKING, TypeAlias, overload, TypeVar
 
 from ._kube import KubeError, count_states, format_counts, node_status, pod_states
-from ._json import JSONError, JSONValue
+from ._json import JSONError
 from ._progress import PROGRESS_EVERY, progress_line
 from .result import WaitResult, WaitTimeout
 from ._util import Duration, name_of, seconds
@@ -57,7 +57,7 @@ class Wait:
             try:
                 st = node_status(self._k8s.get("v1", "Node", name) or {})
             except KubeError as e:
-                last: JSONValue = str(e)
+                last: Any = str(e)
             else:
                 last = st.to_json()
                 if st.ready and (not boot_id or st.boot_id == boot_id):

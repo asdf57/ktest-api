@@ -18,8 +18,9 @@ import subprocess
 import sys
 
 from collections.abc import Callable
+from typing import Any
 
-from ktest_api import JSONInput, Node, Platform
+from ktest_api import Node, Platform
 from ktest_api._json import plain
 
 NODE = os.environ.get("KTEST_NODE", "beelink")
@@ -57,9 +58,7 @@ def run_reboot_command(command: str, node: Node) -> None:
     subprocess.run(["sh", "-c", command], env=env, timeout=30 * 60, check=True)
 
 
-def report(
-    name: str, ok: object, node: Node | str | None = None, evidence: JSONInput = None, severity: str = "fail"
-) -> bool:
+def report(name: str, ok: object, node: Node | str | None = None, evidence: Any = None, severity: str = "fail") -> bool:
     """Print a result line: "ok", "FAIL" or "warn", the name and the node. A result that is not ok
     also prints the evidence. The arguments match those of t.check in a ktest scenario."""
     word = "ok  " if ok else ("warn" if severity == "warn" else "FAIL")

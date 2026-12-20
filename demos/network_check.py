@@ -11,7 +11,6 @@ import sys
 
 from lab import NODE, session
 
-from ktest_api import Json
 
 NAMESPACE = "ktest-api-demo-network"
 
@@ -38,8 +37,10 @@ with session() as api:
         sys.exit(f"{pod.label}: no eth0")
     print(f"{pod.label} on {NODE}: eth0 {', '.join(eth0.addresses)}, MTU {eth0.mtu}")
 
-    api_server = api.k8s.get("v1", "Endpoints", "kubernetes", namespace="default") or Json()
-    api_ip = api_server.str("subsets", 0, "addresses", 0, "ip", default="")
+    api_server = api.k8s.get("v1", "Endpoints", "kubernetes", namespace="default") or {}
+    subsets = api_server.get("subsets") or [{}]
+    addresses = subsets[0].get("addresses") or [{}]
+    api_ip = addresses[0].get("ip", "")
 
     for other in api.nodes:
         result = pod.netns.probe(other.netns).count(5).run()

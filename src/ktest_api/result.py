@@ -4,9 +4,10 @@ import builtins
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from ._current import Error
-from ._json import Json, JSONValue, get_dict, get_list, loads
+from ._json import loads_dict, loads_list
 
 
 class WaitTimeout(Error, TimeoutError):
@@ -56,18 +57,18 @@ class Result:
             Nothing."""
         return self.rc == 0
 
-    def json(self) -> Json:
-        """Read stdout as a JSON object with typed reads, for example .json().objs("items"). Use it for
-        crictl -o json, kubectl -o json and similar commands.
+    def json(self) -> dict[str, Any]:
+        """Read stdout as a JSON object, for example .json()["items"]. Use it for crictl -o json, kubectl
+        -o json and similar commands.
 
         Returns:
-            The object, as a Json.
+            The object, as a dict.
 
         Raises:
             JSONError: stdout is not JSON, or not a JSON object."""
-        return Json(get_dict(loads(self.stdout)))
+        return loads_dict(self.stdout, "stdout")
 
-    def json_list(self) -> "builtins.list[Json]":
+    def json_list(self) -> "builtins.list[dict[str, Any]]":
         """Read stdout as a JSON list of objects (ip -j, tc -j, nft -j).
 
         Returns:
@@ -75,7 +76,7 @@ class Result:
 
         Raises:
             JSONError: stdout is not JSON, or not a list of objects."""
-        return [Json(get_dict(item)) for item in get_list(loads(self.stdout or "[]"))]
+        return loads_list(self.stdout, "stdout")
 
     def lines(self) -> list[str]:
         """The lines of stdout that are not empty, without the leading and trailing spaces.
@@ -105,7 +106,7 @@ class Boot:
 class WaitResult:
     ok: bool
     elapsed: float
-    state: JSONValue
+    state: Any
 
     def __bool__(self) -> bool:
         return self.ok

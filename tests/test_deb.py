@@ -78,8 +78,8 @@ class RepositoryTest(unittest.TestCase):
         self.assertEqual(repo.versions("cni"), ["1.10.0~rc1-1", "1.2.0-1"])
         pkg = repo.package("cni")
         assert pkg is not None
-        self.assertEqual(pkg.control.str("Version"), "1.10.0~rc1-1")
-        self.assertEqual(pkg.control.str("Description"), "a test\nmore text")
+        self.assertEqual(pkg.control["Version"], "1.10.0~rc1-1")
+        self.assertEqual(pkg.control["Description"], "a test\nmore text")
 
     def test_a_version_and_its_files(self) -> None:
         pkg = Repository(self.url).package("cni", version="1.2.0-1")

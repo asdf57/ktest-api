@@ -217,7 +217,7 @@ class NicTest(SDKTestCase):
 
     def test_devlink_and_mellanox(self) -> None:
         pf = self.node.devices()[0]
-        self.assertEqual(pf.devlink_info().str("serial_number"), "MT1234")
+        self.assertEqual(pf.devlink_info()["serial_number"], "MT1234")
         mlx = pf.mlx()
         assert mlx is not None
         fw = mlx.firmware()

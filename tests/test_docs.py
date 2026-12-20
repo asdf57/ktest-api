@@ -25,8 +25,6 @@ from ktest_api import (
     wait,
 )
 
-# Json is a dict with typed reads. Its design is open, so this check does not cover it yet.
-SKIP = {"Json"}
 # The public modules. A user also gets their classes from a call, for example node.cri (Cri) or
 # netns.probe() (Probe). The MCP server is not in the list: its tools are for an agent.
 MODULES = (
@@ -51,7 +49,7 @@ MODULES = (
 
 def public_classes() -> Iterator[type]:
     seen: set[type] = set()
-    names = [getattr(ktest_api, n) for n in ktest_api.__all__ if n not in SKIP]
+    names = [getattr(ktest_api, n) for n in ktest_api.__all__]
     for module in MODULES:
         names += [
             v
@@ -60,7 +58,7 @@ def public_classes() -> Iterator[type]:
         ]
     for obj in names:
         if inspect.isclass(obj) and obj.__module__.startswith("ktest_api.") and not issubclass(obj, BaseException):
-            if obj not in seen and obj.__name__ not in SKIP:
+            if obj not in seen:
                 seen.add(obj)
                 yield obj
 

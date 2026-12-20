@@ -12,11 +12,11 @@ tools (from mstflint or MFT) on the node.
 """
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from . import _values
 from ._current import InvalidValue
-from ._json import Json
+from ._json import JSONError, dig, items
 
 if TYPE_CHECKING:
     from .node import Node
@@ -157,25 +157,12 @@ class Device:
             index, _, address = line.partition(" ")
             addresses[int(index)] = address
         links = self.node.run(["ip", "-j", "-d", "link", "show", "dev", _values.ifname(names[0])]).json_list()
-        found: list[Vf] = []
-        for link in links:
-            for vf in link.objs("vfinfo_list"):
-                index = vf.int("vf")
-                vlans = vf.objs("vlan_list")
-                found.append(
-                    Vf(
-                        index=index,
-                        address=addresses.get(index, ""),
-                        mac=vf.str("address", default=""),
-                        vlan=vlans[0].int("vlan", default=0) if vlans else vf.int("vlan", default=0),
-                        spoof_check=vf.bool("spoofchk", default=False),
-                        trust=vf.bool("trust", default=False),
-                        link_state=vf.str("link_state", default=""),
-                    )
-                )
-        return found
+        try:
+            return [_vf(vf, addresses) for link in links for vf in items(link, "vfinfo_list")]
+        except (KeyError, TypeError, ValueError) as e:
+            raise JSONError(f"{self.node.name}: ip -j -d link: unexpected output: {e!r}") from e
 
-    def devlink_info(self) -> Json:
+    def devlink_info(self) -> dict[str, Any]:
         """The devlink information of the device (devlink -j dev info): the driver, the serial number, and the
         running and stored firmware versions.
 
@@ -188,9 +175,12 @@ class Device:
             JSONError: the output of devlink has an unexpected form.
             Error: SSH does not reach the node, or the command does not end in time."""
         handle = f"pci/{self._pci('devlink handle')}"
-        return self.node.run(["devlink", "-j", "dev", "info", handle]).json().obj("info", handle)
+        info = dig(self.node.run(["devlink", "-j", "dev", "info", handle]).json(), "info", handle, default={})
+        if not isinstance(info, dict):
+            raise JSONError(f"{self.node.name}: devlink dev info: unexpected output for {handle}")
+        return info
 
-    def devlink_params(self) -> list[Json]:
+    def devlink_params(self) -> list[dict[str, Any]]:
         """The devlink parameters of the device (devlink -j dev param show).
 
         Returns:
@@ -202,7 +192,7 @@ class Device:
             JSONError: the output of devlink has an unexpected form.
             Error: SSH does not reach the node, or the command does not end in time."""
         handle = f"pci/{self._pci('devlink handle')}"
-        return self.node.run(["devlink", "-j", "dev", "param", "show", handle]).json().objs("param", handle)
+        return items(self.node.run(["devlink", "-j", "dev", "param", "show", handle]).json(), "param", handle)
 
     def mlx(self) -> "Mlx | None":
         """The Mellanox questions of the device.
@@ -311,3 +301,18 @@ def colon_pairs(text: str) -> dict[str, str]:
         if sep and key.strip():
             found[key.strip()] = value.strip()
     return found
+
+
+def _vf(vf: dict[str, Any], addresses: dict[int, str]) -> "Vf":
+    """One VF of the vfinfo_list of ip -j -d link."""
+    index = int(vf["vf"])
+    vlans = items(vf, "vlan_list")
+    return Vf(
+        index=index,
+        address=addresses.get(index, ""),
+        mac=str(vf.get("address") or ""),
+        vlan=int(vlans[0].get("vlan") or 0) if vlans else int(vf.get("vlan") or 0),
+        spoof_check=vf.get("spoofchk") is True,
+        trust=vf.get("trust") is True,
+        link_state=str(vf.get("link_state") or ""),
+    )

@@ -21,7 +21,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from types import TracebackType
-from typing import TYPE_CHECKING, override, TypeVar
+from typing import TYPE_CHECKING, Any, override, TypeVar
 
 from .cri import Cri
 from ._current import CommandFailed, Error, InvalidValue
@@ -30,7 +30,7 @@ from . import _inventory as inv
 from ._ansible import Runner
 from ._proc import background, timestamp
 from ._ssh import Client as SSHClient
-from ._json import Json
+from ._json import dig
 from .deb import Dpkg
 from .journal import NodeJournal
 from .net import NetNS
@@ -140,13 +140,13 @@ class InventoryHost:
 
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory."""
-        hosts = self._nodes.inventory_data().obj("hosts")
+        hosts = dig(self._nodes.inventory_data(), "hosts", default={})
         for key in (self._node.inventory_name, self._node.name, self._node.address):
             if key in hosts:
                 return key
         for key in hosts:
-            if hosts.obj(key, "hostvars").get("ansible_host") in (self._node.name, self._node.address):
-                return key
+            if dig(hosts, key, "hostvars", "ansible_host") in (self._node.name, self._node.address):
+                return str(key)
         return None
 
     @property
@@ -159,10 +159,10 @@ class InventoryHost:
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory."""
         host = self.host
-        return self._nodes.inventory_data().obj("hosts", host).strs("groups") if host else []
+        return [str(g) for g in dig(self._nodes.inventory_data(), "hosts", host, "groups", default=[])] if host else []
 
     @property
-    def hostvars(self) -> Json:
+    def hostvars(self) -> dict[str, Any]:
         """The variables of the node, as a play sees hostvars[node]. The variables of the node replace those
         of its groups and of "all".
 
@@ -174,8 +174,8 @@ class InventoryHost:
             AnsibleError: ansible-inventory cannot read the inventory."""
         host = self.host
         if host is None:
-            return Json()
-        return copy.deepcopy(self._nodes.inventory_data().obj("hosts", host, "hostvars"))
+            return {}
+        return copy.deepcopy(dig(self._nodes.inventory_data(), "hosts", host, "hostvars", default={}))
 
 
 class Node:
@@ -543,7 +543,7 @@ class Node:
             KubeError: the Kubernetes API refuses the call or does not answer."""
         return self._k8s().pods(node=self)
 
-    def k8s_object(self) -> Json | None:
+    def k8s_object(self) -> dict[str, Any] | None:
         """The Node object of the API for this node.
 
         Returns:
@@ -655,8 +655,8 @@ class Nodes:
         self.kubernetes = kubernetes
         self._ssh = SSHClient(abs_path(ssh_key) if ssh_key else "", list(ssh_options))
         self._runner = Runner(path, abs_path(project_dir) if project_dir else os.path.dirname(path))
-        self._inventory_data: Json | None = None
-        self._group_vars: Json | None = None
+        self._inventory_data: dict[str, Any] | None = None
+        self._group_vars: dict[str, dict[str, Any]] | None = None
         self._lock = threading.Lock()
         discovered = kubernetes.discover() if kubernetes is not None else None
         specs = inv.inventory_nodes(path, "")
@@ -671,7 +671,7 @@ class Nodes:
         if kubernetes is not None:
             kubernetes.nodes = self
 
-    def inventory_data(self) -> Json:
+    def inventory_data(self) -> dict[str, Any]:
         """The hosts of the inventory with their groups and hostvars: {"hosts": {host: {"groups",
         "hostvars"}}}. ansible-inventory runs one time, at the first call.
 
@@ -682,7 +682,7 @@ class Nodes:
             AnsibleError: ansible-inventory cannot read the inventory."""
         with self._lock:  # the nodes can ask from many threads at the same time
             if self._inventory_data is None:
-                self._inventory_data = Json(self._runner.inventory())
+                self._inventory_data = self._runner.inventory()
             return self._inventory_data
 
     def close(self) -> None:
@@ -747,7 +747,7 @@ class Nodes:
             Nothing."""
         return NodeGroup(n for n in self._nodes if n.name != name_of(node))
 
-    def group_vars(self, name: str) -> Json | None:
+    def group_vars(self, name: str) -> dict[str, Any] | None:
         """The vars of the inventory group `name`, as group_vars/<name>.yml and the inventory set them. The
         vars of the hosts and of other groups are not merged in. "all" gives the vars for each host.
         Templates are not rendered. node.inventory.hostvars gives the merged vars of one node.
@@ -759,9 +759,9 @@ class Nodes:
             AnsibleError: ansible-inventory cannot read the inventory."""
         with self._lock:
             if self._group_vars is None:
-                self._group_vars = Json(self._runner.group_vars())
+                self._group_vars = self._runner.group_vars()
             found = self._group_vars
-        return copy.deepcopy(found.obj(name)) if name in found else None
+        return copy.deepcopy(found[name]) if name in found else None
 
     def group(self, name: str) -> NodeGroup:
         """The nodes in an inventory group, sorted by name. nodes.group("workers")[0] selects one node.

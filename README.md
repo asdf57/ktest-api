@@ -164,6 +164,11 @@ network namespace), `node.cri` (the container runtime), `node.journal` (the syst
 `node.systemd`, `node.dpkg` (the installed packages) and `node.inventory` (its entry in the Ansible
 inventory). A pod has `pod.netns`.
 
+Each object that ktest-api understands is a typed class (`Pod`, `Sandbox`, `Container`,
+`Interface`, `Unit`, `Process`, ...). Use its fields first. Raw data is a plain `dict`: the
+`.raw` field of a class, `k8s.get()` and `k8s.list()`, `result.json()`, `node.inventory.hostvars`
+and `nodes.group_vars()`. Read it with `[]` and `.get()`, for example `pod.raw["spec"]["nodeName"]`.
+
 - `api.nodes`, `api.node(name)`: the nodes. `node.run(cmd, sudo=..., cwd=...)`, `node.reboot(via=...)`,
   `node.journal.entries()`, `node.systemd.boot_timeline()`, `node.systemd.unit_timeline()` (every unit that started in
   this boot, in order, as `systemd-analyze plot`), `node.processes(comm)` (with the state and the
@@ -429,7 +434,7 @@ repo.versions("kubernetes-cni")       # ["1.5.1-1.1", "1.5.0-2.1"]: the newest f
 pkg = repo.package("kubernetes-cni", version="1.5.1-1.1", arch="amd64")  # None if it is not there
 pkg = Package("./kubernetes-cni_1.5.1-1.1_amd64.deb")   # or a file, or a URL
 
-pkg.control.str("Version")            # the fields of the control file
+pkg.control["Version"]               # the fields of the control file
 pkg.files()                           # the paths of the files
 pkg.file("/opt/cni/bin/portmap")      # the bytes, or None if the package does not have the file
 pkg.extract("/opt/cni/bin/portmap", "./portmap")   # writes the file with its mode
@@ -607,7 +612,7 @@ each failure of ktest-api and nothing else:
 | `KubeError`     | The Kubernetes API refuses a call or does not answer.                 |                                 |
 | `StatusError`   | A `KubeError` with an error answer of the API.                        | `.code`, `.reason`              |
 | `AnsibleError`  | `ansible-playbook` or `ansible-inventory` fails.                      |                                 |
-| `JSONError`     | A JSON path is missing or has another type.                           |                                 |
+| `JSONError`     | The output of a command or an API is not JSON, or has a wrong form.   |                                 |
 | `RegistryError` | A registry does not give an image or a file.                          | `.status`: the HTTP status      |
 | `DebError`      | An apt repository or a .deb package cannot be read.                   |                                 |
 

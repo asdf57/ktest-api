@@ -1,60 +1,40 @@
+"""The private JSON helpers of the parsers: loads, dig, items and plain."""
+
 import unittest
 
-from ktest_api import Json, JSONError
-from ktest_api._json import loads, plain
+from ktest_api import JSONError
+from ktest_api._json import dig, items, loads, loads_dict, loads_list, plain
 
-POD = Json(
-    {
-        "metadata": {"name": "web-0", "labels": {"app": "web"}},
-        "spec": {"containers": [{"name": "app", "ports": [{"containerPort": 80}]}, {"name": "sidecar"}]},
-        "status": {"phase": "Running", "restarts": 2, "ready": True, "cpu": 0.5},
-    }
-)
+POD = {
+    "metadata": {"name": "web-0", "labels": {"app": "web"}},
+    "spec": {"containers": [{"name": "app", "ports": [{"containerPort": 80}]}, {"name": "sidecar"}, "x"]},
+    "status": {"phase": "Running", "reason": None},
+}
 
 
 class JsonTest(unittest.TestCase):
-    def test_typed_reads_along_a_path(self) -> None:
-        self.assertEqual(POD.str("metadata", "name"), "web-0")
-        self.assertEqual(POD.int("status", "restarts"), 2)
-        self.assertEqual(POD.float("status", "cpu"), 0.5)
-        self.assertTrue(POD.bool("status", "ready"))
+    def test_dig_follows_keys_and_indexes(self) -> None:
+        self.assertEqual(dig(POD, "metadata", "name"), "web-0")
+        self.assertEqual(dig(POD, "spec", "containers", 0, "ports", 0, "containerPort"), 80)
 
-    def test_an_int_reads_as_a_float_but_not_the_other_way(self) -> None:
-        self.assertEqual(POD.float("status", "restarts"), 2.0)
+    def test_dig_gives_the_default_for_missing_null_or_another_type(self) -> None:
+        self.assertEqual(dig(POD, "metadata", "namespace", default="default"), "default")
+        self.assertEqual(dig(POD, "status", "reason", default=""), "")
+        self.assertIsNone(dig(POD, "metadata", "name", "first"))
+        self.assertIsNone(dig(POD, "spec", "containers", 9))
+
+    def test_items_keeps_only_objects(self) -> None:
+        self.assertEqual([c["name"] for c in items(POD, "spec", "containers")], ["app", "sidecar"])
+        self.assertEqual(items(POD, "spec", "volumes"), [])
+
+    def test_text_that_is_not_json_is_a_json_error(self) -> None:
         with self.assertRaises(JSONError):
-            POD.int("status", "cpu")
-
-    def test_missing_with_and_without_default(self) -> None:
-        self.assertEqual(POD.str("metadata", "namespace", default="default"), "default")
-        with self.assertRaisesRegex(JSONError, "namespace"):
-            POD.str("metadata", "namespace")
-
-    def test_wrong_type_names_the_path(self) -> None:
-        with self.assertRaisesRegex(JSONError, r"metadata.*name.*string"):
-            POD.int("metadata", "name")
-
-    def test_a_default_does_not_hide_a_wrong_type(self) -> None:
-        with self.assertRaises(JSONError):
-            POD.int("metadata", "name", default=0)
-
-    def test_obj_and_objs_chain_and_are_empty_when_missing(self) -> None:
-        containers = POD.objs("spec", "containers")
-        self.assertEqual([c.str("name") for c in containers], ["app", "sidecar"])
-        self.assertEqual(containers[0].objs("ports")[0].int("containerPort"), 80)
-        self.assertEqual(containers[1].objs("ports"), [])
-        self.assertEqual(POD.obj("metadata", "annotations"), Json())
-        self.assertEqual(POD.obj("metadata", "labels").str("app"), "web")
-
-    def test_strs_and_has(self) -> None:
-        self.assertEqual(Json({"groups": ["a", "b"]}).strs("groups"), ["a", "b"])
-        with self.assertRaises(JSONError):
-            Json({"groups": ["a", 1]}).strs("groups")
-        self.assertTrue(POD.has("status", "phase"))
-        self.assertFalse(POD.has("status", "reason"))
-
-    def test_it_is_still_a_dict(self) -> None:
-        self.assertIsInstance(POD, dict)
-        self.assertEqual(Json({"a": 1}), {"a": 1})
+            loads("not json")
+        with self.assertRaisesRegex(JSONError, "stdout: not a JSON object"):
+            loads_dict("[1]", "stdout")
+        with self.assertRaisesRegex(JSONError, "not a JSON list of objects"):
+            loads_list('[{"a": 1}, 2]', "stdout")
+        self.assertEqual(loads_list("", "stdout"), [])
 
     def test_loads_and_plain(self) -> None:
         self.assertEqual(loads('{"a": [1, 2.5, null, true]}'), {"a": [1, 2.5, None, True]})

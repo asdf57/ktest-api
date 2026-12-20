@@ -6,6 +6,8 @@ script cleans up itself, in its own code. ktest-api does not record or undo anyt
 
 import argparse
 
+from typing import Any
+
 import ktest_api
 
 parser = argparse.ArgumentParser()
@@ -18,8 +20,8 @@ NS = args.namespace
 LABELS = {"app": "latency-check"}  # the script's own labels: ktest-api adds none
 
 
-def pod(name: str, node: str) -> ktest_api.JSON:
-    labels: ktest_api.JSON = {**LABELS}
+def pod(name: str, node: str) -> dict[str, Any]:
+    labels: dict[str, Any] = {**LABELS}
     return {
         "apiVersion": "v1",
         "kind": "Pod",

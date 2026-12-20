@@ -10,7 +10,7 @@ from unittest import mock
 from _fake import SDKTestCase
 from mcp.server.mcpserver.exceptions import ToolError
 
-from ktest_api import Json, Error, Result
+from ktest_api import Error, Result
 from ktest_api import Journal
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.mcp_server import ReadTools, WriteTools, ask, build, event_row, file_refusal, node_row, tool_names
@@ -112,24 +112,20 @@ class ServerTest(unittest.TestCase):
         )
 
     def test_event_and_node_rows(self) -> None:
-        event = Json(
-            {
-                "type": "Warning",
-                "reason": "BackOff",
-                "message": "restarting",
-                "lastTimestamp": "t1",
-                "involvedObject": {"kind": "Pod", "namespace": "ns", "name": "p"},
-            }
-        )
+        event = {
+            "type": "Warning",
+            "reason": "BackOff",
+            "message": "restarting",
+            "lastTimestamp": "t1",
+            "involvedObject": {"kind": "Pod", "namespace": "ns", "name": "p"},
+        }
         self.assertEqual(event_row(event)["object"], "Pod/ns/p")
         self.assertEqual(event_row(event)["count"], 1)
-        node = Json(
-            {
-                "metadata": {"name": "n1"},
-                "spec": {"unschedulable": True},
-                "status": {"conditions": [{"type": "Ready", "status": "True"}]},
-            }
-        )
+        node = {
+            "metadata": {"name": "n1"},
+            "spec": {"unschedulable": True},
+            "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+        }
         row = node_row(node)
         self.assertEqual((row["unschedulable"], row["conditions"][0]["status"], row["taints"]), (True, "True", []))
 

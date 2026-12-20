@@ -18,7 +18,9 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
-from ktest_api import Duration, Json, Error, Node, seconds
+from typing import Any
+
+from ktest_api import Duration, Error, JSONError, Node, seconds
 
 
 @dataclass(frozen=True)
@@ -26,7 +28,7 @@ class OsbEntry:
     """The OSB entry of a node."""
 
     lom: str  # the LOM address
-    raw: Json  # the whole entry
+    raw: dict[str, Any]  # the whole entry
 
 
 class Osb:
@@ -64,8 +66,10 @@ class Osb:
             raise Error(f"OSB entry of {node.name}: GET {url}: {e}") from e
         if not isinstance(found, dict):
             raise Error(f"OSB entry of {node.name}: GET {url}: the answer is not a JSON object")
-        raw = Json(found)
-        return OsbEntry(lom=raw.str("lom"), raw=raw)
+        lom = found.get("lom")
+        if not isinstance(lom, str):
+            raise JSONError(f"OSB entry of {node.name}: GET {url}: the entry has no lom")
+        return OsbEntry(lom=lom, raw=found)
 
     def cold_boot(self, node: Node, timeout: Duration = "10m") -> None:
         """Start a cold boot of the node through its LOM: run cold_boot_script <LOM address> on this machine.

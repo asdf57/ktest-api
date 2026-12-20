@@ -71,7 +71,10 @@ consumer (ktest, a script, the MCP server)
   step, and it is local only.
 - **Clients below** (the private modules `_ssh`, `_kube`, `_ansible`): the SSH, Kubernetes and Ansible clients. They know nothing about
   tests or consumers. They log with the logging module, and they raise `ktest_api.Error` subclasses.
-- **Data** (`_json.py`): data from the site is a `Json`: a dict with typed reads along a path.
+- **Data**: an object that ktest-api understands is a typed class (`Pod`, `Sandbox`, `Interface`,
+  `Unit`, ...). Raw data (Kubernetes objects, `.json()`, inventory vars, the `.raw` field of a
+  class) is a plain `dict`. The parsers read command output with `.get()` and `[]`, and turn
+  output of a wrong form into `JSONError` (the private helpers in `_json.py`).
 - **Network** (`net.py`): a node has a host network namespace (`node.netns`), and a pod has one
   network namespace (`pod.netns`). Both are a `NetNS`. A command or a probe runs in the namespace,
   with the tools of the node; a pod namespace is entered with `nsenter`. Thus a pod needs no tools.

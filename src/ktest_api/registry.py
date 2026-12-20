@@ -27,10 +27,10 @@ import urllib.request
 from dataclasses import dataclass
 from collections.abc import Buffer
 from functools import cached_property
-from typing import override
+from typing import Any, override
 
 from ._current import Error
-from ._json import Json
+from ._json import dig, items
 
 DOCKER_HUB = "docker.io"
 _DOCKER_HUB_API = "registry-1.docker.io"
@@ -134,33 +134,39 @@ class Image:
     # The manifest and the layers.
 
     @cached_property
-    def _manifest(self) -> tuple[str, Json]:
+    def _manifest(self) -> tuple[str, dict[str, Any]]:
         digest, manifest = self._get_manifest(self.ref.reference)
-        if manifest.str("mediaType", default="") in _INDEXES or manifest.has("manifests"):
+        if manifest.get("mediaType") in _INDEXES or "manifests" in manifest:
             digest, manifest = self._get_manifest(self._select(manifest))
         return digest, manifest
 
-    def _get_manifest(self, reference: str) -> tuple[str, Json]:
+    def _get_manifest(self, reference: str) -> tuple[str, dict[str, Any]]:
         with self._open(f"{self._base}/manifests/{reference}", accept=", ".join(_INDEXES + _MANIFESTS)) as res:
             body = res.read()
             digest = "sha256:" + hashlib.sha256(body).hexdigest()
         if reference.startswith("sha256:") and reference != digest:
             raise RegistryError(f"{self.name}: the manifest has the digest {digest}, not {reference}", self.name)
         try:
-            return digest, Json(json.loads(body))
+            manifest = json.loads(body)
         except ValueError as e:
             raise RegistryError(f"{self.name}: the manifest is not JSON: {e}", self.name) from e
+        if not isinstance(manifest, dict):
+            raise RegistryError(f"{self.name}: the manifest is not a JSON object", self.name)
+        return digest, manifest
 
-    def _select(self, index: Json) -> str:
+    def _select(self, index: dict[str, Any]) -> str:
         want = self.platform.split("/")
         found = []
-        for entry in index.objs("manifests"):
-            have = [entry.str("platform", "os", default=""), entry.str("platform", "architecture", default="")]
-            variant = entry.str("platform", "variant", default="")
+        for entry in items(index, "manifests"):
+            have = [
+                str(dig(entry, "platform", "os", default="")),
+                str(dig(entry, "platform", "architecture", default="")),
+            ]
+            variant = str(dig(entry, "platform", "variant", default=""))
             if "unknown" not in have:  # an attestation, not an image
                 found.append("/".join(have + ([variant] if variant else [])))
             if have == want[:2] and (len(want) < 3 or variant == want[2]):
-                return entry.str("digest")
+                return _digest(self.name, entry)
         raise RegistryError(f"{self.name}: no image for {self.platform} (found: {', '.join(found)})", self.name)
 
     def _find(self, path: str) -> tuple[bytes, int] | None:
@@ -169,7 +175,7 @@ class Image:
 
         Raises RegistryError if there are more than _MAX_LINKS links."""
         path = posixpath.normpath("/" + path).lstrip("/")
-        layers = self._manifest[1].objs("layers")
+        layers = items(self._manifest[1], "layers")
         for _ in range(_MAX_LINKS):
             found, target = None, None
             for layer in reversed(layers):
@@ -181,18 +187,18 @@ class Image:
             path = target
         raise RegistryError(f"{self.name}: more than {_MAX_LINKS} links for {path}", self.name)
 
-    def _search(self, layer: Json, path: str) -> tuple[tuple[bytes, int] | None, str | None, bool]:
+    def _search(self, layer: dict[str, Any], path: str) -> tuple[tuple[bytes, int] | None, str | None, bool]:
         """Search one layer for the path. Returns (the file, the path of a link to follow, stop).
         stop is True if a whiteout in this layer hides the path in the lower layers."""
-        media = layer.str("mediaType", default="")
+        media = str(layer.get("mediaType") or "")
         if "zstd" in media:
             raise RegistryError(
-                f"{self.name}: the layer {layer.str('digest')} is zstd, which is not supported", self.name
+                f"{self.name}: the layer {_digest(self.name, layer)} is zstd, which is not supported", self.name
             )
         found: tuple[bytes, int] | None = None
         target: str | None = None
         stop = False
-        with self._open(f"{self._base}/blobs/{layer.str('digest')}") as res:
+        with self._open(f"{self._base}/blobs/{_digest(self.name, layer)}") as res:
             stream = _Hashed(res)
             with tarfile.open(fileobj=stream, mode="r|*") as tar:
                 for member in tar:
@@ -217,9 +223,9 @@ class Image:
                         stop = True
                         break
             stream.drain()
-        if stream.digest() != layer.str("digest"):
+        if stream.digest() != _digest(self.name, layer):
             raise RegistryError(
-                f"{self.name}: the layer has the digest {stream.digest()}, not {layer.str('digest')}", self.name
+                f"{self.name}: the layer has the digest {stream.digest()}, not {_digest(self.name, layer)}", self.name
             )
         return found, target, stop
 
@@ -264,10 +270,10 @@ class Image:
         url = realm + ("&" if "?" in realm else "?") + urllib.parse.urlencode(params)
         try:
             with urllib.request.urlopen(url, timeout=self.timeout) as res:
-                answer = Json(json.loads(res.read()))
+                answer = json.loads(res.read())
         except (urllib.error.URLError, OSError, ValueError) as e:
             raise RegistryError(f"{self.name}: no anonymous token from {realm}: {e}", self.name) from e
-        token = answer.str("token", default="") or answer.str("access_token", default="")
+        token = str(dig(answer, "token", default="") or dig(answer, "access_token", default=""))
         if not token:
             raise RegistryError(f"{self.name}: the answer of {realm} has no token", self.name)
         return token
@@ -318,3 +324,11 @@ class _Hashed(io.RawIOBase):
 
     def digest(self) -> str:
         return "sha256:" + self._sha.hexdigest()
+
+
+def _digest(name: str, entry: dict[str, Any]) -> str:
+    """The digest of a manifest entry or a layer. Raises RegistryError if it has none."""
+    digest = entry.get("digest")
+    if not isinstance(digest, str) or not digest:
+        raise RegistryError(f"{name}: a manifest entry has no digest", name)
+    return digest

@@ -23,10 +23,10 @@ import json
 import re
 import shlex
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ._current import CommandFailed, Error
-from ._json import Json, JSONValue, get_dict, loads
+from ._json import dig, loads_dict
 
 if TYPE_CHECKING:
     from .kubernetes import Pod
@@ -62,7 +62,7 @@ class Sandbox:
     labels: dict[str, str]
     annotations: dict[str, str]
     runtime_handler: str | None  # None: this crictl version does not show it
-    raw: Json
+    raw: dict[str, Any]
 
 
 @dataclass
@@ -80,7 +80,7 @@ class Container:
     attempt: int  # the restart count of this container in its pod
     labels: dict[str, str]
     annotations: dict[str, str]
-    raw: Json
+    raw: dict[str, Any]
 
 
 @dataclass
@@ -95,7 +95,7 @@ class ContainerStatus:
     created: float | None
     started: float | None
     finished: float | None
-    raw: Json  # all the output of crictl inspect, with the "info" of the runtime
+    raw: dict[str, Any]  # all the output of crictl inspect, with the "info" of the runtime
 
 
 @dataclass
@@ -105,7 +105,7 @@ class Image:
     digests: list[str]
     size: int  # bytes
     pinned: bool | None  # None: this crictl version does not show it
-    raw: Json
+    raw: dict[str, Any]
 
 
 @dataclass
@@ -116,7 +116,7 @@ class ContainerStats:
     cpu_ns: int | None  # the CPU time of the container, in nanoseconds
     memory_bytes: int | None  # the working set
     writable_layer_bytes: int | None
-    raw: Json
+    raw: dict[str, Any]
 
 
 class Cri:
@@ -198,7 +198,7 @@ class Cri:
         boot, out = self._crictl(["inspect", "-o", "json", cid], missing_ok=True)
         return parse_status(out, boot) if out is not None else None
 
-    def inspect(self, item: "Container | Sandbox | str", sandbox: bool = False) -> Json | None:
+    def inspect(self, item: "Container | Sandbox | str", sandbox: bool = False) -> dict[str, Any] | None:
         """All the output of crictl inspect. The method uses crictl inspectp for a Sandbox, or when
         sandbox=True. The output includes the "info" of the runtime, for example the pid, the cgroup and
         the mounts. The "info" differs between runtimes.
@@ -212,7 +212,7 @@ class Cri:
             Error: SSH does not reach the node, or the command does not end in time."""
         command = "inspectp" if sandbox or isinstance(item, Sandbox) else "inspect"
         _, out = self._crictl([command, "-o", "json", _cid(item)], missing_ok=True)
-        return Json(get_dict(loads(out))) if out is not None else None
+        return loads_dict(out, "crictl inspect") if out is not None else None
 
     def logs(self, container: "Container | str", tail: int | None = None) -> str | None:
         """The log of a container. The method also works for an exited container and when the API server is
@@ -369,19 +369,19 @@ def parse_sandboxes(out: str, boot: float) -> list[Sandbox]:
     """Read the output of `crictl pods -o json`. boot is the boot time of the node, in seconds since 1970."""
     found = []
     for raw in _items(out, "items", "pods"):
-        meta = raw.obj("metadata")
+        meta = raw.get("metadata") or {}
         found.append(
             Sandbox(
                 id=_id(raw, "pods"),
-                name=meta.str("name", default=""),
-                namespace=meta.str("namespace", default=""),
-                pod_uid=meta.str("uid", default=""),
+                name=_str(meta, "name"),
+                namespace=_str(meta, "namespace"),
+                pod_uid=_str(meta, "uid"),
                 state=_state(raw.get("state"), "SANDBOX_", _SANDBOX_STATES),
                 created=_since(raw.get("createdAt"), boot),
                 attempt=_int(meta.get("attempt")),
                 labels=_strings(raw.get("labels")),
                 annotations=_strings(raw.get("annotations")),
-                runtime_handler=raw.str("runtimeHandler", default=None),
+                runtime_handler=raw["runtimeHandler"] if isinstance(raw.get("runtimeHandler"), str) else None,
                 raw=raw,
             )
         )
@@ -396,16 +396,16 @@ def parse_containers(out: str, boot: float) -> list[Container]:
         found.append(
             Container(
                 id=_id(raw, "ps"),
-                name=raw.obj("metadata").str("name", default=""),
-                sandbox_id=raw.str("podSandboxId", default=""),
+                name=_str(raw, "metadata", "name"),
+                sandbox_id=_str(raw, "podSandboxId"),
                 pod_name=labels.get("io.kubernetes.pod.name", ""),
                 pod_namespace=labels.get("io.kubernetes.pod.namespace", ""),
                 pod_uid=labels.get("io.kubernetes.pod.uid", ""),
-                image=raw.obj("image").str("image", default=""),
-                image_ref=raw.str("imageRef", default=""),
+                image=_str(raw, "image", "image"),
+                image_ref=_str(raw, "imageRef"),
                 state=_state(raw.get("state"), "CONTAINER_", _CONTAINER_STATES),
                 created=_since(raw.get("createdAt"), boot),
-                attempt=_int(raw.obj("metadata").get("attempt")),
+                attempt=_int(dig(raw, "metadata", "attempt")),
                 labels=labels,
                 annotations=_strings(raw.get("annotations")),
                 raw=raw,
@@ -416,17 +416,14 @@ def parse_containers(out: str, boot: float) -> list[Container]:
 
 def parse_status(out: str, boot: float) -> ContainerStatus:
     """Read the output of `crictl inspect -o json <id>`. boot is the boot time of the node, in seconds since 1970."""
-    try:
-        raw = Json(json.loads(out))
-    except ValueError as e:
-        raise Error(f"crictl inspect: the output is not JSON: {out[:200]!r}") from e
-    st = raw.obj("status")
+    raw = loads_dict(out, "crictl inspect")
+    st = raw.get("status") or {}
     return ContainerStatus(
         id=_id(st, "inspect"),
         state=_state(st.get("state"), "CONTAINER_", _CONTAINER_STATES),
         exit_code=_int(st.get("exitCode")),
-        reason=st.str("reason", default=""),
-        message=st.str("message", default=""),
+        reason=_str(st, "reason"),
+        message=_str(st, "message"),
         created=_since_or_none(st.get("createdAt"), boot),
         started=_since_or_none(st.get("startedAt"), boot),
         finished=_since_or_none(st.get("finishedAt"), boot),
@@ -439,8 +436,8 @@ def parse_images(out: str) -> list[Image]:
     return [
         Image(
             id=_id(raw, "images"),
-            tags=raw.strs("repoTags"),
-            digests=raw.strs("repoDigests"),
+            tags=[str(t) for t in raw.get("repoTags") or []],
+            digests=[str(d) for d in raw.get("repoDigests") or []],
             size=_int(raw.get("size")),
             pinned=_bool_or_none(raw.get("pinned")),
             raw=raw,
@@ -453,7 +450,7 @@ def parse_stats(out: str) -> list[ContainerStats]:
     """Read the output of `crictl stats -o json`."""
     return [
         ContainerStats(
-            container_id=_id(raw.obj("attributes"), "stats"),
+            container_id=_id(raw.get("attributes") or {}, "stats"),
             cpu_ns=_value(raw.get("cpu"), "usageCoreNanoSeconds"),
             memory_bytes=_value(raw.get("memory"), "workingSetBytes"),
             writable_layer_bytes=_value(raw.get("writableLayer"), "usedBytes"),
@@ -481,7 +478,7 @@ def exec_status(stderr: str) -> tuple[int | None, str]:
     return int(match.group(1)), rest + "\n" if rest else ""
 
 
-def _bool_or_none(value: JSONValue) -> bool | None:
+def _bool_or_none(value: Any) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
@@ -494,13 +491,13 @@ def _not_found(text: str) -> bool:
     return "code = NotFound" in text
 
 
-def _since_or_none(value: JSONValue, boot: float) -> float | None:
+def _since_or_none(value: Any, boot: float) -> float | None:
     """Change a CRI time to seconds since the boot. Returns None if the time is not set."""
     seconds = _epoch(value)
     return round(seconds - boot, 3) if seconds is not None else None
 
 
-def _value(stats: JSONValue, key: str) -> int | None:
+def _value(stats: Any, key: str) -> int | None:
     """Read a UInt64Value of the CRI stats, for example {"key": {"value": "123"}}. Returns None if the runtime does not
     give it.
     """
@@ -510,31 +507,32 @@ def _value(stats: JSONValue, key: str) -> int | None:
     return _int(inner.get("value")) if isinstance(inner, dict) and "value" in inner else None
 
 
-def _items(out: str, key: str, command: str) -> list[Json]:
-    try:
-        data = json.loads(out)
-    except ValueError as e:
-        raise Error(f"crictl {command}: the output is not JSON: {out[:200]!r}") from e
-    if not isinstance(data, dict):
-        raise Error(f"crictl {command}: the output is not a JSON object: {out[:200]!r}")
-    return [Json(item) for item in data.get(key) or [] if isinstance(item, dict)]
+def _items(out: str, key: str, command: str) -> list[dict[str, Any]]:
+    data = loads_dict(out, f"crictl {command}")
+    return [item for item in data.get(key) or [] if isinstance(item, dict)]
 
 
-def _id(raw: Json, command: str) -> str:
-    value = raw.str("id", default="")
+def _id(raw: dict[str, Any], command: str) -> str:
+    value = _str(raw, "id")
     if not value:
-        raise Error(f"crictl {command}: an item has no id: {json.dumps(dict(raw))[:300]}")
+        raise Error(f"crictl {command}: an item has no id: {json.dumps(raw)[:300]}")
     return value
 
 
-def _state(value: JSONValue, prefix: str, numbers: dict[int, str]) -> str:
+def _str(raw: Any, *path: str) -> str:
+    """The string at the path, or "" if it is missing or not a string."""
+    value = dig(raw, *path)
+    return value if isinstance(value, str) else ""
+
+
+def _state(value: Any, prefix: str, numbers: dict[int, str]) -> str:
     """Change a CRI state to a short name. "CONTAINER_RUNNING", "RUNNING" and 1 all give "running"."""
     if isinstance(value, int):
         return numbers.get(value, "unknown")
     return str(value or "unknown").removeprefix(prefix).lower()
 
 
-def _int(value: JSONValue) -> int:
+def _int(value: Any) -> int:
     """Read an int64 of the CRI. The JSON has a string or a number."""
     try:
         return int(value) if isinstance(value, (int, str)) else 0
@@ -542,7 +540,7 @@ def _int(value: JSONValue) -> int:
         return 0
 
 
-def _epoch(value: JSONValue) -> float | None:
+def _epoch(value: Any) -> float | None:
     """Change a CRI time to seconds since 1970.
 
     The lists give nanoseconds since 1970, as a string or a number. inspect gives RFC 3339 text. Returns None if the
@@ -558,10 +556,10 @@ def _epoch(value: JSONValue) -> float | None:
     return seconds if seconds > 0 else None
 
 
-def _since(value: JSONValue, boot: float) -> float:
+def _since(value: Any, boot: float) -> float:
     """Change a CRI time to seconds since the boot. A time that is not set gives -boot."""
     return round((_epoch(value) or 0.0) - boot, 3)
 
 
-def _strings(value: JSONValue) -> dict[str, str]:
+def _strings(value: Any) -> dict[str, str]:
     return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}

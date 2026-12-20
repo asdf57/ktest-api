@@ -52,12 +52,12 @@ class NodesTest(SDKTestCase):
     def test_groups_and_vars_from_the_inventory(self) -> None:
         cp2 = self.t.node("cp2")
         self.assertEqual(cp2.inventory.groups, ["k8s", "k8s_coordinators"])
-        self.assertTrue(cp2.inventory.hostvars.bool("etcd_member"))
+        self.assertTrue(cp2.inventory.hostvars["etcd_member"])
 
     def test_inventory_is_read_once_and_vars_are_copies(self) -> None:
         cp2 = self.t.node("cp2")
         cp2.inventory.hostvars["etcd_member"] = False
-        self.assertTrue(cp2.inventory.hostvars.bool("etcd_member"))
+        self.assertTrue(cp2.inventory.hostvars["etcd_member"])
         self.assertEqual(self.methods().count("inventory"), 1)
 
     def test_group_vars(self) -> None:
@@ -72,7 +72,7 @@ class NodesTest(SDKTestCase):
 
     def test_an_inventory_by_ip_address_gives_the_groups_and_the_vars(self) -> None:
         self.assertEqual(self.t.node("pat-i01").inventory.groups, ["infra"])
-        self.assertEqual(self.t.node("pat-i01").inventory.hostvars.str("kube_host_name"), "pat-i01")
+        self.assertEqual(self.t.node("pat-i01").inventory.hostvars["kube_host_name"], "pat-i01")
         self.assertEqual(self.t.node("pat-i02").inventory.host, "pat-2")  # through ansible_host
         self.assertEqual([n.name for n in self.t.nodes.group("infra")], ["pat-i01", "pat-i02"])
 

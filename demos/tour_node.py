@@ -9,7 +9,6 @@ import time
 
 from lab import NODE, session
 
-from ktest_api import Json
 
 with session() as api:
     node = api.node(NODE)
@@ -29,12 +28,12 @@ with session() as api:
     print("units:", res.lines(), "rc", res.rc)
 
     # The node as the API has it, and as the inventory has it.
-    obj = node.k8s_object() or Json()
+    obj = node.k8s_object() or {}
     print(
         "kubelet",
-        obj.str("status", "nodeInfo", "kubeletVersion", default="?"),
+        obj.get("status", {}).get("nodeInfo", {}).get("kubeletVersion", "?"),
         "| taints",
-        [t.str("key") for t in obj.objs("spec", "taints")],
+        [t["key"] for t in obj.get("spec", {}).get("taints", [])],
         "| groups",
         node.inventory.groups,
         "| ansible_host",

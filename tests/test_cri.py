@@ -4,7 +4,6 @@ import pathlib
 import unittest
 
 from ktest_api import Error, Pod
-from ktest_api._json import Json
 from ktest_api.cri import (
     exec_status,
     parse_containers,
@@ -139,18 +138,14 @@ class TestEncodings(unittest.TestCase):
         self.assertEqual(exec_status(missing), (None, missing))
 
     def test_runtime_uid_of_a_static_pod(self) -> None:
-        mirror = Pod.from_raw(
-            Json({"metadata": {"uid": "1c8b", "annotations": {"kubernetes.io/config.mirror": "43c5"}}})
-        )
-        plain = Pod.from_raw(Json({"metadata": {"uid": "9f00"}}))
+        mirror = Pod.from_raw({"metadata": {"uid": "1c8b", "annotations": {"kubernetes.io/config.mirror": "43c5"}}})
+        plain = Pod.from_raw({"metadata": {"uid": "9f00"}})
         self.assertEqual((mirror.runtime_uid, plain.runtime_uid), ("43c5", "9f00"))
 
     def test_the_ips_of_a_pod(self) -> None:
-        dual = Pod.from_raw(
-            Json({"status": {"podIP": "10.244.1.7", "podIPs": [{"ip": "10.244.1.7"}, {"ip": "fd00::7"}]}})
-        )
+        dual = Pod.from_raw({"status": {"podIP": "10.244.1.7", "podIPs": [{"ip": "10.244.1.7"}, {"ip": "fd00::7"}]}})
         self.assertEqual(dual.ips, ["10.244.1.7", "fd00::7"])
-        self.assertEqual(Pod.from_raw(Json({"status": {"phase": "Pending"}})).ips, [])  # no IP yet
+        self.assertEqual(Pod.from_raw({"status": {"phase": "Pending"}}).ips, [])  # no IP yet
 
     def test_an_empty_list(self) -> None:
         self.assertEqual(parse_sandboxes("{}", 0.0), [])

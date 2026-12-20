@@ -1,13 +1,13 @@
 """Tests for NetNS: interface() finds one interface by its name in the output of ip -j -d addr, and a
 probe reads its capture."""
 
+from typing import Any
 import json
 import unittest
 
 from types import SimpleNamespace
 
 from ktest_api import CommandFailed, Error, Result
-from ktest_api._json import Json
 from ktest_api.cri import Sandbox
 from ktest_api.net import NetNS, Probe, ProbeResult, Target
 
@@ -32,8 +32,8 @@ class _Cri:
     def sandbox(self, _pod: object) -> Sandbox | None:
         return self._sandbox
 
-    def inspect(self, _item: object) -> Json:
-        return Json({"info": {"pid": self._pid}} if self._pid else {"info": {}})
+    def inspect(self, _item: object) -> dict[str, Any]:
+        return {"info": {"pid": self._pid}} if self._pid else {"info": {}}
 
 
 class _Node:
@@ -61,7 +61,7 @@ def _pod() -> NetNS:
 
 
 def _sandbox(state: str = "ready") -> Sandbox:
-    return Sandbox("sb1", "a", "demo", "uid-1", state, 0.0, 0, {}, {}, None, Json({}))
+    return Sandbox("sb1", "a", "demo", "uid-1", state, 0.0, 0, {}, {}, None, {})
 
 
 def _pod_netns(node: _Node) -> NetNS:

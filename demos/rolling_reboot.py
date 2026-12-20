@@ -24,9 +24,9 @@ args = parser.parse_args()
 def not_ready(nodes: list[ktest_api.Node]) -> list[str]:
     names = []
     for n in nodes:
-        obj = n.k8s_object() or ktest_api.Json()
-        ready = [c for c in obj.objs("status", "conditions") if c.str("type") == "Ready"]
-        if not ready or ready[0].str("status") != "True":
+        conditions = (n.k8s_object() or {}).get("status", {}).get("conditions", [])
+        ready = [c for c in conditions if c["type"] == "Ready"]
+        if not ready or ready[0]["status"] != "True":
             names.append(n.name)
     return names
 

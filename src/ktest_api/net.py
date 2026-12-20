@@ -20,12 +20,12 @@ import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, override
 
 from . import _values
 from ._current import CommandFailed, Error
 from .device import Device, colon_pairs, device_at
-from ._json import JSON, Json, JSONInput, JSONValue, plain
+from ._json import JSONError, dig, items, plain
 
 if TYPE_CHECKING:
     from ._util import Duration
@@ -45,13 +45,13 @@ class Expectation:
     name: str
     ok: bool
     node: str | None = None
-    evidence: JSONValue = None
+    evidence: Any = None
 
     def __bool__(self) -> bool:
         return self.ok
 
 
-def _expect(name: str, ok: object, node: str | None, evidence: JSONInput) -> Expectation:
+def _expect(name: str, ok: object, node: str | None, evidence: Any) -> Expectation:
     return Expectation(name, bool(ok), node, plain(evidence))
 
 
@@ -396,22 +396,11 @@ class NetNS:
             JSONError: the output of ip is not JSON, or has an unexpected form.
             Error: SSH does not reach the node, the command does not end in time, or (in a pod) the pod
                 has no ready sandbox."""
-        found: list[Interface] = []
-        for link in self.run(["ip", "-j", "-d", "addr", "show"], timeout=30).json_list():
-            kind = link.str("linkinfo", "info_kind", default="")
-            vlan_id = link.int("linkinfo", "info_data", "id", default=None) if kind == "vlan" else None
-            found.append(
-                Interface(
-                    name=link.str("ifname"),
-                    kind=kind,
-                    vlan_id=vlan_id,
-                    mtu=link.int("mtu", default=0),
-                    up="UP" in link.strs("flags"),
-                    addresses=[a.str("local") for a in link.objs("addr_info") if a.str("scope", default="") != "host"],
-                    netns=self,
-                )
-            )
-        return found
+        links = self.run(["ip", "-j", "-d", "addr", "show"], timeout=30).json_list()
+        try:
+            return [_interface(link, self) for link in links]
+        except (KeyError, TypeError, ValueError) as e:
+            raise JSONError(f"{self.label}: ip -j addr: unexpected output: {e!r}") from e
 
     def interface(self, name: str) -> Interface | None:
         """One interface of the namespace, from ip -j -d addr.
@@ -483,10 +472,10 @@ class NetNS:
                 has no ready sandbox."""
         qdiscs = self.run(["tc", "-j", "-s", "-d", "qdisc", "show", "dev", dev], timeout=30, sudo=True)
         qdiscs = qdiscs.json_list()
-        filters: dict[str, list[Json]] = {}
+        filters: dict[str, list[dict[str, Any]]] = {}
         for direction in ("ingress", "egress"):
             out = self.run(["tc", "-j", "-s", "-d", "filter", "show", "dev", dev, direction], timeout=30, sudo=True)
-            filters[direction] = [e for e in out.json_list() if e.has("options")]
+            filters[direction] = [e for e in out.json_list() if "options" in e]
         return TcState(self, dev, qdiscs, filters)
 
 
@@ -590,8 +579,8 @@ class Probe:
         if not route.ok:
             result.errors.append(f"ip route get on {self.source.node.name}: {_why(route)}")
         if routes:
-            result.out_interface = routes[0].str("dev", default="")
-            result.source_address = routes[0].str("prefsrc", default="")
+            result.out_interface = str(routes[0].get("dev") or "")
+            result.source_address = str(routes[0].get("prefsrc") or "")
         watcher = None
         if self.target.netns is not None:
             watcher = threading.Thread(target=result._watch_arrivals, daemon=True)  # pylint: disable=protected-access
@@ -671,8 +660,8 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
             elif not re.match(r"\S+ (\s*$|tcpdump: verbose|listening on|\d+ packets? )", line):
                 self.errors.append(f"tcpdump on {target.netns.node.name}: {line}")
 
-    def _evidence(self) -> JSON:
-        evidence: JSON = {
+    def _evidence(self) -> dict[str, Any]:
+        evidence: dict[str, Any] = {
             "probe": self.probe.describe(),
             "sent": self.sent,
             "received": self.received,
@@ -683,7 +672,7 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
             "ping": [*self.output.strip().splitlines()[-3:]],
         }
         if self.errors:
-            evidence["errors"] = list[JSONValue](self.errors)
+            evidence["errors"] = list(self.errors)
         return evidence
 
     def expect_reachable(self) -> Expectation:
@@ -795,21 +784,37 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         return again
 
 
-def _matches(actual: JSONValue, wanted: JSONInput) -> bool:
+def _matches(actual: Any, wanted: Any) -> bool:
     """Every key of `wanted` is in `actual` with a matching value (recursively); other keys are ignored."""
     if isinstance(wanted, Mapping):
         if not isinstance(actual, dict):
             return False
         return all(key in actual and _matches(actual[key], value) for key, value in wanted.items())
-    return actual == plain(wanted)
+    return bool(actual == plain(wanted))
 
 
-def _offloaded(entry: Json) -> bool:
+def _interface(link: dict[str, Any], netns: NetNS) -> "Interface":
+    """One interface of the output of ip -j -d addr."""
+    kind = str(dig(link, "linkinfo", "info_kind", default=""))
+    vlan_id = dig(link, "linkinfo", "info_data", "id") if kind == "vlan" else None
+    return Interface(
+        name=str(link["ifname"]),
+        kind=kind,
+        vlan_id=vlan_id if isinstance(vlan_id, int) else None,
+        mtu=int(link.get("mtu") or 0),
+        up="UP" in (link.get("flags") or []),
+        addresses=[str(a["local"]) for a in items(link, "addr_info") if a.get("scope") != "host" and "local" in a],
+        netns=netns,
+    )
+
+
+def _offloaded(entry: dict[str, Any]) -> bool:
     """The filter is in hardware: in_hw set (and in_hw_count above 0 where the kernel reports it)."""
-    options = entry.obj("options")
+    options = entry.get("options") or {}
     if options.get("not_in_hw") or not options.get("in_hw"):
         return False
-    return options.int("in_hw_count", default=1) > 0
+    count = options.get("in_hw_count", 1)
+    return not isinstance(count, int) or count > 0
 
 
 @dataclass
@@ -818,10 +823,12 @@ class TcState:
 
     netns: NetNS
     dev: str
-    qdiscs: list[Json]
-    filters: dict[str, list[Json]]  # "ingress" / "egress" -> filter entries with options
+    qdiscs: list[dict[str, Any]]
+    filters: dict[str, list[dict[str, Any]]]  # "ingress" / "egress" -> filter entries with options
 
-    def find(self, direction: str, kind: str | None = None, match: Mapping[str, JSONInput] | None = None) -> list[Json]:
+    def find(
+        self, direction: str, kind: str | None = None, match: Mapping[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
         """The filters in `direction` of this kind whose options contain `match` (for example
         {"keys": {"ip_proto": "icmp"}}).
 
@@ -829,12 +836,12 @@ class TcState:
             The filters. The list is empty if none matches.
 
         Raises:
-            JSONError: the options of a filter are not an object."""
-        found: list[Json] = []
+            Nothing."""
+        found: list[dict[str, Any]] = []
         for entry in self.filters.get(direction, []):
             if kind is not None and entry.get("kind") != kind:
                 continue
-            if match is not None and not _matches(entry.obj("options"), match):
+            if match is not None and not _matches(entry.get("options") or {}, match):
                 continue
             found.append(entry)
         return found
@@ -846,14 +853,14 @@ class TcState:
             The Expectation.
 
         Raises:
-            JSONError: the kind of a qdisc is not a string."""
-        kinds = [q.str("kind", default="") for q in self.qdiscs]
+            Nothing."""
+        kinds = [str(q.get("kind") or "") for q in self.qdiscs]
         return _expect(
             f"tc qdisc {kind} on {self.netns.label} {self.dev}", kind in kinds, self.netns.node.name, {"qdiscs": kinds}
         )
 
     def expect_filter(
-        self, direction: str, kind: str, match: Mapping[str, JSONInput] | None = None, offloaded: bool | None = None
+        self, direction: str, kind: str, match: Mapping[str, Any] | None = None, offloaded: bool | None = None
     ) -> Expectation:
         """Judge: a filter of this kind in `direction` whose options contain `match`. With offloaded=True it
         must be in hardware (in_hw). With offloaded=False it must not be.
@@ -862,7 +869,7 @@ class TcState:
             The Expectation.
 
         Raises:
-            JSONError: the options of a filter are not an object."""
+            Nothing."""
         found = self.find(direction, kind, match)
         if offloaded is not None:
             found = [entry for entry in found if _offloaded(entry) == offloaded]
@@ -875,18 +882,19 @@ class TcState:
             name += ", in software"
         return _expect(name, found, self.netns.node.name, {"filters": list(self.filters.get(direction, []))})
 
-    def packets(self, direction: str, kind: str | None = None, match: Mapping[str, JSONInput] | None = None) -> int:
+    def packets(self, direction: str, kind: str | None = None, match: Mapping[str, Any] | None = None) -> int:
         """The packets that the actions of the matching filters have seen. Read tc again for a newer count.
 
         Returns:
             The number of packets.
 
         Raises:
-            JSONError: an action has a wrong form."""
+            Nothing."""
         total = 0
         for entry in self.find(direction, kind, match):
-            for action in entry.objs("options", "actions"):
-                total += action.int("stats", "packets", default=0)
+            for action in items(entry, "options", "actions"):
+                packets = dig(action, "stats", "packets", default=0)
+                total += packets if isinstance(packets, int) else 0
         return total
 
 
@@ -898,7 +906,7 @@ def _nsenter(node: "Node", pod: "Pod", argv: list[str]) -> list[str]:
     if sandbox is None or sandbox.state != "ready":
         raise Error(f"pod {pod.label}: no ready sandbox on {node.name}")
     info = node.cri.inspect(sandbox)
-    pid = info.int("info", "pid", default=None) if info is not None else None
+    pid = dig(info, "info", "pid")
     if not pid:
         raise Error(f"pod {pod.label}: crictl inspectp gives no pid for sandbox {sandbox.id} on {node.name}")
     return ["nsenter", f"--net=/proc/{pid}/ns/net", "--", *argv]

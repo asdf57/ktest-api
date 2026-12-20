@@ -44,7 +44,7 @@ class OsbTest(SDKTestCase):
     def test_entry_is_parsed(self) -> None:
         entry = self.osb.entry(self.t.node("w1"))
         self.assertEqual(entry.lom, "10.0.40.12")
-        self.assertEqual(entry.raw.str("path"), "/nodes/w1")
+        self.assertEqual(entry.raw["path"], "/nodes/w1")
 
     def test_an_unreachable_api_raises_a_ktest_error(self) -> None:
         with self.assertRaisesRegex(Error, "OSB entry of w1: GET http://127.0.0.1:1/nodes/w1"):

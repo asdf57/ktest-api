@@ -6,15 +6,16 @@ start (the rest of an earlier run) and at the end, in a finally block.
     python3 demos/pod_latency.py
 """
 
+from typing import Any
 from lab import NODE, session, report
 
-from ktest_api import JSON, Pod
+from ktest_api import Pod
 
 DELAY_MS = 100
 NAMESPACE = "ktest-api-demo-latency"
 
 
-def pause_pod(ns: str, pod: str, node: str) -> JSON:
+def pause_pod(ns: str, pod: str, node: str) -> dict[str, Any]:
     return {
         "apiVersion": "v1",
         "kind": "Pod",

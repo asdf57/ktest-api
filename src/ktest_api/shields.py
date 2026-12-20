@@ -5,7 +5,7 @@ status.protected to the same value.
     from ktest_api import shields
 
     s = shields.Shields(api)
-    s.objects(namespace="a")                       # the Shield objects (Json)
+    s.objects(namespace="a")                       # the Shield objects (dicts)
     s.pods()                                       # the controller pods (Pod)
     t.check(s.expect_all_protected(namespace="a"))
     t.wait.until(lambda: s.expect_all_protected(namespace="a"), timeout="1m")
@@ -14,7 +14,9 @@ The product is not a part of ktest-api. In ktest, make kind installs it on the k
 (hack/shields.yaml).
 """
 
-from ktest_api import Expectation, Json, JSONValue, Platform, Pod
+from typing import Any
+
+from ktest_api import Expectation, Platform, Pod
 
 API_VERSION = "shields.ktest.io/v1"
 KIND = "Shield"
@@ -29,7 +31,7 @@ class Shields:
     def __init__(self, api: Platform) -> None:
         self.api = api
 
-    def objects(self, namespace: str | None = None) -> list[Json]:
+    def objects(self, namespace: str | None = None) -> list[dict[str, Any]]:
         """The Shield objects of the namespace (None: all namespaces).
 
         Returns:
@@ -72,8 +74,8 @@ class Shields:
         Raises:
             KubeError: the Kubernetes API refuses the call or does not answer."""
         pods = self.pods()
-        names: list[JSONValue] = [p.name for p in pods]
-        running: list[JSONValue] = [p.name for p in pods if p.running]
+        names = [p.name for p in pods]
+        running = [p.name for p in pods if p.running]
         return Expectation("the shield controller runs", bool(running), evidence={"pods": names, "running": running})
 
     def expect_all_protected(self, namespace: str | None = None) -> Expectation:
@@ -84,11 +86,12 @@ class Shields:
 
         Raises:
             InvalidValue: the namespace has a wrong form.
-            KubeError: the Kubernetes API refuses the call or does not answer.
-            JSONError: a Shield has no name, or its status.protected is not a boolean."""
+            KubeError: the Kubernetes API refuses the call or does not answer."""
         objs = self.objects(namespace)
-        bad: list[JSONValue] = [
-            o.str("metadata", "name") for o in objs if not o.bool("status", "protected", default=False)
+        bad = [
+            str((o.get("metadata") or {}).get("name", ""))
+            for o in objs
+            if (o.get("status") or {}).get("protected") is not True
         ]
         return Expectation(
             "all shields protected", bool(objs) and not bad, evidence={"shields": len(objs), "unprotected": bad}

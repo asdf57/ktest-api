@@ -3,19 +3,19 @@
 import pathlib
 import subprocess
 import tempfile
-from typing import override
+from typing import Any, override
 
 from _fake import SDKTestCase
 from test_nodes import NODES
 
-from ktest_api import JSONValue, Error, Result
+from ktest_api import Error, Result
 from ktest_api.kubernetes import inverse_merge
 
 
 class InverseMergeTest(SDKTestCase):
     def test_old_values_come_back_and_new_keys_go(self) -> None:
-        old: JSONValue = {"metadata": {"labels": {"a": "1", "keep": "x"}}, "spec": {"replicas": 3}}
-        patch: JSONValue = {"metadata": {"labels": {"a": "2", "new": "y"}}, "spec": {"replicas": 0}}
+        old: Any = {"metadata": {"labels": {"a": "1", "keep": "x"}}, "spec": {"replicas": 3}}
+        patch: Any = {"metadata": {"labels": {"a": "2", "new": "y"}}, "spec": {"replicas": 0}}
         self.assertEqual(
             inverse_merge(old, patch), {"metadata": {"labels": {"a": "1", "new": None}}, "spec": {"replicas": 3}}
         )

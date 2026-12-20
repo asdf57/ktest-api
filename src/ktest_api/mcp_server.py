@@ -33,7 +33,6 @@ from mcp.types import ToolAnnotations
 from .node import Node
 from ._values import RestartKind, Table
 from .concourse import Concourse
-from ._json import Json
 from ._current import Error
 from .platform import Platform
 
@@ -396,35 +395,36 @@ class ReadTools:
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")  # a color or cursor code in a terminal log
 
 
-def event_row(e: Json) -> dict[str, Any]:
+def event_row(e: dict[str, Any]) -> dict[str, Any]:
     """The fields of an event that tell what happened."""
-    obj = e.obj("involvedObject")
+    obj = e.get("involvedObject") or {}
     return {
-        "time": e.str("lastTimestamp", default=None) or e.str("eventTime", default=None) or "",
-        "type": e.str("type", default=""),
-        "reason": e.str("reason", default=""),
-        "object": f"{obj.str('kind', default='')}/{obj.str('namespace', default='')}/{obj.str('name', default='')}",
-        "message": e.str("message", default=""),
-        "count": e.int("count", default=1),
+        "time": e.get("lastTimestamp") or e.get("eventTime") or "",
+        "type": e.get("type") or "",
+        "reason": e.get("reason") or "",
+        "object": f"{obj.get('kind') or ''}/{obj.get('namespace') or ''}/{obj.get('name') or ''}",
+        "message": e.get("message") or "",
+        "count": e.get("count") or 1,
     }
 
 
-def node_row(n: Json) -> dict[str, Any]:
+def node_row(n: dict[str, Any]) -> dict[str, Any]:
     """The fields of a Node object that tell its health."""
-    info = n.obj("status", "nodeInfo")
+    status, spec = n.get("status") or {}, n.get("spec") or {}
+    info = status.get("nodeInfo") or {}
     return {
-        "name": n.str("metadata", "name"),
+        "name": (n.get("metadata") or {}).get("name") or "",
         "conditions": [
-            {k: c.str(k, default="") for k in ("type", "status", "reason", "lastTransitionTime")}
-            for c in n.objs("status", "conditions")
+            {k: c.get(k) or "" for k in ("type", "status", "reason", "lastTransitionTime")}
+            for c in status.get("conditions") or []
         ],
-        "unschedulable": n.bool("spec", "unschedulable", default=False),
-        "taints": [{k: t.str(k, default="") for k in ("key", "value", "effect")} for t in n.objs("spec", "taints")],
-        "allocatable": dict(n.obj("status", "allocatable")),
-        "kubelet": info.str("kubeletVersion", default=""),
-        "kernel": info.str("kernelVersion", default=""),
-        "os": info.str("osImage", default=""),
-        "runtime": info.str("containerRuntimeVersion", default=""),
+        "unschedulable": spec.get("unschedulable") is True,
+        "taints": [{k: t.get(k) or "" for k in ("key", "value", "effect")} for t in spec.get("taints") or []],
+        "allocatable": dict(status.get("allocatable") or {}),
+        "kubelet": info.get("kubeletVersion") or "",
+        "kernel": info.get("kernelVersion") or "",
+        "os": info.get("osImage") or "",
+        "runtime": info.get("containerRuntimeVersion") or "",
     }
 
 

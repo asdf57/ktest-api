@@ -14,10 +14,10 @@ is one consumer: the `t` of a scenario gives the objects of a Platform.
         demo = p.k8s.namespace("demo")      # a Handle
         demo.undo()                         # deletes the namespace again, because this call made it
 
-Data from the platform (Kubernetes objects, command output from .json(), inventory vars) is a Json.
-A Json is a dict with typed reads along a path, for example pod.raw.str("spec", "nodeName",
-default=None). A missing key raises JSONError with the path, unless a default is given. A value of
-a different type always raises JSONError.
+The objects that ktest-api understands are typed classes (Pod, Sandbox, Interface, Unit, ...).
+Raw data (Kubernetes objects, command output from .json(), inventory vars, the .raw field of a
+class) is a plain dict, for example pod.raw["spec"]["nodeName"]. Output of a command that is not
+JSON, or that does not have the expected form, raises JSONError.
 
 The log goes to the loggers "ktest_api" and "ktest_api.*" of the logging module. To see it:
 logging.basicConfig(level=logging.INFO).
@@ -33,7 +33,7 @@ from .result import Boot, Handle, Result, WaitResult, WaitTimeout
 from .wait import Wait
 from ._current import CommandFailed
 from ._current import InvalidValue, Error
-from ._json import JSON, Json, JSONError, JSONInput, JSONValue
+from ._json import JSONError
 from ._ansible import AnsibleError
 from ._kube import KubeError, StatusError
 from ._values import RestartKind, ScaleKind, Table
@@ -63,14 +63,10 @@ __all__ = [
     "Interface",
     "InvalidValue",
     "InventoryHost",
-    "JSON",
     "JSONError",
-    "JSONInput",
-    "JSONValue",
     "Journal",
     "JournalBoot",
     "JournalEntry",
-    "Json",
     "KERNEL_PROBLEMS",
     "KubeError",
     "Kubernetes",

@@ -9,7 +9,7 @@ import sys
 
 from lab import NODE, session
 
-from ktest_api import Json, Platform
+from ktest_api import Platform
 
 NAMESPACE = "ktest-api-demo-objects"
 LABEL, NOTE = "ktest-demo/role", "ktest-demo/note"
@@ -17,8 +17,9 @@ LABEL, NOTE = "ktest-demo/role", "ktest-demo/note"
 
 def node_values(platform: Platform, node: str) -> tuple[str | None, str | None]:
     """The values of the demo label and annotation on the node. None: the key is not there."""
-    metadata = (platform.k8s.get("v1", "Node", node) or Json()).obj("metadata")
-    return metadata.obj("labels").str(LABEL, default=None), metadata.obj("annotations").str(NOTE, default=None)
+    metadata = (platform.k8s.get("v1", "Node", node) or {}).get("metadata", {})
+    labels, notes = metadata.get("labels", {}), metadata.get("annotations", {})
+    return (str(labels[LABEL]) if LABEL in labels else None), (str(notes[NOTE]) if NOTE in notes else None)
 
 
 with session() as api:

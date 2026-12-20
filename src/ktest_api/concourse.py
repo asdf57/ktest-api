@@ -19,7 +19,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from ktest_api import Json, Error
+from typing import Any
+
+from ktest_api import Error, JSONError
 
 # The client ID and secret of fly. Concourse accepts them for the password grant. They are public.
 _FLY_CLIENT = "Basic " + base64.b64encode(b"fly:Zmx5").decode()
@@ -54,7 +56,7 @@ class Concourse:
         if res is None:
             return None
         with res:
-            build_id = Json(json.load(res)).int("id")
+            build_id = int(_field(json.load(res), "id", int, f"concourse {self.url}: build {name}"))
         events = self._get(f"/api/v1/builds/{build_id}/events", accept="text/event-stream")
         if events is None:
             return None
@@ -90,7 +92,7 @@ class Concourse:
         )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as res:
-                answer = Json(json.load(res))
+                answer = json.load(res)
         except urllib.error.HTTPError as e:
             body = e.read(300).decode(errors="replace").strip()
             raise Error(
@@ -98,7 +100,8 @@ class Concourse:
             ) from e
         except (urllib.error.URLError, OSError) as e:
             raise Error(f"concourse {self.url}: login as {self.username}: {e}") from e
-        self._token = answer.str("access_token")  # the API refuses the ID token (Concourse 7.11)
+        # The API refuses the ID token (Concourse 7.11).
+        self._token = str(_field(answer, "access_token", str, f"concourse {self.url}: login as {self.username}"))
         return self._token
 
 
@@ -113,10 +116,18 @@ def _log_payloads(stream: http.client.HTTPResponse) -> list[str]:
             if event == "end":
                 break
         elif line.startswith("data:") and event == "event":
-            data = Json(json.loads(line[5:]))
-            if data.str("event", default="") == "log":
-                out.append(data.str("data", "payload"))
+            data = json.loads(line[5:])
+            if isinstance(data, dict) and data.get("event") == "log":
+                out.append(str((data.get("data") or {}).get("payload") or ""))
     return out
 
 
 __all__ = ["Concourse"]
+
+
+def _field(answer: Any, key: str, kind: type, what: str) -> Any:
+    """The field `key` of a JSON answer. Raises JSONError if it is missing or of another type."""
+    value = answer.get(key) if isinstance(answer, dict) else None
+    if not isinstance(value, kind):
+        raise JSONError(f"{what}: the answer has no {key}")
+    return value

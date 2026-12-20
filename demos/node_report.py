@@ -9,7 +9,6 @@ from collections import Counter
 
 from lab import NODE, session, report
 
-from ktest_api import Json
 
 with session() as api:
     node = api.node(NODE)
@@ -25,10 +24,10 @@ with session() as api:
     cgroup = "v2" if cgroupfs == "cgroup2fs" else "v1"
 
     # The data of the API for the same node. A typed accessor reads each field.
-    obj = node.k8s_object() or Json()
-    kubelet = obj.str("status", "nodeInfo", "kubeletVersion", default="?")
-    conditions = {c.str("type"): c.str("status") for c in obj.objs("status", "conditions")}
-    allocatable = obj.obj("status", "allocatable")
+    status = (node.k8s_object() or {}).get("status", {})
+    kubelet = status.get("nodeInfo", {}).get("kubeletVersion", "?")
+    conditions = {c["type"]: c["status"] for c in status.get("conditions", [])}
+    allocatable = status.get("allocatable", {})
 
     pods = node.pods()
     states = Counter(p.state for p in pods)
@@ -45,8 +44,8 @@ with session() as api:
     print(f"{node.name} ({node.address})")
     print(f"  {os_name}, kernel {kernel}, cgroup {cgroup}, up {float(uptime) / 3600:.1f} h")
     print(
-        f"  {cpus} CPUs, {int(mem_mb) / 1024:.1f} GiB; allocatable {allocatable.str('cpu', default='?')} CPU, "
-        f"{allocatable.str('pods', default='?')} pods"
+        f"  {cpus} CPUs, {int(mem_mb) / 1024:.1f} GiB; allocatable {allocatable.get('cpu', '?')} CPU, "
+        f"{allocatable.get('pods', '?')} pods"
     )
     print(f"  kubelet {kubelet}, containerd {containerd}")
     print("  conditions: " + ", ".join(f"{k}={v}" for k, v in sorted(conditions.items())))

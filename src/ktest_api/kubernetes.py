@@ -12,7 +12,7 @@ import time
 import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, get_args
+from typing import TYPE_CHECKING, Any, get_args
 
 from . import _values
 from ._current import InvalidValue, Error
@@ -21,7 +21,7 @@ from ._kube import Client as KubeClient
 from ._kube import ListOptions, Ref, StatusError, applyable, decode
 from ._kube import is_not_found
 from ._proc import background
-from ._json import JSON, Json, JSONInput, JSONValue, get_dict, plain
+from ._json import dig, items, plain
 from .net import NetNS
 from .result import Handle
 from ._util import Duration, abs_path, name_of, seconds
@@ -36,13 +36,13 @@ log = logging.getLogger("ktest_api")
 RESTORE_DELETE_WAIT = 600.0  # seconds: the longest time that an undo waits until a deleted object is gone
 
 
-def inverse_merge(old: JSONValue, patch: JSONValue) -> JSONValue:
+def inverse_merge(old: Any, patch: Any) -> Any:
     """Returns the JSON merge patch that sets the values that `patch` changes back to their values in
     `old` (RFC 7386). A key that was not in `old` gets null: the merge patch removes it."""
     if not isinstance(patch, dict):
         return copy.deepcopy(old)
     before = old if isinstance(old, dict) else {}
-    back: dict[str, JSONValue] = {}
+    back: dict[str, Any] = {}
     for key, value in patch.items():
         if key not in before:
             back[key] = inverse_merge({}, value) if isinstance(value, dict) else None
@@ -67,40 +67,42 @@ class Pod:
     restarts: int
     deleting: bool
     ips: list[str]  # status.podIPs: the IP addresses of the pod (IPv4 and IPv6); empty before it has one
-    raw: Json
+    raw: dict[str, Any]  # the API object
     _nodes: "Nodes | None" = field(default=None, compare=False, repr=False)  # None: the pod cannot run commands
 
     @classmethod
-    def from_raw(cls, raw: Json, nodes: "Nodes | None" = None) -> "Pod":
-        """The pod of an API object. Without nodes, pod.netns raises Error.
+    def from_raw(cls, raw: dict[str, Any], nodes: "Nodes | None" = None) -> "Pod":
+        """The pod of an API object. Without nodes, pod.netns raises Error. A missing field gets its
+        empty value.
 
         Returns:
             The Pod.
 
         Raises:
-            JSONError: a field of the object has a wrong type."""
-        main = raw.objs("status", "containerStatuses")
-        statuses = raw.objs("status", "initContainerStatuses") + main
-        deleting = bool(raw.str("metadata", "deletionTimestamp", default=""))
-        phase = raw.str("status", "phase", default="Unknown")
+            Nothing."""
+        main = items(raw, "status", "containerStatuses")
+        statuses = items(raw, "status", "initContainerStatuses") + main
+        deleting = bool(dig(raw, "metadata", "deletionTimestamp"))
+        phase = str(dig(raw, "status", "phase", default="Unknown"))
         state = "Terminating" if deleting else phase
         if not deleting:
             for s in statuses:
-                reason = s.str("state", "waiting", "reason", default="") if s.obj("state").get("waiting") else ""
+                reason = str(dig(s, "state", "waiting", "reason", default=""))
                 if reason:
                     state = reason
                     break
+        node = dig(raw, "spec", "nodeName")
         return cls(
-            namespace=raw.str("metadata", "namespace", default=""),
-            name=raw.str("metadata", "name", default=""),
-            uid=raw.str("metadata", "uid", default=""),
-            node=raw.str("spec", "nodeName", default=None),
+            namespace=str(dig(raw, "metadata", "namespace", default="")),
+            name=str(dig(raw, "metadata", "name", default="")),
+            uid=str(dig(raw, "metadata", "uid", default="")),
+            node=str(node) if node else None,
             phase=phase,
             state=state,
-            ready=bool(main) and all(s.bool("ready", default=False) for s in main),
-            restarts=sum(s.int("restartCount", default=0) for s in statuses),
+            ready=bool(main) and all(s.get("ready") is True for s in main),
+            restarts=sum(int(s.get("restartCount") or 0) for s in statuses),
             deleting=deleting,
-            ips=[p.str("ip") for p in raw.objs("status", "podIPs")],
+            ips=[str(p["ip"]) for p in items(raw, "status", "podIPs") if p.get("ip")],
             raw=raw,
             _nodes=nodes,
         )
@@ -147,7 +149,7 @@ class Pod:
 
         Raises:
             JSONError: the annotation is not a string."""
-        return self.raw.str("metadata", "annotations", "kubernetes.io/config.mirror", default=self.uid)
+        return str(dig(self.raw, "metadata", "annotations", "kubernetes.io/config.mirror", default=self.uid))
 
     @property
     def running(self) -> bool:
@@ -200,7 +202,7 @@ class Kubernetes:
             KubeError: the API refuses the call or does not answer."""
         return self._api.discover_nodes(background().with_timeout(60))
 
-    def apply(self, manifest: str | Mapping[str, JSONInput] | Sequence[Mapping[str, JSONInput]]) -> Handle:
+    def apply(self, manifest: str | Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> Handle:
         """Server-side apply YAML or JSON text, a dict, or a list of dicts, as it is.
 
         Returns:
@@ -217,7 +219,7 @@ class Kubernetes:
         else:
             text = "\n---\n".join(json.dumps(plain(m)) for m in manifest)
         objs = decode(text)
-        changes: builtins.list[tuple[Ref, JSON | None]] = []
+        changes: builtins.list[tuple[Ref, dict[str, Any] | None]] = []
         for obj in objs:
             ref = self._api.ref_of(background(), obj)
             old = self._api.get(background(), ref)
@@ -225,7 +227,7 @@ class Kubernetes:
             changes.append((ref, old))
         return Handle(lambda: self._restore(changes))
 
-    def _restore(self, changes: builtins.list[tuple[Ref, JSON | None]]) -> None:
+    def _restore(self, changes: builtins.list[tuple[Ref, dict[str, Any] | None]]) -> None:
         """Restore the objects of one apply, the last one first: apply the old object again, or delete
         an object that did not exist (and wait until it is gone)."""
         for ref, old in reversed(changes):
@@ -234,7 +236,7 @@ class Kubernetes:
             else:
                 self._api.apply(background(), applyable(old))
 
-    def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> Json | None:
+    def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> dict[str, Any] | None:
         """Read one object.
 
         Returns:
@@ -244,8 +246,7 @@ class Kubernetes:
             InvalidValue: an apiVersion, a kind, a name or a namespace has a wrong form.
             KubeError: the API refuses the call or does not answer."""
         _values.object_ref(api_version, kind, name, namespace)
-        found = self._api.get(background(), Ref(api_version, kind, name, namespace or ""))
-        return Json(found) if found is not None else None
+        return self._api.get(background(), Ref(api_version, kind, name, namespace or ""))
 
     def logs(
         self, namespace: str, pod: str, container: str | None = None, tail: int | None = None, previous: bool = False
@@ -285,7 +286,7 @@ class Kubernetes:
         all_namespaces: bool = False,
         label_selector: str | None = None,
         field_selector: str | None = None,
-    ) -> builtins.list[Json]:
+    ) -> builtins.list[dict[str, Any]]:
         """The objects of a kind, in one namespace or in all namespaces.
 
         Returns:
@@ -298,7 +299,7 @@ class Kubernetes:
         opts = ListOptions(
             api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector or ""
         )
-        return [Json(get_dict(i)) for i in self._api.list(background(), opts)]
+        return self._api.list(background(), opts)
 
     def pods(
         self,
@@ -319,7 +320,7 @@ class Kubernetes:
         fields = None
         if node:
             fields = f"spec.nodeName={name_of(node)}"
-        items = self.list(
+        objs = self.list(
             "v1",
             "Pod",
             namespace=namespace,
@@ -327,7 +328,7 @@ class Kubernetes:
             label_selector=selector,
             field_selector=fields,
         )
-        pods = [Pod.from_raw(i, self.nodes) for i in items]
+        pods = [Pod.from_raw(i, self.nodes) for i in objs]
         if name:
             pattern = re.compile(name)
             pods = [p for p in pods if pattern.search(p.name)]
@@ -360,7 +361,7 @@ class Kubernetes:
 
         Raises:
             KubeError: the API refuses the call or does not answer."""
-        metadata: dict[str, JSONInput] = {"name": name}
+        metadata: dict[str, Any] = {"name": name}
         if labels:
             metadata["labels"] = dict(labels)
         return self.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": metadata})
@@ -404,7 +405,7 @@ class Kubernetes:
         api_version: str,
         kind: str,
         name: str,
-        patch: JSONInput,
+        patch: Mapping[str, Any] | Sequence[Any],
         namespace: str | None = None,
         type: str = "merge",
     ) -> Handle:
@@ -425,7 +426,7 @@ class Kubernetes:
         self._api.patch(background(), ref, type, body)
         return Handle(lambda: self._unpatch(ref, type, old or {}, body))
 
-    def _unpatch(self, ref: Ref, type: str, old: JSONValue, body: JSONValue) -> None:
+    def _unpatch(self, ref: Ref, type: str, old: Any, body: Any) -> None:
         """Set the old values of the keys that a patch changed, with a merge patch."""
         if type == "json":
             raise Error(f"{ref.kind} {ref.name}: a json patch has no undo")
@@ -476,5 +477,4 @@ class Kubernetes:
         Raises:
             InvalidValue: the node name has a wrong form.
             KubeError: the API refuses the call or does not answer."""
-        obj = self.get("v1", "Node", name_of(node)) or Json()
-        return obj.str("status", "nodeInfo", "bootID", default="")
+        return str(dig(self.get("v1", "Node", name_of(node)), "status", "nodeInfo", "bootID", default=""))
