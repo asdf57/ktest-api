@@ -95,8 +95,8 @@ ktest-api enforces them.
 limits = ktest_api.Limits(
     read_only=True,
     kinds=frozenset({"Pod", "Node", "Event"}),
-    allowed_file_dirs=("/etc/", "/var/log/", "/proc/meminfo"),
-    exclude_files=("/etc/shadow*", "*.key"),
+    allowed_file_paths=("/etc/", "/var/log/", "/proc/meminfo"),
+    exclude_file_paths=("/etc/shadow*", "*.key"),
     max_file_bytes=65536,
     max_items=500,
     max_entries=1000,
@@ -110,8 +110,8 @@ api = ktest_api.Platform(limits=limits)
 |-------|-------|--------|
 | `read_only` | each Kubernetes request | Refuses each method other than GET. Refuses a GET of `exec`, `attach`, `portforward` and `proxy`. |
 | `kinds` | each Kubernetes request for an object | Refuses each other kind. A pod log is of the kind `Pod`. |
-| `allowed_file_dirs` | `node.file()` | Reads only these paths. An entry that ends with `/` is a directory. Another entry is one exact file. |
-| `exclude_files` | `node.file()` | Refuses a path that matches a glob (fnmatch, `*` also matches `/`). The match ignores case. |
+| `allowed_file_paths` | `node.file()` | Reads only these paths (see below). |
+| `exclude_file_paths` | `node.file()` | Refuses a path that matches a glob (fnmatch, `*` also matches `/`). The match ignores case. |
 | `max_file_bytes` | `node.file()` | Reads at most this many bytes. `.truncated` tells if the file is longer. |
 | `max_items` | each Kubernetes list (`list`, `pods`, `nodes`, `events`) | The API limit is the smaller of `limit` and `max_items`. |
 | `max_entries` | `node.journal.entries()`, `kernel_problems()` | `journalctl -n` is the smaller of `limit` and `max_entries`. |
@@ -124,7 +124,14 @@ The client sends nothing then.
 A value of the caller over a limit is not an error.
 ktest-api uses the limit.
 
-With `allowed_file_dirs` or `exclude_files`, `node.file()` does these steps:
+An entry of `exclude_file_paths` is an fnmatch glob: `*` also matches `/`.
+
+An entry of `allowed_file_paths` has one of two forms:
+
+- A directory ends with `/`. The path must be under it.
+- A file does not end with `/`. The path must be the same.
+
+With `allowed_file_paths` or `exclude_file_paths`, `node.file()` does these steps:
 
 1. The path must be absolute and normalized: no `.`, `..` or `//`.
 2. The limits must allow the path.

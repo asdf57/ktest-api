@@ -23,10 +23,11 @@ class Limits:
     read_only: the Kubernetes client refuses each request other than GET, and a GET of the
         subresources exec, attach, portforward and proxy.
     kinds: the Kubernetes client sends a request only for an object of these kinds. Logs are of the kind Pod.
-    allowed_file_dirs: node.file() reads only these paths. An entry that ends with "/" is a directory
-        and allows each path under it. Another entry is one exact file.
-    exclude_files: node.file() refuses a path that matches one of these globs (fnmatch: "*" also matches
-        "/"). The match ignores case.
+    allowed_file_paths: node.file() reads only these paths. Each entry has one of two forms:
+        - A directory: it ends with "/". The path must be under it.
+        - A file: it does not end with "/". The path must be the same.
+    exclude_file_paths: node.file() refuses a path that matches one of these globs.
+        Each entry is an fnmatch glob: "*" also matches "/". The match ignores case.
     max_file_bytes: node.file() reads at most this many bytes. It tells if the file is longer.
     max_items: each Kubernetes list gets at most this many objects (the API limit).
     max_entries: journalctl sends at most this many entries (-n).
@@ -34,13 +35,13 @@ class Limits:
     max_seconds: each node command and each Kubernetes request ends in at most this many seconds. The
         timeout of a call is the smaller of its own timeout and max_seconds.
 
-    With allowed_file_dirs or exclude_files, node.file() also resolves the path on the node
+    With allowed_file_paths or exclude_file_paths, node.file() also resolves the path on the node
     (realpath), and checks the given path and the real path."""
 
     read_only: bool = False
     kinds: frozenset[str] | None = None
-    allowed_file_dirs: tuple[str, ...] | None = None
-    exclude_files: tuple[str, ...] = ()
+    allowed_file_paths: tuple[str, ...] | None = None
+    exclude_file_paths: tuple[str, ...] = ()
     max_file_bytes: int | None = None
     max_items: int | None = None
     max_entries: int | None = None
@@ -51,11 +52,11 @@ class Limits:
         """Check the values.
 
         Raises:
-            InvalidValue: an entry of allowed_file_dirs is not an absolute, normalized path, or a max_
+            InvalidValue: an entry of allowed_file_paths is not an absolute, normalized path, or a max_
                 value is less than 1."""
-        for entry in self.allowed_file_dirs or ():
+        for entry in self.allowed_file_paths or ():
             if not normalized(entry.removesuffix("/") or "/"):
-                raise InvalidValue(f"allowed_file_dirs: {entry!r} is not an absolute, normalized path")
+                raise InvalidValue(f"allowed_file_paths: {entry!r} is not an absolute, normalized path")
         for name in ("max_file_bytes", "max_items", "max_entries", "max_log_bytes"):
             value = getattr(self, name)
             if value is not None and value < 1:
@@ -67,11 +68,11 @@ class Limits:
         """Tell if node.file() checks the path.
 
         Returns:
-            True if allowed_file_dirs or exclude_files is set.
+            True if allowed_file_paths or exclude_file_paths is set.
 
         Raises:
             Nothing."""
-        return self.allowed_file_dirs is not None or bool(self.exclude_files)
+        return self.allowed_file_paths is not None or bool(self.exclude_file_paths)
 
     def file_refusal(self, path: str) -> str | None:
         """Tell why node.file() does not read the path. It checks the text of the path only.
@@ -83,13 +84,13 @@ class Limits:
             Nothing."""
         if not normalized(path):
             return "give an absolute path without '.', '..' or '//'"
-        if self.allowed_file_dirs is not None and not any(
-            path.startswith(e) if e.endswith("/") else path == e for e in self.allowed_file_dirs
+        if self.allowed_file_paths is not None and not any(
+            path.startswith(e) if e.endswith("/") else path == e for e in self.allowed_file_paths
         ):
-            return f"the limits allow only {', '.join(self.allowed_file_dirs)}"
+            return f"the limits allow only {', '.join(self.allowed_file_paths)}"
         lower = path.lower()
-        if any(fnmatch.fnmatchcase(lower, p.lower()) for p in self.exclude_files):
-            return "the exclude_files of the limits match the path"
+        if any(fnmatch.fnmatchcase(lower, p.lower()) for p in self.exclude_file_paths):
+            return "the exclude_file_paths of the limits match the path"
         return None
 
 

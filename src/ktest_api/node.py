@@ -650,7 +650,7 @@ class Node:
         The `-k 2` of `timeout` is the grace between SIGTERM and SIGKILL on the node.
 
         The Limits of Nodes apply:
-        - With allowed_file_dirs or exclude_files, the path must be absolute and normalized. The limits
+        - With allowed_file_paths or exclude_file_paths, the path must be absolute and normalized. The limits
           must allow the path. Then `realpath -e -- <path>` resolves the path on the node, and the limits
           must also allow the real path. Thus a symlink cannot lead to a path that the limits refuse.
         - With max_file_bytes, it runs `timeout -k 2 <timeout> head -c <max_file_bytes + 1> -- <path>`.
@@ -854,7 +854,7 @@ class Nodes:
     k8s_nodes: the nodes of a cluster (Kubernetes.nodes()). Then a host that matches a Kubernetes node
         by name or address gets its Kubernetes name. The inventory name stays in node.inventory_name.
         Nodes keeps no link to the cluster: the Kubernetes calls are on Kubernetes.
-    limits: the guards that the nodes enforce (ktest_api.Limits): allowed_file_dirs, exclude_files and
+    limits: the guards that the nodes enforce (ktest_api.Limits): allowed_file_paths, exclude_file_paths and
         max_file_bytes in node.file(), max_entries in node.journal, and max_seconds for each node command
         (also node.run()). Default: no limits. The limits do not make node.run() safe: ktest-api cannot
         judge an arbitrary command.

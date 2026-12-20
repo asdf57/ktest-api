@@ -166,14 +166,14 @@ class LimitsValuesTest(unittest.TestCase):
             lambda: Limits(max_items=0),
             lambda: Limits(max_file_bytes=-1),
             lambda: Limits(max_seconds=0),
-            lambda: Limits(allowed_file_dirs=("etc/",)),
-            lambda: Limits(allowed_file_dirs=("/etc/../root/",)),
+            lambda: Limits(allowed_file_paths=("etc/",)),
+            lambda: Limits(allowed_file_paths=("/etc/../root/",)),
         ):
             with self.assertRaises(InvalidValue):
                 bad()
 
     def test_file_refusal(self) -> None:
-        limits = Limits(allowed_file_dirs=("/etc/", "/proc/meminfo"), exclude_files=("/etc/shadow*", "*secret*"))
+        limits = Limits(allowed_file_paths=("/etc/", "/proc/meminfo"), exclude_file_paths=("/etc/shadow*", "*secret*"))
         for path in ("/etc/hostname", "/etc/a/b", "/proc/meminfo"):
             self.assertIsNone(limits.file_refusal(path), path)
         for path in (
@@ -216,7 +216,9 @@ class FileLimitsTest(unittest.TestCase):
         return node
 
     def limits(self, max_file_bytes: int | None = 10) -> Limits:
-        return Limits(allowed_file_dirs=(f"{self.dir}/",), exclude_files=("*secret*",), max_file_bytes=max_file_bytes)
+        return Limits(
+            allowed_file_paths=(f"{self.dir}/",), exclude_file_paths=("*secret*",), max_file_bytes=max_file_bytes
+        )
 
     def test_an_allowed_file(self) -> None:
         found = self.node(self.limits()).file(f"{self.dir}/ok")
