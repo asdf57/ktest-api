@@ -11,10 +11,15 @@ gives the values to the keywords.
 
 ## Kubernetes
 
-`Kubernetes(kubeconfig=None, *, context=None)` reaches the cluster through its API:
+`Kubernetes(kubeconfig=None, *, context=None, read_only=False)` reaches the cluster through its API:
 
 - `kubeconfig`: the kubeconfig file. The default is `$KUBECONFIG`, then `~/.kube/config`.
 - `context`: the context of the kubeconfig. The default is its `current-context`.
+- `read_only`: `True` makes the client refuse each request that is not a GET. It also refuses a GET
+  of the subresources `exec`, `attach`, `portforward` and `proxy`. The client raises `ReadOnlyError`
+  and sends nothing. Thus each question works, and each action raises `ReadOnlyError`. Use it for a
+  program that must not change the cluster, for example an MCP server for an agent. The check is in
+  the client. The rights of the kubeconfig user stay the same.
 
 ## Nodes
 
@@ -54,7 +59,8 @@ share_connections=False)` reaches the hosts of an Ansible inventory over SSH:
 `Platform(inventory=..., kubeconfig=..., ...)` builds the four for one site (`api.k8s`,
 `api.nodes`, `api.wait`, `api.ansible`). It also has the calls that need two of them:
 `api.pod_netns(pod)` (a pod in the API, entered over SSH on its node). It takes the keywords of
-`Kubernetes` and `Nodes`. It gives `k8s_nodes` to `Nodes` itself.
+`Kubernetes` and `Nodes`. It gives `k8s_nodes` to `Nodes` itself. `read_only=True` goes to
+`Kubernetes`. It does not change the nodes or Ansible: `node.run()` still runs each command.
 
 Each class is independent. Thus a program can open one for each site:
 

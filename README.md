@@ -95,6 +95,7 @@ eth.rings()                         # None: the driver shows no ring sizes; NotF
 | `KubeError`     | The Kubernetes API does not know the kind, or refuses the call.           |                                   |
 | `StatusError`   | A `KubeError` with an error answer of the API.                            | `.code`, `.reason`                |
 | `KubeNotFound`  | A `StatusError` with the code 404. It is also a `NotFound`.               | `.code`, `.reason`                |
+| `ReadOnlyError` | A read-only client (`read_only=True`) refuses a request. Nothing is sent. |                                   |
 | `AnsibleError`  | `ansible-playbook` or `ansible-inventory` fails.                          |                                   |
 | `RegistryError` | A registry refuses a request, or an image layer has a wrong form.         | `.code`: the HTTP status, or 0    |
 | `DebError`      | An apt repository or a .deb package refuses a request or has a wrong form. | `.code`: the HTTP status, or 0    |

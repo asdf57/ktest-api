@@ -34,6 +34,7 @@ different cluster, set these environment variables:
 | `write_client.py` | a client for a system: a plain class whose methods take the node |
 | `crd_extension.py` | a client for a product on the cluster: Shields (it must be installed) |
 | `k8s_objects.py` | a namespace, labels, annotations and scale, with `handle.undo()` |
+| `read_only.py` | a read-only client: the questions work, an action raises `ReadOnlyError` |
 | `image_file.py` | a file from a container image (no platform) |
 | `deb_file.py` | a file from a Debian package in an apt repository (no platform) |
 | `concourse_log.py` | the log of a Concourse build or of one of its reruns (no platform) |
