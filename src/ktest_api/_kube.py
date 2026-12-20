@@ -1,19 +1,11 @@
 """The Kubernetes client of ktest-api: apply, get, list, patch and delete for each kind, and the
-node and pod reads that the waits need. It uses plain REST over http.client, with the certificates,
-tokens and exec plugins of the kubeconfig, API discovery from kind to resource, and server-side
-apply."""
+node and pod reads that the waits need. The official kubernetes package reads the kubeconfig and
+sends the requests: certificates, tokens, exec plugins and TLS. This module adds API discovery from
+kind to resource (in memory, for each client), server-side apply and the errors of ktest-api."""
 
-import copy
-import base64
-import datetime
 import builtins
-import http.client
+import copy
 import json
-import os
-import pathlib
-import ssl
-import subprocess
-import tempfile
 import threading
 import time
 import urllib.parse
@@ -21,7 +13,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, override
 
+import urllib3
 import yaml
+from kubernetes import config as kube_config
+from kubernetes.client.exceptions import ApiException
+from kubernetes.config.config_exception import ConfigException
 
 from ._progress import PROGRESS_EVERY, progress_line
 from ._current import KtestError
@@ -77,81 +73,6 @@ class Ref:
         )
 
 
-# --- kubeconfig ---------------------------------------------------------------------------------
-
-
-@dataclass
-class _Auth:
-    server: str
-    ca_file: str = ""
-    insecure: bool = False
-    cert_file: str = ""
-    key_file: str = ""
-    ca: bytes = b""  # the *-data values: they have priority over the files
-    cert: bytes = b""
-    key: bytes = b""
-    token: str = ""
-    token_file: str = ""
-    exec_spec: JSON | None = None
-
-
-def _named(cfg: dict[str, Any], section: str, name: str) -> JSON:
-    """The item of a kubeconfig section ("contexts", "clusters", "users") with the name, or {}."""
-    for item in cfg.get(section) or []:
-        if item.get("name") == name:
-            return dict(item.get(section[:-1]) or {})
-    return {}
-
-
-def _rel(base: str, p: Any) -> str:
-    """A path of the kubeconfig, relative to its directory `base`."""
-    p = str(p or "")
-    if p and not os.path.isabs(p):
-        p = os.path.join(base, p)
-    return p
-
-
-def _data(section: JSON, key: str) -> bytes:
-    """The base64 data of a key, decoded."""
-    return base64.b64decode(str(section.get(key) or ""))
-
-
-def _load_kubeconfig(path: str, context_name: str = "") -> _Auth:
-    """The server and the credentials of a context. Default: the current-context."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            cfg = yaml.safe_load(f) or {}
-    except FileNotFoundError:
-        raise KubeError(f"kubeconfig {path}: no such file") from None
-    except yaml.YAMLError as e:
-        raise KubeError(f"kubeconfig {path}: {e}") from None
-    base = os.path.dirname(os.path.abspath(path))
-    current = context_name or cfg.get("current-context") or ""
-    if not current:
-        raise KubeError(f"kubeconfig {path}: no current-context")
-    context = _named(cfg, "contexts", current)
-    if not context:
-        raise KubeError(f'kubeconfig {path}: no context "{current}"')
-    cluster = _named(cfg, "clusters", str(context.get("cluster") or ""))
-    user = _named(cfg, "users", str(context.get("user") or ""))
-    server = str(cluster.get("server") or "")
-    if not server:
-        raise KubeError(f'kubeconfig {path}: no server for cluster "{context.get("cluster")}"')
-
-    auth = _Auth(server=server, insecure=bool(cluster.get("insecure-skip-tls-verify")))
-    auth.ca_file, auth.ca = (
-        _rel(base, cluster.get("certificate-authority")),
-        _data(cluster, "certificate-authority-data"),
-    )
-    auth.cert_file, auth.cert = _rel(base, user.get("client-certificate")), _data(user, "client-certificate-data")
-    auth.key_file, auth.key = _rel(base, user.get("client-key")), _data(user, "client-key-data")
-    auth.token = str(user.get("token") or "")
-    auth.token_file = _rel(base, user.get("tokenFile"))
-    if isinstance(user.get("exec"), dict):
-        auth.exec_spec = dict(user["exec"])
-    return auth
-
-
 # --- the client --------------------------------------------------------------------------------
 
 
@@ -195,105 +116,17 @@ class PodState:
 
 class Client:
     def __init__(self, kubeconfig: str, context: str = "") -> None:
-        self._auth = _load_kubeconfig(kubeconfig, context)
-        self.host = self._auth.server
-        url = urllib.parse.urlsplit(self._auth.server)
-        self._https = url.scheme == "https"
-        self._netloc = url.netloc
-        self._prefix = url.path.rstrip("/")
-        self._local = threading.local()
+        """Raises KubeError if the kubeconfig cannot be read or has no such context."""
+        try:
+            self._api = kube_config.new_client_from_config(config_file=kubeconfig, context=context or None)
+        except (ConfigException, OSError, yaml.YAMLError) as e:
+            raise KubeError(f"kubeconfig {kubeconfig}: {e}") from None
+        self._api.user_agent = "ktest-api"
+        self.host: str = self._api.configuration.host
         self._lock = threading.Lock()
         self._mappings: dict[tuple[str, str], dict[str, _Mapping]] = {}
-        self._exec_token: tuple[str, float] | None = None
-        self._ssl: ssl.SSLContext | None = None
 
     # --- transport ---
-
-    def _context(self) -> ssl.SSLContext:
-        with self._lock:
-            if self._ssl is not None:
-                return self._ssl
-            a = self._auth
-            if a.ca:
-                ctx = ssl.create_default_context(cadata=a.ca.decode())
-            else:
-                ctx = ssl.create_default_context(cafile=a.ca_file or None)
-            if a.insecure:
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
-            if a.cert or a.key:
-                # ssl reads a client key only from a file. The file exists only while ssl loads it.
-                with tempfile.TemporaryDirectory(prefix="ktest-kube-") as tmp:
-                    cert, key = os.path.join(tmp, "cert"), os.path.join(tmp, "key")
-                    for path, content, name in ((cert, a.cert, a.cert_file), (key, a.key, a.key_file)):
-                        with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "wb") as f:
-                            f.write(content or pathlib.Path(name).read_bytes())
-                    ctx.load_cert_chain(cert, key)
-            elif a.cert_file and a.key_file:
-                ctx.load_cert_chain(a.cert_file, a.key_file)
-            self._ssl = ctx
-            return ctx
-
-    def _conn(self, timeout: float) -> http.client.HTTPConnection:
-        conn = getattr(self._local, "conn", None)
-        if not isinstance(conn, http.client.HTTPConnection):
-            if self._https:
-                conn = http.client.HTTPSConnection(self._netloc, context=self._context(), timeout=timeout)
-            else:
-                conn = http.client.HTTPConnection(self._netloc, timeout=timeout)
-            self._local.conn = conn
-        conn.timeout = timeout
-        if conn.sock is not None:
-            conn.sock.settimeout(timeout)
-        return conn
-
-    def _bearer(self) -> str:
-        if self._auth.token:
-            return self._auth.token
-        if self._auth.token_file:
-            with open(self._auth.token_file, encoding="utf-8") as f:
-                return f.read().strip()
-        if self._auth.exec_spec is not None:
-            return self._exec_credential()
-        return ""
-
-    def _exec_credential(self) -> str:
-        with self._lock:
-            if self._exec_token is not None and self._exec_token[1] > time.time() + 10:
-                return self._exec_token[0]
-            spec = self._auth.exec_spec or {}
-            env = dict(os.environ)
-            for item in spec.get("env") or []:
-                env[str(item.get("name"))] = str(item.get("value"))
-            env["KUBERNETES_EXEC_INFO"] = json.dumps(
-                {
-                    "apiVersion": spec.get("apiVersion", "client.authentication.k8s.io/v1beta1"),
-                    "kind": "ExecCredential",
-                    "spec": {"interactive": False},
-                }
-            )
-            proc = subprocess.run(
-                [str(spec.get("command")), *[str(a) for a in spec.get("args") or []]],
-                env=env,
-                capture_output=True,
-                check=False,
-            )
-            if proc.returncode != 0:
-                raise KubeError(
-                    f"getting credentials: exec: executable {spec.get('command')} failed"
-                    f" with exit code {proc.returncode}"
-                )
-            status = (json.loads(proc.stdout) or {}).get("status") or {}
-            token = str(status.get("token") or "")
-            expiry = time.time() + 300
-            stamp = status.get("expirationTimestamp")
-            if isinstance(stamp, str):
-                try:
-                    expiry = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
-                except ValueError:
-                    pass
-            self._exec_token = (token, expiry)
-            return token
 
     def request(
         self,
@@ -301,7 +134,7 @@ class Client:
         method: str,
         path: str,
         query: dict[str, str] | None = None,
-        body: bytes | None = None,
+        body: Any = None,
         content_type: str = "application/json",
     ) -> Any:
         """Do one API call, with JSON in and out.
@@ -316,47 +149,41 @@ class Client:
         method: str,
         path: str,
         query: dict[str, str] | None = None,
-        body: bytes | None = None,
+        body: Any = None,
         content_type: str = "application/json",
     ) -> bytes:
         """Do one API call, and return the body of the response as it is (for example a pod log).
+        body is a JSON value: the client encodes it.
 
         Raises StatusError if the API returns an error. Raises KubeError if the API does not answer."""
         ctx.raise_if_done()
-        url = self._prefix + path
-        if query:
-            url += "?" + urllib.parse.urlencode(query)
-        headers = {"User-Agent": "ktest", "Accept": "application/json, */*"}
+        headers = {"Accept": "application/json, */*"}
         if body is not None:
             headers["Content-Type"] = content_type
-        token = self._bearer()
-        if token:
-            headers["Authorization"] = "Bearer " + token
         timeout = ctx.remaining()
-        status, data = self._send(method, url, body, headers, timeout if timeout is not None else 60.0, ctx)
-        if status >= 400:
-            raise _status_error(status, data)
+        try:
+            verb, url, sent_headers, sent_body, _ = self._api.param_serialize(
+                method,
+                path,
+                query_params=list((query or {}).items()),
+                header_params=headers,
+                body=body,
+                auth_settings=["BearerToken"],
+            )
+            resp = self._api.call_api(
+                verb,
+                url,
+                header_params=sent_headers,
+                body=sent_body,
+                _request_timeout=timeout if timeout is not None else 60.0,
+            )
+            data = bytes(resp.read())
+        except (ApiException, urllib3.exceptions.HTTPError, OSError) as e:
+            done = ctx.err()
+            raise KubeError(f'{method.title()} "{self.host}{path}": {done if done is not None else e}') from None
+        if resp.status >= 400:
+            raise _status_error(resp.status, data)
         return data
-
-    def _send(
-        self, method: str, url: str, body: bytes | None, headers: dict[str, str], timeout: float, ctx: Context
-    ) -> tuple[int, bytes]:
-        """Do one HTTP exchange on the connection of this thread. If a keep-alive connection is
-        closed, try again one time."""
-        attempt = 0
-        while True:
-            conn = self._conn(timeout)
-            try:
-                conn.request(method, url, body=body, headers=headers)
-                resp = conn.getresponse()
-                return resp.status, resp.read()
-            except (http.client.HTTPException, ConnectionError, OSError) as e:
-                conn.close()
-                self._local.conn = None
-                attempt += 1
-                if attempt >= 2 or isinstance(e, TimeoutError):
-                    done = ctx.err()
-                    raise KubeError(f'{method.title()} "{self.host}{url}": {done if done is not None else e}') from None
 
     # --- discovery ---
 
@@ -437,7 +264,7 @@ class Client:
                 "PATCH",
                 self._url(m, ref.namespace, ref.name),
                 {"fieldManager": "ktest", "force": "true"},
-                json.dumps(obj).encode(),
+                obj,
                 "application/apply-patch+yaml",
             )
         except KubeError as e:
@@ -490,7 +317,7 @@ class Client:
                 "PATCH",
                 self._url(m, ref.namespace, ref.name),
                 {"fieldManager": "ktest"},
-                json.dumps(patch).encode(),
+                patch,
                 content,
             )
         except KubeError as e:
@@ -502,7 +329,7 @@ class Client:
 
         Raises KubeError if the object is still present after `wait` seconds."""
         m = self._mapping(ctx, ref.api_version, ref.kind)
-        body = json.dumps({"kind": "DeleteOptions", "apiVersion": "v1", "propagationPolicy": "Foreground"}).encode()
+        body = {"kind": "DeleteOptions", "apiVersion": "v1", "propagationPolicy": "Foreground"}
         try:
             self.request(ctx, "DELETE", self._url(m, ref.namespace, ref.name), body=body)
         except KubeError as e:

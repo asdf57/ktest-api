@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from ktest_api._ansible import parse_group_vars, parse_inventory
-from ktest_api._kube import KubeError, _load_kubeconfig
+from ktest_api._kube import Client, KubeError
 from ktest_api._inventory import Discovered, NodeSpec, inventory_nodes, list_inventory, node, ssh_options
 
 
@@ -14,16 +14,21 @@ class KubeconfigTest(unittest.TestCase):
             path = os.path.join(d, "kubeconfig")
             pathlib.Path(path).write_text(
                 "current-context: admin\n"
-                "contexts: [{name: admin, context: {cluster: c, user: admin}},"
-                " {name: readonly, context: {cluster: c, user: ro}}]\n"
-                "clusters: [{name: c, cluster: {server: https://c:6443}}]\n"
-                "users: [{name: admin, user: {token: a}}, {name: ro, user: {token: r}}]\n",
+                "contexts: [{name: admin, context: {cluster: a, user: u}},"
+                " {name: other, context: {cluster: b, user: u}}]\n"
+                "clusters: [{name: a, cluster: {server: https://a:6443}},"
+                " {name: b, cluster: {server: https://b:6443}}]\n"
+                "users: [{name: u, user: {token: t}}]\n",
                 encoding="utf-8",
             )
-            self.assertEqual(_load_kubeconfig(path).token, "a")
-            self.assertEqual(_load_kubeconfig(path, "readonly").token, "r")
-            with self.assertRaisesRegex(KubeError, 'no context "other"'):
-                _load_kubeconfig(path, "other")
+            self.assertEqual(Client(path).host, "https://a:6443")
+            self.assertEqual(Client(path, "other").host, "https://b:6443")
+            with self.assertRaisesRegex(KubeError, "kubeconfig .*missing"):
+                Client(path, "missing")
+
+    def test_a_missing_file(self) -> None:
+        with self.assertRaisesRegex(KubeError, "kubeconfig /nonexistent"):
+            Client("/nonexistent")
 
 
 class NodeTest(unittest.TestCase):
