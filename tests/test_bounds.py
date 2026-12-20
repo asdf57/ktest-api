@@ -1,5 +1,6 @@
-"""The bounds that the caller gives to the API server and to journalctl: list(limit=), logs(limit_bytes=)
-and journal.entries(limit=). The node or the API applies them, so less data comes back."""
+"""The bounds that the caller gives to the API server and to journalctl: list(limit=), pods(limit=),
+nodes(limit=), events(limit=), logs(limit_bytes=) and journal.entries(limit=). The node or the API applies
+them, so less data comes back."""
 
 import os
 import tempfile
@@ -26,6 +27,16 @@ class BoundsTest(unittest.TestCase):
         calls = [path for _, path in self.cluster.api_calls() if "/pods" in path]
         self.assertEqual(calls, ["/api/v1/namespaces/n/pods?limit=5", "/api/v1/namespaces/n/pods"])
 
+    def test_pods_nodes_and_events_send_the_limit(self) -> None:
+        self.k8s.pods("n", limit=2)
+        self.k8s.nodes(limit=3)
+        self.k8s.events("n", limit=4)
+        calls = [path for _, path in self.cluster.api_calls() if "limit=" in path]
+        self.assertEqual(
+            calls,
+            ["/api/v1/namespaces/n/pods?limit=2", "/api/v1/nodes?limit=3", "/api/v1/namespaces/n/events?limit=4"],
+        )
+
     def test_logs_sends_limit_bytes(self) -> None:
         self.k8s.logs("n", "p", tail=10, limit_bytes=1024)
         calls = [path for _, path in self.cluster.api_calls() if path.endswith(("log", "1024"))]
@@ -36,6 +47,12 @@ class BoundsTest(unittest.TestCase):
             self.k8s.list("v1", "Pod", "n", limit=0)
         with self.assertRaises(InvalidValue):
             self.k8s.logs("n", "p", limit_bytes=0)
+        with self.assertRaises(InvalidValue):
+            self.k8s.pods(limit=0)
+        with self.assertRaises(InvalidValue):
+            self.k8s.nodes(limit=0)
+        with self.assertRaises(InvalidValue):
+            self.k8s.events(limit=-1)
         with Platform(**self.cluster.config()) as p:
             node = p.node("a")
             assert node is not None

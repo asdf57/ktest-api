@@ -540,14 +540,18 @@ class Kubernetes:
         selector: str | None = None,
         node: "Node | str | None" = None,
         name: str | None = None,
+        limit: int | None = None,
     ) -> builtins.list[Pod]:
-        """The pods by namespace (None: all namespaces), label selector, node, and name regexp.
+        """The pods by namespace (None: all namespaces), label selector, node, and name regexp. With limit,
+        the API sends at most limit pods: the first page of the list. The name regexp then selects from
+        this page.
 
         Returns:
             The pods. The list is empty if no pod matches.
 
         Raises:
-            InvalidValue: the namespace has a wrong form, or `name` is not a valid regexp.
+            InvalidValue: the namespace has a wrong form, `name` is not a valid regexp, or limit is less
+                than 1.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
@@ -566,6 +570,7 @@ class Kubernetes:
             all_namespaces=namespace is None,
             label_selector=selector,
             field_selector=fields,
+            limit=limit,
         )
         pods = [Pod.from_raw(i) for i in objs]
         if pattern is not None:
@@ -799,18 +804,20 @@ class Kubernetes:
         raw = self.get("v1", "Node", name_of(node))
         return K8sNode.from_raw(raw) if raw is not None else None
 
-    def nodes(self) -> builtins.list[K8sNode]:
-        """The Node objects of each node in the API.
+    def nodes(self, limit: int | None = None) -> builtins.list[K8sNode]:
+        """The Node objects of each node in the API. With limit, the API sends at most limit nodes: the
+        first page of the list.
 
         Returns:
             The K8sNode of each node. The list is empty if the API has no node.
 
         Raises:
+            InvalidValue: limit is less than 1.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
-        return [K8sNode.from_raw(raw) for raw in self.list("v1", "Node")]
+        return [K8sNode.from_raw(raw) for raw in self.list("v1", "Node", limit=limit)]
 
     def cordon(self, node: "Node | str", ignore_not_found: bool = False) -> Handle:
         """Stop new pods on the node (spec.unschedulable).
@@ -889,16 +896,22 @@ class Kubernetes:
         return [Workload.from_raw(raw) for raw in objs]
 
     def events(
-        self, namespace: str | None = None, object_name: str | None = None, warnings_only: bool = False
+        self,
+        namespace: str | None = None,
+        object_name: str | None = None,
+        warnings_only: bool = False,
+        limit: int | None = None,
     ) -> builtins.list[Event]:
         """The events, oldest first. namespace None: all namespaces. object_name: only the events of that
-        object. warnings_only: only the events of type Warning.
+        object. warnings_only: only the events of type Warning. With limit, the API sends at most limit
+        events: the first page of the list, in the order of the API, not the oldest. The method then sorts
+        this page.
 
         Returns:
             The events. The list is empty if none matches.
 
         Raises:
-            InvalidValue: the namespace or the object name has a wrong form.
+            InvalidValue: the namespace or the object name has a wrong form, or limit is less than 1.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
@@ -914,5 +927,6 @@ class Kubernetes:
             namespace=namespace,
             all_namespaces=namespace is None,
             field_selector=",".join(selectors) or None,
+            limit=limit,
         )
         return sorted((Event.from_raw(raw) for raw in objs), key=lambda e: e.time)
