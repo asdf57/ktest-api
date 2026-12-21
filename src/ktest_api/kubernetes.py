@@ -904,8 +904,13 @@ class Kubernetes:
 
         Raises:
             InvalidValue: kubeconfig is None and KTEST_KUBECONFIG is not set.
+            TypeError: kubeconfig or context is not a str or None, or limits is not a Limits or None.
             NotFound: the kubeconfig file does not exist.
             KubeError: the kubeconfig cannot be read, is not valid, or has no such context."""
+        _values.optional_text(kubeconfig, "kubeconfig")
+        _values.optional_text(context, "context")
+        if limits is not None:
+            _values.instance(limits, Limits, "limits")
         path = setting(kubeconfig, "KTEST_KUBECONFIG")
         if path is None:
             raise InvalidValue("no kubeconfig: pass kubeconfig= or set KTEST_KUBECONFIG")

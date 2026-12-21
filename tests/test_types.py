@@ -8,7 +8,7 @@ from typing import Any, override
 
 from _fake import Fake, SDKTestCase, fake_platform
 
-from ktest_api import Ansible, InvalidValue, Limits, Platform, Pod, Refused, _values, seconds
+from ktest_api import Ansible, InvalidValue, Kubernetes, Limits, Platform, Pod, Refused, _values, seconds
 from ktest_api._inventory import Node as SiteNode
 from ktest_api._json import plain
 from ktest_api.concourse import Concourse
@@ -399,6 +399,8 @@ class ConstructorTest(unittest.TestCase):
             ("Ansible inventory", lambda: untyped(Ansible)(5), TypeError, "inventory must be a str"),
             ("Ansible limits", lambda: untyped(Ansible)("h.yaml", limits={}), TypeError, "limits must be a Limits"),
             ("Shields k8s", lambda: untyped(Shields)("k8s"), TypeError, "k8s must be a Kubernetes"),
+            ("Kubernetes kubeconfig", lambda: untyped(Kubernetes)(5), TypeError, "kubeconfig must be a str"),
+            ("Kubernetes limits", lambda: untyped(Kubernetes)("/x", limits={}), TypeError, "limits must be a Limits"),
         ]
         for name, call, error, message in rows:
             with self.subTest(name), self.assertRaisesRegex(error, message):
