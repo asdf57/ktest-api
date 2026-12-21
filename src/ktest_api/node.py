@@ -1200,7 +1200,8 @@ class Node:
         - With allowed_certificate_paths, the path must be absolute and normalized, and match a pattern.
           Then `realpath -e -- <path>` resolves the path on the node, and the real path must also match a
           pattern. openssl runs only then.
-        - openssl reads the given path. A symlink that changes after the check is not checked again.
+        - With allowed_certificate_paths, openssl reads the real path. Thus a change of a symlink after the
+          check has no effect. Certificate.path is the given path.
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
@@ -1219,9 +1220,10 @@ class Node:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         _values.text(path, "the path")
-        if self._checked_path(path, "allowed_certificate_paths", sudo) is None:
+        target = self._checked_path(path, "allowed_certificate_paths", sudo)
+        if target is None:
             return None
-        cmd = ["openssl", "x509", "-noout", "-subject", "-issuer", "-enddate", "-in", path]
+        cmd = ["openssl", "x509", "-noout", "-subject", "-issuer", "-enddate", "-in", target]
         res = self.run(cmd, check=False, sudo=sudo)
         if not res.ok and path_not_there(res.rc, res.stderr):
             return None

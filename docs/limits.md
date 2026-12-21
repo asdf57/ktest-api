@@ -299,6 +299,7 @@ An entry of `allowed_certificate_paths` is a pattern as in `allowed_file_paths`.
 
 With `allowed_certificate_paths`, `node.certificate()` does steps 1 to 4 of `node.file()`.
 openssl runs only after these steps.
+openssl reads the real path. Thus a change of a symlink after step 3 has no effect.
 realpath runs under sudo, as openssl.
 With `sudo=False`, both run as the SSH user.
 

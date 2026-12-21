@@ -399,6 +399,16 @@ class CertificateLimitsTest(unittest.TestCase):
             self.node(self.limits()).certificate(f"{self.dir}/link.crt")
         self.assertIn(f"is {self.outside}/other.crt", str(caught.exception))
 
+    def test_openssl_reads_the_real_path_that_the_limit_checks(self) -> None:
+        (self.dir / "alias.crt").symlink_to(self.dir / "ca.crt")
+        node = self.node(self.limits())
+        with mock.patch.object(node, "run", wraps=node.run) as run:
+            cert = node.certificate(f"{self.dir}/alias.crt")
+        assert cert is not None
+        self.assertEqual(cert.path, f"{self.dir}/alias.crt")
+        openssl = [c.args[0] for c in run.call_args_list if c.args[0][0] == "openssl"]
+        self.assertEqual([argv[-1] for argv in openssl], [f"{self.dir}/ca.crt"])
+
     def test_an_empty_tuple_allows_no_certificate(self) -> None:
         with self.assertRaises(Refused):
             self.node(Limits(allowed_certificate_paths=())).certificate(f"{self.dir}/ca.crt")
