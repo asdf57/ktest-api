@@ -186,8 +186,9 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 ## Kubernetes
 
 `api.k8s` has these calls: `version`, `apply`, `get`, `list`, `pod`, `pods`, `running_pods`, `logs`,
-`log_lines`, `namespace`, `label`, `annotate`, `patch`, `delete`, `scale`, `rollout_restart`, `cordon`,
-`uncordon`, `node`, `nodes`, `usage`, `kubelet_config`, `health`, `service_endpoints`, `workload`, `workloads`, `events`.
+`log_lines`, `create_namespace`, `set_labels`, `set_annotations`, `patch`, `delete`, `scale`, `rollout_restart`,
+`cordon`, `uncordon`, `node`, `nodes`, `usage`, `kubelet_config`, `health`, `service_endpoints`, `workload`,
+`workloads`, `events`.
 
 `api.k8s.node(node)` and `api.k8s.nodes()` give the Node object of the API as a typed `K8sNode`.
 
