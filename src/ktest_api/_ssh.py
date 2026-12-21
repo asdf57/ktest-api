@@ -25,8 +25,18 @@ log = logging.getLogger("ktest_api")
 MASTER_START = 20.0  # seconds for the start of one master connection
 MASTER_STOP = 0.5  # seconds that close waits for the masters after SIGTERM; then it sends SIGKILL
 
-# The line that ssh logs for each new host key when it does not record the keys (UserKnownHostsFile=/dev/null).
-_KNOWN_HOSTS_LINE = re.compile(r"^Warning: Permanently added .* to the list of known hosts\.\r?\n", re.MULTILINE)
+# The stderr lines that ssh or sudo write also when the command works. They are not output of the command.
+# Client.run removes them from the stderr of each Result, and logs each one at DEBUG. Thus a check that each
+# stderr line is known (for example "No such file") sees only the lines of the command. The patterns:
+# - ssh with UserKnownHostsFile=/dev/null, for each new host key.
+# - OpenSSH 10.1 and later, for a key exchange that is not post-quantum: the warning and its two "** " lines.
+# - sudo, if the host name of the node is not in /etc/hosts.
+NOISE_PATTERNS = (
+    r"Warning: Permanently added .* to the list of known hosts\.",
+    r"\*\* WARNING: connection is not using a post-quantum key exchange algorithm\.(?:\r?\n\*\* .*){0,2}",
+    r"sudo: unable to resolve host .*",
+)
+_NOISE = re.compile("|".join(rf"^(?:{p})\r?(?:\n|\Z)" for p in NOISE_PATTERNS), re.MULTILINE)
 
 # The start of each remote command. The login shell of the SSH user expands $PATH, and env runs the
 # command (or sudo) with the sbin directories at the end of the PATH. A user that is not root often has
@@ -52,6 +62,19 @@ class Result:
     stderr: str
     duration: float
     raw_stdout: bytes = b""
+
+
+def remove_noise(node: str, stderr: str) -> str:
+    """Remove the lines of NOISE_PATTERNS from the stderr of a command on the node, and log each one at DEBUG.
+
+    Returns:
+        The stderr with no noise lines. The other lines stay in their order.
+
+    Raises:
+        Nothing."""
+    for m in _NOISE.finditer(stderr):
+        log.debug("%s: a line of ssh or sudo, not of the command: %s", node, m.group().rstrip())
+    return _NOISE.sub("", stderr)
 
 
 def node_end(deadline: Deadline, max_seconds: float | None, end_on_node: bool) -> float | None:
@@ -149,7 +172,7 @@ class Client:
             done = run_command(deadline, args, stdin=data if data else None)
         except OSError as e:  # for example: no ssh program
             raise Unreachable(f"ssh {n.name}: {e}") from e
-        stderr = _KNOWN_HOSTS_LINE.sub("", done.stderr.decode(errors="replace"))
+        stderr = remove_noise(n.name, done.stderr.decode(errors="replace"))
         res = Result(done.rc, done.stdout.decode(errors="replace"), stderr, done.duration, done.stdout)
         # timeout exits with 124 after SIGTERM. After SIGKILL, it exits with 137, or SIGKILL also stops
         # timeout itself: then ssh gives 255 (the remote command ended by a signal).

@@ -92,6 +92,25 @@ A wrong output never gives a bare `ValueError`, `KeyError`, `TypeError` or `Inde
 
 A wrong output never gives an empty result.
 
+## Lines of ssh and sudo in the stderr
+
+ssh and sudo write some lines to the stderr also when the command works.
+These lines are not output of the command.
+The SSH client of ktest-api removes them from the stderr of each node command:
+
+- `Warning: Permanently added ... to the list of known hosts.` (ssh with `UserKnownHostsFile=/dev/null`)
+- `** WARNING: connection is not using a post-quantum key exchange algorithm.` and its two `** ` lines
+  (OpenSSH 10.1 and later)
+- `sudo: unable to resolve host ...` (the host name of the node is not in `/etc/hosts`)
+
+Thus `Result.stderr` has only the lines of the command.
+A question that must know each stderr line (for example "No such file") gives the same answer with these
+lines and without them.
+Each other stderr line stays, and a real error still raises.
+
+The client logs each removed line at the DEBUG level of the logger "ktest_api".
+The list is `ktest_api._ssh.NOISE_PATTERNS`.
+
 ## The exceptions
 
 | Exception | When | Data |

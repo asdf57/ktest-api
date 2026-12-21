@@ -17,9 +17,10 @@ import threading
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, override
+from unittest import mock
 
 import pytest
-from _fake import Fake, fake_platform
+from _fake import Fake, FakeSSH, fake_platform
 from test_docs import public_functions
 
 import ktest_api
@@ -46,7 +47,10 @@ from ktest_api import (
     errors,
     shields,
 )
+from ktest_api import _ssh as ssh
 from ktest_api._inventory import Node as SiteNode
+from ktest_api._proc import Completed, Deadline
+from ktest_api._ssh import Result as SSHResult
 from ktest_api.ansible import Ansible, InventoryEntry
 from ktest_api.concourse import Build, Concourse, LogLines
 from ktest_api.deb import Package, Repository
@@ -1376,11 +1380,58 @@ def all_cases() -> Iterator[Any]:
 
 @pytest.mark.parametrize(("name", "what", "case"), list(all_cases()))
 def test_the_case(name: str, what: str, case: Case, url: str) -> None:
+    check_case(name, what, case, url, FakeSSH)
+
+
+# The stderr lines of ssh and sudo that the SSH client removes (_ssh.NOISE_PATTERNS).
+NOISE = (
+    "** WARNING: connection is not using a post-quantum key exchange algorithm.\n"
+    '** This session may be vulnerable to "store now, decrypt later" attacks.\n'
+    "** The server may need to be upgraded. See https://openssh.com/pq.html\n"
+    "sudo: unable to resolve host w1: Name or service not known\n"
+)
+
+
+class NoisySSH(FakeSSH):
+    """The fake SSH client, with the real ssh.Client.run between: each command gets the NOISE lines at the
+    start of its stderr."""
+
+    @override
+    def run(
+        self,
+        _deadline: Deadline,
+        n: Any,
+        cmd: str | list[str],
+        sudo: bool,
+        stdin: str | bytes = "",
+        end_on_node: bool = False,
+    ) -> SSHResult:
+        r = super().run(_deadline, n, cmd, sudo, stdin, end_on_node)
+        done = Completed(r.rc, r.raw_stdout, (NOISE + r.stderr).encode(), r.duration, False)
+        client = ssh.Client()
+        with mock.patch.object(client, "_ensure_master"), mock.patch.object(ssh, "run_command", return_value=done):
+            return client.run(_deadline, n, cmd, sudo, stdin)
+
+
+def node_cases() -> Iterator[Any]:
+    for param in all_cases():
+        if "exec" in param.values[2].answers:
+            yield param
+
+
+@pytest.mark.parametrize(("name", "what", "case"), list(node_cases()))
+def test_the_case_with_noise_lines(name: str, what: str, case: Case, url: str) -> None:
+    """The lines of ssh and sudo in the stderr do not change the answer, and do not hide a failure."""
+    check_case(name, what, case, url, NoisySSH)
+
+
+def check_case(name: str, what: str, case: Case, url: str, ssh_class: type[FakeSSH]) -> None:
+    """Make the call of the case against the fakes, and check its result or its exception."""
     fake = Fake()
     fake.answers["node_list"] = lambda **_: NODES
     for method, value in case.answers.items():
         fake.answers[method] = value if callable(value) else (lambda v=value, **_: v)
-    env = Env(fake_platform(fake, Limits(read_only=True) if what == "refused" else None), url)
+    env = Env(fake_platform(fake, Limits(read_only=True) if what == "refused" else None, ssh_class), url)
     if inspect.isclass(case.expect) and issubclass(case.expect, BaseException):
         with pytest.raises(Error) as caught:
             consume(case.call(env))

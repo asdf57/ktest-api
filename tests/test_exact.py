@@ -92,6 +92,23 @@ class ExactCommandTest(unittest.TestCase):
             ended_on_node(255, 0.5)
         self.assertEqual(ended_on_node(124, 0.2).rc, 124)  # the command itself exits with 124
 
+    def test_the_lines_of_ssh_and_sudo_leave_the_stderr(self) -> None:
+        noise = (
+            "Warning: Permanently added 'w1' (ED25519) to the list of known hosts.\r\n"
+            "** WARNING: connection is not using a post-quantum key exchange algorithm.\n"
+            '** This session may be vulnerable to "store now, decrypt later" attacks.\n'
+            "** The server may need to be upgraded. See https://openssh.com/pq.html\n"
+            "sudo: unable to resolve host w1: Name or service not known\n"
+        )
+        own = "find: '/x': Permission denied\n** a line of the command\n"
+        self.assertEqual(ssh.remove_noise("w1", noise + own + noise.rstrip("\n")), own)
+        self.assertEqual(ssh.remove_noise("w1", own), own)
+        client = ssh.Client()
+        done = Completed(1, b"", (noise + "sudo: a password is required\n").encode(), 0.0, False)
+        with mock.patch.object(client, "_ensure_master"), mock.patch.object(ssh, "run_command", return_value=done):
+            res = client.run(Deadline(), SiteNode("w1", address="10.0.0.1"), ["true"], True)
+        self.assertEqual((res.rc, res.stderr), (1, "sudo: a password is required\n"))
+
     def test_a_nul_character_runs_nothing(self) -> None:
         with mock.patch.object(ssh, "run_command") as run, self.assertRaises(InvalidValue):
             ssh.Client().run(Deadline(), SiteNode("w1", address="10.0.0.1"), ["cat", "--", "a\x00b"], False)

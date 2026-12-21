@@ -151,15 +151,16 @@ def _ref(ref: Ref) -> dict[str, Any]:
     return {"api_version": ref.api_version, "kind": ref.kind, "name": ref.name, "namespace": ref.namespace or None}
 
 
-def fake_platform(fake: Fake, limits: Limits | None = None) -> Platform:
+def fake_platform(fake: Fake, limits: Limits | None = None, ssh: type[FakeSSH] = FakeSSH) -> Platform:
     """A Platform whose clients are the fakes. Its nodes come from the answer of "node_list" (a list of
-    ktest_api._inventory.Node). The clients and the nodes get `limits` (default: no limits)."""
+    ktest_api._inventory.Node). The clients and the nodes get `limits` (default: no limits). `ssh` is the
+    class of the fake SSH client."""
     limits = limits or Limits()
     k8s = Kubernetes.__new__(Kubernetes)
     k8s._api = FakeKube(fake, limits)  # ty: ignore[invalid-assignment]
     k8s.host = FakeKube.host
     nodes = Nodes.__new__(Nodes)
-    nodes._ssh = FakeSSH(fake)  # ty: ignore[invalid-assignment]
+    nodes._ssh = ssh(fake)  # ty: ignore[invalid-assignment]
     nodes._ansible = FakeRunner(fake)  # ty: ignore[invalid-assignment]
     nodes._inventory_data = nodes._group_vars = None
     nodes._lock, nodes._sockets = threading.Lock(), ""
