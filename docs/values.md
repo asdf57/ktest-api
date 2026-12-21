@@ -26,6 +26,9 @@ ktest-api checks these values:
   1 to 15 bytes in UTF-8, not `.` or `..`, and no NUL, `/`, `:` or space.
   A name that starts with `-` is also refused;
 - device addresses (the `Device` and `Mlx` questions);
+- the values of `Device.set_vf()`: the VF index is an int of 0 or more, the MAC address has six bytes
+  (`02:00:00:00:00:01`), the VLAN is an int from 0 to 4095 (0 is no VLAN), and trust and spoofchk are bools.
+  It needs at least one setting. The count of `Device.create_vfs(count)` is an int of 1 or more;
 - container and sandbox IDs (the `node.cri` methods): letters, digits, `_`, `.` and `-`, not `-` first;
 - firmware setting names of mstconfig (`mlx.config(names)`).
 

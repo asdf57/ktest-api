@@ -233,6 +233,8 @@ An action that changes the site returns a `Handle`.
 | `k8s.cordon(node)`, `k8s.uncordon(node)` | the old value of `spec.unschedulable` | sets the old value again |
 | `node.replace_file()` | the original file, kept on the node | moves the original back |
 | `node.set_sysctl()` | the old value of the sysctl | writes the old value back |
+| `device.create_vfs()`, `device.remove_vfs()` | the old VF count | writes the old count back |
+| `device.set_vf()` | the old values of the given settings of the VF | sets the old values again |
 | `node.run(cmd)` | no handle: a command has no known inverse | - |
 
 An undo restores the old state.

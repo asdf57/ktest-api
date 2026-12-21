@@ -44,6 +44,7 @@ DNS_NAME = re.compile(
 )
 # A DNS subdomain of Kubernetes (RFC 1123): the name of a Node. Labels of a-z, 0-9 and "-", with "." between them.
 DNS_SUBDOMAIN = re.compile(r"(?=.{1,253}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
+MAC = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")  # a MAC address of six bytes
 RUNTIME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")  # a container or sandbox ID of crictl, or its prefix
 
 
@@ -462,6 +463,23 @@ def dns_type(value: str) -> DnsType:
     """Returns the value if it is a record type of NetNS.dns(). Raises InvalidValue if not,
     and TypeError if it is not a str."""
     return cast(DnsType, one_of(value, DNS_TYPES, "DNS record type"))
+
+
+def number_in(value: object, what: str, low: int, high: int) -> int:
+    """Returns the value if it is an int from low to high. A bool is not a number here. `what` names the value
+    in the message. Raises TypeError if the value is not an int, and InvalidValue if it is out of the range."""
+    number = integer(value, what)
+    if not low <= number <= high:
+        raise InvalidValue(f"{what} {number}: give {low} to {high}")
+    return number
+
+
+def mac_address(value: str) -> str:
+    """Returns the value in lower case if it is a MAC address of six bytes, for example "02:00:00:00:00:01".
+    Raises InvalidValue if not, and TypeError if it is not a str."""
+    if not MAC.fullmatch(text(value, "the MAC address")):
+        raise InvalidValue(f"{value!r} is not a MAC address, for example 02:00:00:00:00:01")
+    return value.lower()
 
 
 def ip_address(value: str) -> str:

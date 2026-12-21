@@ -131,6 +131,8 @@ CRI_NOT_FOUND = fails("rpc error: code = NotFound desc = an error occurred when 
 CRI_EMPTY = json.dumps({"items": [], "containers": [], "images": [], "stats": []})
 CLOCK = {"date +%s.%N": ok("1000.0\n"), "cat /proc/uptime": ok("10.0 20.0\n")}
 IP_ADDR = json.dumps([{"ifname": "eth0", "mtu": 1500, "flags": ["UP"], "addr_info": []}])
+# The PF eth0 with one VF (index 0), as ip -j -d link shows it.
+PF_VFS = json.dumps([{"ifname": "eth0", "vfinfo_list": [{"vf": 0, "address": "02:00:00:00:00:01"}]}])
 NO_IPV4 = json.dumps([{"ifname": "lo", "mtu": 65536, "addr_info": []}])
 HEAD = ok("b1\n10.0 20.0\ncpu 1 2 3\nbtime 1000\n")
 POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "spec": {"nodeName": "w1"}})
@@ -421,6 +423,55 @@ CONTRACT: dict[str, Entry] = {
             lambda e: device(e, "pf").devlink_params(), run({"devlink": fails("No such device"), **NO_PATH}), NotFound
         ),
         failure=Case(lambda e: device(e, "pf").devlink_params(), run({"devlink": DENIED}), CommandFailed),
+    ),
+    "Device.create_vfs": Entry(
+        "action",
+        gone=Case(
+            lambda e: device(e, "pf").create_vfs(2), run({"sriov_numvfs": fails("No such file"), **NO_PATH}), NotFound
+        ),
+        failure=Case(
+            lambda e: device(e, "pf").create_vfs(2), run({"tee": DENIED, "sriov_numvfs": ok("0\n32\n")}), CommandFailed
+        ),
+        corrupt=Case(lambda e: device(e, "pf").create_vfs(2), run({"sriov_numvfs": ok("x\n")}), JSONError),
+        bad=Case(lambda e: device(e, "pf").create_vfs(0), expect=InvalidValue),
+        refused=Case(lambda e: device(e, "pf").create_vfs(2), expect=Refused),
+    ),
+    "Device.remove_vfs": Entry(
+        "action",
+        missing=Case(lambda e: device(e, "pf").remove_vfs(), run({"sriov_numvfs": ok("0\n32\n")}), NotFound),
+        gone=Case(
+            lambda e: device(e, "pf").remove_vfs(), run({"sriov_numvfs": fails("No such file"), **NO_PATH}), NotFound
+        ),
+        failure=Case(
+            lambda e: device(e, "pf").remove_vfs(), run({"tee": DENIED, "sriov_numvfs": ok("2\n32\n")}), CommandFailed
+        ),
+        bad=Case(lambda e: device(e, "vf").remove_vfs(), expect=InvalidValue),
+        refused=Case(lambda e: device(e, "pf").remove_vfs(), expect=Refused),
+    ),
+    "Device.set_vf": Entry(
+        "action",
+        missing=Case(
+            lambda e: device(e, "pf").set_vf(3, trust=True),
+            run({"ls -1": ok("eth0\n"), "ip -j -d": ok(PF_VFS)}),
+            NotFound,
+        ),
+        gone=Case(
+            lambda e: device(e, "pf").set_vf(0, trust=True),
+            run({"ls -1": fails("No such file", 2), **NO_PATH}),
+            NotFound,
+        ),
+        failure=Case(
+            lambda e: device(e, "pf").set_vf(0, trust=True),
+            run({"ls -1": ok("eth0\n"), "ip -j -d": ok(PF_VFS), "ip link set": DENIED}),
+            CommandFailed,
+        ),
+        corrupt=Case(
+            lambda e: device(e, "pf").set_vf(0, trust=True),
+            run({"ls -1": ok("eth0\n"), "ip -j -d": ok("not json")}),
+            JSONError,
+        ),
+        bad=Case(lambda e: device(e, "pf").set_vf(0, mac="02:00"), expect=InvalidValue),
+        refused=Case(lambda e: device(e, "pf").set_vf(0, trust=True), expect=Refused),
     ),
     "Device.mlx": Entry(
         "question",

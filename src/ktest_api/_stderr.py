@@ -32,8 +32,8 @@ NO_MODULE = _phrases("not supported", "Input/output error", "No such device or a
 NO_SUCH_DEVICE = re.compile(r"No such device(?! or address)", re.IGNORECASE)
 # ip link, ip -s link: 'Device "eth9" does not exist.'
 NO_IP_DEVICE = _phrases("does not exist")
-# tc: 'Cannot find device "eth9"'.
-NO_TC_DEVICE = _phrases("Cannot find device")
+# tc and ip: 'Cannot find device "eth9"'.
+CANNOT_FIND_DEVICE = _phrases("Cannot find device")
 # timedatectl timesync-status: systemd-timesyncd does not run ("org.freedesktop.timesync1" is not there).
 NO_TIMESYNCD = _phrases("timesync1")
 # journalctl -g: a journalctl that has no pattern support (no PCRE2).

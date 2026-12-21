@@ -68,7 +68,7 @@ from ktest_api._proc import Deadline
 from ktest_api.concourse import Concourse
 from ktest_api.cri import Cri
 from ktest_api.deb import Package, Repository
-from ktest_api.device import Mlx
+from ktest_api.device import Device, Mlx
 from ktest_api.net import Probe
 from ktest_api.registry import Image
 from ktest_api.shields import Shields
@@ -254,6 +254,11 @@ class AnsibleRecorder:
         return mock.Mock(rc=0, killed=False)
 
 
+def pf(env: Env) -> Device:
+    """A PF of the node of the env. Nothing runs. Raises nothing."""
+    return Device(env.node, "0000:3b:00.0", "pci", "mlx5_core", "pf", 0)
+
+
 def make_env(fake: Fake, tmp: str) -> Env:
     """The objects of one call, with fresh fakes. The caller replaces the HTTP client, the process runner of
     Ansible and the layers of the image (patches()). Raises nothing."""
@@ -351,6 +356,8 @@ TABLE: tuple[Target, ...] = (
     Target(Node, "run", "cwd", "/var/tmp", lambda e, v: e.node.run("true", cwd=v)),
     Target(Node, "run", "cmd", "echo ok", lambda e, v: e.node.run(v), free_form=True),
     Target(Node, "run", "cmd", "ok", lambda e, v: e.node.run(["echo", v]), free_form=True, variant="argv"),
+    # Device: the actions of a PF.
+    Target(Device, "set_vf", "mac", "02:00:00:00:00:01", lambda e, v: pf(e).set_vf(0, mac=v)),
     # NetNS: the network of the node.
     Target(NetNS, "interface", "name", "eth0", lambda e, v: e.node.netns.interface(v)),
     Target(NetNS, "address_of", "ifname", "eth0", lambda e, v: e.node.netns.address_of(v)),

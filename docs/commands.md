@@ -105,6 +105,7 @@ With `Limits(read_only=True)`, these write actions raise `Refused`:
 - `node.replace_file()`, `node.restore_file()`
 - `node.set_sysctl()` (`tee -- /proc/sys/<name>`)
 - `node.systemd.restart()` (`systemctl restart -- <unit>`)
+- `Device.create_vfs()`, `remove_vfs()` (`tee -- <sysfs path>/sriov_numvfs`) and `set_vf()` (`ip link set dev <pf> vf <n> ...`)
 - `node.cri.stop()`, `remove()`, `stop_sandbox()`, `remove_sandbox()`, `exec()`, `pull()`
 
 They raise before they run a command.
@@ -213,5 +214,7 @@ In a pod, it runs under sudo (nsenter).
 - `node.reboot()` (the default `via`: `systemd-run --on-active=2 systemctl reboot`)
 - `node.pull()`
 - `node.replace_file()`, `node.restore_file()`
+- `Device.create_vfs()`, `Device.remove_vfs()` (`tee -- <sysfs path>/sriov_numvfs`) and `Device.set_vf()`
+  (`ip link set dev <pf> vf <n> ...`)
 - all the `node.cri` actions
 - `Probe.run()` (ip, ping, tcpdump)

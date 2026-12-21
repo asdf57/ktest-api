@@ -9,8 +9,9 @@ Its methods run `ethtool` in the same network namespace.
 
 A `Device` is the hardware behind an interface: one device on a bus, usually a PCI function.
 
-All the methods are questions.
+Most methods are questions.
 They change nothing.
+The actions are in [Changes to the network](#changes-to-the-network).
 
 ## Interfaces
 
@@ -93,6 +94,34 @@ dev.devlink_info()                        # DevlinkInfo (devlink -j dev info)
 dev.devlink_params()                      # [DevlinkParam, ...] (devlink -j dev param show)
 node.devices()                            # the devices behind all the interfaces of the node
 ```
+
+## Changes to the network
+
+Each action returns a `Handle`. Its `undo()` restores the old state.
+Nothing calls `undo()` unless the caller calls it. See [Changes and undo](changes.md).
+`Limits(read_only=True)` refuses each action first.
+
+### The VFs of a PF
+
+```python
+handle = dev.create_vfs(4)                # writes 4 to sriov_numvfs; handle.undo() writes 0
+handle = dev.remove_vfs()                 # writes 0; handle.undo() writes the old count
+handle = dev.set_vf(0, vlan=100, trust=True)  # ip link set dev <pf> vf 0 vlan 100 trust on
+```
+
+- `create_vfs(count)` writes the count to `sriov_numvfs` with `tee` under sudo.
+  - It returns when the write returns. It does not wait for the interfaces of the VFs.
+  - The kernel changes the count only from 0. Thus a PF with VFs raises `InvalidValue`.
+    The method does not remove the VFs itself: call `remove_vfs()` first.
+  - A count above `sriov_totalvfs` raises `InvalidValue`.
+- `remove_vfs()` writes 0. A PF with no VF raises `NotFound`.
+  - The kernel removes the interfaces of the VFs, also in the namespace of a pod or a container.
+  - `undo()` makes the same count of new VFs. They have the default settings, and they are in the host namespace.
+- `set_vf(index, mac=None, vlan=None, trust=None, spoofchk=None)` changes the given settings of one VF.
+  - It runs `ip link set dev <pf interface> vf <index> ...` under sudo, with the given settings only.
+  - `undo()` sets the old values of the same settings. A VLAN goes back with QoS 0.
+  - A VF index that the PF does not have raises `NotFound`.
+- A device that is not a PF raises `InvalidValue` for each of the three. Nothing runs.
 
 ## Mellanox
 

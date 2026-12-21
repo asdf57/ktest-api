@@ -170,14 +170,18 @@ class Handle:
           values of the changed keys with a merge patch.
         - node.replace_file(): node.restore_file(path) moves the saved original back.
         - node.set_sysctl(): write the old value of the sysctl back.
+        - Device.create_vfs(): write 0 to sriov_numvfs. Device.remove_vfs(): write the old count.
+        - Device.set_vf(): set the old values of the given settings of the VF.
         - A Handle of an action with ignore_not_found=True that found no object: nothing.
 
         Raises:
             NotFound: the object to restore is gone (KubeNotFound: the patched object, or the namespace
-                of an object to apply again), or the saved original of replace_file() is gone.
+                of an object to apply again), the saved original of replace_file() is gone, or the device or
+                the interface is gone.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
-            CommandFailed: the move of restore_file() fails, or the write of the old sysctl value fails.
+            CommandFailed: the move of restore_file() fails, or the write or the command that restores the old
+                state fails.
             Unreachable: the API or SSH does not answer.
             WaitTimeout: the API or the command does not answer in time, or a deleted object is still
                 there after 600 s."""

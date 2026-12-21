@@ -4,6 +4,7 @@
     dev = eth.device()                  # None for veth, bridge, vxlan, lo
     if dev and dev.role == "pf":
         print(dev.vf_count(), [vf.mac for vf in dev.vfs() or []])
+        created = dev.create_vfs(4)     # a Handle: created.undo() removes the VFs
     if dev and (mlx := dev.mlx()):      # None if the card is not Mellanox
         print(mlx.firmware().version)
 
@@ -11,6 +12,7 @@ Each method runs exact commands on the node, with no shell. The Mellanox methods
 on the node: Mlx.firmware() runs mstflint, and Mlx.config() runs mstconfig.
 """
 
+import logging
 import posixpath
 import shlex
 from collections.abc import Sequence
@@ -22,12 +24,18 @@ from ._json import dig, field_dict, field_list, items
 from ._stderr import NO_PATH, only, path_not_there
 from ._util import Duration, raw_data
 from .errors import CommandFailed, InvalidValue, JSONError, NotFound
+from .limits import refuse_write
+from .result import Handle
 
 if TYPE_CHECKING:
     from .node import Node
     from .result import Result
 
+log = logging.getLogger("ktest_api")
+
 Role = Literal["pf", "vf", "device"]
+# The time for one write of sriov_numvfs: the driver makes or removes each VF before the write returns.
+NUMVFS_SECONDS = 300
 MLX_DRIVERS = ("mlx5_core", "mlx4_core")
 
 # The links and files that read_devices looks for under each sysfs device path.
@@ -264,11 +272,15 @@ class Device:
         if self.role != "pf":
             return None
         names = self.interfaces()
-        if not names:
-            return []
+        return self._vfs_of(names[0], raw) if names else []
+
+    def _vfs_of(self, ifname: str, raw: bool = False) -> list[Vf]:
+        """The VFs of the PF, with the settings that ip -j -d link shows on its interface `ifname`. Returns the
+        VFs. Raises InvalidValue for a wrong interface name, CommandFailed if find or ip fails, JSONError for a
+        wrong output, and Unreachable or WaitTimeout from SSH."""
         argv = ["find", "-H", self._path(), "-mindepth", "1", "-maxdepth", "1", "-name", "virtfn*"]
         lines = self.node.run([*argv, "-printf", "%f\t%l\n"]).lines()
-        links = self.node.run(["ip", "-j", "-d", "link", "show", "dev", _values.ifname(names[0])]).json_list()
+        links = self.node.run(["ip", "-j", "-d", "link", "show", "dev", _values.ifname(ifname)]).json_list()
         try:
             addresses = {
                 int(name.removeprefix("virtfn")): posixpath.basename(target)
@@ -277,6 +289,181 @@ class Device:
             return [_vf(vf, addresses, raw) for link in links for vf in items(link, "vfinfo_list")]
         except (KeyError, TypeError, ValueError) as e:
             raise JSONError(f"{self.node.name}: ip -j -d link: unexpected output: {e!r}") from e
+
+    def create_vfs(self, count: int) -> Handle:
+        """Create `count` VFs on the PF. It needs root: the exact command `tee -- <sysfs path>/sriov_numvfs`
+        under sudo writes the count. It returns when the write returns. It does not wait for the interfaces of
+        the VFs. The kernel refuses a change from one count above 0 to another. Thus the PF must have no VF:
+        remove_vfs() removes them. The method does not remove them itself.
+        1. Limits.read_only refuses the call first.
+        2. The count must be an int of 1 or more.
+        3. vf_count() reads the counts as the SSH user.
+        4. The write.
+
+        Returns:
+            A Handle. Its undo() writes 0: it removes the VFs. undo() raises NotFound, CommandFailed,
+            Unreachable or WaitTimeout as the write.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            TypeError: count is not an int. Nothing runs.
+            InvalidValue: count is less than 1 (nothing runs), the device is not a PF (its role is not "pf":
+                nothing runs), count is more than sriov_totalvfs, or the PF has VFs. Nothing changes.
+            NotFound: the device does not exist any more: its sysfs path is not there.
+            CommandFailed: cat fails, or tee fails, for example "Cannot allocate memory".
+            JSONError: a sysfs file does not hold a number.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time."""
+        refuse_write(self.node.limits, self.node.name, "create_vfs()")
+        _values.count(count, "count")
+        counts = self._pf_counts("create_vfs()")
+        if count > counts.total:
+            raise InvalidValue(
+                f"{self.node.name}: {self.address}: count {count}: the PF has at most {counts.total} VFs"
+            )
+        if counts.enabled != 0:
+            raise InvalidValue(
+                f"{self.node.name}: {self.address} has {counts.enabled} VFs: the kernel changes the count only from 0. "
+                "Call remove_vfs() first"
+            )
+        self._write_numvfs(count)
+        return Handle(lambda: self._write_numvfs(0))
+
+    def remove_vfs(self) -> Handle:
+        """Remove all VFs of the PF. It needs root: the exact command `tee -- <sysfs path>/sriov_numvfs` under
+        sudo writes 0. The kernel removes the interfaces of the VFs, also in the namespace of a pod or a
+        container.
+        1. Limits.read_only refuses the call first.
+        2. vf_count() reads the count as the SSH user.
+        3. The write.
+
+        Returns:
+            A Handle. Its undo() writes the old count: it makes new VFs. The new VFs do not get the settings
+            or the network namespaces of the old VFs. undo() raises NotFound, CommandFailed, Unreachable or
+            WaitTimeout as the write.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: the device is not a PF (its role is not "pf"). Nothing runs.
+            NotFound: the PF has no VF (nothing changes), or the device does not exist any more: its sysfs path
+                is not there.
+            CommandFailed: cat or tee fails.
+            JSONError: a sysfs file does not hold a number.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time."""
+        refuse_write(self.node.limits, self.node.name, "remove_vfs()")
+        counts = self._pf_counts("remove_vfs()")
+        if counts.enabled == 0:
+            raise NotFound(f"{self.node.name}: {self.address} has no VF")
+        self._write_numvfs(0)
+        return Handle(lambda: self._write_numvfs(counts.enabled))
+
+    def set_vf(
+        self,
+        index: int,
+        mac: str | None = None,
+        vlan: int | None = None,
+        trust: bool | None = None,
+        spoofchk: bool | None = None,
+    ) -> Handle:
+        """Change the settings of one VF on its PF. It needs root: it runs the exact command
+        `ip link set dev <PF interface> vf <index> [mac <mac>] [vlan <vlan>] [trust on|off] [spoofchk on|off]`
+        under sudo, with the given settings only. Give at least one setting.
+        - mac: the MAC address of the VF, for example "02:00:00:00:00:01".
+        - vlan: the VLAN ID that the PF puts on the packets of the VF, 0 to 4095. 0 is no VLAN.
+        - trust: the VF can change its MAC address and use promiscuous mode.
+        - spoofchk: the PF drops the packets of the VF with another source MAC address.
+        1. Limits.read_only refuses the call first.
+        2. The checks of the values.
+        3. The PF interface (interfaces()) and the old settings of the VF (vfs()), as the SSH user.
+        4. The change.
+
+        Returns:
+            A Handle. Its undo() sets the old values of the given settings with the same command. A VLAN
+            goes back with QoS 0. undo() raises NotFound, CommandFailed, Unreachable or WaitTimeout as the
+            change.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            TypeError: index or vlan is not an int, mac is not a str, or trust or spoofchk is not a bool.
+                Nothing runs.
+            InvalidValue: no setting, index is less than 0, the MAC address has a wrong form, vlan is not 0 to
+                4095, or the device is not a PF (its role is not "pf"). Nothing runs.
+            NotFound: the PF has no VF with the index, or no interface (nothing changes), or the device or its
+                interface does not exist any more.
+            CommandFailed: ls, find or ip fails, for example "Operation not supported" from the driver.
+            JSONError: the output of ip has a wrong form, or ip shows no MAC address of the VF and mac is
+                given (the undo cannot set it back). Nothing changes.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time."""
+        refuse_write(self.node.limits, self.node.name, "set_vf()")
+        _values.count(index, "index", minimum=0)
+        wanted: dict[str, str] = {}
+        if mac is not None:
+            wanted["mac"] = _values.mac_address(_values.text(mac, "mac"))
+        if vlan is not None:
+            wanted["vlan"] = str(_values.number_in(vlan, "vlan", 0, 4095))
+        if trust is not None:
+            wanted["trust"] = _on_off(_values.boolean(trust, "trust"))
+        if spoofchk is not None:
+            wanted["spoofchk"] = _on_off(_values.boolean(spoofchk, "spoofchk"))
+        if not wanted:
+            raise InvalidValue("set_vf(): give at least one setting: mac, vlan, trust or spoofchk")
+        self._need_pf("set_vf()")
+        names = self.interfaces()
+        if not names:
+            raise NotFound(f"{self.node.name}: the PF {self.address} has no interface: no VF {index}")
+        old = next((vf for vf in self._vfs_of(names[0]) if vf.index == index), None)
+        if old is None:
+            raise NotFound(f"{self.node.name}: the PF {self.address} ({names[0]}) has no VF {index}")
+        if mac is not None and not old.mac:
+            raise JSONError(f"{self.node.name}: ip -j -d link {names[0]}: no MAC address of VF {index}")
+        before = {
+            "mac": old.mac,
+            "vlan": str(old.vlan),
+            "trust": _on_off(old.trust),
+            "spoofchk": _on_off(old.spoof_check),
+        }
+        restore = {key: before[key] for key in wanted}
+        self._set_vf(names[0], index, wanted)
+        return Handle(lambda: self._set_vf(names[0], index, restore))
+
+    def _need_pf(self, call: str) -> None:
+        """Raise InvalidValue if the device is not a PF. Runs nothing. Returns None."""
+        if self.role != "pf":
+            raise InvalidValue(f"{self.node.name}: {call}: {self.address} is not a PF: its role is {self.role!r}")
+
+    def _pf_counts(self, call: str) -> VfCount:
+        """The VF counts of the PF. Returns the VfCount. Raises InvalidValue if the device is not a PF
+        (nothing runs), and each error of vf_count()."""
+        self._need_pf(call)
+        counts = self.vf_count()
+        assert counts is not None  # a PF has counts
+        return counts
+
+    def _write_numvfs(self, count: int) -> None:
+        """Write the VF count with the exact command `tee -- <sysfs path>/sriov_numvfs` under sudo. Returns
+        nothing. Raises NotFound if the command fails and the device is gone, CommandFailed if it fails for
+        another cause, and Unreachable or WaitTimeout. The driver can take some seconds for each VF."""
+        log.info("%s: write %d to sriov_numvfs of %s", self.node.name, count, self.address)
+        argv = ["tee", "--", f"{self._path()}/sriov_numvfs"]
+        res = self.node.run(argv, sudo=True, stdin=f"{count}\n", timeout=NUMVFS_SECONDS, check=False)
+        if not res.ok:
+            raise_if_gone(self.node, self._path(), f"the device {self.address}")
+            raise CommandFailed(self.node.name, shlex.join(argv), res)
+
+    def _set_vf(self, ifname: str, index: int, settings: dict[str, str]) -> None:
+        """Run `ip link set dev <ifname> vf <index> <key> <value> ...` under sudo. Returns nothing. Raises
+        NotFound if ip cannot find the interface, CommandFailed if ip fails for another cause, and
+        Unreachable or WaitTimeout."""
+        log.info("%s: set VF %d of %s: %s", self.node.name, index, ifname, settings)
+        argv = ["ip", "link", "set", "dev", ifname, "vf", str(index)]
+        argv += [part for key, value in settings.items() for part in (key, value)]
+        res = self.node.run(argv, sudo=True, timeout=30, check=False)
+        if _stderr.says(res.rc, res.stderr, _stderr.CANNOT_FIND_DEVICE):
+            raise NotFound(f"{self.node.name}: the interface {ifname} does not exist any more")
+        if not res.ok:
+            raise CommandFailed(self.node.name, shlex.join(argv), res)
 
     def _devlink_handle(self) -> str | None:
         """The devlink handle of the device (pci/<address>), if its driver has a devlink instance for it.
@@ -673,6 +860,11 @@ def colon_pairs(text: str) -> dict[str, str]:
         if sep and key.strip():
             found[key.strip()] = value.strip()
     return found
+
+
+def _on_off(value: bool) -> str:
+    """Returns "on" for True and "off" for False: the form of ip. Raises nothing."""
+    return "on" if value else "off"
 
 
 def _vf(vf: dict[str, Any], addresses: dict[int, str], raw: bool = False) -> "Vf":

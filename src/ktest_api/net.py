@@ -1001,7 +1001,7 @@ class NetNS:
         _values.boolean(raw, "raw")
         argv = ["tc", "-j", "-s", "-d", "qdisc", "show", "dev", _values.ifname(ifname)]
         qdiscs = self.run(argv, timeout=30, check=False)
-        if _stderr.says(qdiscs.rc, qdiscs.stderr, _stderr.NO_TC_DEVICE):
+        if _stderr.says(qdiscs.rc, qdiscs.stderr, _stderr.CANNOT_FIND_DEVICE):
             return None
         if not qdiscs.ok:
             raise CommandFailed(self.label, shlex.join(argv), qdiscs)
