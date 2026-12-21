@@ -869,7 +869,7 @@ class NetNS:
             return DnsAnswer(name, type, server or "", "timeout", [], None, raw=raw_data(raw, doc))
         return _dig_answer(name, type, server or "", doc, self.label, raw)
 
-    def tc(self, dev: str, raw: bool = False) -> "TcState | None":
+    def tc(self, ifname: str, raw: bool = False) -> "TcState | None":
         """The tc qdiscs and filters on one device in this namespace (tc -j -s -d). In the host namespace, tc
         runs as the SSH user: it reads and needs no root. In a pod, it runs under sudo (nsenter).
         raw=True: .raw holds what the source sent. Else .raw is None.
@@ -886,7 +886,7 @@ class NetNS:
             JSONError: the output of tc is not JSON, or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        argv = ["tc", "-j", "-s", "-d", "qdisc", "show", "dev", dev]
+        argv = ["tc", "-j", "-s", "-d", "qdisc", "show", "dev", ifname]
         qdiscs = self.run(argv, timeout=30, check=False)
         if not qdiscs.ok and "Cannot find device" in qdiscs.stderr:
             return None
@@ -894,10 +894,10 @@ class NetNS:
             raise CommandFailed(self.label, shlex.join(argv), qdiscs)
         filters: dict[str, list[TcFilter]] = {}
         for direction in TC_DIRECTIONS:
-            out = self.run(["tc", "-j", "-s", "-d", "filter", "show", "dev", dev, direction], timeout=30)
+            out = self.run(["tc", "-j", "-s", "-d", "filter", "show", "dev", ifname, direction], timeout=30)
             # tc shows a line for each pref with no options; the filter itself is the line with options.
             filters[direction] = [parse_filter(e, direction, raw) for e in out.json_list() if "options" in e]
-        return TcState(self, dev, [parse_qdisc(q, raw) for q in qdiscs.json_list()], filters)
+        return TcState(self, ifname, [parse_qdisc(q, raw) for q in qdiscs.json_list()], filters)
 
     def sockets(self, raw: bool = False) -> "list[Socket]":
         """The listening TCP and UDP sockets of the namespace, with their processes. It runs the exact command
@@ -955,10 +955,10 @@ class NetNS:
         found = self.run(["ip", "-j", "rule", "show"], timeout=30).json_list()
         return [_route_rule(self.label, r, raw) for r in found]
 
-    def fdb(self, device: str, raw: bool = False) -> "list[FdbEntry] | None":
+    def fdb(self, ifname: str, raw: bool = False) -> "list[FdbEntry] | None":
         """The forwarding database of one bridge or vxlan interface. Two exact commands run:
-        - `ip -j link show dev <device>`: it finds out if the device exists.
-        - `bridge -j fdb show dev <device>`. bridge exits with 255 for a missing device, and SSH gives 255
+        - `ip -j link show dev <ifname>`: it finds out if the device exists.
+        - `bridge -j fdb show dev <ifname>`. bridge exits with 255 for a missing device, and SSH gives 255
           for its own failure: thus ip checks the device first.
         In the host namespace, both run as the SSH user: they read and need no root. bridge is in /usr/sbin:
         the PATH of each node command has it. In a pod, they run under sudo (nsenter).
@@ -978,14 +978,14 @@ class NetNS:
             Unreachable: SSH does not reach the node, or bridge exits with 255 (the device is deleted after
                 the check of ip).
             WaitTimeout: the command does not end in time."""
-        link = ["ip", "-j", "link", "show", "dev", _values.ifname(device)]
+        link = ["ip", "-j", "link", "show", "dev", _values.ifname(ifname)]
         res = self.run(link, timeout=30, check=False)
         if res.rc == 1 and "does not exist" in res.stderr:
             return None
         if not res.ok:
             raise CommandFailed(self.label, shlex.join(link), res)
-        found = self.run(["bridge", "-j", "fdb", "show", "dev", device], timeout=30).json_list()
-        return [_fdb_entry(device, e, raw) for e in found]
+        found = self.run(["bridge", "-j", "fdb", "show", "dev", ifname], timeout=30).json_list()
+        return [_fdb_entry(ifname, e, raw) for e in found]
 
     def neighbors(self, raw: bool = False) -> "list[Neighbor]":
         """The neighbor table of the namespace (ARP and NDP), from the exact command `ip -j neigh show`. In

@@ -374,7 +374,7 @@ A `Pod` is data: it has no link to the nodes.
   - `packets` and `bytes` come from the counter of the rule. A rule with no counter has `None`.
   - A rule of iptables-nft has `xt` expressions. nft shows only their names, for example `xt match comment`.
   - A namespace with no nftables rules gives empty lists.
-- `netns.tc(dev)` gives a `TcState`, or `None` if the device does not exist.
+- `netns.tc(ifname)` gives a `TcState`, or `None` if the device does not exist.
   A `TcState` has the `Qdisc`s and the `TcFilter`s of a device (with their `TcAction`s and counters).
   `expect_qdisc()`, `expect_filter()` and `packets()` read it.
 - `device.devlink_info()` and `device.devlink_params()` give a `DevlinkInfo` and `DevlinkParam`s.
