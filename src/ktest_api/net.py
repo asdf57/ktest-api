@@ -1058,19 +1058,30 @@ class Socket:
 
 
 @dataclass(frozen=True)
+class NextHop:
+    """One next hop of a multipath (ECMP) route. A field that ip does not show has its empty value."""
+
+    gateway: str  # "" if the next hop has no gateway
+    device: str  # the interface
+    weight: int | None  # the share of the traffic, for example 1
+    flags: list[str]  # for example ["onlink"]
+
+
+@dataclass(frozen=True)
 class Route:
     """A route of the main table, from ip -j route show table main. A field that ip does not show has its
-    empty value."""
+    empty value. A multipath (ECMP) route has its next hops in nexthops, and no gateway and no device."""
 
     destination: str  # "default" or a prefix, for example "10.244.1.0/24"
-    gateway: str  # "" if the route has no gateway
-    device: str  # the interface; "" for a route with no interface (blackhole)
+    gateway: str  # "" if the route has no gateway, or if it is a multipath route (see nexthops)
+    device: str  # the interface; "" for a route with no interface (type "blackhole"), or a multipath route
     protocol: str  # "kernel", "dhcp", "static", "bird", ...
     scope: str  # "link" or "host"; "" for the scope global
     source: str  # the preferred source address (prefsrc)
     metric: int | None
     type: str  # "" for unicast; "blackhole", "unreachable", "local", ...
     flags: list[str]  # for example ["onlink"]
+    nexthops: list[NextHop]  # the next hops of a multipath route; [] for a route with one next hop
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the object of ip -j route
 
 
@@ -1854,8 +1865,9 @@ def _socket(label: str, line: str, raw: bool = False) -> Socket:
 
 def _route(obj: dict[str, Any], raw: bool = False) -> Route:
     """Returns the Route of one object of ip -j route (.raw: the object with raw=True). A field that is
-    missing has its empty value. Raises nothing."""
+    missing has its empty value. A next hop that is not an object is left out. Raises nothing."""
     metric = obj.get("metric")
+    hops = obj.get("nexthops")
     return Route(
         destination=str(obj.get("dst") or ""),
         gateway=str(obj.get("gateway") or ""),
@@ -1866,7 +1878,21 @@ def _route(obj: dict[str, Any], raw: bool = False) -> Route:
         metric=metric if isinstance(metric, int) else None,
         type=str(obj.get("type") or ""),
         flags=[str(f) for f in obj.get("flags") or []],
+        nexthops=[_next_hop(h) for h in hops if isinstance(h, dict)] if isinstance(hops, list) else [],
         raw=raw_data(raw, obj),
+    )
+
+
+def _next_hop(obj: dict[str, Any]) -> NextHop:
+    """Returns the NextHop of one object of "nexthops" in ip -j route. A field that is missing has its empty
+    value. Raises nothing."""
+    weight = obj.get("weight")
+    flags = obj.get("flags")
+    return NextHop(
+        gateway=str(obj.get("gateway") or ""),
+        device=str(obj.get("dev") or ""),
+        weight=weight if isinstance(weight, int) else None,
+        flags=[str(f) for f in flags] if isinstance(flags, list) else [],
     )
 
 

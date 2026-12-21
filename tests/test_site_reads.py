@@ -8,7 +8,7 @@ from typing import Any, override
 
 from _fake import SDKTestCase
 
-from ktest_api import CommandFailed, InvalidValue, JSONError, LogText, Result
+from ktest_api import CommandFailed, InvalidValue, JSONError, LogText, NextHop, Result
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.deb import AptChange, parse_apt_history
 
@@ -161,6 +161,30 @@ class SiteReadTest(SDKTestCase):
             self.sent(),
             [(["ip", "-j", "route", "show", "table", "main"], False), (["ip", "-j", "rule", "show"], False)],
         )
+
+    def test_a_multipath_route_has_its_next_hops(self) -> None:
+        # The form of ip -j route for an ECMP route: no gateway and no dev at the top, and "nexthops".
+        multipath = {
+            "dst": "10.9.0.0/24",
+            "protocol": "static",
+            "flags": [],
+            "nexthops": [
+                {"gateway": "10.1.1.1", "dev": "eth0", "weight": 1, "flags": []},
+                {"gateway": "10.1.2.1", "dev": "eth1", "weight": 2, "flags": ["onlink"]},
+                "not an object",
+            ],
+        }
+        blackhole = {"type": "blackhole", "dst": "10.8.0.0/24", "flags": []}
+        single = {"dst": "default", "gateway": "10.1.1.1", "dev": "eth0", "flags": []}
+        self.answer("exec", ok(json.dumps([multipath, blackhole, single])))
+        ecmp, hole, one = self.node_named("w1").netns.routes()
+        self.assertEqual((ecmp.gateway, ecmp.device), ("", ""))
+        self.assertEqual(
+            ecmp.nexthops,
+            [NextHop("10.1.1.1", "eth0", 1, []), NextHop("10.1.2.1", "eth1", 2, ["onlink"])],
+        )
+        self.assertEqual((hole.type, hole.device, hole.nexthops), ("blackhole", "", []))
+        self.assertEqual((one.gateway, one.device, one.nexthops), ("10.1.1.1", "eth0", []))
 
     def test_a_rule_with_a_prefix_and_a_mark(self) -> None:
         rule = {

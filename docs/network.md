@@ -70,6 +70,10 @@ node.netns.route_rules()                  # [RouteRule(priority=0, source="all",
   ss needs root to show the processes of other users.
   A socket of the kernel (for example the UDP port of vxlan) has no process.
 - `routes()` gives the IPv4 routes of the main table (`ip -j route show table main`).
+  A multipath (ECMP) route has no `gateway` and no `device`.
+  Its `nexthops` holds a `NextHop(gateway, device, weight, flags)` for each next hop.
+  A route with one next hop has `nexthops == []`.
+  A blackhole route has `type == "blackhole"`.
 - `route_rules()` gives the policy rules (`ip -j rule show`).
 - In a pod, use `api.pod_netns(pod)` in place of `node.netns`.
 
