@@ -11,8 +11,11 @@ from collections.abc import Callable
 from typing import Any, override
 from unittest import mock
 
+import public_calls
+import pytest
 from _fake import Fake, fake_platform
 from fake.cluster import Cluster
+from test_contract import CONTRACT, NOT_WRITE_ACTIONS
 
 from ktest_api import Error, InvalidValue, Kubernetes, Limits, Node, NotFound, Platform, Refused, Result, WaitTimeout
 from ktest_api._inventory import Node as SiteNode
@@ -647,3 +650,70 @@ class RefusedPathsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --- C6: read_only refuses each write action first; a path of the caller meets allowed_file_paths ------------
+
+WRONG = object()  # a wrong value for each parameter: of no type that a method takes
+
+# The parameters that an action must read before it can refuse, and why. They get a valid value.
+READ_BEFORE_REFUSAL: dict[str, str] = {
+    "Osb.cold_boot.node": "the limits are the limits of the node: the node comes first (its docstring)",
+}
+
+
+def write_actions() -> list[str]:
+    """The write actions: each action of CONTRACT that is not in NOT_WRITE_ACTIONS. Raises nothing."""
+    return [n for n, e in CONTRACT.items() if e.kind == "action" and n not in NOT_WRITE_ACTIONS]
+
+
+@pytest.mark.parametrize("name", write_actions())
+def test_read_only_refuses_a_write_action_with_wrong_values(name: str) -> None:
+    given = {p.name: WRONG for p in public_calls.parameters(name) if f"{name}.{p.name}" not in READ_BEFORE_REFUSAL}
+    done = public_calls.attempt(name, given, limits=READ_ONLY)
+    assert isinstance(done.error, Refused), f"{name} with wrong values: {done.error!r}"
+    assert not done.calls, f"{name}: a refused call goes out: {done.calls}"
+
+
+def test_the_write_actions_are_found() -> None:
+    found = set(write_actions())
+    assert {"Kubernetes.apply", "Node.reboot", "Cri.stop", "Ansible.play", "Osb.cold_boot"} <= found, found
+
+
+# Each limit of a path: a path outside the patterns.
+PATH_LIMITS = Limits(allowed_file_paths=("/etc/kubernetes/*",), allowed_certificate_paths=("/etc/kubernetes/*",))
+OUTSIDE = "/root/secret"
+PATH_PARAMS = frozenset({"path", "paths", "files", "remote"})
+
+# The path parameters that the file limits do not guard, and why.
+NOT_A_NODE_PATH: dict[str, str] = {
+    "Package.file.path": "a path in the package: the package is not a file of the node",
+    "Package.extract.path": "a path in the package: the package is not a file of the node",
+    "Image.file.path": "a path in the layers of the image: the image is not a file of the node",
+    "Image.extract.path": "a path in the layers of the image: the image is not a file of the node",
+    "Limits.path_refusal.path": "the check of the limits itself",
+    "Node.replace_file.path": "a write: read_only refuses it; allowed_file_paths limits the reads (docs/limits.md)",
+    "Node.restore_file.path": "a write: read_only refuses it; allowed_file_paths limits the reads (docs/limits.md)",
+}
+
+
+def path_params() -> list[tuple[str, str]]:
+    """The (method, parameter) pairs of each public method with a parameter named path, paths, files or
+    remote. Raises nothing."""
+    return [
+        (n, p.name) for n in public_calls.public_names() for p in public_calls.parameters(n) if p.name in PATH_PARAMS
+    ]
+
+
+@pytest.mark.parametrize(("name", "param"), path_params())
+def test_a_path_of_the_caller_meets_the_file_limits(name: str, param: str) -> None:
+    if f"{name}.{param}" in NOT_A_NODE_PATH:
+        return
+    value = [OUTSIDE] if param in ("paths", "files") else OUTSIDE
+    done = public_calls.attempt(name, {param: value}, limits=PATH_LIMITS)
+    assert isinstance(done.error, Refused), f"{name}({param}={value!r}): {done.error!r}"
+    assert not any(OUTSIDE in str(c) for c in done.calls), f"{name}: the path goes out: {done.calls}"
+
+
+def test_not_a_node_path_has_only_real_parameters() -> None:
+    assert sorted(set(NOT_A_NODE_PATH) - {f"{n}.{p}" for n, p in path_params()}) == []

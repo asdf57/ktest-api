@@ -66,10 +66,11 @@ class Ansible:
 
         Raises:
             TypeError: inventory is not a str, project_dir is not a str or None, or limits is not a Limits or
-                None."""
+                None.
+            InvalidValue: project_dir is "": give a directory, or None for the directory of the inventory."""
         self.limits = Limits() if limits is None else _values.instance(limits, Limits, "limits")
         self.inventory_path = abs_path(_values.text(inventory, "inventory"))
-        project = _values.optional_text(project_dir, "project_dir")
+        project = _values.optional_filter(project_dir, "project_dir")
         self.project_dir = abs_path(project) if project else os.path.dirname(self.inventory_path)
         self._playbook = ansible_command("ansible-playbook")
 

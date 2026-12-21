@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, override
 import yaml
 
 from . import _stderr, _values
-from ._json import dig, field_dict, field_int, field_list, items, plain
+from ._json import dig, field_dict, field_int, field_list, items, json_object, plain
 from ._util import raw_data
 from .device import Device, colon_pairs, device_at, raise_if_gone
 from .errors import CommandFailed, Error, InvalidValue, JSONError, NotFound
@@ -555,10 +555,12 @@ def parse_iptables_save(text: str) -> dict[str, list[str]]:
     """Read the iptables-save output of one table.
 
     Returns:
-        The rules by chain. A chain with no rules has an empty list.
+        The rules by chain. A chain with no rules has an empty list. Empty text gives {}: the nft backend of
+        iptables-save writes nothing for a table that nftables does not have.
 
     Raises:
-        Nothing."""
+        JSONError: a line has a wrong form: not a comment ("#"), a table ("*"), a chain (":"), a rule
+            ("-A ") or COMMIT."""
     chains: dict[str, list[str]] = {}
     for line in text.splitlines():
         if line.startswith(":"):
@@ -566,6 +568,8 @@ def parse_iptables_save(text: str) -> dict[str, list[str]]:
         elif line.startswith("-A "):
             chain, _, rule = line[3:].partition(" ")
             chains.setdefault(chain, []).append(rule)
+        elif not (line.startswith(("#", "*")) or line in ("COMMIT", "")):
+            raise JSONError(f"iptables-save: a line of a wrong form: {line[:100]!r}")
     return chains
 
 
@@ -628,10 +632,13 @@ class NftRuleset:
             The NftRuleset. An empty ruleset gives empty lists.
 
         Raises:
-            JSONError: the output has a wrong form, for example a handle that is not a number.
+            JSONError: the output has a wrong form, for example no list "nftables", or a handle that is not
+                a number.
             TypeError: raw is not a bool. Nothing runs."""
         _values.boolean(raw, "raw")
         what = "nft -j list ruleset"
+        if not isinstance(json_object(obj, what).get("nftables"), list):
+            raise JSONError(f"{what}: the output has no list nftables: {str(obj)[:100]!r}")
         objects = field_list(obj, what, "nftables")
         rules = [_nft_rule(o["rule"], what) for o in objects if isinstance(o.get("rule"), dict)]
         counts = collections.Counter((r.family, r.table, r.chain) for r in rules)
@@ -799,7 +806,8 @@ class NetNS:
             NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: iptables-save fails, or (in a pod) crictl fails.
-            JSONError: (in a pod) the output of crictl has a wrong form.
+            JSONError: a line of iptables-save has a wrong form, or (in a pod) the output of crictl has a wrong
+                form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         return parse_iptables_save(self.run(["iptables-save", "-t", _values.table(table)], sudo=True).stdout)
@@ -884,8 +892,9 @@ class NetNS:
                 crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time.
+            InvalidValue: ifname is "". Nothing runs.
             TypeError: ifname is not a str or None. Nothing runs."""
-        _values.optional_text(ifname, "ifname")
+        _values.optional_filter(ifname, "ifname")
         for interface in self.interfaces():
             if ifname is not None and interface.name != ifname:
                 continue
@@ -1571,9 +1580,10 @@ class ProbeResult:
             The Expectation.
 
         Raises:
+            InvalidValue: out, source or arrives_on is "".
             TypeError: out, source or arrives_on is not a str or None."""
         for value, what in ((out, "out"), (source, "source"), (arrives_on, "arrives_on")):
-            _values.optional_text(value, what)
+            _values.optional_filter(value, what)
         problems = []
         if out is not None and self.out_interface != out:
             problems.append(f"left through {self.out_interface or '?'}, not {out}")
@@ -1845,9 +1855,13 @@ class TcState:
             The filters. The list is empty if none matches.
 
         Raises:
-            InvalidValue: direction is not "ingress" or "egress"."""
+            InvalidValue: direction is not "ingress" or "egress", or kind is "".
+            TypeError: kind is not a str or None, or match is not a mapping or None."""
         if direction not in TC_DIRECTIONS:
             raise InvalidValue(f"tc direction {direction!r}: give ingress or egress")
+        _values.optional_filter(kind, "kind")
+        if match is not None:
+            _values.mapping(match, "match")
         found: list[TcFilter] = []
         for f in self.filters.get(direction, []):
             if kind is not None and f.kind != kind:
@@ -1882,7 +1896,9 @@ class TcState:
 
         Raises:
             InvalidValue: direction is not "ingress" or "egress".
-            TypeError: offloaded is not a bool. Nothing runs."""
+            TypeError: kind is not a str, match is not a mapping or None, or offloaded is not a bool. Nothing
+                runs."""
+        _values.text(kind, "kind")
         if offloaded is not None:
             _values.boolean(offloaded, "offloaded")
         found = self.find(direction, kind, match)
@@ -1905,7 +1921,8 @@ class TcState:
             The number of packets.
 
         Raises:
-            InvalidValue: direction is not "ingress" or "egress"."""
+            InvalidValue: direction is not "ingress" or "egress", or kind is "".
+            TypeError: kind is not a str or None, or match is not a mapping or None."""
         return sum(a.packets for f in self.find(direction, kind, match) for a in f.actions)
 
 

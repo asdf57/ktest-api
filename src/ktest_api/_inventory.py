@@ -153,8 +153,9 @@ def list_inventory(inventory: str, binary: str = "", cwd: str | None = None, exp
 def _well_formed(listing: dict[str, Any]) -> bool:
     """Returns True if the output of ansible-inventory has the form that the parsers read: each group is
     an object or null with lists of hosts and children and an object of vars, and _meta.hostvars is an
-    object of objects. Raises nothing."""
-    meta = listing.get("_meta") or {}
+    object of objects. ansible-inventory always writes _meta: an output without it has a wrong form. Raises
+    nothing."""
+    meta = listing.get("_meta")
     hostvars = meta.get("hostvars") or {} if isinstance(meta, dict) else None
     if not isinstance(hostvars, dict) or not all(isinstance(v or {}, dict) for v in hostvars.values()):
         return False

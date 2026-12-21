@@ -36,6 +36,7 @@ class ServiceEndpointsTest(unittest.TestCase):
     def test_the_conditions_follow_the_api(self) -> None:
         slices = [
             {
+                "metadata": {"name": "s"},
                 "ports": [{"name": "a"}],
                 "endpoints": [
                     {"addresses": ["10.0.0.1", "10.0.0.2"]},  # no conditions: ready and serving
@@ -45,7 +46,7 @@ class ServiceEndpointsTest(unittest.TestCase):
                 ],
             }
         ]
-        found = ServiceEndpoints.from_raw({"spec": {"clusterIP": "None"}}, slices)
+        found = ServiceEndpoints.from_raw({"metadata": {"name": "a"}, "spec": {"clusterIP": "None"}}, slices)
         self.assertEqual(
             found.endpoints[:3],
             [

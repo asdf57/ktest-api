@@ -115,8 +115,8 @@ Why:
 | `k8s.log_lines()`, `node.cri.log_lines()` | `Items[LogLine]` | the log is longer than `max_bytes` (the bytes include the time of each line) |
 | `node.file()` | `FileContent` | the file is longer than `max_bytes` |
 | `Shields.shields()`, `Shields.pods()` | `Items` | `limit` cut the list: the API has more objects |
-| `Concourse.builds()` | `Items` | Concourse sent `limit` builds |
-| `Concourse.build_log_lines()` | `LogLines` | `max_bytes` stopped the lines before the end of the log |
+| `Concourse.builds()` | `Items` | `limit` cut the list: the job has more builds |
+| `Concourse.build_log_lines()` | `LogLines` | the log is longer than `max_bytes` |
 
 `node.journal.entries()` and `kernel_problems()` give a `Journal`.
 It has no `truncated`: its size parameter is `tail`.
@@ -127,9 +127,11 @@ ktest-api finds a cut as follows:
 - For a pod log, ktest-api asks for one byte more (`limitBytes = max_bytes + 1`).
 - For a container log of crictl, ktest-api asks for one byte more (`--limit-bytes <max_bytes + 1>`).
 - For a file, ktest-api reads one byte more (`head -c <max_bytes + 1>`).
-- For a Concourse log, ktest-api reads the stream up to the next text or the end.
-- For `Concourse.builds()`, `truncated` is `True` when Concourse sends `limit` builds.
-  A job with exactly `limit` builds also gives `True`.
+- For a Concourse log, ktest-api stops after the line that goes over `max_bytes`.
+- For `Concourse.builds()`, ktest-api asks for one build more (`?limit=<limit + 1>`).
+
+Thus a source of exactly `limit` items or `max_bytes` bytes gives `truncated=False`.
+One item or one byte more gives `True`.
 
 `Items` is a list.
 A slice, a copy or `sorted()` of it is a plain list without `truncated`.

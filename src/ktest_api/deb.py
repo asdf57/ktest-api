@@ -415,14 +415,14 @@ def _apt_changes(action: str, value: str) -> list[AptChange]:
 
 def parse_apt_history(text: str, node: str = "", raw: bool = False) -> list[AptEvent]:
     """The events of the apt history logs (the text of history.log and its rotated files, one after
-    the other). A blank line ends a stanza. The function skips a stanza without Start-Date.
+    the other). A blank line ends a stanza.
     raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The events, newest first by Start-Date. Empty text gives [].
 
     Raises:
-        JSONError: a Start-Date or End-Date has a wrong form.
+        JSONError: a stanza has no Start-Date, or a Start-Date or End-Date has a wrong form.
         TypeError: raw is not a bool. Nothing runs."""
     _values.boolean(raw, "raw")
     events = []
@@ -432,8 +432,10 @@ def parse_apt_history(text: str, node: str = "", raw: bool = False) -> list[AptE
             key, sep, value = line.partition(": ")
             if sep:
                 fields[key.strip()] = value.strip()
-        if "Start-Date" not in fields:
+        if not stanza.strip():
             continue
+        if "Start-Date" not in fields:
+            raise JSONError(f"{node}: the apt history: a stanza without Start-Date: {stanza[:100]!r}")
         try:
             start = _apt_time(fields.get("Start-Date", ""))
             end = _apt_time(fields["End-Date"]) if "End-Date" in fields else None
@@ -626,7 +628,7 @@ class Dpkg:
             TypeError: raw is not a bool, or the pattern is not a str. Nothing runs.
             CommandFailed: dpkg-query exits with a code other than 0 and 1, for example if the node has no
                 dpkg.
-            JSONError: a line of dpkg-query has a wrong form.
+            JSONError: dpkg-query exits with 0 and prints no line, or a line has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         _values.boolean(raw, "raw")
@@ -634,6 +636,8 @@ class Dpkg:
         res = self._node.run(cmd, check=False)
         if res.rc not in (0, 1):  # 1: no package matches the pattern
             raise CommandFailed(self._node.name, shlex.join(cmd), res)
+        if res.rc == 0 and not res.stdout.strip():  # 0: a package matches, so dpkg-query prints its line
+            raise JSONError(f"{self._node.name}: {shlex.join(cmd)}: exit code 0 and no line")
         return parse_installed(res.stdout, raw)
 
     def package(self, name: str, raw: bool = False) -> "InstalledPackage | None":
@@ -649,7 +653,7 @@ class Dpkg:
             TypeError: raw is not a bool, or name is not a str. Nothing runs.
             CommandFailed: dpkg-query exits with a code other than 0 and 1, for example if the node has no
                 dpkg.
-            JSONError: a line of dpkg-query has a wrong form.
+            JSONError: dpkg-query exits with 0 and prints no line, or a line has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         _values.boolean(raw, "raw")
@@ -673,6 +677,7 @@ class Dpkg:
             TypeError: the path is not a str. Nothing runs.
             Refused: the limits refuse the path. Nothing runs.
             CommandFailed: dpkg-query exits with a code other than 0 and 1 ("no package").
+            JSONError: dpkg-query exits with 0, and no line of its output is about the path.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         why = self._node.limits.path_refusal(_values.absolute_path(path, "the path"), "allowed_file_paths")
@@ -682,10 +687,12 @@ class Dpkg:
         res = self._node.run(cmd, check=False)
         if res.rc not in (0, 1):
             raise CommandFailed(self._node.name, shlex.join(cmd), res)
-        for line in res.lines():
-            names, _, found = line.rpartition(": ")
+        lines = [line.rpartition(": ") for line in res.lines()]
+        for names, _, found in lines:
             if found == path and not names.startswith("diversion "):
                 return names.split(", ")[0]
+        if res.rc == 0 and not any(names.startswith("diversion ") for names, _, _ in lines):
+            raise JSONError(f"{self._node.name}: {shlex.join(cmd)}: no line about the path: {res.stdout[:200]!r}")
         return None
 
     def files(self, name: str) -> "list[str] | None":
@@ -730,7 +737,7 @@ class Dpkg:
             TypeError: raw is not a bool, package is not a str or None, or since is not a datetime or None.
                 Nothing runs.
             CommandFailed: find fails for a cause other than a missing /var/log/apt, or zcat fails.
-            JSONError: a date of the log has a wrong form.
+            JSONError: a stanza of the log has no Start-Date, or a date has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""
         _values.boolean(raw, "raw")

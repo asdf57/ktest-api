@@ -211,7 +211,8 @@ class Client:
             raise Refused(f"{method} {path}: the limits refuse it (read_only)")
         start = time.monotonic()
         if deadline.expired():
-            raise WaitTimeout(f'{method.title()} "{self.host}{path}": an answer', WaitResult(False, 0.0, None))
+            state = "not sent: the time ran out before the request"
+            raise WaitTimeout(f'{method.title()} "{self.host}{path}": an answer', WaitResult(False, 0.0, state))
         headers = {"Accept": "application/json, */*"}
         if body is not None:
             headers["Content-Type"] = content_type
@@ -352,11 +353,12 @@ class Client:
     def get(self, deadline: Deadline, ref: Ref) -> JSON | None:
         """Returns the object, or None if the API answers 404 (no object, or no namespace). Raises
         Refused, InvalidValue or KubeError (an unknown kind) as _mapping() does. Raises StatusError for each other
-        error answer, and Unreachable, WaitTimeout and JSONError as request() does."""
+        error answer, and Unreachable, WaitTimeout and JSONError as request() does, and JSONError if the
+        object has no metadata.name."""
         m = self._mapping(deadline, ref.api_version, ref.kind)
         try:
             obj: JSON = self.request(deadline, "GET", self._url(m, ref.namespace, ref.name))
-            return obj
+            return api_object(obj, ref.kind)[0]
         except (KubeError, Unreachable) as e:
             if is_not_found(e):
                 return None

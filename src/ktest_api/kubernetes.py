@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, get_args
 
 from . import _values
-from ._json import api_object, field_dict, field_int, field_list, field_values, plain
+from ._json import api_object, field_dict, field_int, field_list, field_values, json_object, plain
 from ._kube import NODE_CONFIGZ, NODE_STATS, ListOptions, Ref, applyable, decode, is_not_found
 from ._kube import Client as KubeClient
 from ._proc import Deadline
@@ -216,8 +216,11 @@ class NodeUsage:
             The NodeUsage. A missing value is None. A missing list is [].
 
         Raises:
-            JSONError: a field has a wrong type, for example a value that is not a number."""
-        node = field_dict(obj, "stats summary", "node")
+            JSONError: the summary is not a JSON object, has no node.nodeName, or a field has a wrong type,
+                for example a value that is not a number."""
+        node = field_dict(json_object(obj, "stats summary"), "stats summary", "node")
+        if not isinstance(node.get("nodeName"), str) or not node.get("nodeName"):
+            raise JSONError(f"stats summary: no node.nodeName: {str(obj)[:100]!r}")
         what = f"stats summary of {node.get('nodeName') or '?'}"
         return cls(
             node=str(node.get("nodeName") or ""),
@@ -293,7 +296,10 @@ class Health:
             The Health.
 
         Raises:
-            JSONError: a line that starts with "[+]" or "[-]" has a wrong form."""
+            JSONError: a line that starts with "[+]" or "[-]" has a wrong form.
+            TypeError: ready, live or raw is not a bool."""
+        _values.boolean(ready, "ready")
+        _values.boolean(live, "live")
         checks = _health_checks("readyz", readyz) + _health_checks("livez", livez)
         return cls(ready, live, checks, raw=raw_data(raw, {"readyz": readyz, "livez": livez}))
 
@@ -362,9 +368,10 @@ class KubeletConfig:
             The KubeletConfig. A missing field has its empty value.
 
         Raises:
-            JSONError: a field has a wrong type, for example a maxPods that is not a number."""
+            JSONError: the answer is not a JSON object, or a field has a wrong type, for example a maxPods
+                that is not a number."""
         what = f"configz of the kubelet of {node}"
-        c = field_dict(obj, what, "kubeletconfig")
+        c = field_dict(json_object(obj, what), what, "kubeletconfig")
         return cls(
             node=node,
             cgroup_driver=str(c.get("cgroupDriver") or ""),
@@ -1023,7 +1030,7 @@ class Kubernetes:
             InvalidValue: an apiVersion, a kind, a name or a namespace has a wrong form.
             TypeError: a part is not a str, or the name is None.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
-            JSONError: the answer of the API is not a JSON object.
+            JSONError: the answer of the API is not a JSON object, or has no metadata.name.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.object_ref(api_version, kind, name, namespace)

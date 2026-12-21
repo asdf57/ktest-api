@@ -129,6 +129,18 @@ def has_line(stderr: str, line: str) -> bool:
     return line in stderr.splitlines()
 
 
+def cri_not_found(rc: int, stderr: str) -> bool:
+    """Tell if crictl failed with the gRPC code NotFound: says(rc, stderr, CRI_NOT_FOUND). Each crictl version
+    from v1.11 uses it for a missing ID.
+
+    Returns:
+        True if it did, else False.
+
+    Raises:
+        Nothing."""
+    return says(rc, stderr, CRI_NOT_FOUND)
+
+
 def unknown_mlx_setting(rc: int, text: str) -> str | None:
     """The firmware setting that mstconfig does not find, from its output.
 

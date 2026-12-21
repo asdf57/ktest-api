@@ -128,13 +128,24 @@ def field_values(raw: Any, what: str, *path: str) -> list[Any]:
     return _at(raw, what, path, list)
 
 
+def json_object(raw: Any, what: str) -> dict[str, Any]:
+    """Returns raw if it is a JSON object (a dict). what names the source in the error. Raises JSONError if raw is
+    not an object, for example None or a str."""
+    if not isinstance(raw, dict):
+        raise JSONError(f"{what}: the data is not a JSON object: {str(raw)[:100]!r}")
+    return raw
+
+
 def api_object(raw: Any, kind: str) -> tuple[dict[str, Any], str]:
     """Returns the API object and its name for an error message, for example "Pod demo/a". kind is the
-    kind if the object does not tell it. Raises JSONError if raw is not an object."""
+    kind if the object does not tell it. Raises JSONError if raw is not an object, or has no metadata.name
+    (each API object has a name)."""
     kind = str(dig(raw, "kind", default=kind))
     namespace = dig(raw, "metadata", "namespace", default="")
     name = dig(raw, "metadata", "name", default="?")
     what = f"{kind} {namespace}/{name}" if namespace else f"{kind} {name}"
     if not isinstance(raw, dict):
         raise JSONError(f"{kind}: the API object is not a JSON object: {str(raw)[:100]!r}")
+    if not isinstance(dig(raw, "metadata", "name"), str) or not name:
+        raise JSONError(f"{kind}: the API object has no metadata.name: {str(raw)[:100]!r}")
     return raw, what

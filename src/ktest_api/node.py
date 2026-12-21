@@ -330,12 +330,15 @@ def parse_df(text: str, raw: bool = False) -> "list[Filesystem]":
         One Filesystem for each line. Output with only the header gives [].
 
     Raises:
-        JSONError: a line has fewer fields, a number of a wrong form, or a mount point and a source that
-            the column of the header does not separate.
+        JSONError: the first line is not the header (it has no "Filesystem"), or a line has fewer fields, a
+            number of a wrong form, or a mount point and a source that the column of the header does not
+            separate.
         TypeError: raw is not a bool. Nothing runs."""
     _values.boolean(raw, "raw")
     lines = text.splitlines()
     column = lines[0].find("Filesystem") if lines else -1
+    if column < 0:
+        raise JSONError(f"df: the output has no header line: {text[:100]!r}")
     found = []
     for line in lines[1:]:
         try:
@@ -1060,6 +1063,7 @@ class Node:
         Raises:
             Refused: the limit refuses the path or its real path.
             CommandFailed: realpath fails for a cause other than "No such file" or "Not a directory".
+            JSONError: the output of realpath is not one absolute path.
             Unreachable: SSH does not reach the node.
             WaitTimeout: realpath does not end in time."""
         if self.limits.path_patterns(limit) is None:
@@ -1171,6 +1175,7 @@ class Node:
             TypeError: sudo is not a bool, or the path is not a str. Nothing runs.
             Refused: the limits refuse the path (realpath does not run) or the real path.
             CommandFailed: realpath fails for another cause, for example no access.
+            JSONError: the output of realpath is not one absolute path.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         _values.boolean(sudo, "sudo")
@@ -1187,10 +1192,14 @@ class Node:
     def _resolve(self, path: str, sudo: bool) -> str | None:
         """Returns the real path of `realpath -e -- <path>`, or None if the path does not exist (the stderr
         has "No such file" or "Not a directory"). It checks no limit. Raises CommandFailed if realpath fails
-        for another cause, and Unreachable or WaitTimeout from SSH."""
+        for another cause, JSONError if its output is not an absolute path, and Unreachable or WaitTimeout
+        from SSH."""
         res = self.run(["realpath", "-e", "--", path], check=False, sudo=sudo)
         if res.ok:
-            return res.stdout.strip()
+            real = res.stdout.strip()
+            if not real.startswith("/") or "\n" in real:
+                raise JSONError(f"{self.name}: realpath -e -- {path}: not an absolute path: {res.stdout[:200]!r}")
+            return real
         if path_not_there(res.rc, res.stderr):
             return None
         raise CommandFailed(self.name, f"realpath -e -- {path}", res)
@@ -1209,7 +1218,7 @@ class Node:
             InvalidValue: `comm` is not a valid regexp. Nothing runs.
             TypeError: raw is not a bool, or `comm` is not a str. Nothing runs.
             CommandFailed: ps fails.
-            JSONError: a line of ps has a wrong form.
+            JSONError: ps prints no line (ps itself is a process), or a line of ps has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         _values.boolean(raw, "raw")
@@ -1218,8 +1227,11 @@ class Node:
         except re.error as e:
             raise InvalidValue(f"{self.name}: processes({comm!r}): not a valid regexp: {e}") from e
         found: builtins.list[Process] = []
+        lines = self.run(["ps", "-eo", "pid=,ppid=,etimes=,stat=,comm:15=,args="], sudo=False).lines()
+        if not lines:
+            raise JSONError(f"{self.name}: ps: no line: ps itself is a process")
         # comm has at most 15 characters, but it can contain spaces: ps pads it to 15.
-        for line in self.run(["ps", "-eo", "pid=,ppid=,etimes=,stat=,comm:15=,args="], sudo=False).lines():
+        for line in lines:
             try:
                 pid, ppid, age, state, rest = line.split(None, 4)
                 name, cmdline = rest[:15].rstrip(), rest[15:].strip()
@@ -1247,7 +1259,7 @@ class Node:
         Raises:
             CommandFailed: df exits with a code other than 0. The one exception is the exit code 1 with at
                 least one mount, when each stderr line is about one mount.
-            JSONError: a line of df has a wrong form.
+            JSONError: the output of df has no header line, or a line has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time, for example if a mount does not answer.
             TypeError: raw is not a bool. Nothing runs."""
@@ -1310,8 +1322,10 @@ class NodeGroup(builtins.list[Node]):
             The results of fn, in the order of the nodes.
 
         Raises:
+            TypeError: fn is not a function. Nothing runs.
             The first exception of fn, in the order of the nodes, after all calls end. It can be of any
             class. Its notes tell the other nodes that failed."""
+        _values.function(fn, "fn")
         if not self:
             return []
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(self), thread_name_prefix="ktest-run") as pool:
@@ -1507,6 +1521,7 @@ class Nodes:
             The results of fn, in the order of the nodes.
 
         Raises:
+            TypeError: fn is not a function. Nothing runs.
             The first exception of fn, in the order of the nodes (see NodeGroup.run)."""
         return NodeGroup(self._nodes).run(fn)
 

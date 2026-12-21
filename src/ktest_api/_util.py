@@ -125,5 +125,5 @@ def raw_data[T](raw: bool, data: T) -> T | None:
         data if raw is True, else None.
 
     Raises:
-        Nothing."""
-    return data if raw else None
+        TypeError: raw is not a bool."""
+    return data if _values.boolean(raw, "raw") else None

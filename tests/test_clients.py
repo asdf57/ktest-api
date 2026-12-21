@@ -82,7 +82,7 @@ class _Concourse(http.server.BaseHTTPRequestHandler):
         _Concourse.paths.append(self.path)
         if self.headers["Authorization"] != "Bearer " + TOKEN:
             self.reply(401, b"not authorized")
-        elif self.path == BUILD.rstrip("/") + "?limit=2":
+        elif self.path.startswith(BUILD.rstrip("/") + "?limit="):  # the job has 4 builds
             self.reply(200, BUILDS.encode())
         elif self.path in (BUILD + "12", BUILD + "12.2"):
             self.reply(200, json.dumps({"id": 40 if self.path.endswith("12") else 42}).encode())
@@ -132,10 +132,13 @@ class ConcourseTest(unittest.TestCase):
 
     def test_the_builds_of_a_job_newest_first(self) -> None:
         ci = Concourse(self.url, username="ktest", password="good")
-        builds = ci.builds("deploy", "unit", limit=2)
+        builds = ci.builds("deploy", "unit", limit=4)
         assert builds is not None
-        self.assertTrue(builds.truncated)  # limit=2 and the job has more builds
-        self.assertEqual(_Concourse.paths, [BUILD.rstrip("/") + "?limit=2"])
+        self.assertFalse(builds.truncated)  # the job has 4 builds
+        self.assertEqual(_Concourse.paths, [BUILD.rstrip("/") + "?limit=5"])
+        cut = ci.builds("deploy", "unit", limit=3)
+        assert cut is not None
+        self.assertEqual((len(cut), cut.truncated), (3, True))
         self.assertEqual(
             [(b.name, b.status) for b in builds],
             [("13", "started"), ("12.1", "succeeded"), ("12", "failed"), ("11", "pending")],

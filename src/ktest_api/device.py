@@ -19,9 +19,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from . import _stderr, _values
 from ._json import dig, field_dict, field_list, items
-from ._stderr import path_not_there
+from ._stderr import NO_PATH, only, path_not_there
 from ._util import Duration, raw_data
-from .errors import CommandFailed, JSONError, NotFound
+from .errors import CommandFailed, InvalidValue, JSONError, NotFound
 
 if TYPE_CHECKING:
     from .node import Node
@@ -177,12 +177,16 @@ class Device:
             NotFound: the device does not exist any more: its sysfs path is not there.
             InvalidValue: the bus or the address has a wrong form. Nothing runs.
             CommandFailed: ls fails for another cause, for example no access, or `stat` fails.
+            JSONError: a line of ls is not an interface name.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         argv = ["ls", "-1", "--", f"{self._path()}/net"]
         res = self.node.run(argv, check=False)
         if res.ok:
-            return res.lines()
+            try:
+                return [_values.ifname(name) for name in res.lines()]
+            except InvalidValue as e:
+                raise JSONError(f"{self.node.name}: {shlex.join(argv)}: {e}") from e
         if path_not_there(res.rc, res.stderr):
             raise_if_gone(self.node, self._path(), f"the device {self.address}")
             return []
@@ -537,7 +541,7 @@ def device_at(node: "Node", path: str, raw: bool = False) -> Device | None:
 
     Raises:
         CommandFailed: find or grep fails.
-        JSONError: the numa_node of the device is not a number.
+        JSONError: the output of find has a wrong form, or the numa_node of the device is not a number.
         Unreachable: SSH does not reach the node.
         WaitTimeout: a command does not end in time."""
     found = read_devices(node, [path], raw)
@@ -556,17 +560,26 @@ def read_devices(node: "Node", paths: list[str], raw: bool = False) -> list[Devi
     Raises:
         CommandFailed: find fails for a cause other than a path that does not exist ("No such file" or
             "Not a directory"), or grep fails (an exit code above 2).
-        JSONError: the numa_node of a device is not a number.
+        JSONError: the output of find has a wrong form, or the numa_node of a device is not a number.
         Unreachable: SSH does not reach the node.
         WaitTimeout: a command does not end in time."""
     if not paths:
         return []
-    argv = ["find", *[p + part for p in paths for part in DEVICE_PARTS], "-maxdepth", "0", "-printf", "%p\t%l\n"]
+    starts = [p + part for p in paths for part in DEVICE_PARTS]
+    argv = ["find", *starts, "-maxdepth", "0", "-printf", "%p\t%l\n"]
     links = node.run(argv, check=False)
-    missing_only = all(path_not_there(links.rc, line) for line in links.stderr.splitlines())
-    if links.rc not in (0, 1) or not missing_only:
+    # Exit code 1: a path does not exist. Each line of the stderr must tell it: an empty stderr tells nothing.
+    clean = links.rc == 0 and not links.stderr.strip()
+    if not (clean or (links.rc == 1 and only(links.rc, links.stderr, NO_PATH))):
         raise CommandFailed(node.name, f"find <{len(argv) - 4} sysfs paths> -maxdepth 0", links)
-    found = [p for p in paths if f"{p}\t" in links.stdout]
+    lines = [line.partition("\t") for line in links.stdout.splitlines()]
+    printed = {start for start, _, _ in lines}
+    # Each line is "<a path>\t<its link>". Exit code 0: each path exists, so find prints at least one line.
+    if not all(tab for _, tab, _ in lines) or (links.rc == 0 and not lines):
+        raise JSONError(
+            f"{node.name}: find <{len(starts)} sysfs paths>: an output of a wrong form: {links.stdout[:200]!r}"
+        )
+    found = [p for p in paths if p in printed]
     if not found:
         return []
     argv = ["grep", "-s", "-H", "-e", "", "--", *[f"{p}/numa_node" for p in found]]

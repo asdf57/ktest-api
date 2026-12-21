@@ -42,7 +42,7 @@ class K8sNodeTest(unittest.TestCase):
         self.assertEqual(status.os_image, "")
 
     def test_a_cordoned_node(self) -> None:
-        self.assertTrue(K8sNode.from_raw({"spec": {"unschedulable": True}}).unschedulable)
+        self.assertTrue(K8sNode.from_raw({"metadata": {"name": "w1"}, "spec": {"unschedulable": True}}).unschedulable)
 
 
 class WrongTypeTest(unittest.TestCase):

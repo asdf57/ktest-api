@@ -327,7 +327,7 @@ class Cri:
             if max_bytes is None or len(data) <= max_bytes:
                 return LogText(data.decode(), False)
             return LogText(data[:max_bytes].decode(errors="ignore"), True)
-        if _not_found(res):
+        if _stderr.cri_not_found(res.rc, res.stderr):
             return None
         raise CommandFailed(self.node.name, shlex.join(argv), res)
 
@@ -377,7 +377,7 @@ class Cri:
         if res.rc == 0:
             lines, truncated = log_lines([res.stdout, res.stderr], max_bytes)
             return Items(lines, truncated)
-        if _not_found(res):
+        if _stderr.cri_not_found(res.rc, res.stderr):
             return None
         raise CommandFailed(self.node.name, shlex.join(argv), res)
 
@@ -539,7 +539,7 @@ class Cri:
         if res.rc == 0:
             return res
         code, stderr = exec_status(res.stderr)
-        if code is None and _not_found(res):
+        if code is None and _stderr.cri_not_found(res.rc, res.stderr):
             raise NotFound(f"{self.node.name}: crictl exec: no container {cid}")
         if code is None:
             raise CommandFailed(self.node.name, cmd, res)
@@ -580,7 +580,7 @@ class Cri:
         WaitTimeout from node.run."""
         res = self.node.run(["crictl", *args], check=False, sudo=True)
         if res.rc != 0:
-            if missing_ok and _not_found(res):
+            if missing_ok and _stderr.cri_not_found(res.rc, res.stderr):
                 return 0.0, None
             raise CommandFailed(self.node.name, shlex.join(["crictl", *args]), res)
         date = self.node.run(["date", "+%s.%N"]).stdout
@@ -600,7 +600,7 @@ class Cri:
         res = self.node.run(["crictl", *args], check=False, sudo=True)
         if res.ok:
             return True
-        if _not_found(res):
+        if _stderr.cri_not_found(res.rc, res.stderr):
             if ignore_not_found:
                 return False
             raise NotFound(f"{self.node.name}: crictl {args[0]}: no ID {args[-1]}: {res.stderr.strip()[:300]}")
@@ -867,12 +867,6 @@ def _cid(item: "Container | Sandbox | str", what: str) -> str:
     if not isinstance(item, str):
         raise TypeError(f"{what} must be a Container, a Sandbox or a str, not {type(item).__name__}")
     return _values.runtime_id(item)
-
-
-def _not_found(res: "Result") -> bool:
-    """Tell if crictl failed with the gRPC code NotFound: each version from v1.11 uses it for a missing ID.
-    Returns True if it did. Raises nothing."""
-    return _stderr.says(res.rc, res.stderr, _stderr.CRI_NOT_FOUND)
 
 
 def _since_or_none(value: Any, boot: float, what: str) -> float | None:

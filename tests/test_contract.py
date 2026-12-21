@@ -7,18 +7,25 @@ without an entry fails test_the_table_lists_each_public_method. An entry runs it
 fake clients of _fake.py, and a local HTTP server for the clients of other systems. A case that
 cannot run against the fakes is static: the entry tells why."""
 
+import ast
+import dataclasses
 import hashlib
 import http.server
 import inspect
 import json
+import pathlib
 import re
 import shlex
+import subprocess
 import threading
+import types
+import typing
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, override
 from unittest import mock
 
+import public_calls
 import pytest
 from _fake import Fake, FakeSSH, fake_platform
 from test_docs import public_functions
@@ -32,6 +39,7 @@ from ktest_api import (
     InvalidValue,
     JSONError,
     KubeNotFound,
+    Kubernetes,
     Limits,
     Node,
     NotFound,
@@ -43,10 +51,13 @@ from ktest_api import (
     Result,
     StatusError,
     Unreachable,
+    Wait,
+    WaitResult,
     WaitTimeout,
     errors,
     shields,
 )
+from ktest_api import _kube as kube
 from ktest_api import _ssh as ssh
 from ktest_api._inventory import Node as SiteNode
 from ktest_api._proc import Completed, Deadline
@@ -125,9 +136,11 @@ POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "sp
 LOST_POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "spec": {"nodeName": "gone"}})
 PENDING = {"metadata": {"name": "a", "namespace": "n"}, "status": {"phase": "Pending"}}
 NODES = [SiteNode("w1", "10.0.0.3", in_cluster=True)]
+# A sysfs path that is not there: the device or the interface is gone.
 NO_PATH = {
-    "stat -L": fails("stat: cannot statx: No such file or directory")
-}  # a sysfs path that is not there: the device or the interface is gone
+    "stat -L": fails("stat: cannot statx: No such file or directory"),
+    "find": fails("find: the path: No such file or directory"),
+}
 
 
 class Exec:
@@ -502,7 +515,11 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Interface.device": Entry(
         "question",
-        missing=Case(lambda e: eth(e).device(), run({"ip -j -d addr": ok(IP_ADDR)}), None),
+        missing=Case(
+            lambda e: eth(e).device(),
+            run({"ip -j -d addr": ok(IP_ADDR), "find": fails("find: '/sys/class/net/eth0/device': No such file")}),
+            None,
+        ),
         gone=Case(lambda e: eth(e).device(), run({"ip -j -d addr": ok(IP_ADDR), **NO_PATH}), NotFound),
         failure=Case(lambda e: eth(e).device(), run({"ip -j -d addr": ok(IP_ADDR), "find": DENIED}), CommandFailed),
     ),
@@ -778,7 +795,7 @@ CONTRACT: dict[str, Entry] = {
         "action",
         static="a wait has no object to miss: it waits until the state comes",
         failure=Case(lambda e: e.p.wait.node_ready("w1", timeout=0.05), expect=WaitTimeout),
-        unchecked=Case(lambda e: e.p.wait.node_ready("w1", timeout=0.05, check=False).ok, expect=False),
+        unchecked=Case(lambda e: e.p.wait.node_ready("w1", timeout=0.05, check=False), expect=RETURNS),
     ),
     "Wait.pods_settled": Entry(
         "action",
@@ -787,9 +804,9 @@ CONTRACT: dict[str, Entry] = {
             lambda e: e.p.wait.pods_settled("w1", timeout=0.05, interval=0.01), {"k8s_list": [PENDING]}, WaitTimeout
         ),
         unchecked=Case(
-            lambda e: e.p.wait.pods_settled("w1", timeout=0.05, interval=0.01, check=False).ok,
+            lambda e: e.p.wait.pods_settled("w1", timeout=0.05, interval=0.01, check=False),
             {"k8s_list": [PENDING]},
-            False,
+            RETURNS,
         ),
     ),
     "Wait.pods_ready": Entry(
@@ -799,9 +816,9 @@ CONTRACT: dict[str, Entry] = {
             lambda e: e.p.wait.pods_ready("n", timeout=0.05, interval=0.01), {"k8s_list": [PENDING]}, WaitTimeout
         ),
         unchecked=Case(
-            lambda e: e.p.wait.pods_ready("n", timeout=0.05, interval=0.01, check=False).ok,
+            lambda e: e.p.wait.pods_ready("n", timeout=0.05, interval=0.01, check=False),
             {"k8s_list": [PENDING]},
-            False,
+            RETURNS,
         ),
         bad=Case(lambda e: e.p.wait.pods_ready("n", min_count=-1), expect=InvalidValue),
     ),
@@ -908,7 +925,7 @@ CONTRACT: dict[str, Entry] = {
             NotFound,
         ),
         failure=Case(lambda e: w1(e).run("false"), run({"false": fails("")}), CommandFailed),
-        unchecked=Case(lambda e: w1(e).run("false", check=False).rc, run({"false": fails("")}), 1),
+        unchecked=Case(lambda e: w1(e).run("false", check=False), run({"false": fails("")}), RETURNS),
         bad=Case(lambda e: w1(e).run(["ls"], cwd="/tmp"), expect=InvalidValue),
     ),
     "Node.boot_id": Entry(
@@ -984,16 +1001,22 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Node.processes": Entry(
         "question",
-        missing=Case(lambda e: w1(e).processes("^nosuch$"), expect=[]),
+        missing=Case(
+            lambda e: w1(e).processes("^nosuch$"), run({"ps -eo": ok("  1  0 99 Ss systemd        /sbin/init\n")}), []
+        ),
         failure=Case(lambda e: w1(e).processes("x"), run({"ps -eo": DENIED}), CommandFailed),
         corrupt=Case(lambda e: w1(e).processes("x"), run({"ps -eo": ok("x y\n")}), JSONError),
         bad=Case(lambda e: w1(e).processes("("), expect=InvalidValue),
     ),
     "Node.filesystems": Entry(
         "question",
-        missing=Case(lambda e: w1(e).filesystems(), run({"df": ok("header\n")}), []),
+        missing=Case(
+            lambda e: w1(e).filesystems(),
+            run({"df": ok("Type 1B-blocks Used Avail Inodes IUsed Mounted on Filesystem\n")}),
+            [],
+        ),
         failure=Case(lambda e: w1(e).filesystems(), run({"df": DENIED}), CommandFailed),
-        corrupt=Case(lambda e: w1(e).filesystems(), run({"df": ok("header\nx y\n")}), JSONError),
+        corrupt=Case(lambda e: w1(e).filesystems(), run({"df": ok("Type Mounted on Filesystem\nx y\n")}), JSONError),
     ),
     "Node.certificate": Entry(
         "question",
@@ -1059,7 +1082,11 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Systemd.unit_timeline": Entry(
         "question",
-        missing=Case(lambda e: w1(e).systemd.unit_timeline(), expect=[]),
+        missing=Case(
+            lambda e: w1(e).systemd.unit_timeline(),
+            run({"list-units": ok("init.scope loaded active running System\n"), "show": ok("Id=init.scope\n")}),
+            [],
+        ),
         failure=Case(lambda e: w1(e).systemd.unit_timeline(), run({"list-units": DENIED}), CommandFailed),
     ),
     # Network namespaces
@@ -1067,7 +1094,7 @@ CONTRACT: dict[str, Entry] = {
         "action",
         gone=Case(lambda e: pod_netns(e).run(["true"]), NO_SANDBOX, NotFound),
         failure=Case(lambda e: w1(e).netns.run(["false"]), run({"false": fails("")}), CommandFailed),
-        unchecked=Case(lambda e: w1(e).netns.run(["false"], check=False).rc, run({"false": fails("")}), 1),
+        unchecked=Case(lambda e: w1(e).netns.run(["false"], check=False), run({"false": fails("")}), RETURNS),
     ),
     "NetNS.iptables": Entry(
         "question",
@@ -1228,9 +1255,9 @@ CONTRACT: dict[str, Entry] = {
             CommandFailed,
         ),
         unchecked=Case(
-            lambda e: w1(e).cri.exec("c1", ["false"], check=False).rc,
+            lambda e: w1(e).cri.exec("c1", ["false"], check=False),
             run({"crictl": fails("command terminated with exit code 1")}),
-            1,
+            RETURNS,
         ),
         refused=Case(lambda e: w1(e).cri.exec("c1", ["true"], check=False), expect=Refused),
     ),
@@ -1381,6 +1408,20 @@ def test_each_entry_follows_the_rules() -> None:
     assert not wrong, wrong
 
 
+# --- C5: check=False gives the Result or the WaitResult of the failure -----------------------------------------
+
+# The actions with check= whose check=False value is not a Result or a WaitResult, and why.
+CHECK_FALSE_VALUE = {"Wait.until": "it gives the last value of fn (None or False): fn gives the result, not ktest-api"}
+
+
+def test_each_action_with_check_has_an_unchecked_case() -> None:
+    found = [n for n, fn, _ in public_functions() if "check" in inspect.signature(fn).parameters]
+    assert "Node.run" in found
+    missing = [n for n in found if n not in CONTRACT or CONTRACT[n].unchecked is None]
+    assert missing == [], f"add an unchecked case (check=False on a failure) to CONTRACT: {missing}"
+    assert sorted(set(CHECK_FALSE_VALUE) - set(found)) == []
+
+
 def all_cases() -> Iterator[Any]:
     for name, entry in CONTRACT.items():
         for what in CASES:
@@ -1447,6 +1488,8 @@ def check_case(name: str, what: str, case: Case, url: str, ssh_class: type[FakeS
         with pytest.raises(Error) as caught:
             consume(case.call(env))
         assert isinstance(caught.value, case.expect), f"{name}: {caught.value!r}"
+        if isinstance(caught.value, WaitTimeout):  # C9: the last state that the call saw
+            assert caught.value.result.state is not None, f"{name}: a WaitTimeout with no state"
         assert documented(name, type(caught.value)), f"{name}: its Raises: does not name {type(caught.value).__name__}"
         if what == "refused":
             assert [m for m, _ in fake.calls if m != "node_list"] == [], f"{name}: a refused call sends {fake.calls}"
@@ -1455,6 +1498,9 @@ def check_case(name: str, what: str, case: Case, url: str, ssh_class: type[FakeS
     result = consume(case.call(env))
     if case.expect is not RETURNS:
         assert result == case.expect
+    if what == "unchecked" and name not in CHECK_FALSE_VALUE:
+        assert isinstance(result, (Result, WaitResult)), f"{name}(check=False) gives {result!r}"
+        assert result.ok is False, f"{name}(check=False): the failure gives {result!r}"
     if what == "missing":
         assert fits(name, result), f"{name}: the return type does not allow {result!r}"
 
@@ -1516,3 +1562,545 @@ def test_the_coverage() -> None:
     static_only = [n for n, e in CONTRACT.items() if e.static and not any(getattr(e, c) for c in CASES)]
     print(f"{len(CONTRACT)} public methods; {len(run_cases)} with cases; {len(static_only)} static only")
     assert len(run_cases) + len(static_only) + sum(1 for e in CONTRACT.values() if e == OTHER) == len(CONTRACT)
+
+
+# --- C1: None for a collection only where the thing can be missing (R1) -------------------------------------
+
+# The questions about the items of a thing that may not exist: None if the thing does not exist, [] if it has no
+# items. Each other question that returns a collection gives [] (or {}) for no items, never None.
+ITEMS_OF_A_THING: dict[str, str] = {
+    "Device.vfs": "a device that is not a PF has no VFs",
+    "Dpkg.files": "a package that is not installed",
+    "NetNS.fdb": "an interface that is not there",
+    "Nodes.group": "a group that is not in the inventory",
+    "Nodes.others": "a node that is not there",
+    "Nodes.group_vars": "a group that is not in the inventory",
+    "Kubernetes.log_lines": "a pod or a container that is not there",
+    "Cri.log_lines": "a container that is not there",
+    "Concourse.builds": "a pipeline or a job that is not there",
+    "Concourse.build_log_lines": "a build that is not there",
+    "Concourse.build_log_tail": "a build that is not there",
+    "Kubernetes.get": "an object that is not there",
+    "Limits.path_patterns": "no limit: None is no limit, () allows no path",
+    "Interface.features": "the driver does not support the question (R2)",
+    "Interface.rings": "the driver does not support the question (R2)",
+    "Interface.channels": "the driver does not support the question (R2)",
+    "Interface.coalesce": "the driver does not support the question (R2)",
+    "Interface.pause": "the driver does not support the question (R2)",
+    "Interface.module": "the driver does not support the question (R2)",
+}
+
+
+def returns_none_and_a_collection(fn: Callable[..., Any]) -> bool:
+    """Tells if the return type of a function is a union of None and a collection: a list, a tuple, a dict, a
+    mapping, or a class that is a list or a dict (Items, NodeGroup). Raises nothing."""
+    module = inspect.getmodule(fn)
+    names = {**vars(ktest_api), **(vars(module) if module else {})}
+    hint = typing.get_type_hints(fn, globalns=names).get("return")
+    if typing.get_origin(hint) not in (typing.Union, types.UnionType) or type(None) not in typing.get_args(hint):
+        return False
+    for arg in typing.get_args(hint):
+        origin = typing.get_origin(arg) or arg
+        if inspect.isclass(origin) and issubclass(origin, (list, tuple, dict, Mapping, LogLines)):
+            return True
+    return False
+
+
+def test_none_for_a_collection_only_where_the_thing_can_be_missing() -> None:
+    found = {name for name, fn, _ in public_functions() if returns_none_and_a_collection(fn)}
+    assert sorted(found - set(ITEMS_OF_A_THING)) == [], "a collection gives [] for no items, not None (R1)"
+    assert sorted(set(ITEMS_OF_A_THING) - found) == [], "ITEMS_OF_A_THING has a name that does not return None"
+
+
+# --- C2: output of a wrong form gives JSONError, never an empty answer --------------------------------------
+
+# The answers of a wrong form. Each node command (exit code 0), each Kubernetes request and each HTTP request of
+# the question gets one of them. The real parsers run: the SSH client, the Kubernetes client and the HTTP
+# clients of ktest-api.
+GARBAGE = ("", "garbage\n", "{}", "[]", '{"x": 1}', '[{"x": 1}]')
+
+# The answers whose empty result is a real answer, and why: "Class.method" and the garbage texts.
+IP_JSON = ("ip -j and bridge -j print [] or nothing for no items (Result.json_list)", ("", "[]"))
+NO_TIME = "a line with no time before the first time is not a line of the container: result.log_lines skips it"
+REAL_EMPTY: dict[str, tuple[tuple[str, ...], str]] = {
+    "Concourse.builds": (("[]",), "a job with no build"),
+    "Cri.log_lines": (GARBAGE, NO_TIME),
+    "Kubernetes.log_lines": (GARBAGE, NO_TIME),
+    "Cri.logs": (("",), "a container that wrote nothing"),
+    "Kubernetes.logs": (("",), "a container that wrote nothing"),
+    "Device.interfaces": (("",), "ls of the net directory of a device with no interface prints nothing"),
+    "Device.vfs": (("",), "a PF with no interface has no VF"),
+    "Node.devices": (("",), "ls of /sys/class/net with no interface prints nothing"),
+    "Dpkg.files": (("",), "dpkg-query -L of a package with no files prints no path"),
+    "Dpkg.history": (("",), "find prints no file: the node has no apt history"),
+    "NetNS.iptables": (
+        ("",),
+        "the nft backend of iptables-save writes nothing for a table that nftables does not have",
+    ),
+    "NetNS.sockets": (("",), "ss -H prints nothing when the namespace has no socket"),
+    "Node.kernel_cmdline": (("",), "an empty /proc/cmdline: the kernel booted with no parameters"),
+    "Node.kernel_modules": (("",), "an empty /proc/modules: the kernel has no loaded module"),
+    "NodeJournal.boots": (("",), "journalctl prints nothing when the journal has no boot"),
+    "NodeJournal.entries": (("",), "journalctl prints nothing when no entry matches"),
+    "NodeJournal.kernel_problems": (("",), "journalctl prints nothing when no entry matches"),
+    **{
+        f"NetNS.{q}": (IP_JSON[1], IP_JSON[0])
+        for q in ("address_of", "fdb", "interface", "interfaces", "neighbors", "route_rules", "routes")
+    },
+}
+
+# The kinds that the discovery answer of the Kubernetes client has, with their scope.
+K8S_KINDS = {
+    "Pod": True,
+    "Node": False,
+    "Event": True,
+    "Namespace": False,
+    "Service": True,
+    "EndpointSlice": True,
+    "Deployment": True,
+    "DaemonSet": True,
+    "StatefulSet": True,
+    "Shield": True,
+    "CustomResourceDefinition": False,
+}
+DISCOVERY = json.dumps(
+    {"resources": [{"name": k.lower() + "s", "kind": k, "namespaced": n} for k, n in K8S_KINDS.items()]}
+).encode()
+
+
+def is_empty(value: Any) -> bool:
+    """Tells if a value is an empty answer: None, "", 0, False, an empty collection, or a typed object whose
+    fields (not raw) are all empty. Raises nothing."""
+    if value is None or value is False or (isinstance(value, (int, float)) and value == 0):
+        return True
+    if isinstance(value, (str, bytes, list, tuple, dict)):
+        return len(value) == 0
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        fields = [getattr(value, f.name) for f in dataclasses.fields(value) if f.name != "raw"]
+        return all(is_empty(f) for f in fields)
+    return False
+
+
+class GarbageExec(Exec):
+    """The answer of the fake SSH client: the successful answers of the case table, and the garbage for each
+    other command."""
+
+    def __init__(self, table: Mapping[str, Result | Exception], text: str) -> None:
+        super().__init__({k: v for k, v in table.items() if isinstance(v, Result) and v.rc == 0})
+        self.text = text
+
+    @override
+    def __call__(self, cmd: str | list[str], **_: object) -> Result:
+        line = shlex.join(cmd) if isinstance(cmd, list) else cmd
+        found = next((v for k, v in self.table.items() if k in line), None)
+        return found if isinstance(found, Result) else Result(0, self.text, "", 0.0)
+
+
+class GarbageSSH(FakeSSH):
+    """The fake SSH client with the real boot_id(): it reads the boot ID with a node command."""
+
+    @override
+    def boot_id(self, _deadline: Deadline, n: Any) -> str:
+        return ssh.Client.boot_id(self, _deadline, n)  # ty: ignore[invalid-argument-type]
+
+
+def kube_send(text: str) -> Callable[..., tuple[int, bytes]]:
+    """The replacement of the transport of the Kubernetes client: the discovery answer for a discovery path,
+    the garbage for each other request. Raises nothing."""
+    return lambda _client, _deadline, _method, path, *_a, **_k: (
+        200,
+        DISCOVERY if path.startswith(("/api/", "/apis/")) and path.count("/") <= 3 else text.encode(),
+    )
+
+
+class GarbageHTTP(http.server.BaseHTTPRequestHandler):
+    """An HTTP server that answers each request with the text of the server: a Concourse token for the token
+    path."""
+
+    def do_GET(self) -> None:
+        self.answer()
+
+    def do_POST(self) -> None:
+        self.answer()
+
+    def answer(self) -> None:
+        assert isinstance(self.server, GarbageServer)
+        body = '{"access_token": "t"}' if self.path.endswith("/sky/issuer/token") else self.server.text
+        data = body.encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    @override
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+
+class GarbageServer(http.server.ThreadingHTTPServer):
+    text = ""
+
+
+@pytest.fixture(scope="module", name="garbage_server")
+def fixture_garbage_server() -> Iterator[GarbageServer]:
+    server = GarbageServer(("127.0.0.1", 0), GarbageHTTP)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture(scope="module", name="kubeconfig")
+def fixture_kubeconfig(tmp_path_factory: pytest.TempPathFactory) -> str:
+    path = tmp_path_factory.mktemp("kube") / "kubeconfig"
+    cluster = {"server": "http://127.0.0.1:1"}
+    user = {"token": "x"}
+    context = {"cluster": "fake", "user": "fake"}
+    path.write_text(
+        json.dumps(
+            {
+                "apiVersion": "v1",
+                "kind": "Config",
+                "current-context": "fake",
+                "clusters": [{"name": "fake", "cluster": cluster}],
+                "users": [{"name": "fake", "user": user}],
+                "contexts": [{"name": "fake", "context": context}],
+            }
+        )
+    )
+    return str(path)
+
+
+# The questions with no failure case in CONTRACT: the call that gets the garbage.
+GARBAGE_CALLS: dict[str, Case] = {
+    "Ansible.inventory": Case(lambda e: Ansible("/nonexistent/hosts.yaml").inventory()),
+    "Ansible.group_vars": Case(lambda e: Ansible("/nonexistent/hosts.yaml").group_vars()),
+}
+
+# The questions that read no source, and why: they get no garbage.
+NO_SOURCE: dict[str, str] = {
+    "KernelCmdline.get": "reads the parameters in memory",
+    "KernelCmdline.has": "reads the parameters in memory",
+    "Device.mlx": "runs nothing: the driver of the device in memory tells it",
+    "Nodes.get": "reads the nodes of the site in memory",
+    "Nodes.others": "reads the nodes of the site in memory",
+    "Platform.node": "reads the nodes of the site in memory",
+    "Limits.path_patterns": "reads the limits in memory",
+    "Limits.path_refusal": "reads the limits in memory",
+    "Node.reachable": "the answer is the exit code of ssh: the output does not count",
+}
+
+
+def garbage_cases() -> Iterator[Any]:
+    """A pytest param for each garbage answer of each question of CONTRACT that reads a source: the call of its
+    failure case, or of GARBAGE_CALLS. Raises nothing."""
+    for name, entry in CONTRACT.items():
+        case = entry.failure or GARBAGE_CALLS.get(name)
+        if entry.kind == "question" and case is not None:
+            for text in GARBAGE:
+                yield pytest.param(name, text, case, id=f"{name}-{text!r}")
+
+
+def test_each_question_that_reads_a_source_gets_the_garbage() -> None:
+    covered = {p.values[0] for p in garbage_cases()}
+    questions = {n for n, e in CONTRACT.items() if e.kind == "question"}
+    assert sorted(questions - covered - set(NO_SOURCE)) == [], "add a call to GARBAGE_CALLS, or a reason to NO_SOURCE"
+    assert sorted(set(NO_SOURCE) & covered) == [], "NO_SOURCE has a question that gets the garbage"
+
+
+@pytest.mark.parametrize(("name", "text", "case"), list(garbage_cases()))
+def test_garbage_gives_json_error(
+    name: str, text: str, case: Case, garbage_server: GarbageServer, kubeconfig: str
+) -> None:
+    fake = Fake()
+    fake.answers["node_list"] = lambda **_: NODES
+    table = case.answers.get("exec")
+    fake.answers["exec"] = GarbageExec(table.table if isinstance(table, Exec) else {}, text)
+    p = fake_platform(fake, ssh=GarbageSSH)
+    p.k8s = Kubernetes(kubeconfig)
+    p.wait = Wait(p.k8s)
+    p.nodes._ansible = Ansible("/nonexistent/hosts.yaml")  # noqa: SLF001  # the real parser of ansible-inventory
+    garbage_server.text = text
+    env = Env(p, f"127.0.0.1:{garbage_server.server_address[1]}")
+    texts, reason = REAL_EMPTY.get(name, ((), ""))
+    inventory_output = subprocess.CompletedProcess([], 0, text.encode(), b"")
+    with (
+        mock.patch.object(kube.Client, "_send", kube_send(text)),
+        mock.patch("ktest_api._inventory.subprocess.run", return_value=inventory_output),
+    ):
+        try:
+            result = consume(case.call(env))
+        except (JSONError, RegistryError, DebError):
+            return
+        except Exception as e:  # noqa: BLE001  # the test reports each other exception
+            pytest.fail(f"{name} with {text!r}: {type(e).__name__}: {e}")
+    assert not is_empty(result) or (text in texts and reason), f"{name} with {text!r} gives the empty answer {result!r}"
+
+
+# --- C3: a failed command with no message, and a missing tool, raise CommandFailed --------------------------
+
+# The (method, variant) pairs whose answer to a failed command is documented, and why. variant is "rc1" (exit
+# code 1, an empty stderr) or "rc127" (exit code 127, the stderr of the case).
+DPKG_EXIT = "dpkg-query exits with 1 for no package or no path (dpkg-query(1)): the exit code tells it"
+GREP_EXIT = "grep -H ^ exits with 1 when no file has a line (grep(1)): each file is empty"
+DOCUMENTED_EXIT: dict[str, str] = {
+    **{f"Dpkg.{q}:rc1": DPKG_EXIT for q in ("files", "package", "package_of", "packages")},
+    "Node.sysctl:rc1": GREP_EXIT,
+    "Node.conntrack:rc1": GREP_EXIT + ", and an empty count raises JSONError",
+    "Mlx.config:rc1": "mstconfig writes its errors to the stdout: the stdout of the case tells the unknown setting",
+}
+
+
+def with_answer(case: Case, replace: Callable[[Result], Result]) -> Case | None:
+    """The case with each failed node command answered by replace(result). None if the case has no failed node
+    command. Raises nothing."""
+    table = case.answers.get("exec")
+    if not isinstance(table, Exec):
+        return None
+    if not any(isinstance(v, Result) and v.rc != 0 for v in table.table.values()):
+        return None
+    new = {k: replace(v) if isinstance(v, Result) and v.rc != 0 else v for k, v in table.table.items()}
+    return Case(case.call, {**case.answers, "exec": Exec(new)}, case.expect)
+
+
+def exit_cases() -> Iterator[Any]:
+    """A pytest param for each question of CONTRACT with a failed node command in a missing, gone or failure
+    case: the command fails with exit code 1 and an empty stderr, or with exit code 127. Raises nothing."""
+    variants: dict[str, Callable[[Result], Result]] = {
+        "rc1": lambda r: Result(1, r.stdout, "", 0.0),
+        "rc127": lambda r: Result(127, r.stdout, r.stderr or "sh: 1: tool: not found", 0.0),
+    }
+    for name, entry in CONTRACT.items():
+        if entry.kind != "question":
+            continue
+        for what in ("missing", "gone", "failure"):
+            source = getattr(entry, what)
+            for variant, replace in variants.items():
+                case = with_answer(source, replace) if source is not None else None
+                if case is not None:
+                    yield pytest.param(name, variant, case, id=f"{name}-{what}-{variant}")
+
+
+def node_questions() -> list[str]:
+    """The questions of CONTRACT whose first call that goes out is a node command. Raises nothing."""
+    return [n for n, e in CONTRACT.items() if e.kind == "question" and first_call(n) == "exec"]
+
+
+def first_call(name: str) -> str:
+    """The first call of a method that goes out ("exec", "k8s_get", ...), or "" if none. Raises nothing."""
+    try:
+        done = public_calls.attempt(name, {})
+    except (KeyError, StopIteration):
+        return ""
+    return done.calls[0][0] if done.calls else ""
+
+
+# The node questions with no failed node command in CONTRACT, and why.
+NO_EXIT_CASE: dict[str, str] = {
+    "Node.reachable": "a failed command is the answer False: the question asks if a command can run",
+}
+
+
+def test_each_node_question_gets_the_exit_codes() -> None:
+    covered = {p.values[0] for p in exit_cases()}
+    missing = sorted(set(node_questions()) - covered - set(NO_EXIT_CASE))
+    assert missing == [], f"add a failure case with a failed node command to CONTRACT: {missing}"
+
+
+@pytest.mark.parametrize(("name", "variant", "case"), list(exit_cases()))
+def test_a_failed_command_tells_nothing(name: str, variant: str, case: Case, url: str) -> None:
+    if f"{name}:{variant}" in DOCUMENTED_EXIT:
+        return
+    fake = Fake()
+    fake.answers["node_list"] = lambda **_: NODES
+    for method, value in case.answers.items():
+        fake.answers[method] = value if callable(value) else (lambda v=value, **_: v)
+    env = Env(fake_platform(fake), url)
+    with pytest.raises(Error) as caught:
+        consume(case.call(env))
+    assert isinstance(caught.value, (CommandFailed, NotFound)), f"{name} {variant}: {caught.value!r}"
+
+
+# --- C3: one module reads the text of a failed command ---------------------------------------------------
+
+SRC = pathlib.Path(ktest_api.__file__).parent
+TEXT_METHODS = frozenset({"startswith", "endswith", "lower", "upper", "casefold", "find", "index", "count"})
+MATCH_METHODS = frozenset({"search", "match", "fullmatch", "findall", "finditer"})
+
+# The functions outside _stderr.py that read a stderr text, and why. They tell no answer.
+STDERR_READERS: dict[str, str] = {
+    "_ssh.remove_noise": "removes the lines of ssh and sudo from each stderr (docs/errors.md): it tells no answer",
+}
+
+
+def mentions_stderr(node: ast.AST) -> bool:
+    """Tells if an expression reads a stderr: a name or an attribute with "stderr" in it. The module _stderr is
+    not a stderr. Raises nothing."""
+    for part in ast.walk(node):
+        if isinstance(part, ast.Name) and "stderr" in part.id and part.id != "_stderr":
+            return True
+        if isinstance(part, ast.Attribute) and "stderr" in part.attr:
+            return True
+    return False
+
+
+def stderr_tests(tree: ast.AST) -> Iterator[ast.AST]:
+    """The text tests of a stderr in a module: `in`, a str method (startswith, lower, ...) or a regexp match.
+    Raises nothing."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare) and any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
+            if any(mentions_stderr(n) for n in (node.left, *node.comparators)):
+                yield node
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            attr = node.func.attr
+            if attr in TEXT_METHODS and mentions_stderr(node.func.value):
+                yield node
+            if attr in MATCH_METHODS and any(mentions_stderr(a) for a in node.args):
+                yield node
+
+
+def function_at(tree: ast.Module, line: int) -> str:
+    """The name of the function or the method at a line of a module ("" at the top level). Raises nothing."""
+    found = ""
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.lineno <= line <= (node.end_lineno or 0):
+            found = node.name
+    return found
+
+
+def test_only_the_stderr_module_reads_the_text_of_a_failed_command() -> None:
+    found = []
+    for path in sorted(SRC.glob("*.py")):
+        if path.name == "_stderr.py":
+            continue
+        tree = ast.parse(path.read_text())
+        for node in stderr_tests(tree):
+            where = f"{path.stem}.{function_at(tree, getattr(node, 'lineno', 0))}"
+            if where not in STDERR_READERS:
+                found.append(f"{path.name}:{getattr(node, 'lineno', 0)} ({where})")
+    assert not found, f"put the test of the stderr text in ktest_api._stderr: {found}"
+
+
+# --- C7: one sudo default for each kind of data (docs/commands.md) ------------------------------------------
+
+COMMANDS_DOC = (pathlib.Path(__file__).parent.parent / "docs" / "commands.md").read_text()
+
+# The kind of data of each method with a sudo parameter. Each method of one kind has one default.
+SUDO_DATA: dict[str, str] = {
+    "Node.run": "a command of the caller",
+    "NetNS.run": "a command of the caller",
+    "Node.file": "a file of the node",
+    "Node.has_file": "a file of the node",
+    "Node.real_path": "a file of the node",
+    "Node.certificate": "a file of the node",
+    "Systemd.boot_timeline": "a file of the node",
+    "NodeJournal.entries": "the journal",
+    "NodeJournal.boots": "the journal",
+    "NodeJournal.kernel_problems": "the journal",
+}
+
+# The first word of a method in docs/commands.md, and its class.
+DOC_OBJECTS = {
+    "node.systemd": "Systemd",
+    "node.journal": "NodeJournal",
+    "node.dpkg": "Dpkg",
+    "node.cri": "Cri",
+    "node": "Node",
+    "netns": "NetNS",
+    "Interface": "Interface",
+    "Mlx": "Mlx",
+}
+
+
+def doc_names(text: str) -> list[str]:
+    """The public names of the methods in a text of docs/commands.md, for example "Systemd.unit" for
+    `node.systemd.unit()`. A list such as "`node.journal.entries()`, `boots()`" gives each method. Raises
+    nothing."""
+    found = []
+    last = ""
+    for call in re.findall(r"`([\w.]+)\(\)`", text):
+        obj, _, method = call.rpartition(".")
+        last = DOC_OBJECTS.get(obj, last) if obj else last
+        found.append(f"{last}.{method}")
+    return found
+
+
+def doc_section(title: str) -> str:
+    """The text of a section of docs/commands.md, from its title to the next title. Raises nothing."""
+    return COMMANDS_DOC.split(title, 1)[1].split("\n#", 1)[0]
+
+
+def sudo_calls(name: str) -> list[bool]:
+    """The sudo flag of each node command of a method, with an empty answer for each command. Raises
+    nothing."""
+    done = public_calls.attempt(name, {}, stop=False)
+    return [bool(c.get("sudo")) for m, c in done.calls if m == "exec"]
+
+
+def test_one_sudo_default_for_each_kind_of_data() -> None:
+    defaults = {
+        name: inspect.signature(fn).parameters["sudo"].default
+        for name, fn, _ in public_functions()
+        if "sudo" in inspect.signature(fn).parameters
+    }
+    assert sorted(defaults) == sorted(SUDO_DATA), "give each method with a sudo parameter a kind of data"
+    for kind in set(SUDO_DATA.values()):
+        found = {defaults[n] for n, k in SUDO_DATA.items() if k == kind}
+        assert len(found) == 1, f"{kind}: more than one sudo default: {found}"
+
+
+def test_the_sudo_table_of_the_docs_has_each_default() -> None:
+    table = doc_section("### Questions with a sudo parameter")
+    rows = [line for line in table.splitlines() if line.startswith("| `")]
+    in_docs = {n: "`sudo=True`" in row.split("|")[2] for row in rows for n in doc_names(row.split("|")[1])}
+    for name, fn, _ in public_functions():
+        if name in in_docs:
+            assert inspect.signature(fn).parameters["sudo"].default is in_docs[name], name
+    questions = {n for n in SUDO_DATA if CONTRACT[n].kind == "question"}
+    assert sorted(questions - set(in_docs)) == [], "add the question to the sudo table of docs/commands.md"
+
+
+def fixed_sudo_questions() -> list[str]:
+    """The questions with a fixed sudo in docs/commands.md: the listed ones, and each question of node.cri.
+    Raises nothing."""
+    listed = doc_names(doc_section("### Questions with a fixed sudo"))
+    cri = [n for n, e in CONTRACT.items() if n.startswith("Cri.") and e.kind == "question"]
+    return sorted({n for n in listed if not n.startswith("Cri.")} | set(cri))
+
+
+@pytest.mark.parametrize("name", fixed_sudo_questions())
+def test_a_question_with_a_fixed_sudo_uses_sudo(name: str) -> None:
+    assert "sudo" not in inspect.signature(public_calls.function(name)).parameters
+    found = sudo_calls(name)
+    # The first command reads the data. A Cri question then reads the clock of the node as the SSH user.
+    assert found and found[0], f"{name}: the sudo flags of its commands: {found}"
+
+
+@pytest.mark.parametrize("name", doc_names(doc_section("### Questions that read as the SSH user")))
+def test_a_question_that_reads_as_the_ssh_user_uses_no_sudo(name: str) -> None:
+    found = sudo_calls(name)
+    assert found and not any(found), f"{name}: the sudo flags of its commands: {found}"
+
+
+# --- C9: each WaitTimeout and each failed WaitResult tells the last state ------------------------------------
+
+
+def wait_results(tree: ast.AST) -> Iterator[ast.Call]:
+    """The calls WaitResult(...) of a module whose ok is not True and whose state is None or missing. Raises
+    nothing."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "WaitResult":
+            given = {k.arg: k.value for k in node.keywords} | dict(zip(("ok", "elapsed", "state"), node.args))
+            done, state = given.get("ok"), given.get("state")
+            if isinstance(done, ast.Constant) and done.value is True:
+                continue
+            if state is None or (isinstance(state, ast.Constant) and state.value is None):
+                yield node
+
+
+def test_each_failed_wait_result_has_a_state() -> None:
+    found = []
+    for path in sorted(SRC.glob("*.py")):
+        tree = ast.parse(path.read_text())
+        found += [f"{path.name}:{node.lineno}" for node in wait_results(tree)]
+    assert found == [], f"give the WaitResult of a failure the last state that the call saw: {found}"

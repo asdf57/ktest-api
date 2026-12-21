@@ -112,7 +112,9 @@ class PodTest(unittest.TestCase):
         self.assertEqual([(c.name, c.state, c.restarts) for c in pod.containers], [("app", "", 0)])  # no status yet
 
     def test_empty_and_wrong_fields(self) -> None:
-        pod = Pod.from_raw({})
+        with self.assertRaises(JSONError):  # each API object has a name
+            Pod.from_raw({})
+        pod = Pod.from_raw({"metadata": {"name": "a"}})
         self.assertEqual((pod.owner, pod.node_selector, pod.tolerations, pod.containers), (None, {}, [], []))
         self.assertEqual((pod.start_time, pod.qos_class, pod.priority_class, pod.unschedulable), ("", "", "", None))
         for bad in (

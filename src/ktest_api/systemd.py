@@ -62,7 +62,11 @@ class BootTimeline:
             end - start, or None if one of them is None.
 
         Raises:
-            Nothing."""
+            TypeError: start or end is not a number or None.
+            InvalidValue: start or end is NaN."""
+        for value, what in ((start, "start"), (end, "end")):
+            if value is not None:
+                _values.real_number(value, what)
         if start is None or end is None:
             return None
         return end - start
@@ -89,14 +93,16 @@ _UNIT_PROPS = (
 
 def _units(out: str, raw: bool) -> dict[str, Unit | None]:
     """Returns the units in the output of `systemctl show -p _UNIT_PROPS`, by their Id. A unit that is not
-    found has None. It skips a block with no Id. raw=True: .raw holds the properties. Else .raw is None.
-    Raises JSONError for a number of a wrong form."""
+    found has None. raw=True: .raw holds the properties. Else .raw is None. Raises JSONError for a block with
+    no Id, and for a number of a wrong form."""
     found: dict[str, Unit | None] = {}
     for block in out.split("\n\n"):
+        if not block.strip():
+            continue
         p = _props(block)
         name = p.get("Id")
         if not name:
-            continue
+            raise JSONError(f"systemctl show: a block with no Id: {block[:100]!r}")
         if p.get("LoadState") == "not-found":
             found[name] = None
             continue
@@ -328,13 +334,15 @@ class Systemd:
 
         Raises:
             CommandFailed: systemctl fails.
-            JSONError: a value of systemctl has a wrong form.
+            JSONError: list-units gives no unit, or a value of systemctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time.
             TypeError: raw is not a bool. Nothing runs."""
         _values.boolean(raw, "raw")
         listed = self._node.run(["systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager"]).lines()
         names = [line.split()[0] for line in listed if line.strip()]
+        if not names:  # systemd always has units, for example -.mount and init.scope
+            raise JSONError(f"{self._node.name}: systemctl list-units: no unit")
         out = self._node.run(["systemctl", "show", *_props_args(raw), "--", *names]).stdout
         found = [u for u in _units(out, raw).values() if u is not None]
         started = [u for u in found if u.activating is not None or u.active is not None]

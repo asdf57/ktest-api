@@ -126,13 +126,13 @@ It cannot send only a part.
   Use it for a large log.
 - `LogLines.close()` stops the download.
   The end of the loop also stops it.
-- `build_log_lines(..., max_bytes=n)` stops after the line that reaches `n` bytes.
+- `build_log_lines(..., max_bytes=n)` stops after the line that goes over `n` bytes.
   Each line counts its UTF-8 bytes and 1 for the line end.
   The last line is complete, so the lines can have some bytes more than `n`.
-- `LogLines.truncated` is `True` if `max_bytes` stopped the lines before the end of the log.
+- `LogLines.truncated` is `True` if the log has more than `n` bytes.
+  A log of exactly `n` bytes gives `False`, as for each other `max_bytes`.
   It is valid after the loop.
-- The read does not wait for more text after the limit.
-  Thus a log that ends exactly at the limit also gives `True`.
+- The read does not wait for more text after the line that goes over the limit.
 - `build_log_tail()` reads all the stream, but it keeps only the last lines in memory.
 
 The text is the log of all the steps in their order, as Concourse gives it, with its color codes.

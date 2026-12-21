@@ -32,7 +32,7 @@ from typing import Any
 import httpx
 
 from ktest_api import ConcourseError, InvalidValue, Items, JSONError, _http, _values
-from ktest_api._json import field_dict, field_int
+from ktest_api._json import field_dict, field_int, json_object
 from ktest_api._util import Duration, raw_data, seconds
 
 # The client ID and secret of fly. Concourse accepts them for the password grant. They are public.
@@ -64,7 +64,8 @@ class Build:
             The Build. A missing text is "". A missing time is None.
 
         Raises:
-            JSONError: the object has no id, or a number has a wrong type."""
+            JSONError: the object is not a JSON object, has no id, or a number has a wrong type."""
+        json_object(obj, "concourse: build")
         what = f"concourse: build {str(obj.get('name') or '?')[:50]}"
         if obj.get("id") is None:
             raise JSONError(f"{what}: the build has no id")
@@ -101,14 +102,15 @@ class Concourse:
 
     def builds(self, pipeline: str, job: str, limit: int | None = None, raw: bool = False) -> "Items[Build] | None":
         """The builds of a job of the team, newest first: GET
-        /api/v1/teams/<team>/pipelines/<pipeline>/jobs/<job>/builds. With limit, Concourse sends at most
-        limit builds. Without limit, Concourse uses its default page size.
+        /api/v1/teams/<team>/pipelines/<pipeline>/jobs/<job>/builds. With limit, the method asks for one build
+        more (?limit=<limit + 1>) and gives at most limit builds. Without limit, Concourse uses its default page
+        size.
         raw=True: .raw holds the object of Concourse. Else .raw is None.
 
         Returns:
             The builds, as Items, or None if the pipeline or the job does not exist (Concourse answers
             404). A job with no builds gives []. .truncated is True if limit cut the list (Concourse sent
-            at least limit builds), else False.
+            the build more), else False.
 
         Raises:
             InvalidValue: limit is less than 1, or the pipeline or the job name is empty, ".", "..", longer than
@@ -125,7 +127,7 @@ class Concourse:
         pipeline, job = _segment(pipeline, "pipeline"), _segment(job, "job")
         team = urllib.parse.quote(self.team, safe="")
         path = f"/api/v1/teams/{team}/pipelines/{pipeline}/jobs/{job}/builds"
-        res = self._get(path + (f"?limit={limit}" if limit is not None else ""))
+        res = self._get(path + (f"?limit={limit + 1}" if limit is not None else ""))
         if res is None:
             return None
         what = f"concourse {self.url}: GET {path}"
@@ -133,7 +135,9 @@ class Concourse:
         if not isinstance(found, list) or not all(isinstance(b, dict) for b in found):
             raise JSONError(f"{what}: the answer is not a list of builds: {res.text[:200]!r}")
         builds = [Build.from_raw(b, raw) for b in found]
-        return Items(builds, truncated=limit is not None and len(builds) >= limit)
+        if limit is None or len(builds) <= limit:
+            return Items(builds, truncated=False)
+        return Items(builds[:limit], truncated=True)
 
     def build_log(self, pipeline: str, job: str, build: int, attempt: int = 0) -> str | None:
         """All the log text of a build of a job. attempt 0 is the build itself. attempt N is its Nth rerun
@@ -166,7 +170,7 @@ class Concourse:
         """The log lines of a build, one at a time, without the line end. The lines come as Concourse sends
         them, so the first lines come quickly also for a large log. Call close() to stop the download.
 
-        max_bytes: the lines stop after the line that reaches max_bytes, and the download stops. See
+        max_bytes: the lines stop after the line that goes over max_bytes, and the download stops. See
         LogLines for the count of the bytes and for truncated.
 
         Returns:
@@ -312,11 +316,11 @@ class LogLines:
 
     - close() stops the download. The end of the loop and the end of the log also stop it.
     - max_bytes: each line counts its UTF-8 bytes and 1 for the line end. The lines stop after the line
-      that reaches max_bytes. Thus the lines can have some bytes more than max_bytes: the last line is
+      that goes over max_bytes. Thus the lines can have some bytes more than max_bytes: the last line is
       complete.
-    - truncated is True if max_bytes stopped the lines before the end of the log. It is valid after the
-      loop. The read does not wait for more text after the limit: a log that ends exactly at the limit
-      also gives True. A loop that the caller stops early does not set it."""
+    - truncated is True if the log has more than max_bytes bytes: max_bytes stopped the lines. A log of
+      exactly max_bytes bytes gives False. It is valid after the loop. The read does not wait for more text
+      after the line that goes over the limit. A loop that the caller stops early does not set it."""
 
     def __init__(self, events: httpx.Response, timeout: float, max_bytes: int | None = None) -> None:
         """Keep the open event stream. timeout: the seconds for one read. It reads nothing. Raises nothing."""
@@ -345,7 +349,7 @@ class LogLines:
         self._lines.close()
 
     def _read(self, events: httpx.Response, timeout: float) -> Generator[str, None, None]:
-        """Yields the lines of the event stream. With max_bytes, it stops after the line that reaches
+        """Yields the lines of the event stream. With max_bytes, it stops after the line that goes over
         max_bytes, and sets truncated. It reads nothing after the limit: a build that still runs would
         block the read. It closes the stream at the end, or when the caller stops. Returns nothing at the
         end.
@@ -361,7 +365,7 @@ class LogLines:
                 for line in done:
                     yield line
                     size += len(line.encode()) + 1
-                    if self.max_bytes is not None and size >= self.max_bytes:
+                    if self.max_bytes is not None and size > self.max_bytes:
                         self.truncated = True
                         return
             if rest:

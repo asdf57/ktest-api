@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from . import _values
 from ._json import loads_dict, loads_list
 
 
@@ -131,9 +132,9 @@ class Items[T](builtins.list[T]):
     plain list without truncated."""
 
     def __init__(self, items: Iterable[T] = (), truncated: bool = False) -> None:
-        """Keep the items and the flag. Raises nothing."""
+        """Keep the items and the flag. Raises TypeError if truncated is not a bool."""
         super().__init__(items)
-        self._truncated = truncated
+        self._truncated = _values.boolean(truncated, "truncated")
 
     @property
     def truncated(self) -> bool:
@@ -154,8 +155,8 @@ class Handle:
 
     def __init__(self, restore: Callable[[], None] | None = None) -> None:
         """Keep the function that restores the old state. None makes a Handle whose undo() does nothing.
-        Raises nothing."""
-        self._restore = restore
+        Raises TypeError if restore is not a function or None."""
+        self._restore = restore if restore is None else _values.function(restore, "restore")
 
     def undo(self) -> None:
         """Restore the state from before the change. After an undo() that succeeds, a second undo() does

@@ -38,7 +38,7 @@ class ConcourseTest(unittest.TestCase):
 
     def test_max_bytes_stops_after_the_line_that_reaches_it(self) -> None:
         events = stream(event("aa\nbb\ncc\ndd\n") + "event: end\ndata: \n\n")
-        lines = LogLines(events, 5, max_bytes=6)
+        lines = LogLines(events, 5, max_bytes=5)
         self.assertEqual(list(lines), ["aa", "bb"])
         self.assertTrue(lines.truncated)
         self.assertTrue(events.is_closed)
@@ -48,7 +48,7 @@ class ConcourseTest(unittest.TestCase):
 
     def test_the_limit_reads_nothing_more(self) -> None:
         # _Broken breaks after its first event: a read after the limit would raise Unreachable.
-        cut = LogLines(stream(_Broken()), 5, max_bytes=2)
+        cut = LogLines(stream(_Broken()), 5, max_bytes=1)
         self.assertEqual(list(cut), ["1"])
         self.assertTrue(cut.truncated)
 

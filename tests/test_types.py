@@ -2,13 +2,16 @@
 type raises TypeError that names the parameter, and nothing runs. A wrong value raises InvalidValue."""
 
 import math
+import re
 import unittest
 from collections.abc import Callable
 from typing import Any, override
 
+import public_calls
+import pytest
 from _fake import Fake, SDKTestCase, fake_platform
 
-from ktest_api import Ansible, InvalidValue, Kubernetes, Limits, Platform, Pod, Refused, _values, seconds
+from ktest_api import Ansible, InvalidValue, JSONError, Kubernetes, Limits, Platform, Pod, _values, seconds
 from ktest_api._inventory import Node as SiteNode
 from ktest_api._json import plain
 from ktest_api.concourse import Concourse
@@ -438,31 +441,6 @@ class CallerValueTest(unittest.TestCase):
                     call(platform)
                 self.assertEqual([m for m, _ in fake.calls if m != "node_list"], [])
 
-    def test_read_only_refuses_a_write_first(self) -> None:
-        writes: list[tuple[str, Callable[[Any], object]]] = [
-            ("apply garbage", lambda p: p.k8s.apply("garbage: [")),
-            ("apply int", lambda p: p.k8s.apply(5)),
-            ("create_namespace", lambda p: p.k8s.create_namespace("BAD!")),
-            ("cordon", lambda p: p.k8s.cordon(5)),
-            ("uncordon", lambda p: p.k8s.uncordon("w1:1")),
-            ("patch", lambda p: p.k8s.patch("v1", "Pod", "a", "x", "n")),
-            ("set_labels", lambda p: p.k8s.set_labels("v1", "Node", "w1", "a=b")),
-            ("delete", lambda p: p.k8s.delete("v1", "Pod", "a", "n", ignore_not_found=1)),
-            ("scale", lambda p: p.k8s.scale("Deployment", "a", "n", "3")),
-            ("rollout_restart", lambda p: p.k8s.rollout_restart("Pod", "a", "n")),
-            ("cri.stop", lambda p: _w1(p).cri.stop("-x", grace="x")),
-            ("cri.exec", lambda p: _w1(p).cri.exec("c1", "ls", timeout="x")),
-            ("ansible.play", lambda p: p.ansible.play("x.yml", limit="", vars="x")),
-        ]
-        for name, call in writes:
-            fake = Fake()
-            fake.answers["node_list"] = lambda **_: NODES
-            platform = fake_platform(fake, Limits(read_only=True))
-            with self.subTest(name):
-                with self.assertRaises(Refused):
-                    call(platform)
-                self.assertEqual([m for m, _ in fake.calls if m != "node_list"], [])
-
 
 class ConstructorTest(unittest.TestCase):
     def test_a_constructor_checks_its_values(self) -> None:
@@ -534,3 +512,183 @@ class AnsiblePlayTest(unittest.TestCase):
         for call, error, message in rows:
             with self.subTest(message), self.assertRaisesRegex(error, message):
                 call()
+
+
+# --- C4: each parameter of each public method, found by its type --------------------------------------------
+
+# The wrong values of each kind of parameter (public_calls.kind_of). Each must raise TypeError that names the
+# parameter, or InvalidValue, before anything goes out.
+WRONG_VALUES: dict[str, tuple[Any, ...]] = {
+    "bool": ("no", 1),
+    "count": ("1", True, 1.5),
+    "number": ("5", True),
+    "datetime": ("2026",),
+    "mapping": ("a=b",),
+    "texts": ("str",),
+    "function": (5,),
+    "duration": ("x", -1),
+    "filter": ("",),
+}
+
+# The parameters that do not follow the rule of their kind, and why: "Class.method.param", or "Class()" for each
+# parameter of a constructor. Do not add a parameter here to hide a real violation: fix the code.
+NOT_CHECKED: dict[str, str] = {
+    "NetNS.run.stdin": 'the data for the stdin of the command, not a filter: "" is no data',
+    "LogLines()": "Concourse.build_log_lines() makes it: a caller does not",
+}
+
+
+def wrong_cases() -> list[Any]:
+    """A pytest param for each wrong value of each parameter of each public method and constructor. Raises
+    nothing."""
+    found = []
+    for name in [*public_calls.public_names(), *public_calls.constructors()]:
+        for p in public_calls.parameters(name):
+            kind = public_calls.kind_of(name, p.name)
+            values = list(WRONG_VALUES.get(kind, ()))
+            if kind in ("mapping", "texts") and not public_calls.accepts_none(name, p.name):
+                values.append(None)
+            if f"{name}.{p.name}" in NOT_CHECKED or name in NOT_CHECKED:
+                continue
+            found += [pytest.param(name, p.name, v, id=f"{name}.{p.name}={v!r}") for v in values]
+    return found
+
+
+@pytest.mark.parametrize(("name", "param", "value"), wrong_cases())
+def test_a_wrong_value_raises_before_a_call(name: str, param: str, value: Any) -> None:
+    done = public_calls.attempt(name, {param: value})
+    # The data of from_raw() comes from a source: a wrong form of it raises JSONError, as a wrong output does.
+    refusals = (
+        (TypeError, InvalidValue, JSONError)
+        if name.endswith(".from_raw") and param != "raw"
+        else (TypeError, InvalidValue)
+    )
+    assert isinstance(done.error, refusals), f"{name}({param}={value!r}): {done.error!r}"
+    if isinstance(done.error, TypeError):
+        assert f"{param} must be" in str(done.error), f"the TypeError does not name {param}: {done.error}"
+    assert not done.calls, f"{name}({param}={value!r}) goes out: {done.calls}"
+
+
+def test_the_harness_can_call_each_method_with_a_checked_parameter() -> None:
+    """Each public method with a parameter of a checked kind has an object and valid values in public_calls,
+    so its cases run. A new method needs them."""
+    missing = []
+    for name in [*public_calls.public_names(), *public_calls.constructors()]:
+        if not any(public_calls.kind_of(name, p.name) for p in public_calls.parameters(name)):
+            continue
+        done = public_calls.attempt(name, {})
+        if (
+            isinstance(done.error, (KeyError, StopIteration))
+            or isinstance(done.error, TypeError)
+            and "argument" in str(done.error)
+        ):
+            missing.append(f"{name}: {done.error!r}")
+    assert not missing, f"add a receiver or a value to tests/public_calls.py: {missing}"
+
+
+def test_not_checked_has_only_real_parameters() -> None:
+    names = {f"{n}.{p.name}" for n in public_calls.public_names() for p in public_calls.parameters(n)}
+    names |= set(public_calls.constructors())
+    assert sorted(set(NOT_CHECKED) - names) == []
+
+
+SELECTORS = ("label_selector", "field_selector")
+
+
+def selector_targets() -> list[tuple[str, str, str]]:
+    """The (method, parameter, valid value) of each parameter that goes into a label or a field selector of a
+    list call. The test finds them: it calls each method that calls the Kubernetes API with the valid value, and
+    looks for the value in the selectors that go out. Raises nothing."""
+    found = []
+    for name in public_calls.public_names():
+        first = public_calls.attempt(name, {})
+        if not first.calls or not first.calls[0][0].startswith("k8s_"):
+            continue
+        for p in public_calls.parameters(name):
+            if p.name in SELECTORS or p.name not in public_calls.VALUES:
+                continue
+            value = public_calls.VALUES[p.name]
+            if not isinstance(value, str):
+                continue
+            given = {
+                p.name: value,
+                **({"timeout": 0} if "timeout" in {q.name for q in public_calls.parameters(name)} else {}),
+            }
+            done = public_calls.attempt(name, given, stop=False)
+            if any(value in str(c.get(s) or "") for m, c in done.calls if m == "k8s_list" for s in SELECTORS):
+                found.append((name, p.name, value))
+    return found
+
+
+SELECTOR_TARGETS = selector_targets()
+
+
+def unescaped(text: str, char: str) -> int:
+    """The count of the char in the text without a backslash before it. Raises nothing."""
+    return len(re.findall(rf"(?<!\\){re.escape(char)}", text))
+
+
+def test_selector_targets_are_found() -> None:
+    names = {f"{n}.{p}" for n, p, _ in SELECTOR_TARGETS}
+    assert {"Kubernetes.pods.node", "Kubernetes.events.object_name", "Wait.pods_ready.node"} <= names, names
+
+
+@pytest.mark.parametrize(
+    ("name", "param", "value", "extra"),
+    [pytest.param(n, p, v, x, id=f"{n}.{p}{x}") for n, p, v in SELECTOR_TARGETS for x in (",a=b", "=b")],
+)
+def test_a_value_cannot_add_a_term_to_a_selector(name: str, param: str, value: str, extra: str) -> None:
+    done = public_calls.attempt(name, {param: value + extra})
+    if isinstance(done.error, InvalidValue):
+        assert not done.calls, f"{name}({param}={value + extra!r}) goes out: {done.calls}"
+        return
+    base = public_calls.attempt(name, {param: value})
+    for (_, params), (_, base_params) in zip(done.calls, base.calls, strict=True):
+        for s in SELECTORS:
+            text, base_text = str(params.get(s) or ""), str(base_params.get(s) or "")
+            for char in ",=":
+                assert unescaped(text, char) == unescaped(base_text, char), f"{name}: {s} {text!r}"
+
+
+# --- C9: one form for each duration -------------------------------------------------------------------------
+
+DURATION_NAMES = frozenset({"timeout", "interval", "grace", "wait", "report_every"})
+
+# The parameters named as a duration that are not a Duration, and why.
+NOT_A_DURATION = {
+    "LogLines().timeout": "Concourse.build_log_lines() gives the seconds of the checked timeout of the Concourse",
+}
+
+
+def duration_params() -> list[tuple[str, str]]:
+    """Each (method, parameter) with a Duration type or a name of a duration (timeout, interval, grace, wait,
+    report_every). Raises nothing."""
+    names = [*public_calls.public_names(), *public_calls.constructors()]
+    return [
+        (n, p.name)
+        for n in names
+        for p in public_calls.parameters(n)
+        if (p.name in DURATION_NAMES or public_calls.kind_of(n, p.name) == "duration")
+        and f"{n}.{p.name}" not in NOT_A_DURATION
+    ]
+
+
+def test_each_duration_parameter_takes_a_duration() -> None:
+    wrong = [f"{n}.{p}" for n, p in duration_params() if public_calls.kind_of(n, p) != "duration"]
+    assert wrong == [], f"give each duration the type Duration (str | int | float): {wrong}"
+    real = {f"{n}.{p.name}" for n in public_calls.constructors() for p in public_calls.parameters(n)}
+    assert sorted(set(NOT_A_DURATION) - real) == []
+
+
+@pytest.mark.parametrize(("name", "param"), duration_params())
+def test_a_duration_takes_a_text_and_seconds(name: str, param: str) -> None:
+    # A grace period goes to crictl as whole seconds: a fraction is InvalidValue.
+    good = ("1m", 1) if param == "grace" else ("1m", 0.5)
+    for value in good:
+        done = public_calls.attempt(name, {param: value})
+        assert not isinstance(done.error, (InvalidValue, TypeError)), f"{name}({param}={value!r}): {done.error!r}"
+    bad = ("x", -1, 0.5) if param == "grace" else ("x", -1)
+    for value in bad:
+        done = public_calls.attempt(name, {param: value})
+        assert isinstance(done.error, InvalidValue), f"{name}({param}={value!r}): {done.error!r}"
+        assert not done.calls, f"{name}({param}={value!r}) goes out: {done.calls}"

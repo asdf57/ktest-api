@@ -60,18 +60,18 @@ class Wait:
 
         Raises:
             WaitTimeout: the time runs out (check=True).
-            InvalidValue: `timeout` is not a duration, or the node name is not a DNS subdomain.
+            InvalidValue: `timeout` is not a duration, the node name is not a DNS subdomain, or boot_id is "".
             TypeError: the node is not a Node or a str, boot_id is not a str or None, `timeout` is not a str
                 or a number, or check is not a bool.
             Refused: Limits.kinds does not have the kind Node. The wait stops at once."""
         name, limit = _values.node_name(name_of(node)), seconds(timeout)
-        _values.optional_text(boot_id, "boot_id")
+        _values.optional_filter(boot_id, "boot_id")
         _values.boolean(check, "check")
         start = reported = time.monotonic()
         while True:
             status = "the API does not answer"
             try:
-                st = self._k8s.node(name) or K8sNode.from_raw({})
+                st = self._k8s.node(name) or K8sNode.from_raw({"metadata": {"name": name}})  # no node: empty fields
             except API_DOWN as e:
                 last: Any = str(e)
             else:
@@ -262,7 +262,7 @@ class Wait:
         that it saw in seen["state"]: the fields of K8sNode.to_json(), or the text of the API error. Raises
         Refused if Limits.kinds does not have the kind Node."""
         try:
-            st = self._k8s.node(name) or K8sNode.from_raw({})
+            st = self._k8s.node(name) or K8sNode.from_raw({"metadata": {"name": name}})  # no node: empty fields
         except API_DOWN as e:
             seen["state"] = str(e)
             return False  # the API can be unreachable while the node reboots

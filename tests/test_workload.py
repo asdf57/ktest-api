@@ -37,11 +37,18 @@ class WorkloadTest(unittest.TestCase):
         self.assertFalse(w.rolled_out)
 
     def test_a_new_spec_that_the_controller_has_not_seen(self) -> None:
-        raw = {"kind": "Deployment", "metadata": {"generation": 2}, "spec": {"replicas": 0}, "status": {}}
+        raw = {
+            "kind": "Deployment",
+            "metadata": {"name": "web", "generation": 2},
+            "spec": {"replicas": 0},
+            "status": {},
+        }
         self.assertFalse(Workload.from_raw(raw).rolled_out)
 
     def test_an_event(self) -> None:
-        e = Event.from_raw({"type": "Warning", "reason": "BackOff", "eventTime": "2026-12-20T10:00:00Z"})
+        e = Event.from_raw(
+            {"metadata": {"name": "e"}, "type": "Warning", "reason": "BackOff", "eventTime": "2026-12-20T10:00:00Z"}
+        )
         self.assertEqual(
             (e.type, e.reason, e.time, e.count, e.name), ("Warning", "BackOff", "2026-12-20T10:00:00Z", 1, "")
         )
@@ -51,6 +58,7 @@ class WorkloadTest(unittest.TestCase):
         # and no count, but a series.
         e = Event.from_raw(
             {
+                "metadata": {"name": "e"},
                 "type": "Warning",
                 "reason": "FailedScheduling",
                 "eventTime": "2026-12-20T10:00:00.000000Z",

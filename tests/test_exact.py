@@ -294,19 +294,27 @@ class NodeReadTest(SDKTestCase):
         self.assertIsNone(self.node_named("w1").certificate("/nothing.crt"))
 
     def test_filesystems_is_one_exact_command(self) -> None:
-        self.answer("exec", Result(0, "header\next4 10 4 6 5 1 / /dev/sda1\n", "", 0.0))
+        self.answer(
+            "exec",
+            Result(
+                0,
+                "Type 1B-blocks Used Avail Inodes IUsed Mounted on Filesystem\next4 10 4 6 5 1 / /dev/sda1\n",
+                "",
+                0.0,
+            ),
+        )
         [fs] = self.node_named("w1").filesystems()
         self.assertEqual((fs.mount, fs.source), ("/", "/dev/sda1"))
         self.assertEqual(self.calls[-1][1]["cmd"][:4], ["env", "LC_CTYPE=C.UTF-8", "df", "-B1"])
 
     def test_filesystems_leaves_out_a_mount_that_df_cannot_read(self) -> None:
-        rows = "header\next4 10 4 6 5 1 / /dev/sda1\n"
+        rows = "Type 1B-blocks Used Avail Inodes IUsed Mounted on Filesystem\next4 10 4 6 5 1 / /dev/sda1\n"
         doc = "df: /run/user/1000/doc: Operation not permitted\n"
         self.answer("exec", Result(1, rows, doc, 0.0))
         self.assertEqual([fs.mount for fs in self.node_named("w1").filesystems()], ["/"])
         for res in (
             Result(1, "", doc, 0.0),  # no output
-            Result(1, "header\n", doc, 0.0),  # no mount
+            Result(1, "Type 1B-blocks Used Avail Inodes IUsed Mounted on Filesystem\n", doc, 0.0),  # no mount
             Result(1, rows, "", 0.0),  # no cause
             Result(1, rows, doc + "df: cannot read table of mounted file systems\n", 0.0),
             Result(2, rows, doc, 0.0),

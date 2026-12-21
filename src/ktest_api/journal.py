@@ -254,8 +254,8 @@ class NodeJournal:
             match, case ignored).
 
         Raises:
-            InvalidValue: since/until is in seconds and boot is None; match or group is not a valid regexp;
-                a unit name, a priority, a time string or a field name has a wrong form; or tail is less
+            InvalidValue: since/until is in seconds and boot is None; match or group is "" or not a valid
+                regexp; a unit name, a priority, a time string or a field name has a wrong form; or tail is less
                 than 1. Nothing runs.
             TypeError: kernel, sudo or raw is not a bool; boot is not an int or None; units or identifiers
                 is not a list of str; fields is not a dict of str; match, group or priority is not a str; tail
@@ -268,7 +268,7 @@ class NodeJournal:
         _values.boolean(kernel, "kernel")
         _values.boolean(sudo, "sudo")
         _values.boolean(raw, "raw")
-        match, group = _values.optional_text(match, "match"), _values.optional_text(group, "group")
+        match, group = _values.optional_filter(match, "match"), _values.optional_filter(group, "group")
         try:
             pattern = re.compile(match) if match else None
             grouping = re.compile(group) if group else None
