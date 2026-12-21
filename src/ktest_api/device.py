@@ -36,18 +36,22 @@ DEVICE_PARTS = ("", "/subsystem", "/driver", "/physfn", "/sriov_totalvfs")
 
 @dataclass(frozen=True)
 class VfCount:
+    """The VF counts of a PF, from sysfs."""
+
     enabled: int  # sriov_numvfs
     total: int  # sriov_totalvfs: the most VFs the PF can have
 
 
 @dataclass(frozen=True)
 class Vf:
-    index: int
+    """One VF of a PF, with its settings from the vfinfo_list of ip -j -d link of the PF."""
+
+    index: int  # the VF number on the PF (virtfn<index>)
     address: str  # the PCI address of the VF; "" if sysfs does not show it
-    mac: str
+    mac: str  # the MAC address of the VF, as ip shows it on the PF; "" if ip shows none
     vlan: int  # 0: no VLAN
-    spoof_check: bool
-    trust: bool
+    spoof_check: bool  # the PF drops the packets of the VF with another source MAC address
+    trust: bool  # the VF is trusted: it can change its MAC address and use promiscuous mode
     link_state: str  # "auto", "enable", "disable"
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the VF object of ip -j -d link
 
@@ -120,6 +124,8 @@ def parse_devlink_param(param: dict[str, Any], raw: bool = False) -> DevlinkPara
 
 @dataclass(frozen=True)
 class MlxFirmware:
+    """The firmware of a Mellanox card, from mstflint query."""
+
     version: str  # "FW Version"
     psid: str  # "PSID": the board ID that a firmware image must match
     release_date: str  # "FW Release Date"
@@ -130,8 +136,10 @@ class MlxFirmware:
 
 @dataclass(frozen=True)
 class MlxParam:
-    default: str
-    current: str
+    """One firmware setting of a Mellanox card, from mstconfig query."""
+
+    default: str  # the default value of the firmware, for example "False(0)"
+    current: str  # the value that the card uses now
     next_boot: str  # differs from current while a change waits for a reboot or a firmware reset
 
 
@@ -162,7 +170,7 @@ class Device:
         Raises:
             NotFound: the device does not exist any more: its sysfs path is not there.
             InvalidValue: the bus or the address has a wrong form. Nothing runs.
-            CommandFailed: ls fails for another reason, for example no access, or `stat` fails.
+            CommandFailed: ls fails for another cause, for example no access, or `stat` fails.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         argv = ["ls", "-1", "--", f"{self._path()}/net"]
@@ -204,7 +212,7 @@ class Device:
         Raises:
             NotFound: the device does not exist any more: cat fails and the sysfs path is not there.
             InvalidValue: the bus or the address has a wrong form. Nothing runs.
-            CommandFailed: the sysfs files cannot be read for another reason, or `stat` fails.
+            CommandFailed: cat fails for another cause, or `stat` fails.
             JSONError: a sysfs file does not hold a number.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -223,12 +231,14 @@ class Device:
 
         Returns:
             The VFs. The list is empty if the device is not a PF (nothing runs), if no VF is enabled, or
-            if the PF has no interface (also when the device is gone).
+            if the PF has no interface.
 
         Raises:
+            NotFound: the device does not exist any more: its sysfs path is not there.
             InvalidValue: the bus or the address, or the name of the interface, has a wrong form.
-            CommandFailed: ls, find or ip fails, for example when the interface is deleted during the call.
-            JSONError: the output of ip is not JSON or has an unexpected form, for example a VF with no
+            CommandFailed: ls, find or ip fails, for example when the interface is deleted during the call,
+                or `stat` fails.
+            JSONError: the output of ip is not JSON or has a wrong form, for example a VF with no
                 index.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -260,7 +270,7 @@ class Device:
             NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
             CommandFailed: devlink fails or is not installed, or `stat` fails.
-            JSONError: the output of devlink has an unexpected form.
+            JSONError: the output of devlink has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         if self.bus != "pci":
@@ -287,7 +297,7 @@ class Device:
             NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
             CommandFailed: devlink fails for another cause or is not installed, or `stat` fails.
-            JSONError: the output of devlink has an unexpected form.
+            JSONError: the output of devlink has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         handle = self._devlink_handle()
@@ -306,20 +316,21 @@ class Device:
         return parse_devlink_info(info, raw)
 
     def devlink_params(self, raw: bool = False) -> list[DevlinkParam]:
-        """The devlink parameters of the device. It reads the parameters of all devices
-        (devlink -j dev param show, with no device: an older kernel refuses a selected device) and keeps
-        the ones of this device.
+        """The devlink parameters of the device. It runs devlink -j dev param show with no device, because an
+        older kernel refuses a selected device. Thus it reads the parameters of all devices, and keeps the
+        ones of this device.
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The parameters. The list is empty if the driver has none, if the driver has no devlink
-            instance for the device, or if the device is not on the PCI bus (nothing runs).
+            instance for the device, or if the device is not on the PCI bus (nothing runs). The list is
+            also empty if the output of devlink has no "param" object.
 
         Raises:
             NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
             CommandFailed: devlink fails or is not installed, or `stat` fails.
-            JSONError: the output of devlink has an unexpected form.
+            JSONError: the output of devlink has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         handle = self._devlink_handle()
@@ -388,13 +399,14 @@ class Mlx:
     def config(self, names: Sequence[str] | None = None) -> dict[str, MlxParam]:
         """The firmware settings of the card (mstconfig -d <address> -e query [names], under sudo). mstconfig
         is in the mstflint package. Example: {"SRIOV_EN": MlxParam("False(0)", "True(1)", "True(1)")}. The
-        query of all settings takes about 4 seconds for each card. names reads only these settings. A name
-        can select one item of an array ("ESWITCH_HAIRPIN_DESCRIPTORS[1]") or a range of items
-        ("ESWITCH_HAIRPIN_DESCRIPTORS[0..2]").
-        mstconfig stops at the first name that the card does not have ("Failed to find Param / TLV with
-        name 'X'", or "Failed to find Param / index out of range: X[1]" for an item of an array). Then the
-        method runs mstconfig again without that name. For a range, mstconfig names one item of it
-        ("X[0]" for "X[0..2]"): the method then leaves out the range.
+        query of all settings takes about 4 seconds for each card.
+        - names reads only these settings.
+        - A name can select one item of an array, for example "ESWITCH_HAIRPIN_DESCRIPTORS[1]".
+        - A name can select a range of items, for example "ESWITCH_HAIRPIN_DESCRIPTORS[0..2]".
+        mstconfig stops at the first name that the card does not have. It then writes "Failed to find
+        Param / TLV with name 'X'", or "Failed to find Param / index out of range: X[1]" for an item of an
+        array. Then the method runs mstconfig again without that name. For a range, mstconfig names one item
+        of it ("X[0]" for "X[0..2]"). Then the method leaves out the whole range.
 
         Returns:
             The settings by name (each item of a range by its own name). A name that the card does not have
@@ -429,8 +441,9 @@ _UNKNOWN_SETTING = re.compile(r"Failed to find Param / (?:TLV with name '([^']*)
 
 
 def _unknown_names(wanted: list[str], name: str) -> list[str]:
-    """The names of a query that mstconfig refuses with the error about `name`: the name itself, else each
-    range of wanted with the same base name (before "["), because mstconfig names one item of a range.
+    """The names of a query that mstconfig refuses with the error about `name`. This is the name itself.
+    Else it is each range of wanted with the same base name (before "["): mstconfig names one item of a
+    range.
 
     Returns:
         The names to leave out. The list is empty if no name of wanted fits. Raises nothing."""
@@ -535,9 +548,9 @@ def read_devices(node: "Node", paths: list[str]) -> list[Device]:
 
 
 def parse_devices(node: "Node", paths: list[str], links: str, numa: str) -> list[Device]:
-    """Read the devices at sysfs device paths, without duplicates. links is the output of find in
-    read_devices (a path and its link target on each line). numa is the output of grep -H (a path, ":" and
-    the value on each line).
+    """Read the devices at sysfs device paths, without duplicates.
+    - links is the output of find in read_devices: a path and its link target on each line.
+    - numa is the output of grep -H: a path, ":" and the value on each line.
 
     Returns:
         The devices, in the order of the paths. A path that is not in links adds no device.

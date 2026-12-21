@@ -1,16 +1,15 @@
 """Network namespaces and network checks. A node has a host network namespace (node.netns). A pod
 has one network namespace (Platform.pod_netns(pod)), which ktest-api enters from the node of the pod:
 
-    a, b = t.k8s.pods("demo")
-    a.netns.probe(b.netns).run().expect_reachable()                 # ping from a's netns to b's IP
-    a.netns.probe(b.netns).run().expect_path(arrives_on="eth0")     # seen arriving on b's eth0
+    a, b = (api.pod_netns(p) for p in api.k8s.pods("demo"))
+    a.probe(b).run().expect_reachable()                             # ping from a's netns to b's IP
+    a.probe(b).run().expect_path(arrives_on="eth0")                 # tcpdump sees it on b's eth0
     node.netns.probe(other.netns.at("eth0.100")).via("eth0.100").run().expect_unreachable()
     node.netns.tc("eth0").expect_filter("ingress", kind="flower", match={"keys": {"ip_proto": "icmp"}}, offloaded=False)
     api.pod_netns(pod).dns("kubernetes.default.svc.cluster.local").rcode  # "NOERROR"
 
-Commands run with
-the node's own tools (ip, ping, tcpdump, tc, dig), so they work in any pod, even one
-whose image has no shell.
+The commands use the tools of the node (ip, ping, tcpdump, tc, dig). Thus they work in each pod, also
+in a pod whose image has no shell.
 """
 
 import collections
@@ -40,7 +39,7 @@ if TYPE_CHECKING:
     from .node import Node
     from .result import Result
 
-# Echo requests ping sends 0.2 s apart; a reply is waited for at most this long.
+# ping sends the echo requests 0.2 s apart. ping waits this many seconds for each reply.
 REPLY_WAIT = 2
 # Runs one tcpdump on each interface that is up, all at the same time, and writes each line with its
 # interface first. "$1" is the seconds to listen, "$2" the count of packets, "$3" the filter. This is
@@ -82,8 +81,10 @@ def _expect(name: str, ok: object, node: str | None, evidence: Any) -> Expectati
 
 @dataclass(frozen=True)
 class DriverInfo:
-    driver: str
-    version: str
+    """The driver of an interface, from ethtool -i."""
+
+    driver: str  # the name of the driver, for example "mlx5_core"
+    version: str  # the version of the driver; "" if ethtool shows none
     firmware: str  # "" if the driver reports none (ethtool shows "N/A")
     bus: str  # the bus-info of ethtool: a device address ("0000:3b:00.0"), "tun", or "" if none ("N/A")
     raw: dict[str, str] | None = field(
@@ -93,24 +94,30 @@ class DriverInfo:
 
 @dataclass(frozen=True)
 class LinkInfo:
+    """The link state of an interface, from ethtool."""
+
     speed_mbps: int | None  # None if the speed is unknown
     duplex: str | None  # "full", "half", or None if unknown
-    autoneg: bool | None
+    autoneg: bool | None  # True if auto-negotiation is on; None if ethtool does not show it
     up: bool  # "Link detected: yes"
     raw: dict[str, str] | None = field(default=None, compare=False, repr=False)  # all the "key: value" lines of ethtool
 
 
 @dataclass(frozen=True)
 class Feature:
-    on: bool
+    """One offload feature of an interface, from ethtool -k."""
+
+    on: bool  # the feature is on
     fixed: bool  # the driver cannot change it
     raw: dict[str, str] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
 class Limit:
-    current: int
-    max: int
+    """A ring size or a queue count of an interface, from ethtool -g or ethtool -l."""
+
+    current: int  # the current hardware setting
+    max: int  # the pre-set maximum
     raw: dict[str, str] | None = field(default=None, compare=False, repr=False)
 
 
@@ -131,9 +138,10 @@ class Vxlan:
 @dataclass(frozen=True)
 class Interface:
     """A network interface (a Linux net_device) of a node or a pod. The fields come from ip -j -d addr.
-    The methods are questions that run ethtool in the same network namespace. A method returns None if
-    the driver does not support the question (for example rings() on a veth). A method raises NotFound
-    if the interface does not exist any more: the question then has no object."""
+    Most methods run ethtool in the same network namespace. driver(), link(), rings(), channels(),
+    coalesce(), pause() and module() return None if the driver does not support the question (for
+    example rings() on a veth). A method raises NotFound if the interface does not exist any more: the
+    question then has no object."""
 
     name: str
     kind: str  # "vlan", "veth", "bridge", "vxlan", ... ("" for a plain device)
@@ -177,7 +185,7 @@ class Interface:
 
     def driver(self, raw: bool = False) -> DriverInfo | None:
         """The driver of the interface (ethtool -i).
-        raw=True: .raw holds what the source sent. Else .raw is None.
+        raw=True: .raw holds the "key: value" lines of ethtool as a dict. Else .raw is None.
 
         Returns:
             The DriverInfo, or None if the interface has no driver information: the stderr of ethtool
@@ -206,7 +214,7 @@ class Interface:
 
     def link(self, raw: bool = False) -> LinkInfo | None:
         """The link state (ethtool).
-        raw=True: .raw holds what the source sent. Else .raw is None.
+        raw=True: .raw holds the "key: value" lines of ethtool as a dict. Else .raw is None.
 
         Returns:
             The LinkInfo, or None if the interface has no link data: ethtool fails and prints "No data
@@ -242,7 +250,7 @@ class Interface:
     def features(self, raw: bool = False) -> dict[str, Feature]:
         """The offload features (ethtool -k), for example {"tcp-segmentation-offload": Feature(on=True,
         fixed=False)}.
-        raw=True: .raw holds what the source sent. Else .raw is None.
+        raw=True: .raw of each Feature holds its line of ethtool as {name: value}. Else .raw is None.
 
         Returns:
             The features by name.
@@ -267,12 +275,12 @@ class Interface:
     def rings(self, raw: bool = False) -> dict[str, Limit] | None:
         """The ring sizes (ethtool -g), for example {"rx": Limit(current=1024, max=8192)}. A name with spaces
         gets "-" ("rx-mini").
-        raw=True: .raw holds what the source sent. Else .raw is None.
+        raw=True: .raw of each Limit holds the two values of ethtool as text. Else .raw is None.
 
         Returns:
             The ring sizes, or None if the driver does not support the question: the stderr of ethtool
             has "not supported" (a text match, case ignored), or ethtool shows no value that is a number
-            (each value is "n/a", for example for mt7921e). An interface that is gone raises NotFound.
+            (each value is "n/a", for example for mt7921e).
 
         Raises:
             NotFound: the interface does not exist any more (ethtool says "No such device"), or the
@@ -288,12 +296,12 @@ class Interface:
 
     def channels(self, raw: bool = False) -> dict[str, Limit] | None:
         """The queue counts (ethtool -l), for example {"combined": Limit(current=8, max=63)}.
-        raw=True: .raw holds what the source sent. Else .raw is None.
+        raw=True: .raw of each Limit holds the two values of ethtool as text. Else .raw is None.
 
         Returns:
             The queue counts, or None if the driver does not support the question: the stderr of ethtool
             has "not supported" (a text match, case ignored), or ethtool shows no value that is a number
-            (each value is "n/a", for example for mt7921e). An interface that is gone raises NotFound.
+            (each value is "n/a", for example for mt7921e).
 
         Raises:
             NotFound: the interface does not exist any more (ethtool says "No such device"), or the
@@ -313,7 +321,7 @@ class Interface:
 
         Returns:
             The settings, or None if the driver does not support the question: the stderr of ethtool
-            has "not supported" (a text match, case ignored). An interface that is gone raises NotFound.
+            has "not supported" (a text match, case ignored).
 
         Raises:
             NotFound: the interface does not exist any more (ethtool says "No such device"), or the
@@ -344,7 +352,7 @@ class Interface:
 
         Returns:
             The settings, or None if the driver does not support the question: the stderr of ethtool
-            has "not supported" (a text match, case ignored). An interface that is gone raises NotFound.
+            has "not supported" (a text match, case ignored).
 
         Raises:
             NotFound: the interface does not exist any more (ethtool says "No such device"), or the
@@ -405,7 +413,7 @@ class Interface:
         Returns:
             The module data, or None if the interface has no module or the driver does not support the
             question: the stderr of ethtool has "not supported", "Input/output error" or "No such device
-            or address" (a text match). An interface that is gone raises NotFound.
+            or address" (a text match).
 
         Raises:
             NotFound: the interface does not exist any more (ethtool says "No such device"), or the
@@ -432,7 +440,7 @@ class Interface:
         Raises:
             NotFound: the interface does not exist any more: /sys/class/net/<name> is not there.
             InvalidValue: the interface name has a wrong form. Nothing runs.
-            CommandFailed: find or grep fails when it reads /sys, or `test -e` fails.
+            CommandFailed: find or grep fails when it reads /sys, or `stat` fails.
             JSONError: the numa_node of the device is not a number.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -479,8 +487,8 @@ def _known(value: str) -> str:
 
 def _limits(text: str, raw: bool = False) -> dict[str, Limit]:
     """Returns the Limits in the two sections of ethtool -g and -l: "Pre-set maximums" and "Current
-    hardware settings". A name with no maximum is left out. .raw holds the two values with raw=True. Raises
-    nothing."""
+    hardware settings". The function skips a name with no maximum.
+    raw=True: .raw holds the two values. Else .raw is None. Raises nothing."""
     maxes: dict[str, int] = {}
     current: dict[str, int] = {}
     section: dict[str, int] | None = None
@@ -538,7 +546,7 @@ class NftChain:
     name: str
     handle: int | None
     type: str  # "filter", "nat" or "route"; "" for a regular chain
-    hook: str  # "prerouting", "input", "forward", "output", "postrouting", "ingress", ...; ""
+    hook: str  # "prerouting", "input", "forward", "output", "postrouting", "ingress", ...; "" for a regular chain
     priority: int | None  # None for a regular chain
     policy: str  # "accept" or "drop"; "" for a regular chain
     rule_count: int  # the rules of the chain in the ruleset
@@ -717,6 +725,7 @@ class NetNS:
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: check=True and the exit code is not 0, or (in a pod) crictl fails when it
                 finds the sandbox.
+            InvalidValue: `timeout` is not a duration. The command does not run.
             JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in `timeout`, or crictl does not end in time."""
@@ -775,7 +784,7 @@ class NetNS:
             NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: ip fails, or (in a pod) crictl fails.
-            JSONError: the output of ip is not JSON, or has an unexpected form (for example an interface
+            JSONError: the output of ip is not JSON, or has a wrong form (for example an interface
                 with no name), or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -796,8 +805,8 @@ class NetNS:
             NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: ip fails, or (in a pod) crictl fails.
-            JSONError: the output of ip is not JSON, or has an unexpected form, or (in a pod) the output
-                of crictl has a wrong form.
+            JSONError: the output of ip is not JSON, or has a wrong form, or (in a pod) the output of
+                crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         return next((i for i in self.interfaces(raw) if i.name == name), None)
@@ -814,8 +823,8 @@ class NetNS:
             NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: ip fails, or (in a pod) crictl fails.
-            JSONError: the output of ip is not JSON, or has an unexpected form, or (in a pod) the output
-                of crictl has a wrong form.
+            JSONError: the output of ip is not JSON, or has a wrong form, or (in a pod) the output of
+                crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         for interface in self.interfaces():
@@ -842,7 +851,7 @@ class NetNS:
         first IPv4 address), a Target (other.at(ifname)) or an IP address. Nothing runs yet.
 
         Returns:
-            The Probe. Nothing is sent yet.
+            The Probe. It sends nothing yet.
 
         Raises:
             InvalidValue: the destination is a str that is not an IP address.
@@ -906,8 +915,8 @@ class NetNS:
             find device" (a text match).
 
         Raises:
-            InvalidValue: ifname is not an interface name. Nothing runs then.
-            TypeError: ifname is not a str. Nothing runs then.
+            InvalidValue: the interface name has a wrong form. Nothing runs.
+            TypeError: ifname is not a str. Nothing runs.
             NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: tc fails for another cause (also tc filter show for a device that is deleted
@@ -987,8 +996,9 @@ class NetNS:
     def fdb(self, ifname: str, raw: bool = False) -> "list[FdbEntry] | None":
         """The forwarding database of one bridge or vxlan interface. Two exact commands run:
         - `ip -j link show dev <ifname>`: it finds out if the device exists.
-        - `bridge -j fdb show dev <ifname>`. bridge exits with 255 for a missing device, and SSH gives 255
-          for its own failure: thus ip checks the device first.
+        - `bridge -j fdb show dev <ifname>`.
+        bridge exits with 255 for a missing device. SSH also gives 255 for its own failure. Thus ip checks
+        the device first.
         In the host namespace, both run as the SSH user: they read and need no root. bridge is in /usr/sbin:
         the PATH of each node command has it. In a pod, they run under sudo (nsenter).
         raw=True: .raw holds what the source sent. Else .raw is None.
@@ -998,7 +1008,8 @@ class NetNS:
             the device does not exist: ip exits with 1 and its stderr has "does not exist" (a text match).
 
         Raises:
-            InvalidValue: the device name has a wrong form. Nothing runs.
+            InvalidValue: the interface name has a wrong form. Nothing runs.
+            TypeError: ifname is not a str. Nothing runs.
             NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: ip fails for another cause, bridge fails, or (in a pod) crictl fails.
@@ -1129,9 +1140,11 @@ class Neighbor:
 
 @dataclass(frozen=True)
 class Target:
+    """The destination of a probe: an address, and the namespace that has it, if known."""
+
     netns: NetNS | None  # None: a plain address, nothing observed at the far end
-    address: str
-    ifname: str | None = None
+    address: str  # the IP address; "" until run() reads the address of the namespace
+    ifname: str | None = None  # the interface of the namespace that has the address (at()); None: the first
 
 
 def _target(destination: "NetNS | Target | str") -> Target:
@@ -1159,11 +1172,11 @@ def _resolved(target: Target) -> Target:
 
 
 class Probe:
-    """An ICMP probe being built: from a namespace to a target, optionally through one interface, with a
-    packet size (Don't Fragment set) and a count. Nothing is sent until run()."""
+    """An ICMP probe that the caller builds: from a namespace to a target, optionally through one
+    interface, with a count. run() sends it. The other methods send nothing."""
 
     def __init__(self, source: NetNS, target: Target) -> None:
-        """A probe from source to target with 3 echo requests. Nothing is sent. Raises nothing."""
+        """A probe from source to target with 3 echo requests. It sends nothing. Raises nothing."""
         self.source = source
         self.target = target
         self._via: str | None = None
@@ -1176,8 +1189,8 @@ class Probe:
             The same Probe.
 
         Raises:
-            InvalidValue: ifname is not an interface name.
-            TypeError: ifname is not a str."""
+            InvalidValue: the interface name has a wrong form. Nothing runs.
+            TypeError: ifname is not a str. Nothing runs."""
         self._via = _values.ifname(ifname)
         return self
 
@@ -1305,8 +1318,10 @@ def _parse_ping(output: str) -> tuple[int, int, float | None, float | None]:
 
 @dataclass
 class Arrival:
-    interface: str
-    source_address: str
+    """One echo request that tcpdump saw at the target."""
+
+    interface: str  # the interface of the target namespace where the request arrived
+    source_address: str  # the source address of the request
 
 
 @dataclass
@@ -1324,18 +1339,18 @@ class DnsAnswer:
 
 @dataclass
 class ProbeResult:
-    """What a probe saw: replies and round trips at the source, the route it took out, and (when the target
-    is a namespace) the interfaces the echo requests arrived on at the far end."""
+    """What a probe saw: the replies and the round trips at the source, and the route that it took out.
+    If the target is a namespace, it also has the interfaces where the echo requests arrived."""
 
     probe: Probe
     sent: int = 0
     received: int = 0
     rtt_avg: float | None = None  # ms
     rtt_max: float | None = None  # ms
-    out_interface: str = ""
-    source_address: str = ""
-    arrivals: list[Arrival] = field(default_factory=list)
-    output: str = ""
+    out_interface: str = ""  # the interface of the route from the source (ip route get); "" if unknown
+    source_address: str = ""  # the source address of the route (ip route get); "" if unknown
+    arrivals: list[Arrival] = field(default_factory=list)  # the echo requests that tcpdump saw at the target
+    output: str = ""  # the output of ping: stdout, then stderr
     errors: list[str] = field(default_factory=list)  # why a part of the probe saw nothing
 
     def _watch_arrivals(self) -> None:
@@ -1395,7 +1410,8 @@ class ProbeResult:
         )
 
     def expect_unreachable(self) -> Expectation:
-        """Judge: nothing came back (for paths that must stay isolated, for example across VLANs).
+        """Judge: ping sent at least one echo request and no reply came back (for paths that must stay
+        isolated, for example across VLANs).
 
         Returns:
             The Expectation.
@@ -1410,7 +1426,8 @@ class ProbeResult:
         )
 
     def expect_loss(self, below: float) -> Expectation:
-        """Judge: less than `below` percent of the echoes were lost.
+        """Judge: ping lost less than `below` percent of the echo requests. If ping sent no echo request,
+        the loss is 100 percent.
 
         Returns:
             The Expectation.
@@ -1428,7 +1445,8 @@ class ProbeResult:
         )
 
     def expect_latency(self, max_below_ms: float) -> Expectation:
-        """Judge: each echo came back in `max_below_ms` milliseconds.
+        """Judge: at least one echo came back, and the slowest reply took less than `max_below_ms`
+        milliseconds. A lost echo does not count.
 
         Returns:
             The Expectation.
@@ -1442,9 +1460,9 @@ class ProbeResult:
     def expect_path(
         self, out: str | None = None, source: str | None = None, arrives_on: str | None = None
     ) -> Expectation:
-        """Judge: the probe left through interface `out` with source address `source` (the route of the
-        source), and its echo requests arrived on interface `arrives_on` at the far end (seen there by
-        tcpdump).
+        """Judge the path of the probe. `out` is the interface that the probe leaves through. `source` is its
+        source address. Both come from the route of the source. `arrives_on` is the interface at the far
+        end where tcpdump sees the echo requests. expect_path skips a value of None.
 
         Returns:
             The Expectation.
@@ -1684,7 +1702,8 @@ def _filter_fields(f: TcFilter) -> dict[str, Any]:
 
 @dataclass
 class TcState:
-    """tc qdiscs and filters on one device, as read; expect_* record checks, packets() reads counters."""
+    """The tc qdiscs and filters on one device, as tc showed them. expect_* judges them and returns an
+    Expectation. packets() adds the packet counters of the matching filters."""
 
     netns: NetNS
     dev: str
