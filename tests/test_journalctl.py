@@ -107,12 +107,23 @@ class JournalLimitsTest(SDKTestCase):
         sent = [c[c.index("-n") + 1] if "-n" in c else None for c in self.commands()]
         self.assertEqual(sent, [None, "5", "50", None])
 
-    def test_a_boot_that_is_not_in_the_journal_gives_an_empty_journal(self) -> None:
-        # systemd 255 and later: journalctl exits 1 with this line for a boot that is not in the journal.
-        self.answer("exec", Result(1, "", "No journal boot entry found for the specified boot (-999).\n", 0.0))
+    def test_a_boot_that_is_not_in_the_journal_gives_none(self) -> None:
+        # systemd 255 and later, and older systemd: journalctl exits 1 with one of these lines.
         node = self.node_named("w1")
-        self.assertEqual(node.journal.entries(boot=-999).entries, [])
-        self.assertEqual(node.journal.kernel_problems(boot=-999).entries, [])
+        for note in (
+            "No journal boot entry found for the specified boot (-999).",
+            "Data from the specified boot (-999) is not available: No such boot ID in journal",
+        ):
+            self.answer("exec", Result(1, "", note + "\n", 0.0))
+            self.assertIsNone(node.journal.entries(boot=-999), note)
+            self.assertIsNone(node.journal.kernel_problems(boot=-999), note)
+            self.assertIsNone(node.journal.entries(boot=-999, since=0.0), note)
+
+    def test_a_boot_with_no_match_gives_an_empty_journal(self) -> None:
+        self.answer("exec", Result(1, "", "-- No entries --\n", 0.0))
+        node = self.node_named("w1")
+        self.assertEqual(node.journal.entries(boot=-1), Journal())
+        self.assertEqual(node.journal.kernel_problems(boot=-1), Journal())
 
     def test_a_journal_has_entries_and_groups_only(self) -> None:
         self.assertEqual([f.name for f in dataclasses.fields(Journal)], ["entries", "groups"])
@@ -125,6 +136,7 @@ class JournalLimitsTest(SDKTestCase):
         self.answer("exec", Result(0, lines, "", 0.0))
         node = self.node_named("w1")
         found = node.journal.entries(group=r"port \d+ (up)")
+        assert found is not None
         self.assertEqual((found.groups, len(found.entries)), ({"up": 5}, 5))
         self.assertNotIn("-n", self.commands()[0])
 
@@ -141,7 +153,9 @@ class JournalLimitsTest(SDKTestCase):
             json.dumps({**e, "__MONOTONIC_TIMESTAMP": "1", "__REALTIME_TIMESTAMP": "9"}) + "\n" for e in entries
         )
         self.answer("exec", Result(0, lines, "", 0.0))
-        found = self.node_named("w1").journal.entries().entries
+        journal = self.node_named("w1").journal.entries()
+        assert journal is not None
+        found = journal.entries
         self.assertEqual(
             [(e.message, e.unit, e.identifier) for e in found],
             [
@@ -190,8 +204,8 @@ class JournalFailureTest(SDKTestCase):
         # journalctl --grep (systemd 257) exits 1 with no output and no stderr if nothing matches.
         self.answer("exec", Result(1, "", "", 0.0))
         journal = self.node_named("w1").journal
-        self.assertEqual(journal.entries(match="no-such-text").entries, [])
-        self.assertEqual(journal.kernel_problems().entries, [])  # kernel_problems searches with --grep too
+        self.assertEqual(journal.entries(match="no-such-text"), Journal())
+        self.assertEqual(journal.kernel_problems(), Journal())  # kernel_problems searches with --grep too
 
     def test_a_search_with_no_match_and_output_raises(self) -> None:
         # Exit 1 is "no match" only with no output and no stderr: any text makes it a failure.

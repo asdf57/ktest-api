@@ -47,6 +47,10 @@ JOURNAL_NOTES = _phrases(
     "no persistent journal",
     "boot offset has no effect",
 )
+# The notes of JOURNAL_NOTES that tell that the boot is not in the journal. systemd 255 and later: "No journal boot
+# entry found for the specified boot (N)."; older: "Data from the specified boot (N) is not available: No such boot ID
+# in journal". "-- No entries --" tells only that nothing matches.
+NO_JOURNAL_BOOT = _phrases("No such boot", "No journal boot entry found")
 # crictl: the runtime has no container or sandbox with the ID (the gRPC code NotFound). Each crictl version from
 # v1.11 writes it.
 CRI_NOT_FOUND = _phrases("code = NotFound")

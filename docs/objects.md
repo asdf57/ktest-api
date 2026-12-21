@@ -170,9 +170,12 @@ A normal user can read these files. Some sysctls are the exception.
   Thus less data comes over SSH.
   `len(journal.entries)` is the count of the matches; `groups` counts them by the first capture group.
   A `Journal` has no `truncated`: `tail` selects the newest entries (see [A cut result](limits.md#a-cut-result)).
+  It gives `None` if the boot is not in the journal (journalctl says "No journal boot entry found" or
+  "No such boot"). It gives an empty `Journal` if the boot is in the journal and no entry matches.
 - `node.journal.boots()`: the boots in the journal, for `entries(boot=...)`.
 - `node.journal.kernel_problems(boot)`: a short form of `entries()` for common kernel problems
-  (hung tasks, OOM kills, Oops). It takes `tail` as `entries()` does.
+  (hung tasks, OOM kills, Oops). It takes `tail` as `entries()` does, and gives `None` for a boot that is not
+  in the journal.
   `ktest_api.KERNEL_PROBLEMS` is its regular expression.
 - `node.systemd.unit(name)`: the state of one unit now, as a `Unit`, or `None` if systemd has no such unit.
   - The fields: `name`, `load_state`, `active_state`, `sub_state`, `result`, `restarts`, `main_pid`,

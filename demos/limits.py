@@ -39,7 +39,7 @@ def main() -> None:
         hostname = node.file("/etc/hostname", max_bytes=4096)
         log.info("hostname: %s", hostname.text.strip() if hostname else "missing")
         journal = node.journal.entries(tail=100)
-        log.info("journal: the newest %d entries", len(journal.entries))
+        log.info("journal: the newest %s entries", len(journal.entries) if journal else "(no boot)")
         ca = node.certificate("/etc/kubernetes/pki/ca.crt")
         log.info("ca.crt: %s", f"ends {ca.not_after:.0f}" if ca else "missing")
         refused = [

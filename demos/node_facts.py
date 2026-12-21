@@ -51,7 +51,7 @@ def main() -> None:
                 log.info("  Ready: %s since %s (%s)", ready.status, ready.last_transition_time, ready.reason)
             log.info("  OS image of the kubelet: %s", status.os_image if status else "?")
             log.info("  pods: %d, most restarts: %s", len(pods), restarts.most_common(3))
-            log.info("  kubelet errors in the last hour: %d", len(errors.entries))
+            log.info("  kubelet errors in the last hour: %s", len(errors.entries) if errors else "(no boot)")
 
 
 if __name__ == "__main__":

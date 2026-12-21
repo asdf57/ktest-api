@@ -36,9 +36,10 @@ A question about the items of a thing has two answers for "nothing":
 
 - `None`: the thing does not exist. Examples: `device.vfs()` and `vf_count()` of a device that is not a
   PF, `dpkg.files()` of a package that is not installed, `netns.fdb()` of an interface that is not there,
-  `nodes.group()` of a group that is not in the inventory, `nodes.others()` of a node that is not there.
+  `nodes.group()` of a group that is not in the inventory, `nodes.others()` of a node that is not there,
+  `journal.entries(boot=n)` and `kernel_problems(boot=n)` of a boot that is not in the journal.
 - `[]` (or an empty group): the thing exists and has no items. Examples: a PF with no VF, a group with
-  no node of the site.
+  no node of the site. An empty `Journal`: the boot is in the journal, and no entry matches.
 
 `Repository.versions(name)` gives `[]` for a package that the index does not have: the thing that you
 ask about is the repository, and it exists.

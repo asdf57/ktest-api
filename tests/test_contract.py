@@ -37,6 +37,7 @@ from ktest_api import (
     DebError,
     Error,
     InvalidValue,
+    Journal,
     JSONError,
     KubeNotFound,
     Kubernetes,
@@ -1051,7 +1052,11 @@ CONTRACT: dict[str, Entry] = {
     # The journal and systemd
     "NodeJournal.entries": Entry(
         "question",
-        missing=Case(lambda e: w1(e).journal.entries().entries, run({"journalctl": fails("-- No entries --")}), []),
+        missing=Case(
+            lambda e: w1(e).journal.entries(boot=-9),
+            run({"journalctl": fails("No journal boot entry found for the specified boot (-9).")}),
+            None,
+        ),
         failure=Case(lambda e: w1(e).journal.entries(), run({"journalctl": DENIED}), CommandFailed),
         corrupt=Case(lambda e: w1(e).journal.entries(), run({"journalctl": ok("not json\n")}), JSONError),
         bad=Case(lambda e: w1(e).journal.entries(match="("), expect=InvalidValue),
@@ -1065,7 +1070,9 @@ CONTRACT: dict[str, Entry] = {
     "NodeJournal.kernel_problems": Entry(
         "question",
         missing=Case(
-            lambda e: w1(e).journal.kernel_problems().entries, run({"journalctl": fails("-- No entries --")}), []
+            lambda e: w1(e).journal.kernel_problems(boot=-9),
+            run({"journalctl": fails("No journal boot entry found for the specified boot (-9).")}),
+            None,
         ),
         failure=Case(lambda e: w1(e).journal.kernel_problems(), run({"journalctl": DENIED}), CommandFailed),
     ),
@@ -1613,6 +1620,8 @@ ITEMS_OF_A_THING: dict[str, str] = {
     "Device.vfs": "a device that is not a PF has no VFs",
     "Dpkg.files": "a package that is not installed",
     "NetNS.fdb": "an interface that is not there",
+    "NodeJournal.entries": "a boot that is not in the journal",
+    "NodeJournal.kernel_problems": "a boot that is not in the journal",
     "Nodes.group": "a group that is not in the inventory",
     "Nodes.others": "a node that is not there",
     "Nodes.group_vars": "a group that is not in the inventory",
@@ -1634,7 +1643,7 @@ ITEMS_OF_A_THING: dict[str, str] = {
 
 def returns_none_and_a_collection(fn: Callable[..., Any]) -> bool:
     """Tells if the return type of a function is a union of None and a collection: a list, a tuple, a dict, a
-    mapping, or a class that is a list or a dict (Items, NodeGroup). Raises nothing."""
+    mapping, a class that is a list or a dict (Items, NodeGroup), LogLines or a Journal. Raises nothing."""
     module = inspect.getmodule(fn)
     names = {**vars(ktest_api), **(vars(module) if module else {})}
     hint = typing.get_type_hints(fn, globalns=names).get("return")
@@ -1642,7 +1651,7 @@ def returns_none_and_a_collection(fn: Callable[..., Any]) -> bool:
         return False
     for arg in typing.get_args(hint):
         origin = typing.get_origin(arg) or arg
-        if inspect.isclass(origin) and issubclass(origin, (list, tuple, dict, Mapping, LogLines)):
+        if inspect.isclass(origin) and issubclass(origin, (list, tuple, dict, Mapping, LogLines, Journal)):
             return True
     return False
 

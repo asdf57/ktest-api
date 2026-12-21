@@ -39,7 +39,8 @@ def main() -> None:
         tl = node.systemd.boot_timeline(
             units=["containerd.service", "kubelet.service"], processes=["kubelet", "containerd-shim", "flanneld"]
         )
-        first_sandbox = node.journal.entries(units=["containerd.service"], match="RunPodSandbox").first
+        sandboxes = node.journal.entries(units=["containerd.service"], match="RunPodSandbox")
+        first_sandbox = sandboxes.first if sandboxes else None  # None: the boot is not in the journal
 
         log.info("%s: boot %s, up %.1f h", node.name, tl.boot_id[:8], tl.uptime / 3600)
         log.info("  userspace started      %s", at(tl.userspace))
@@ -55,6 +56,9 @@ def main() -> None:
         for boot, label in ((0, "this boot"), (-1, "previous boot")):
             kubelet = node.journal.entries(units=["kubelet.service"], boot=boot, match=r"^E\d{4} ", group=SOURCE)
             kernel = node.journal.entries(kernel=True, boot=boot, match=r"(?i)\b(error|fail|warn)")
+            if kubelet is None or kernel is None:  # the journal has no previous boot
+                log.info("  %s: not in the journal", label)
+                continue
             log.info("  %s: kubelet %s; kernel %d warnings/errors", label, errors(kubelet), len(kernel.entries))
             for e in kernel.entries[:3]:
                 log.info("      %8.1fs  %s", e.t, e.message[:100])

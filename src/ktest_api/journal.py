@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 
 from . import _values
 from ._json import loads_dict
-from ._stderr import JOURNAL_NOTES, NO_JOURNAL_PATTERN, only, says
+from ._stderr import JOURNAL_NOTES, NO_JOURNAL_BOOT, NO_JOURNAL_PATTERN, only, says
 from ._util import raw_data, utc_seconds
 from .errors import CommandFailed, InvalidValue, JSONError
 
@@ -227,7 +227,7 @@ class NodeJournal:
         sudo: bool = True,
         raw: bool = False,
         tail: int | None = None,
-    ) -> Journal:
+    ) -> Journal | None:
         """The journal entries of a boot (0: the current boot, -1: the previous boot, None: all boots). The
         times are in seconds since that boot. journalctl runs under sudo. With sudo=False, it runs as the
         SSH user: that user sees the whole journal only in the group systemd-journal or adm.
@@ -249,9 +249,12 @@ class NodeJournal:
         data), and .raw of each entry holds the JSON entry. Else .raw is None.
 
         Returns:
-            The Journal. It is empty if nothing matches or the boot is not in the journal. With match,
+            The Journal. It is empty if the boot is in the journal and nothing matches. With match,
             journalctl exits 1 with no output and no stderr if nothing matches. Else each line of its
             stderr has a note of JOURNAL_NOTES (a text match, case ignored).
+            None if the boot is not in the journal: journalctl fails, each line of its stderr has a note of
+            JOURNAL_NOTES, and one line has a note of NO_JOURNAL_BOOT (a text match, case ignored). With
+            since/until in seconds, None also if the boot has no entry. boot=None never gives None.
 
         Raises:
             InvalidValue: since/until is in seconds and boot is None; match or group is "" or not a valid
@@ -293,7 +296,7 @@ class NodeJournal:
                 raise InvalidValue("since/until in seconds since boot need a boot (boot=None is all boots)")
             base = self._boot_wall(boot, sudo)
             if base is None:
-                return Journal()
+                return None
         cmd = journalctl_args(
             boot=boot,
             units=units,
@@ -326,11 +329,13 @@ class NodeJournal:
             )
             res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
         # journalctl --grep exits 1 with no output and no stderr if nothing matches (systemd 257): an empty
-        # Journal. A boot that is not in the journal is also not a failure: journalctl then writes only the
-        # notes of JOURNAL_NOTES, and the answer is an empty Journal.
+        # Journal. journalctl also fails with only the notes of JOURNAL_NOTES if nothing matches (an empty
+        # Journal) or if the boot is not in the journal (None).
         no_match = pattern is not None and res.rc == 1 and not res.stdout.strip() and not res.stderr.strip()
         if res.rc != 0 and not no_match and not only(res.rc, res.stderr, JOURNAL_NOTES):
             raise CommandFailed(self._node.name, " ".join(cmd), res)
+        if boot is not None and says(res.rc, res.stderr, NO_JOURNAL_BOOT):
+            return None
         lo = since if isinstance(since, (int, float)) else None
         hi = until if isinstance(until, (int, float)) else None
         wall_lo = since.timestamp() if isinstance(since, datetime.datetime) else None
@@ -399,7 +404,7 @@ class NodeJournal:
         sudo: bool = True,
         raw: bool = False,
         tail: int | None = None,
-    ) -> "Journal":
+    ) -> "Journal | None":
         """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
         entries(kernel=True, match=KERNEL_PROBLEMS, boot=boot, tail=tail). tail applies as in
         entries(): tail gives the newest `tail` matches (journalctl -n). raw is as in
@@ -407,7 +412,8 @@ class NodeJournal:
         problem. journalctl runs under sudo, as in entries().
 
         Returns:
-            The Journal. It is empty if nothing matches or the boot is not in the journal.
+            The Journal. It is empty if the boot is in the journal and nothing matches. None if the boot
+            is not in the journal, as in entries().
 
         Raises:
             InvalidValue: tail is less than 1. Nothing runs.
@@ -423,9 +429,10 @@ class NodeJournal:
 
     def _boot_wall(self, boot: int, sudo: bool) -> float | None:
         """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries, or
-        None if the boot has no entries. Raises CommandFailed if journalctl fails with a stderr line
-        that is not in JOURNAL_NOTES, JSONError if the entry is not JSON or has no timestamps, and
-        Unreachable or WaitTimeout from SSH. A failure with an empty stderr raises CommandFailed."""
+        None if the boot has no entries (also if the boot is not in the journal). Raises CommandFailed if
+        journalctl fails with a stderr line that is not in JOURNAL_NOTES, JSONError if the entry is not JSON
+        or has no timestamps, and Unreachable or WaitTimeout from SSH. A failure with an empty stderr raises
+        CommandFailed."""
         res = self._node.run(
             ["journalctl", f"--boot={boot}", "-n", "1", "-o", "json", "--output-fields=_BOOT_ID"],
             timeout=60,
