@@ -913,6 +913,19 @@ CONTRACT: dict[str, Entry] = {
         corrupt=Case(lambda e: w1(e).systemd.boot_timeline(), run({"random/boot_id": ok("x\n")}), JSONError),
         bad=Case(lambda e: w1(e).systemd.boot_timeline(units=["a b"]), expect=InvalidValue),
     ),
+    "Systemd.unit": Entry(
+        "question",
+        missing=Case(
+            lambda e: w1(e).systemd.unit("nosuch"), run({"-- nosuch": ok("Id=nosuch.service\nLoadState=not-found\n")})
+        ),
+        failure=Case(lambda e: w1(e).systemd.unit("kubelet"), run({"systemctl": DENIED}), CommandFailed),
+        corrupt=Case(
+            lambda e: w1(e).systemd.unit("kubelet"),
+            run({"systemctl": ok("Id=kubelet.service\nNRestarts=x\n")}),
+            JSONError,
+        ),
+        bad=Case(lambda e: w1(e).systemd.unit("kube*"), expect=InvalidValue),
+    ),
     "Systemd.unit_timeline": Entry(
         "question",
         missing=Case(lambda e: w1(e).systemd.unit_timeline(), expect=[]),

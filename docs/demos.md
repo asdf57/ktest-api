@@ -44,6 +44,7 @@ These demos change nothing:
 | `journal.py` | journal entries with filters |
 | `node_report.py` | a report of a node, from SSH and the API together |
 | `boot_story.py` | the milestones of a boot, and the errors of kubelet by source |
+| `unit_state.py` | the state of some units of each node: active or not, the restarts and the exit of the main process (`systemd.unit()`) |
 | `unit_timeline.py` | each unit that started in this boot, in the order of its start |
 | `node_facts.py` | the facts of each node (`node.facts()`: the OS, the CPUs, the memory, the clock), the API and the journal |
 | `node_usage.py` | the CPU and the memory of each node and its busiest pods (`k8s.usage()`), with the allocatable values of the API |

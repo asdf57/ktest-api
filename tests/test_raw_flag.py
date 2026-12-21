@@ -331,6 +331,10 @@ CASES: dict[str, RawCase] = {
         run({"list-units": ok("a.service loaded active running A\n"), "-- a.service": ok(UNIT)}),
         {"Id": "a.service", "ActiveState": "active", "InactiveExitTimestampMonotonic": "1000000"},
     ),
+    "Systemd.unit": RawCase(
+        lambda e, raw: w1(e).systemd.unit("kubelet", raw=raw),
+        run({"-- kubelet": ok(beelink("systemctl-show-kubelet.txt"))}),
+    ),
     "Systemd.boot_timeline": RawCase(
         lambda e, raw: w1(e).systemd.boot_timeline(units=["a.service"], raw=raw),
         run({"random/boot_id": HEAD, "-- a.service": ok(UNIT)}),

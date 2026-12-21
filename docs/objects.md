@@ -106,6 +106,14 @@ The commands run as the SSH user.
 - `node.journal.boots()`: the boots in the journal, for `entries(boot=...)`.
 - `node.journal.kernel_problems(boot)`: a short form of `entries()` for common kernel problems
   (hung tasks, OOM kills, Oops). It takes `tail` as `entries()` does.
+- `node.systemd.unit(name)`: the state of one unit now, as a `Unit`, or `None` if systemd has no such unit.
+  - The fields: `name`, `load_state`, `active_state`, `sub_state`, `result`, `restarts`, `main_pid`,
+    `exec_main_code` and `exec_main_status` (the exit of the last main process), `fragment_path` (the unit file).
+  - The times of the last start and stop are seconds since the boot: `activating`, `active`, `deactivating`,
+    `inactive`.
+  - `systemctl show` sends only a fixed list of properties, also with raw=True.
+    `Environment` is never among them, because it can hold a secret.
+  - It reads as the SSH user.
 - `node.systemd.boot_timeline()`: the milestones of a boot.
 - `node.systemd.unit_timeline()`: each unit that started in this boot, in order, as
   `systemd-analyze plot`.

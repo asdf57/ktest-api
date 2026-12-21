@@ -214,6 +214,32 @@ class SiteReadTest(SDKTestCase):
         self.assertEqual(self.sent()[-1], (["ethtool", "-i", "enp1s0"], False))
 
 
+class UnitTest(SDKTestCase):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.answer("node_list", NODES)
+
+    def test_the_unit_kubelet_of_beelink(self) -> None:
+        self.answer("exec", ok(text("systemctl-show-kubelet.txt")))
+        unit = self.node_named("w1").systemd.unit("kubelet")
+        assert unit is not None
+        self.assertEqual((unit.name, unit.load_state, unit.active_state, unit.sub_state), ("kubelet.service", "loaded",
+            "active", "running"))  # fmt: skip
+        self.assertEqual((unit.main_pid, unit.exec_main_code, unit.exec_main_status, unit.restarts), (2800, 0, 0, 0))
+        self.assertEqual((unit.active, unit.inactive), (28.318, None))
+        self.assertEqual(unit.fragment_path, "/etc/systemd/system/kubelet.service")
+        cmd, sudo = self.calls[-1][1]["cmd"], self.calls[-1][1]["sudo"]
+        self.assertEqual((cmd[:3], cmd[-2:], sudo), (["systemctl", "show", "-p"], ["--", "kubelet"], False))
+        self.assertNotIn("Environment", cmd[3])
+
+    def test_a_glob_runs_nothing(self) -> None:
+        for name in ("kube*", "a b", "-x", "a?"):
+            with self.subTest(name=name), self.assertRaises(InvalidValue):
+                self.node_named("w1").systemd.unit(name)
+        self.assertNotIn("exec", [m for m, _ in self.calls])
+
+
 class ContainerLogTest(SDKTestCase):
     @override
     def setUp(self) -> None:

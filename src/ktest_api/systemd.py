@@ -19,6 +19,7 @@ class Unit:
     """The state of a systemd unit, and its milestones in seconds since the boot (None: never)."""
 
     name: str
+    load_state: str  # "loaded", "masked", "error", ...
     active_state: str
     sub_state: str
     result: str
@@ -28,9 +29,13 @@ class Unit:
     active: float | None
     deactivating: float | None  # the start of the stop
     inactive: float | None
+    main_pid: int | None  # the main process; None: no main process now
+    exec_main_code: int  # how the last main process ended: 0 not yet, 1 exited, 2 killed, 3 dumped (CLD_*)
+    exec_main_status: int  # its exit code, or its signal number
+    fragment_path: str  # the unit file; "" if the unit has none
     raw: dict[str, str] | None = field(
         default=None, compare=False, repr=False
-    )  # all the properties of systemctl show: only with raw=True
+    )  # the properties of systemctl show: only with raw=True
 
 
 @dataclass
@@ -70,10 +75,11 @@ def _props(text: str) -> dict[str, str]:
     return out
 
 
+# The properties that Unit reads. Environment is not among them: it can hold a secret.
 _UNIT_PROPS = (
     "Id,LoadState,ActiveState,SubState,Result,NRestarts,InactiveExitTimestampMonotonic,"
     "ExecMainStartTimestampMonotonic,ActiveEnterTimestampMonotonic,ActiveExitTimestampMonotonic,"
-    "InactiveEnterTimestampMonotonic"
+    "InactiveEnterTimestampMonotonic,MainPID,ExecMainCode,ExecMainStatus,FragmentPath"
 )
 
 
@@ -102,6 +108,7 @@ def _unit(name: str, p: dict[str, str], raw: bool) -> Unit:
     it into JSONError."""
     return Unit(
         name=name,
+        load_state=p.get("LoadState", ""),
         active_state=p.get("ActiveState", ""),
         sub_state=p.get("SubState", ""),
         result=p.get("Result", ""),
@@ -111,6 +118,10 @@ def _unit(name: str, p: dict[str, str], raw: bool) -> Unit:
         active=_usec(p.get("ActiveEnterTimestampMonotonic")),
         deactivating=_usec(p.get("ActiveExitTimestampMonotonic")),
         inactive=_usec(p.get("InactiveEnterTimestampMonotonic")),
+        main_pid=int(p.get("MainPID") or 0) or None,
+        exec_main_code=int(p.get("ExecMainCode") or 0),
+        exec_main_status=int(p.get("ExecMainStatus") or 0),
+        fragment_path=p.get("FragmentPath", ""),
         raw=raw_data(raw, p),
     )
 
@@ -245,6 +256,30 @@ class Systemd:
             return int(fields[19]) / 100  # from clock ticks (USER_HZ 100) to seconds
         except (IndexError, ValueError) as e:
             raise JSONError(f"{self._node.name}: {path} of {name}: {res.stdout!r}") from e
+
+    def unit(self, name: str, raw: bool = False) -> Unit | None:
+        """The state of one systemd unit now: the load state, the active state, the result, the restarts, the
+        main process and its exit, the unit file, and the times of the last start and stop (seconds since the
+        boot). It runs the exact command `systemctl show -p <the properties of Unit> -- <name>` as the SSH
+        user. The properties are a fixed list: Environment is never among them, because it can hold a secret.
+        "kubelet" gives the unit "kubelet.service".
+        raw=True: .raw holds the properties of the fixed list. Else .raw is None.
+
+        Returns:
+            The Unit, or None if systemd has no such unit (LoadState=not-found).
+
+        Raises:
+            InvalidValue: the name is not a unit name, or it is a glob. Nothing runs then.
+            CommandFailed: systemctl fails.
+            JSONError: systemctl gives no Id, or a number of a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        _values.exact_unit_name(name)
+        out = self._node.run(["systemctl", "show", "-p", _UNIT_PROPS, "--", name]).stdout
+        found = _units(out, raw)
+        if len(found) != 1:
+            raise JSONError(f"{self._node.name}: systemctl show {name}: not one unit: {out[:200]!r}")
+        return next(iter(found.values()))
 
     def unit_timeline(self, raw: bool = False) -> list[Unit]:
         """Every unit that started in the current boot, from the start of the boot to now, in the order of the

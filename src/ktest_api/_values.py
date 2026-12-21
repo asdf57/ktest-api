@@ -35,6 +35,14 @@ def unit_name(name: str) -> str:
     return name
 
 
+def exact_unit_name(name: str) -> str:
+    """Returns the name if it is one systemd unit name: unit_name() with no glob characters. Raises
+    InvalidValue if not."""
+    if any(c in name for c in "*?[]"):
+        raise InvalidValue(f"{name!r} is a glob: give one systemd unit name")
+    return unit_name(name)
+
+
 def priority(value: str) -> str:
     """Returns the value if it is a journal priority ("err", "3") or a range ("0..3"). Raises InvalidValue if
     not."""

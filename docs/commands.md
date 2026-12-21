@@ -167,7 +167,8 @@ Each needs root for its data, and its docstring tells this.
 - `Mlx.firmware()`, `Mlx.config()`: the tools of the card need root.
 - each call in the network namespace of a pod: nsenter needs root.
 
-These questions read as the SSH user: `netns.tc()`, `netns.fdb()`, `node.systemd.unit_timeline()`, `node.processes()`.
+These questions read as the SSH user: `netns.tc()`, `netns.fdb()`, `node.systemd.unit()`,
+`node.systemd.unit_timeline()`, `node.processes()`.
 
 ### Actions
 

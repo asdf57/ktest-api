@@ -1,0 +1,15 @@
+MainPID=2800
+Result=success
+NRestarts=0
+ExecMainStartTimestampMonotonic=28316838
+ExecMainCode=0
+ExecMainStatus=0
+Id=kubelet.service
+LoadState=loaded
+ActiveState=active
+SubState=running
+FragmentPath=/etc/systemd/system/kubelet.service
+InactiveExitTimestampMonotonic=28317818
+ActiveEnterTimestampMonotonic=28317818
+ActiveExitTimestampMonotonic=0
+InactiveEnterTimestampMonotonic=0
