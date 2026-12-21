@@ -17,6 +17,13 @@ from ._inventory import Node
 # The line that ssh logs for each new host key when it does not record the keys (UserKnownHostsFile=/dev/null).
 _KNOWN_HOSTS_LINE = re.compile(r"^Warning: Permanently added .* to the list of known hosts\.\r?\n", re.MULTILINE)
 
+# The start of each remote command. The login shell of the SSH user expands $PATH, and env runs the
+# command (or sudo) with the sbin directories at the end of the PATH. A user that is not root often has
+# no sbin on its PATH: then ethtool, bridge and devlink are "command not found". env comes before sudo,
+# so the argv of sudo stays exact for a sudoers rule. sudo finds the program on this PATH, or on its
+# secure_path if sudoers sets one.
+PATH_PREFIX = 'env "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" '
+
 
 @dataclass
 class Result:
@@ -62,7 +69,8 @@ class Client:
     def run(self, deadline: Deadline, n: Node, cmd: str | list[str], sudo: bool, stdin: str | bytes = "") -> Result:
         """Run cmd on the node, under sudo if sudo is true. A node with the user root needs no sudo.
         A str runs with sh -c. A list is an exact command: the program and its arguments, with no
-        shell, so that a sudoers rule can allow exactly that command.
+        shell, so that a sudoers rule can allow exactly that command. PATH_PREFIX comes before each
+        command: the PATH has the sbin directories.
 
         Returns the Result with the exit code of the command, also when it is not 0. The rc is -1 if a
         signal stopped the ssh client. Raises Unreachable if ssh does not reach the node, if the ssh
@@ -75,6 +83,7 @@ class Client:
         remote = shlex.join(cmd) if isinstance(cmd, list) else "sh -c " + quote(cmd)
         if sudo and n.user != "root":
             remote = ("sudo -n -- " if exact else "sudo -n ") + remote
+        remote = PATH_PREFIX + remote
         self._ensure_master(deadline, n)
         args = ["ssh", *self._args(n), "--", remote]
         data = stdin.encode() if isinstance(stdin, str) else stdin

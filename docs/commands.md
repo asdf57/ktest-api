@@ -11,10 +11,49 @@ Back to the [README](../README.md).
 A str command runs in `sh`.
 
 A list command is an exact command with no shell.
-Example: `node.run(["iptables-save", "-t", "nat"], sudo=True)` sends `sudo -n -- iptables-save -t nat`.
+Example: `node.run(["iptables-save", "-t", "nat"], sudo=True)` sends
+`env "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" sudo -n -- iptables-save -t nat`.
+See [The PATH of a command](#the-path-of-a-command).
 
 `cwd=` sets the working directory of a str command.
 A list command with `cwd=` raises `InvalidValue`.
+
+## The PATH of a command
+
+ktest-api builds each remote node command at one place.
+It puts this text before each command:
+
+```
+env "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+```
+
+Why:
+
+- A user that is not root often has no sbin directory on its `PATH`.
+- Then `ethtool`, `bridge` and `devlink` are "command not found".
+- Example: the user `ansible` on Debian has `PATH=/usr/local/bin:/usr/bin:/bin:/usr/games`.
+
+How it works:
+
+- The login shell of the SSH user expands `$PATH`.
+- `env` runs the command with the sbin directories at the end of the `PATH`.
+- A program that the old `PATH` finds stays the same program.
+
+The effect on the argv:
+
+| Call | The command that ssh sends |
+|------|----------------------------|
+| `node.run(["ethtool", "-i", "eth0"])` | `env "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" ethtool -i eth0` |
+| `node.run(["bridge", "fdb"], sudo=True)` | `env "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" sudo -n -- bridge fdb` |
+| `node.run("ps -e \| wc -l")` | `env "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" sh -c 'ps -e \| wc -l'` |
+
+A sudoers rule and the PATH:
+
+- `env` comes before `sudo`, not after it.
+- Thus the argv of sudo stays exact: `sudo -n -- <program> <arguments>`.
+- A sudoers rule for that exact command still matches.
+- sudo finds the program on this `PATH`, or on its `secure_path` if sudoers sets one.
+- A sudoers rule names the full path of the program, for example `/usr/sbin/bridge`.
 
 ## netns.run()
 

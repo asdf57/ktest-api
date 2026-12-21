@@ -14,6 +14,7 @@ from ktest_api.journal import parse_journal_boots
 from ktest_api.net import parse_iptables_save
 from ktest_api.node import parse_cmdline, parse_df
 from ktest_api import _kube as kube, _ssh as ssh
+from ktest_api._ssh import PATH_PREFIX
 from ktest_api._proc import Completed, Deadline
 from ktest_api._inventory import Node as SiteNode
 
@@ -54,11 +55,16 @@ def _internal_answer(cmd: Any, **_: object) -> Result:
 
 class ExactCommandTest(unittest.TestCase):
     def test_a_list_has_no_shell(self) -> None:
-        self.assertEqual(remote_command(["iptables-save", "-t", "nat"], sudo=True), "sudo -n -- iptables-save -t nat")
-        self.assertEqual(remote_command(["ps", "-e"], sudo=False), "ps -e")
+        self.assertEqual(
+            remote_command(["iptables-save", "-t", "nat"], sudo=True), PATH_PREFIX + "sudo -n -- iptables-save -t nat"
+        )
+        self.assertEqual(remote_command(["ps", "-e"], sudo=False), PATH_PREFIX + "ps -e")
 
     def test_a_str_runs_in_sh(self) -> None:
-        self.assertEqual(remote_command("ps -e | wc -l", sudo=True), "sudo -n sh -c 'ps -e | wc -l'")
+        self.assertEqual(remote_command("ps -e | wc -l", sudo=True), PATH_PREFIX + "sudo -n sh -c 'ps -e | wc -l'")
+
+    def test_the_path_has_the_sbin_directories(self) -> None:
+        self.assertEqual(PATH_PREFIX, 'env "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" ')
 
     def test_iptables_save_by_chain(self) -> None:
         chains = parse_iptables_save(SAVE)
