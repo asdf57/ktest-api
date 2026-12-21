@@ -891,8 +891,11 @@ class Node:
             return None
         raise CommandFailed(self.name, shlex.join(cmd), Result(res.rc, res.stdout, res.stderr, res.duration))
 
-    def has_file(self, path: str) -> bool:
-        """Tells if the path exists on the node (a file, a directory or a different type). It runs under sudo.
+    def has_file(self, path: str, sudo: bool = False) -> bool:
+        """Tells if the path exists on the node (a file, a directory or a different type). It runs the exact
+        command `test -e <path>` as the SSH user. With sudo=True, it runs under sudo. As the SSH user, a path
+        in a directory that the user cannot read (for example /var/lib/kubelet) gives False: use sudo=True
+        there.
 
         Returns:
             True if the path exists, False if not.
@@ -901,14 +904,14 @@ class Node:
             CommandFailed: `test -e` itself fails (exit code 2 or more).
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        res = self.run(["test", "-e", path], check=False, sudo=True)
+        res = self.run(["test", "-e", path], check=False, sudo=sudo)
         if res.rc not in (0, 1):
             raise CommandFailed(self.name, f"test -e {path}", res)
         return res.ok
 
-    def real_path(self, path: str, sudo: bool = True) -> str | None:
+    def real_path(self, path: str, sudo: bool = False) -> str | None:
         """The absolute path with no symlinks, "." or "..". It runs the exact command
-        `realpath -e -- <path>` under sudo. With sudo=False, it runs as the SSH user.
+        `realpath -e -- <path>` as the SSH user. With sudo=True, it runs under sudo.
 
         Returns:
             The real path, or None if the path does not exist: realpath fails and its stderr contains

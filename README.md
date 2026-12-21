@@ -141,6 +141,8 @@ It gives an agent read tools on a site.
 - [Kubernetes, Nodes and Platform](docs/platform.md): the settings of each class, the logging,
   Ctrl-C and IPython.
 - [Commands on a node](docs/commands.md): `node.run()`, `netns.run()`, the SSH user and sudo.
+  The sudo rule: a question has the default `sudo=False`.
+  It has the default `sudo=True` only when a normal SSH user cannot read the data, and its docstring tells this.
 - [Results, not found and errors](docs/errors.md): the answers of questions and the exceptions.
 - [Limits](docs/limits.md): the guards that a caller turns on.
 - [Changes and undo](docs/changes.md): the `Handle` of each change, and a cleanup after a crash.

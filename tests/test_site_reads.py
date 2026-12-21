@@ -133,6 +133,15 @@ class SiteReadTest(SDKTestCase):
             (found.source, found.fwmark, found.table, found.action), ("10.0.0.0/8", "0x1/0xff", "", "unreachable")
         )
 
+    def test_a_question_reads_as_the_ssh_user_by_default(self) -> None:
+        self.answer("exec", ok("/etc/hosts\n"))
+        node = self.node_named("w1")
+        node.has_file("/etc/hosts")
+        node.has_file("/var/lib/kubelet/config.yaml", sudo=True)
+        node.real_path("/etc/hosts")
+        sent = [(c["cmd"][0], c["sudo"]) for m, c in self.calls if m == "exec"]
+        self.assertEqual(sent, [("test", False), ("test", True), ("realpath", False)])
+
     def test_fdb_of_flannel(self) -> None:
         self.answer("exec", Table({"bridge": ok(text("fdb-flannel.json"))}))
         entries = self.node_named("w1").netns.fdb("flannel.1")

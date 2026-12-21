@@ -121,18 +121,43 @@ The methods of ktest-api send only list commands, with one exception:
 
 ## The methods that use sudo
 
-ktest-api adds sudo only when the caller asks for it, or in these methods:
+### The rule
+
+A question has the default `sudo=False`.
+It has the default `sudo=True` only when a normal SSH user cannot read the data.
+Its docstring tells this.
+
+ktest-api adds sudo only when the caller asks for it, or in the methods below.
+
+### Questions with a sudo parameter
+
+| Question | Default | Why |
+|----------|---------|-----|
+| `node.file()` | `sudo=False` | a normal user can read most files |
+| `node.has_file()` | `sudo=False` | as the SSH user, a path in a directory that the user cannot read gives `False`: use `sudo=True` there |
+| `node.real_path()` | `sudo=False` | as `has_file()` |
+| `node.certificate()` | `sudo=True` | the kubelet and kubeadm certificates are in directories that only root can read |
+| `node.journal.entries()`, `boots()`, `kernel_problems()` | `sudo=True` | a user outside the groups `systemd-journal` and `adm` sees only its own entries |
+
+### Questions with a fixed sudo
+
+These questions have no sudo parameter.
+Each needs root for its data, and its docstring tells this.
+
+- `node.systemd.boot_timeline()`: it can read the time of a file in a directory of root.
+- all the `node.cri` questions: crictl needs the socket of the runtime.
+- `netns.iptables()`: iptables-save needs root.
+- `netns.sockets()`: `ss -p` shows the processes only for root.
+- `Interface.module()`: `ethtool -m` reads the module EEPROM.
+- `Mlx.firmware()`, `Mlx.config()`: the tools of the card need root.
+- each call in the network namespace of a pod: nsenter needs root.
+
+These questions read as the SSH user: `netns.tc()`, `netns.fdb()`, `node.systemd.unit_timeline()`, `node.processes()`.
+
+### Actions
 
 - `node.reboot()` (the default `via`)
 - `node.pull()`
-- `node.replace_file()`, `node.restore_file()`, `node.has_file()`
-- `node.real_path()`, `node.certificate()` (with `sudo=False`, they run as the SSH user)
-- `node.file()`, only with `sudo=True`
-- `node.journal.entries()`, `boots()`, `kernel_problems()` (with `sudo=False`, they run as the SSH user)
-- `node.systemd.boot_timeline()`
-- all the `node.cri` methods
-- `netns.iptables()`, `netns.sockets()` (ss)
-- each call in the network namespace of a pod (nsenter)
-- `Interface.module()`
+- `node.replace_file()`, `node.restore_file()`
+- all the `node.cri` actions
 - `Probe.run()` (ip, ping, tcpdump)
-- `Mlx.firmware()`, `Mlx.config()`
