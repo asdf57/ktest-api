@@ -1,13 +1,15 @@
 """The questions about a node and its network namespace, against the output of a real node (the fixtures
 of beelink: Debian 13, iproute2 6.15, Flannel with VXLAN): the exact commands and the fields."""
 
+import datetime
 import json
 from pathlib import Path
 from typing import Any, override
 
 from _fake import SDKTestCase
 
-from ktest_api import CommandFailed, InvalidValue, LogText, Result
+from ktest_api import CommandFailed, InvalidValue, JSONError, LogText, Result
+from ktest_api.deb import AptChange, parse_apt_history
 from ktest_api._inventory import Node as SiteNode
 
 NODES = [SiteNode("w1", "10.0.0.1", in_cluster=True)]
@@ -40,6 +42,19 @@ FACTS = {
     "timedatectl show": ok(text("timedatectl-show.txt")),
     "timesync-status": ok(text("timesync-status.txt")),
 }
+
+APT_FILES = "/var/log/apt/history.log.1.gz\n/var/log/apt/history.log\n/var/log/apt/history.log.2.gz\n"
+APT = {"find /var/log/apt": ok(APT_FILES), "zcat": ok(text("apt-history.txt"))}
+# A stanza with the other lists of apt: an upgrade, a removal, a purge, a downgrade, and an error.
+APT_OTHER = """Start-Date: 2026-12-01  10:00:00
+Commandline: apt-get dist-upgrade
+Upgrade: libc6:amd64 (2.41-12, 2.41-12+deb13u4), jq:amd64 (1.7.1-6, 1.7.1-6+deb13u3)
+Downgrade: curl:amd64 (8.14.1-2+deb13u5, 8.14.1-2)
+Remove: tcpdump:amd64 (4.99.5-2)
+Purge: libonig5:amd64 (6.9.9-1+b1)
+Reinstall: acl:amd64 (2.3.2-2+b1)
+Error: Sub-process /usr/bin/dpkg returned an error code (1)
+"""
 
 
 class SiteReadTest(SDKTestCase):
@@ -280,3 +295,84 @@ class ContainerLogTest(SDKTestCase):
             with self.assertRaises(InvalidValue):
                 call()
         self.assertNotIn("exec", [m for m, _ in self.calls])
+
+
+class AptHistoryTest(SDKTestCase):
+    """node.dpkg.history() against the apt history of beelink, and the lists that beelink does not have."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.answer("node_list", NODES)
+
+    def sent(self) -> list[tuple[Any, bool]]:
+        return [(c["cmd"], c["sudo"]) for m, c in self.calls if m == "exec"]
+
+    def test_apt_history(self) -> None:
+        self.answer("exec", Table(APT))
+        events = self.node_named("w1").dpkg.history()
+        find = ["find", "/var/log/apt", "-maxdepth", "1", "-type", "f", "-name", "history.log*"]
+        files = ["/var/log/apt/history.log", "/var/log/apt/history.log.1.gz", "/var/log/apt/history.log.2.gz"]
+        self.assertEqual(self.sent(), [(find, False), (["zcat", "-f", "--", *files], False)])
+        self.assertEqual(len(events), 9)
+        starts = [e.start for e in events]
+        self.assertEqual(starts, sorted(starts, reverse=True))  # newest first, also across the files
+        newest = events[0]
+        self.assertEqual(newest.start, datetime.datetime(2026, 12, 20, 21, 49, 58))
+        self.assertEqual(newest.end, datetime.datetime(2026, 12, 20, 21, 49, 59))
+        self.assertEqual(
+            (newest.commandline, newest.requested_by, newest.error), ("apt-get install -y -q tcpdump", "ansible", "")
+        )
+        self.assertEqual(newest.changes, [AptChange("install", "tcpdump", "amd64", "", "4.99.5-2", False)])
+        self.assertIsNone(newest.raw)
+        jq = next(e for e in events if e.start.day == 6 and e.start.month == 11)
+        self.assertEqual(
+            [(c.package, c.automatic) for c in jq.changes], [("libonig5", True), ("jq", False), ("libjq1", True)]
+        )
+        oldest = events[-1]  # the installer ran it: no Requested-By
+        self.assertEqual((oldest.start, oldest.requested_by), (datetime.datetime(2026, 10, 11, 20, 50, 5), ""))
+        self.assertEqual(len(oldest.changes), 149)
+
+    def test_apt_history_since_and_package(self) -> None:
+        self.answer("exec", Table(APT))
+        node = self.node_named("w1")
+        since = node.dpkg.history(since=datetime.datetime(2026, 11, 10))
+        self.assertEqual([e.start.day for e in since], [20, 10, 10])
+        curl = node.dpkg.history(package="curl")
+        self.assertEqual([e.commandline.split()[-1] for e in curl], ["curl=8.14.1-2+deb13u5"])
+        self.assertEqual(node.dpkg.history(package="jq:amd64")[0].start.day, 6)
+        self.assertEqual(node.dpkg.history(package="nosuch"), [])
+        with self.assertRaises(InvalidValue):
+            node.dpkg.history(package="-o")
+        with self.assertRaises(InvalidValue):
+            node.dpkg.history(since=datetime.datetime(2026, 11, 10, tzinfo=datetime.UTC))
+
+    def test_no_apt_history(self) -> None:
+        missing = Result(1, "", "find: '/var/log/apt': No such file or directory", 0.0)
+        self.answer("exec", Table({"find /var/log/apt": missing}))
+        self.assertEqual(self.node_named("w1").dpkg.history(), [])
+        self.answer("exec", Table({"find /var/log/apt": ok("")}))
+        self.assertEqual(self.node_named("w1").dpkg.history(), [])
+        self.assertEqual(len(self.sent()), 2)  # no zcat without files
+        self.answer("exec", Table({"find /var/log/apt": Result(1, "", "Permission denied", 0.0)}))
+        with self.assertRaises(CommandFailed):
+            self.node_named("w1").dpkg.history()
+
+    def test_apt_lists(self) -> None:
+        event = parse_apt_history(APT_OTHER)[0]
+        self.assertIsNone(event.end)  # apt stopped before End-Date
+        self.assertEqual(event.error, "Sub-process /usr/bin/dpkg returned an error code (1)")
+        self.assertEqual(
+            event.changes,
+            [
+                AptChange("upgrade", "libc6", "amd64", "2.41-12", "2.41-12+deb13u4", False),
+                AptChange("upgrade", "jq", "amd64", "1.7.1-6", "1.7.1-6+deb13u3", False),
+                AptChange("downgrade", "curl", "amd64", "8.14.1-2+deb13u5", "8.14.1-2", False),
+                AptChange("reinstall", "acl", "amd64", "2.3.2-2+b1", "2.3.2-2+b1", False),
+                AptChange("remove", "tcpdump", "amd64", "4.99.5-2", "", False),
+                AptChange("purge", "libonig5", "amd64", "6.9.9-1+b1", "", False),
+            ],
+        )
+        self.assertEqual(parse_apt_history(""), [])
+        with self.assertRaises(JSONError):
+            parse_apt_history("Start-Date: yesterday\n", "w1")

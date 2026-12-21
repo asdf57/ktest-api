@@ -5,6 +5,7 @@ Back to the [README](../README.md).
 `node.dpkg` reads the dpkg database of the node with `dpkg-query`.
 Its methods are questions.
 They change nothing, and they need no sudo.
+`node.dpkg.history()` reads the apt history (see [The apt history](#the-apt-history)).
 
 ```python
 from ktest_api.deb import Repository, Version
@@ -19,6 +20,35 @@ Version(pkg.version) >= "1.31"                # the order of dpkg: 1.0~rc1 < 1.0
 newest = Repository("https://pkgs.k8s.io/core:/stable:/v1.31/deb/").versions("kubelet")[0]
 pkg.version == newest                         # the installed version against the newest in the repository
 ```
+
+## The apt history
+
+`node.dpkg.history()` gives the apt runs of `/var/log/apt/history.log` and its rotated files (`.gz`).
+
+```python
+import datetime
+
+events = node.dpkg.history()                                       # [AptEvent, ...], newest first
+event = events[0]
+event.start, event.end                                             # datetime(2026, 12, 20, 21, 49, 58), ...
+event.commandline, event.requested_by, event.error                 # "apt-get install -y -q tcpdump", "ansible", ""
+event.changes                                                      # [AptChange("install", "tcpdump", "amd64", "", "4.99.5-2", False)]
+node.dpkg.history(package="jq")                                    # only the events that change jq
+node.dpkg.history(since=datetime.datetime(2026, 12, 1))            # only the events from this local time on
+```
+
+- The times are the local time of the node, without a time zone, as apt writes them.
+- `since` must be a datetime without a time zone, in the local time of the node.
+  A datetime with a time zone raises `InvalidValue`.
+- Each `AptChange` has the action: `install`, `upgrade`, `downgrade`, `reinstall`, `remove` or `purge`.
+- `old_version` is `""` for an install. `new_version` is `""` for a remove and a purge.
+- `automatic` is `True` if apt installed the package as a dependency.
+- `end` is `None` if apt did not write the `End-Date` (apt stopped).
+- A node without an apt history gives an empty list.
+- The commands are `find /var/log/apt -maxdepth 1 -type f -name history.log*` and `zcat -f -- <the files>`.
+  They run as the SSH user: apt makes the history files readable for all users.
+
+## Notes on the installed packages
 
 - A removed package that has only its config files (`rc`) is not installed.
 - With a merged `/usr`, dpkg knows a file by its `/usr` path.

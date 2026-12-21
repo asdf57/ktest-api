@@ -166,7 +166,7 @@ It gives an agent read tools on a site.
   devlink and Mellanox data.
 - [Clients for other systems](docs/clients.md): the rules for a client, OSB, Shields, Concourse,
   container images and Debian packages.
-- [Installed packages on a node](docs/packages.md): the dpkg database of a node.
+- [Installed packages on a node](docs/packages.md): the dpkg database of a node, and the apt history.
 - [Checked values](docs/values.md): the values that ktest-api checks before it sends them to a node.
 - [Demos](docs/demos.md): the programs in `demos/` and their settings.
 

@@ -54,6 +54,7 @@ These demos change nothing:
 | `mellanox.py` | each Mellanox device of each node: PCI, SR-IOV, devlink, firmware, mlxconfig, and the count of cards, PFs and VFs (`Nodes`; mlxconfig takes about 4 s for each card) |
 | `kernel_state.py` | the connection tracking table, the loaded modules and some sysctls of each node (`node.conntrack()`, `node.kernel_modules()`, `node.sysctl()`) |
 | `kernel_cmdline.py` | the kernel command line, its iommu parameters and the cgroup version of each node (`Nodes`) |
+| `apt_history.py` | the apt runs of the last 30 days on each node, and the last change of one package (`node.dpkg.history()`) |
 | `packages.py` | the Kubernetes packages on each node against the newest in the repository |
 | `write_client.py` | a client for a system: a plain class whose methods take the node |
 | `limits.py` | a client with `Limits`: the questions work, and a cut list tells `truncated`; Limits cuts nothing, each call gives its own size parameter; a Kubernetes action, `node.reboot()`, a kind outside `kinds`, a file outside `allowed_file_paths` and a certificate outside `allowed_certificate_paths` raise `Refused` |

@@ -1,0 +1,53 @@
+
+Start-Date: 2026-12-20  21:49:58
+Commandline: apt-get install -y -q tcpdump
+Requested-By: ansible (1000)
+Install: tcpdump:amd64 (4.99.5-2)
+End-Date: 2026-12-20  21:49:59
+
+Start-Date: 2026-11-05  12:23:30
+Commandline: apt-get install -y --no-install-recommends /var/cache/homelab-kernel-pin/linux-image-6.1.0-45-amd64_6.1.170-1_amd64.deb
+Requested-By: ansible (1000)
+Install: linux-image-6.1.0-45-amd64:amd64 (6.1.170-1)
+End-Date: 2026-11-05  12:23:40
+
+Start-Date: 2026-11-06  00:43:17
+Commandline: /usr/bin/apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=60 install jq=1.7.1-6+deb13u3
+Requested-By: ansible (1000)
+Install: libonig5:amd64 (6.9.9-1+b1, automatic), jq:amd64 (1.7.1-6+deb13u3), libjq1:amd64 (1.7.1-6+deb13u3, automatic)
+End-Date: 2026-11-06  00:43:18
+
+Start-Date: 2026-11-10  02:37:03
+Commandline: /usr/bin/apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install curl=8.14.1-2+deb13u5
+Requested-By: ansible (1000)
+Install: libcurl4t64:amd64 (8.14.1-2+deb13u5, automatic), bash-completion:amd64 (1:2.16.0-7, automatic), curl:amd64 (8.14.1-2+deb13u5)
+End-Date: 2026-11-10  02:37:03
+
+Start-Date: 2026-11-10  02:40:43
+Commandline: /usr/bin/apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install systemd-timesyncd=257.13-1~deb13u1
+Requested-By: platform (1001)
+Install: systemd-timesyncd:amd64 (257.13-1~deb13u1)
+End-Date: 2026-11-10  02:40:45
+
+Start-Date: 2026-10-11  20:50:05
+Commandline: apt-get install -y linux-image-amd64 python3 openssh-server sudo lldpd network-manager grub-efi-amd64 efibootmgr dosfstools locales ethtool
+Install: libnetfilter-conntrack3:amd64 (1.1.0-1, automatic), libperl5.40:amd64 (5.40.1-6+deb13u1, automatic), libwrap0:amd64 (7.6.q-36, automatic), libpolkit-agent-1-0:amd64 (126-2, automatic), initramfs-tools-core:amd64 (0.148.4, automatic), mokutil:amd64 (0.7.2-1, automatic), zstd:amd64 (1.5.7+dfsg-1, automatic), libngtcp2-16:amd64 (1.11.0-1+deb13u1, automatic), python3.13:amd64 (3.13.5-2+deb13u5, automatic), libmm-glib0:amd64 (1.24.0-1+deb13u1, automatic), libsnmp-base:amd64 (5.9.4+dfsg-2+deb13u1, automatic), libqrtr-glib0:amd64 (1.2.2-1+b2, automatic), lldpd:amd64 (1.0.18-1+b1), libffi8:amd64 (3.4.8-2, automatic), libnghttp2-14:amd64 (1.64.0-1.1+deb13u1, automatic), openssh-client:amd64 (1:10.0p1-7+deb13u4, automatic), dosfstools:amd64 (4.2-1.2), libmbim-utils:amd64 (1.32.0-1, automatic), libnl-3-200:amd64 (3.7.0-2, automatic), libnl-genl-3-200:amd64 (3.7.0-2, automatic), libpcap0.8t64:amd64 (1.10.5-2, automatic), libngtcp2-crypto-gnutls8:amd64 (1.11.0-1+deb13u1, automatic), dbus-user-session:amd64 (1.16.2-2, automatic), libldap2:amd64 (2.6.10+dfsg-1, automatic), libqmi-proxy:amd64 (1.36.0-1, automatic), libgdbm-compat4t64:amd64 (1.24-2, automatic), wpasupplicant:amd64 (2:2.10-24, automatic), libsensors-config:amd64 (1:3.6.2-2, automatic), modemmanager:amd64 (1.24.0-1+deb13u1, automatic), perl:amd64 (5.40.1-6+deb13u1, automatic), polkitd:amd64 (126-2, automatic), libldap-common:amd64 (2.6.10+dfsg-1, automatic), libtasn1-6:amd64 (4.20.0-2+deb13u1, automatic), python3-minimal:amd64 (3.13.5-1, automatic), libmbim-glib4:amd64 (1.32.0-1, automatic), libpam-systemd:amd64 (257.13-1~deb13u1, automatic), sgml-base:amd64 (1.31+nmu1, automatic), usb-modeswitch-data:amd64 (20191128-7, automatic), busybox:amd64 (1:1.37.0-6+b9, automatic), ppp:amd64 (2.5.2-1+1, automatic), libnl-route-3-200:amd64 (3.7.0-2, automatic), ucf:amd64 (3.0052, automatic), libpsl5t64:amd64 (0.21.2-1.1+b1, automatic), libsasl2-modules:amd64 (2.1.28+dfsg1-9, automatic), libsasl2-2:amd64 (2.1.28+dfsg1-9, automatic), libsnmp40t64:amd64 (5.9.4+dfsg-2+deb13u1, automatic), libexpat1:amd64 (2.8.3-1~deb13u1, automatic), libp11-kit0:amd64 (0.25.5-3, automatic), libcbor0.10:amd64 (0.10.2-2, automatic), libxmuu1:amd64 (2:1.1.3-3+b4, automatic), libpython3.13-stdlib:amd64 (3.13.5-2+deb13u5, automatic), initramfs-tools-bin:amd64 (0.148.4, automatic), apparmor:amd64 (4.1.0-1, automatic), libfido2-1:amd64 (1.15.0-1+b1, automatic), os-prober:amd64 (1.83, automatic), dbus-daemon:amd64 (1.16.2-2, automatic), librtmp1:amd64 (2.4+20151223.gitfa8646d.1-2+b5, automatic), libfreetype6:amd64 (2.13.3+dfsg-1+deb13u1, automatic), pci.ids:amd64 (0.0~2025.06.09-1, automatic), libxau6:amd64 (1:1.0.11-1, automatic), libxcb1:amd64 (1.17.0-2+b1, automatic), python3:amd64 (3.13.5-1), openssh-server:amd64 (1:10.0p1-7+deb13u4), libdbus-1-3:amd64 (1.16.2-2, automatic), wireless-regdb:amd64 (2026.05.30-1~deb13u1, automatic), runit-helper:amd64 (2.16.4, automatic), dbus-bin:amd64 (1.16.2-2, automatic), libsasl2-modules-db:amd64 (2.1.28+dfsg1-9, automatic), dracut-install:amd64 (106-6, automatic), libpython3.13-minimal:amd64 (3.13.5-2+deb13u5, automatic), grub-efi-amd64-unsigned:amd64 (2.12-9+deb13u2, automatic), libgdbm6t64:amd64 (1.24-2, automatic), libxml2:amd64 (2.12.7+dfsg+really2.9.14-2.1+deb13u3, automatic), libefivar1t64:amd64 (38-3.1+b1, automatic), libglib2.0-data:amd64 (2.84.4-3~deb13u5, automatic), shared-mime-info:amd64 (2.4-5+b2, automatic), libcurl3t64-gnutls:amd64 (8.14.1-2+deb13u5, automatic), gettext-base:amd64 (0.23.1-2, automatic), publicsuffix:amd64 (20250328.1952-0.1, automatic), grub-efi-amd64:amd64 (2.12-9+deb13u2), libx11-data:amd64 (2:1.8.12-1, automatic), libgudev-1.0-0:amd64 (238-6, automatic), libssh2-1t64:amd64 (1.11.1-1+deb13u2, automatic), xdg-user-dirs:amd64 (0.18-2, automatic), libfuse3-4:amd64 (3.17.2-3, automatic), locales:amd64 (2.41-12+deb13u4), dnsmasq-base:amd64 (2.91-1+deb13u2, automatic), klibc-utils:amd64 (2.0.14-1, automatic), libndp0:amd64 (1.9-1+b1, automatic), libnghttp3-9:amd64 (1.8.0-1, automatic), xauth:amd64 (1:1.1.2-1.1, automatic), libpcsclite1:amd64 (2.3.3-1, automatic), linux-image-amd64:amd64 (6.12.107-1), linux-base:amd64 (4.12.1, automatic), libusb-1.0-0:amd64 (2:1.0.28-1, automatic), libjim0.83:amd64 (0.83-2, automatic), libefiboot1t64:amd64 (38-3.1+b1, automatic), media-types:amd64 (13.0.0, automatic), libteamdctl0:amd64 (1.31-1+b2, automatic), shim-helpers-amd64-signed:amd64 (1+16.1+2~deb13u1, automatic), libklibc:amd64 (2.0.14-1, automatic), usb-modeswitch:amd64 (2.6.1-4+b2, automatic), libmbim-proxy:amd64 (1.32.0-1, automatic), network-manager:amd64 (1.52.1-1), libnfnetlink0:amd64 (1.0.2-3, automatic), network-manager-l10n:amd64 (1.52.1-1, automatic), libqmi-utils:amd64 (1.36.0-1, automatic), grub-efi-amd64-signed:amd64 (1+2.12+9+deb13u2, automatic), libpolkit-gobject-1-0:amd64 (126-2, automatic), dmsetup:amd64 (2:1.02.205-2, automatic), dbus-session-bus-common:amd64 (1.16.2-2, automatic), libevent-2.1-7t64:amd64 (2.1.12-stable-10+b1, automatic), libqmi-glib5:amd64 (1.36.0-1, automatic), grub-efi-amd64-bin:amd64 (2.12-9+deb13u2, automatic), grub2-common:amd64 (2.12-9+deb13u2, automatic), libbluetooth3:amd64 (5.82-1.1, automatic), libwtmpdb0:amd64 (0.73.0-3+deb13u1, automatic), libpython3-stdlib:amd64 (3.13.5-1, automatic), openssh-sftp-server:amd64 (1:10.0p1-7+deb13u4, automatic), libc-l10n:amd64 (2.41-12+deb13u4, automatic), libbrotli1:amd64 (1.1.0-2+b7, automatic), grub-common:amd64 (2.12-9+deb13u2, automatic), libsensors5:amd64 (1:3.6.2-2, automatic), python3.13-minimal:amd64 (3.13.5-2+deb13u5, automatic), sudo:amd64 (1.9.16p2-3+deb13u2), efibootmgr:amd64 (18-2), libxext6:amd64 (2:1.3.4-1+b3, automatic), initramfs-tools:amd64 (0.148.4, automatic), libgnutls30t64:amd64 (3.8.9-3+deb13u4, automatic), libduktape207:amd64 (2.7.0-2+b2, automatic), xml-core:amd64 (0.19, automatic), libpci3:amd64 (1:3.13.0-2, automatic), perl-modules-5.40:amd64 (5.40.1-6+deb13u1, automatic), libx11-6:amd64 (2:1.8.12-1, automatic), ethtool:amd64 (1:6.14.2-1), libpng16-16t64:amd64 (1.6.48-1+deb13u5, automatic), dbus-system-bus-common:amd64 (1.16.2-2, automatic), shim-signed:amd64 (1.51~1+deb13u1+16.1-2~deb13u1, automatic), ncurses-term:amd64 (6.5+20250216-2, automatic), libnm0:amd64 (1.52.1-1, automatic), dbus:amd64 (1.16.2-2, automatic), libdevmapper1.02.1:amd64 (2:1.02.205-2, automatic), shim-signed-common:amd64 (1.51~1+deb13u1+16.1-2~deb13u1, automatic), dns-root-data:amd64 (2025080400~deb13u1, automatic), libxdmcp6:amd64 (1:1.1.5-1, automatic), libatomic1:amd64 (14.2.0-19, automatic), shim-unsigned:amd64 (16.1-2~deb13u1, automatic), libglib2.0-0t64:amd64 (2.84.4-3~deb13u5, automatic), linux-image-6.12.107+deb13-amd64:amd64 (6.12.107-1, automatic)
+End-Date: 2026-10-11  20:50:40
+
+Start-Date: 2026-10-11  20:53:07
+Commandline: /usr/bin/apt-get install python3-apt -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=60
+Requested-By: ansible (1000)
+Install: lsb-release:amd64 (12.1-1, automatic), python-apt-common:amd64 (3.0.0, automatic), python3-apt:amd64 (3.0.0), distro-info-data:amd64 (0.66+deb13u2, automatic), iso-codes:amd64 (4.18.0-1, automatic)
+End-Date: 2026-10-11  20:53:07
+
+Start-Date: 2026-10-11  20:53:09
+Commandline: /usr/bin/apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=60 install acl=2.3.2-2+b1
+Requested-By: ansible (1000)
+Install: acl:amd64 (2.3.2-2+b1)
+End-Date: 2026-10-11  20:53:09
+
+Start-Date: 2026-10-13  02:08:26
+Commandline: /usr/bin/apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=60 install iptables=1.8.11-2 socat=1.8.0.3-1+deb13u1 conntrack=1:1.4.8-2
+Requested-By: ansible (1000)
+Install: iptables:amd64 (1.8.11-2), libip4tc2:amd64 (1.8.11-2, automatic), conntrack:amd64 (1:1.4.8-2), libip6tc2:amd64 (1.8.11-2, automatic), socat:amd64 (1.8.0.3-1+deb13u1)
+End-Date: 2026-10-13  02:08:26

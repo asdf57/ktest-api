@@ -440,6 +440,14 @@ CONTRACT: dict[str, Entry] = {
         missing=Case(lambda e: w1(e).dpkg.files("nosuch"), run({"dpkg-query": fails("not installed")}), None),
         failure=Case(lambda e: w1(e).dpkg.files("a"), run({"dpkg-query": fails("x", 2)}), CommandFailed),
     ),
+    "Dpkg.history": Entry(
+        "question",
+        missing=Case(
+            lambda e: w1(e).dpkg.history(), run({"find /var/log/apt": fails("find: '/var/log/apt': No such file")}), []
+        ),
+        failure=Case(lambda e: w1(e).dpkg.history(), run({"find /var/log/apt": DENIED}), CommandFailed),
+        bad=Case(lambda e: w1(e).dpkg.history(package="-o"), expect=InvalidValue),
+    ),
     # Interface
     "Interface.driver": Entry(
         "question",

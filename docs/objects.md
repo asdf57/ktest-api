@@ -8,7 +8,7 @@ A part that a node has is an attribute of the node, with its own methods:
 - `node.cri`: the container runtime;
 - `node.journal`: the systemd journal;
 - `node.systemd`: systemd on the node;
-- `node.dpkg`: the installed packages;
+- `node.dpkg`: the installed packages and the apt history;
 - `node.inventory`: the entry of the node in the Ansible inventory.
 
 A `Node` is the machine over SSH.
@@ -155,6 +155,7 @@ A normal user can read these files. Some sysctls are the exception.
 
 The packages that dpkg installed on a node: `node.dpkg.packages()`, `node.dpkg.package(name)`,
 `node.dpkg.package_of(path)`, `node.dpkg.files(name)`.
+The apt runs of the apt history: `node.dpkg.history(since, package)` gives `AptEvent` objects, newest first.
 See [Installed packages on a node](packages.md).
 
 ## The container runtime

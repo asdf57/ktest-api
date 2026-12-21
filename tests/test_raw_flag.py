@@ -159,6 +159,16 @@ CASES: dict[str, RawCase] = {
         run({"dpkg-query": ok("cni\t1.0\tamd64\tii\n")}),
         {"Package": "cni", "Version": "1.0", "Architecture": "amd64", "db:Status-Abbrev": "ii"},
     ),
+    "parse_apt_history": RawCase(
+        lambda e, raw: deb.parse_apt_history("Start-Date: 2026-12-01  10:00:00\n", raw=raw),
+        {},
+        {"Start-Date": "2026-12-01  10:00:00"},
+    ),
+    "Dpkg.history": RawCase(
+        lambda e, raw: w1(e).dpkg.history(raw=raw),
+        run({"find": ok("/var/log/apt/history.log\n"), "zcat": ok("Start-Date: 2026-12-01  10:00:00\n")}),
+        {"Start-Date": "2026-12-01  10:00:00"},
+    ),
     # Devices
     "parse_devlink_info": RawCase(lambda e, raw: device_module.parse_devlink_info(DEVLINK_INFO, raw), {}, DEVLINK_INFO),
     "parse_devlink_param": RawCase(

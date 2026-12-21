@@ -37,6 +37,7 @@ COMPUTED = {
     "ServicePort",  # a part of ServiceEndpoints: ServiceEndpoints.raw is the Service and its slices
     "Endpoint",
     "EndpointPort",
+    "AptChange",  # a part of AptEvent: AptEvent.raw is the stanza
     "Target",
     "TcState",
     "VfCount",
