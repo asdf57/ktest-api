@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import _values
 from ._stderr import NO_PATH, about, line_says
 from .errors import JSONError
 
@@ -57,7 +58,9 @@ def parse_conntrack(files: dict[str, list[str] | None], raw: bool = False) -> Co
 
     Raises:
         JSONError: a value is not a number, nf_conntrack_max is missing, or a line of the stat file has
-            a count of columns other than the count of its header."""
+            a count of columns other than the count of its header.
+        TypeError: raw is not a bool. Nothing runs."""
+    _values.boolean(raw, "raw")
     count, top = files.get(CONNTRACK_COUNT), files.get(CONNTRACK_MAX)
     if count is None:
         return None
@@ -114,7 +117,9 @@ def parse_modules(text: str, raw: bool = False) -> list[KernelModule]:
         The modules, in the order of the file. The list is empty if the text has no lines.
 
     Raises:
-        JSONError: a line has fewer than 5 fields, or its size is not a number."""
+        JSONError: a line has fewer than 5 fields, or its size is not a number.
+        TypeError: raw is not a bool. Nothing runs."""
+    _values.boolean(raw, "raw")
     found = []
     for line in text.splitlines():
         if not line.strip():

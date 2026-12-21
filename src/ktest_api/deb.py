@@ -328,7 +328,9 @@ def parse_installed(text: str, raw: bool = False) -> list[InstalledPackage]:
         The installed packages. The function skips an empty line. Empty text gives [].
 
     Raises:
-        JSONError: a line does not have 4 fields, or its status does not have 2 or 3 letters."""
+        JSONError: a line does not have 4 fields, or its status does not have 2 or 3 letters.
+        TypeError: raw is not a bool. Nothing runs."""
+    _values.boolean(raw, "raw")
     found = []
     for line in text.splitlines():
         if not line:
@@ -412,7 +414,9 @@ def parse_apt_history(text: str, node: str = "", raw: bool = False) -> list[AptE
         The events, newest first by Start-Date. Empty text gives [].
 
     Raises:
-        JSONError: a Start-Date or End-Date has a wrong form."""
+        JSONError: a Start-Date or End-Date has a wrong form.
+        TypeError: raw is not a bool. Nothing runs."""
+    _values.boolean(raw, "raw")
     events = []
     for stanza in re.split(r"\n\s*\n", text):
         fields: dict[str, str] = {}
@@ -611,12 +615,13 @@ class Dpkg:
 
         Raises:
             InvalidValue: the pattern is not a package name or glob. Nothing runs.
-            TypeError: the pattern is not a str. Nothing runs.
+            TypeError: raw is not a bool, or the pattern is not a str. Nothing runs.
             CommandFailed: dpkg-query exits with a code other than 0 and 1, for example if the node has no
                 dpkg.
             JSONError: a line of dpkg-query has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        _values.boolean(raw, "raw")
         cmd = ["dpkg-query", "-W", "-f", DPKG_FORMAT, "--", _values.package_pattern(pattern)]
         res = self._node.run(cmd, check=False)
         if res.rc not in (0, 1):  # 1: no package matches the pattern
@@ -633,12 +638,13 @@ class Dpkg:
 
         Raises:
             InvalidValue: name is not a package name. Nothing runs.
-            TypeError: name is not a str. Nothing runs.
+            TypeError: raw is not a bool, or name is not a str. Nothing runs.
             CommandFailed: dpkg-query exits with a code other than 0 and 1, for example if the node has no
                 dpkg.
             JSONError: a line of dpkg-query has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        _values.boolean(raw, "raw")
         found = self.packages(_values.package_name(name), raw)
         return next((p for p in found if name in (p.name, f"{p.name}:{p.arch}")), None)
 
@@ -713,14 +719,16 @@ class Dpkg:
 
         Raises:
             InvalidValue: package is not a package name; since has a time zone. Nothing runs.
-            TypeError: package is not a str or None. Nothing runs.
+            TypeError: raw is not a bool, package is not a str or None, or since is not a datetime or None.
+                Nothing runs.
             CommandFailed: find fails for a cause other than a missing /var/log/apt, or zcat fails.
             JSONError: a date of the log has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""
+        _values.boolean(raw, "raw")
         if package is not None:
             _values.package_name(package)
-        if since is not None and since.tzinfo is not None:
+        if since is not None and _values.instance(since, datetime.datetime, "since").tzinfo is not None:
             raise InvalidValue(f"since {since} has a time zone: give the local time of the node, without a zone")
         res = self._node.run(APT_HISTORY, check=False)
         if res.rc != 0 and not (res.rc == 1 and path_not_there(res.rc, res.stderr)):

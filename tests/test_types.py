@@ -12,6 +12,8 @@ from ktest_api import Ansible, InvalidValue, Kubernetes, Limits, Platform, Pod, 
 from ktest_api._inventory import Node as SiteNode
 from ktest_api._json import plain
 from ktest_api.concourse import Concourse
+from ktest_api.device import Device, Mlx
+from ktest_api.net import Interface, ProbeResult
 from ktest_api.osb import Osb
 from ktest_api.registry import Image
 from ktest_api.shields import Shields
@@ -343,7 +345,85 @@ CALLER_VALUES: list[Row] = [
     ("cri.exec timeout", lambda p: _w1(p).cri.exec("c1", ["ls"], timeout="x"), InvalidValue, "not a duration"),
     # the objects of the caller (4k)
     ("pod_netns", lambda p: p.pod_netns("web"), TypeError, "pod must be a Pod"),
+    # the bool parameters of the node modules (4c)
+    ("node.run sudo", lambda p: _w1(p).run(["true"], sudo=1), TypeError, "sudo must be a bool"),
+    ("node.run check", lambda p: _w1(p).run(["true"], check="no"), TypeError, "check must be a bool"),
+    ("node.facts raw", lambda p: _w1(p).facts(raw=1), TypeError, "raw must be a bool"),
+    ("node.kernel_cmdline raw", lambda p: _w1(p).kernel_cmdline(raw=1), TypeError, "raw must be a bool"),
+    ("node.conntrack raw", lambda p: _w1(p).conntrack(raw=1), TypeError, "raw must be a bool"),
+    ("node.kernel_modules raw", lambda p: _w1(p).kernel_modules(raw=1), TypeError, "raw must be a bool"),
+    ("node.file sudo", lambda p: _w1(p).file("/etc/x", sudo=None), TypeError, "sudo must be a bool"),
+    ("node.has_file sudo", lambda p: _w1(p).has_file("/etc/x", sudo="yes"), TypeError, "sudo must be a bool"),
+    ("node.real_path sudo", lambda p: _w1(p).real_path("/etc/x", sudo=1), TypeError, "sudo must be a bool"),
+    ("node.processes raw", lambda p: _w1(p).processes("kubelet", raw=1), TypeError, "raw must be a bool"),
+    ("node.filesystems raw", lambda p: _w1(p).filesystems(raw=1), TypeError, "raw must be a bool"),
+    ("node.certificate raw", lambda p: _w1(p).certificate("/etc/a.crt", raw=1), TypeError, "raw must be a bool"),
+    (
+        "node.restore_file ignore_not_found",
+        lambda p: _w1(p).restore_file("/etc/x", ignore_not_found=1),
+        TypeError,
+        "ignore_not_found must be a bool",
+    ),
+    ("netns.run check", lambda p: _w1(p).netns.run(["true"], check=1), TypeError, "check must be a bool"),
+    ("netns.interfaces raw", lambda p: _w1(p).netns.interfaces(raw=1), TypeError, "raw must be a bool"),
+    ("netns.routes raw", lambda p: _w1(p).netns.routes(raw=1), TypeError, "raw must be a bool"),
+    ("netns.tc raw", lambda p: _w1(p).netns.tc("eth0", raw=1), TypeError, "raw must be a bool"),
+    ("netns.nftables raw", lambda p: _w1(p).netns.nftables(raw=1), TypeError, "raw must be a bool"),
+    ("interface.driver raw", lambda p: _eth(p).driver(raw=1), TypeError, "raw must"),
+    ("interface.features raw", lambda p: _eth(p).features(raw=1), TypeError, "raw must be a bool"),
+    ("interface.stats raw", lambda p: _eth(p).stats(raw=1), TypeError, "raw must be a bool"),
+    ("journal.entries kernel", lambda p: _w1(p).journal.entries(kernel=1), TypeError, "kernel must be a bool"),
+    ("journal.entries sudo", lambda p: _w1(p).journal.entries(sudo=0), TypeError, "sudo must be a bool"),
+    ("journal.boots raw", lambda p: _w1(p).journal.boots(raw=1), TypeError, "raw must be a bool"),
+    ("journal.kernel_problems sudo", lambda p: _w1(p).journal.kernel_problems(sudo=1), TypeError, "sudo must"),
+    ("dpkg.packages raw", lambda p: _w1(p).dpkg.packages(raw=1), TypeError, "raw must be a bool"),
+    ("dpkg.package raw", lambda p: _w1(p).dpkg.package("kubelet", raw=1), TypeError, "raw must be a bool"),
+    ("dpkg.history raw", lambda p: _w1(p).dpkg.history(raw=1), TypeError, "raw must be a bool"),
+    ("systemd.unit raw", lambda p: _w1(p).systemd.unit("kubelet.service", raw=1), TypeError, "raw must be a"),
+    ("systemd.boot_timeline sudo", lambda p: _w1(p).systemd.boot_timeline(sudo=1), TypeError, "sudo must be a"),
+    ("device.vfs raw", lambda p: _device(p).vfs(raw=1), TypeError, "raw must be a bool"),
+    ("device.devlink_info raw", lambda p: _device(p).devlink_info(raw=1), TypeError, "raw must be a bool"),
+    ("mlx.firmware raw", lambda p: Mlx(_w1(p), "0000:3b:00.0").firmware(raw=untyped(1)), TypeError, "raw must be a"),
+    # the other values of the node modules (4a, 4e, 4f, 4h, 4i)
+    ("node.file max_bytes", lambda p: _w1(p).file("/etc/x", max_bytes="1"), TypeError, "max_bytes must be an int"),
+    ("node.file max_bytes bool", lambda p: _w1(p).file("/etc/x", max_bytes=True), TypeError, "max_bytes must"),
+    ("node.file max_bytes 0", lambda p: _w1(p).file("/etc/x", max_bytes=0), InvalidValue, "max_bytes 0"),
+    ("netns.run str", lambda p: _w1(p).netns.run("ls; id"), TypeError, "argv must be a list of str"),
+    ("netns.run int", lambda p: _w1(p).netns.run(["ls", 1]), TypeError, "argv"),
+    ("dpkg.history since", lambda p: _w1(p).dpkg.history(since="2026"), TypeError, "since must be a datetime"),
+    ("reboot via", lambda p: _w1(p).reboot(via="ipmitool"), TypeError, "via must be a function"),
+    ("reboot timeout", lambda p: _w1(p).reboot(timeout="soon"), InvalidValue, "not a duration"),
+    ("journal.entries boot", lambda p: _w1(p).journal.entries(boot="-1"), TypeError, "boot must be an int"),
+    ("journal.entries boot bool", lambda p: _w1(p).journal.entries(boot=True), TypeError, "boot must be an int"),
+    ("journal.kernel_problems boot", lambda p: _w1(p).journal.kernel_problems(boot=1.0), TypeError, "boot must"),
+    # the judges of a probe (4k)
+    ("expect_loss str", lambda p: _probed(p).expect_loss("5"), TypeError, "below must be a number"),
+    ("expect_loss 0", lambda p: _probed(p).expect_loss(0), InvalidValue, "below 0"),
+    ("expect_loss 101", lambda p: _probed(p).expect_loss(101), InvalidValue, "below 101"),
+    ("expect_loss NaN", lambda p: _probed(p).expect_loss(math.nan), InvalidValue, "NaN"),
+    ("expect_latency bool", lambda p: _probed(p).expect_latency(True), TypeError, "max_below_ms must be a"),
+    ("expect_latency -1", lambda p: _probed(p).expect_latency(-1), InvalidValue, "max_below_ms -1"),
+    ("expect_mtu str", lambda p: _probed(p).expect_mtu("1500"), TypeError, "mtu must be an int"),
+    ("expect_mtu float", lambda p: _probed(p).expect_mtu(1500.0), TypeError, "mtu must be an int"),
+    ("expect_mtu 0", lambda p: _probed(p).expect_mtu(0), InvalidValue, "mtu 0"),
+    ("expect_mtu 65536", lambda p: _probed(p).expect_mtu(65536), InvalidValue, "mtu 65536"),
+    ("expect_path out", lambda p: _probed(p).expect_path(out=5), TypeError, "out must be a str"),
 ]
+
+
+def _eth(p: Platform) -> Any:
+    """The interface eth0 of w1. Nothing runs."""
+    return Interface("eth0", "", None, 1500, True, [], "", None, _w1(p).netns)
+
+
+def _device(p: Platform) -> Any:
+    """A PF of w1. Nothing runs."""
+    return Device(_w1(p), "0000:3b:00.0", "pci", "mlx5_core", "pf", 0)
+
+
+def _probed(p: Platform) -> Any:
+    """The result of a probe from w1 to 10.0.0.2. Nothing runs."""
+    return ProbeResult(_w1(p).netns.probe("10.0.0.2"))
 
 
 class CallerValueTest(unittest.TestCase):

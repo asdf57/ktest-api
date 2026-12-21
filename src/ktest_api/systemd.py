@@ -182,7 +182,7 @@ class Systemd:
         Raises:
             InvalidValue: a unit name has a wrong form, a file is not an absolute path, or a process name is
                 longer than 15 characters. Nothing runs.
-            TypeError: units, files or processes is not a list of str. Nothing runs.
+            TypeError: raw or sudo is not a bool, or units, files or processes is not a list of str. Nothing runs.
             Refused: the limits refuse a file (nothing runs) or its real path.
             CommandFailed: systemctl, stat, pgrep or the read of /proc fails, for example "Permission
                 denied" for stat (use sudo=True). A file that does not exist and a process that is not there
@@ -190,6 +190,8 @@ class Systemd:
             JSONError: a value of systemctl or /proc has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""
+        _values.boolean(raw, "raw")
+        _values.boolean(sudo, "sudo")
         names = [_values.unit_name(u) for u in _values.texts(units, "units")] if units is not None else []
         files = _values.texts(files, "files") if files is not None else []
         for f in files:
@@ -297,11 +299,12 @@ class Systemd:
 
         Raises:
             InvalidValue: the name is not a unit name, or it is a glob. Nothing runs.
-            TypeError: the name is not a str. Nothing runs.
+            TypeError: raw is not a bool, or the name is not a str. Nothing runs.
             CommandFailed: systemctl fails.
             JSONError: systemctl gives no Id, or a number of a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        _values.boolean(raw, "raw")
         _values.exact_unit_name(name)
         out = self._node.run(["systemctl", "show", "-p", _UNIT_PROPS, "--", name]).stdout
         found = _units(out, raw)
@@ -327,7 +330,9 @@ class Systemd:
             CommandFailed: systemctl fails.
             JSONError: a value of systemctl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: a command does not end in time."""
+            WaitTimeout: a command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         listed = self._node.run(["systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager"]).lines()
         names = [line.split()[0] for line in listed if line.strip()]
         out = self._node.run(["systemctl", "show", *_props_args(raw), "--", *names]).stdout

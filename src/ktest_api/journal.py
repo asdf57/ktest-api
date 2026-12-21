@@ -44,7 +44,9 @@ def parse_journal_boots(text: str, raw: bool = False) -> "list[JournalBoot]":
 
     Raises:
         JSONError: a line does not have 10 columns, or has an index that is not a number, or a time of a
-            wrong form."""
+            wrong form.
+        TypeError: raw is not a bool. Nothing runs."""
+    _values.boolean(raw, "raw")
     boots = []
     for line in text.splitlines():
         f = line.split()
@@ -115,7 +117,12 @@ def journalctl_args(
     Raises:
         InvalidValue: a unit, a priority, a time string or a field name has a wrong form, or since/until is
             in seconds and boot_wall is None.
-        TypeError: since or until is not a str, a number, a datetime or None."""
+        TypeError: kernel or raw is not a bool, boot is not an int or None, or since or until is not a str, a
+            number, a datetime or None."""
+    _values.boolean(kernel, "kernel")
+    if boot is not None:
+        _values.integer(boot, "boot")
+    _values.boolean(raw, "raw")
     cmd: list[str] = ["journalctl", "-o", "json", "--no-pager"]
     if not raw:
         cmd.append("--output-fields=MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER")
@@ -250,22 +257,26 @@ class NodeJournal:
             InvalidValue: since/until is in seconds and boot is None; match or group is not a valid regexp;
                 a unit name, a priority, a time string or a field name has a wrong form; or tail is less
                 than 1. Nothing runs.
-            TypeError: units or identifiers is not a list of str; fields is not a dict of str; match, group
-                or priority is not a str; tail is not an int; or since or until is not a str, a number, a
-                datetime or None. Nothing runs.
+            TypeError: kernel, sudo or raw is not a bool; boot is not an int or None; units or identifiers
+                is not a list of str; fields is not a dict of str; match, group or priority is not a str; tail
+                is not an int; or since or until is not a str, a number, a datetime or None. Nothing runs.
             CommandFailed: journalctl fails, and its stderr is empty or has a line with no note of
                 JOURNAL_NOTES. Also the exit code 127 (no journalctl).
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        _values.boolean(kernel, "kernel")
+        _values.boolean(sudo, "sudo")
+        _values.boolean(raw, "raw")
         match, group = _values.optional_text(match, "match"), _values.optional_text(group, "group")
         try:
             pattern = re.compile(match) if match else None
             grouping = re.compile(group) if group else None
         except re.error as e:
             raise InvalidValue(f"{self._node.name}: not a valid regexp: {e}") from e
-        if tail is not None and _values.integer(tail, "tail") < 1:
-            raise InvalidValue(f"tail {tail}: give 1 or more")
+        _values.optional_count(tail, "tail")
+        if boot is not None:
+            _values.integer(boot, "boot")  # a bool or a str would go out as --boot=True
         if units is not None:
             units = [_values.unit_name(u) for u in _values.texts(units, "units")]
         if identifiers is not None:
@@ -368,7 +379,10 @@ class NodeJournal:
                 JOURNAL_NOTES.
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: sudo or raw is not a bool. Nothing runs."""
+        _values.boolean(sudo, "sudo")
+        _values.boolean(raw, "raw")
         cmd = ["env", "TZ=UTC", "journalctl", "--list-boots", "--no-pager"]
         res = self._node.run(cmd, sudo=sudo, check=False)
         if res.rc != 0 and only(res.rc, res.stderr, JOURNAL_NOTES):
@@ -399,7 +413,10 @@ class NodeJournal:
                 JOURNAL_NOTES.
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: sudo or raw is not a bool, boot is not an int or None, or tail is not an int. Nothing runs."""
+        _values.boolean(sudo, "sudo")
+        _values.boolean(raw, "raw")
         return self.entries(match=KERNEL_PROBLEMS, boot=boot, kernel=True, sudo=sudo, raw=raw, tail=tail)
 
     def _boot_wall(self, boot: int, sudo: bool) -> float | None:

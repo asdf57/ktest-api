@@ -2,6 +2,7 @@
 before it runs a command. A bad value raises InvalidValue, and the node gets nothing."""
 
 import ipaddress
+import math
 import re
 from collections.abc import Mapping
 from typing import Any, Literal, cast, get_args
@@ -127,6 +128,16 @@ def label_map(value: object, what: str, removable: bool = False) -> dict[str, st
             optional_text(item, f"a value of {what}") if removable else text(item, f"a value of {what}")
         )
     return found
+
+
+def real_number(value: object, what: str) -> float:
+    """Returns the value as a float if it is an int or a float, and not NaN. A bool is not a number here. `what`
+    names the value in the message. Raises TypeError if the value is not a number, and InvalidValue for NaN."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{what} must be a number, not {type(value).__name__}")
+    if math.isnan(value):
+        raise InvalidValue(f"{what} is NaN: give a number")
+    return float(value)
 
 
 def instance[T](value: object, cls: type[T], what: str) -> T:

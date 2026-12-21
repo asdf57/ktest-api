@@ -60,13 +60,21 @@ The same rules apply to each parameter of each public method:
   `warnings_only`, ...) must be a bool. `1`, `"no"` and `None` raise `TypeError`.
 - A count or a size (`limit`, `tail`, `max_bytes`, `replicas`, `min_count`, `build`, `attempt`) must be an
   int. A bool, a float and a str raise `TypeError`. A value below the minimum raises `InvalidValue`.
+- An index (`boot` of `node.journal.entries()` and `kernel_problems()`) must be an int or `None`. A bool
+  and a str raise `TypeError`.
 - A time (`since`) must be a `datetime.datetime`. A str such as `"2026"` raises `TypeError`.
+  `node.journal.entries(since=...)` also takes a journalctl time string or seconds since the boot.
+- A number of a judge must be in its range. `ProbeResult.expect_loss(below)` takes more than 0 and at most
+  100 (percent). `expect_latency(max_below_ms)` takes more than 0. `expect_mtu(mtu)` takes an int from 68 to
+  65535. A value of a wrong type raises `TypeError`. A value out of the range raises `InvalidValue`.
+- The argv of `NetNS.run()` must be a list of str. A str raises `TypeError`: a str would run in a shell on
+  the host. `Node.run()` takes a str (a shell command) or a list of str (exact arguments).
 - A mapping (`labels`, `annotations`, the `patch` of `k8s.patch()`, `vars` of `Ansible.play()`) must be a
   mapping. A str such as `"a=b"` raises `TypeError`. The keys and the values of labels and annotations
   must be str (`None` removes a key in `set_labels()` and `set_annotations()`). The `env` of
   `Ansible.play()` must be a dict of str to str.
 - The manifest of `k8s.apply()` must be a str, a mapping or a list of mappings.
-- A function (`fn` and `status` of `wait.until()`) must be callable.
+- A function (`fn` and `status` of `wait.until()`, `via` of `node.reboot()`) must be callable.
 - A duration (`timeout`, `interval`, `grace`, `wait`) is a str such as `"1m"` or a number of seconds.
   See [Durations](#durations).
 - The constructors check their values in the same way: `Kubernetes`, `Concourse`, `Image`, `Osb`, `Ansible`,

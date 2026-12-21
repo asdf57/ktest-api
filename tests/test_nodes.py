@@ -348,6 +348,17 @@ class RebootTest(SDKTestCase):
         self.assertGreater(len(limits), 1)
         self.assertTrue(all(r is not None and r <= 0.5 for r in limits[1:]), limits)
 
+    def test_the_timeout_state_is_the_last_read(self) -> None:
+        # R8: the old state gave the boot ID before the reboot, also when the last read failed.
+        limits: list[float | None] = []
+        with (
+            mock.patch.object(self.node._ssh, "boot_id", side_effect=_BootIds(limits)),  # noqa: SLF001  # the SSH client
+            self.assertRaises(WaitTimeout) as caught,
+        ):
+            self.node.reboot(via=_fail_never, timeout=0.01)
+        state = caught.exception.result.state
+        self.assertEqual(state, {"error": "ssh: connect to host w1: Connection refused", "down_seen": True})
+
 
 class _BootIds:
     """The boot_id of the SSH client in a reboot: the first read gives "boot-1". Each next read records the

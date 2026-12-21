@@ -94,7 +94,8 @@ def parse_devlink_info(info: dict[str, Any], raw: bool = False) -> DevlinkInfo:
         The DevlinkInfo. A field that devlink does not show is empty.
 
     Raises:
-        Nothing."""
+        TypeError: raw is not a bool."""
+    _values.boolean(raw, "raw")
     return DevlinkInfo(
         driver=str(info.get("driver") or ""),
         serial_number=str(info.get("serial_number") or ""),
@@ -113,7 +114,8 @@ def parse_devlink_param(param: dict[str, Any], raw: bool = False) -> DevlinkPara
         The DevlinkParam. A field that devlink does not show is empty.
 
     Raises:
-        Nothing."""
+        TypeError: raw is not a bool."""
+    _values.boolean(raw, "raw")
     return DevlinkParam(
         name=str(param.get("name") or ""),
         type=str(param.get("type") or ""),
@@ -241,7 +243,9 @@ class Device:
             JSONError: the output of ip is not JSON or has a wrong form, for example a VF with no
                 index.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         if self.role != "pf":
             return []
         names = self.interfaces()
@@ -300,7 +304,9 @@ class Device:
             JSONError: the output of devlink has a wrong form: devlink dev show has no object "dev", or
                 devlink dev info has no object for the device.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         handle = self._devlink_handle()
         if handle is None:
             return None
@@ -334,7 +340,9 @@ class Device:
             JSONError: the output of devlink has a wrong form: "param" is not an object, the item of the
                 device is not a list, or a parameter is not an object.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         handle = self._devlink_handle()
         if handle is None:
             return []
@@ -387,7 +395,9 @@ class Mlx:
             CommandFailed: mstflint fails or is not installed, or `stat` fails.
             JSONError: the output of mstflint has no "FW Version" or no "PSID".
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         address = _values.device_address(self.address)
         argv = ["mstflint", "-d", address, "query"]
         fields = colon_pairs(
@@ -496,7 +506,9 @@ def run_on_device(
         NotFound: the command fails and the sysfs path of the device does not exist.
         CommandFailed: the command fails and the device exists, or `stat` fails.
         Unreachable: SSH does not reach the node.
-        WaitTimeout: a command does not end in time."""
+        WaitTimeout: a command does not end in time.
+        TypeError: sudo is not a bool. Nothing runs."""
+    _values.boolean(sudo, "sudo")
     res = node.run(argv, sudo=sudo, timeout=timeout, check=False)
     if not res.ok:
         raise_if_gone(node, path, what)

@@ -41,6 +41,9 @@ if TYPE_CHECKING:
 
 # ping sends the echo requests 0.2 s apart. ping waits this many seconds for each reply.
 REPLY_WAIT = 2
+# The MTU range of expect_mtu(): the least MTU of IPv4 (RFC 791), and the most size of an IP packet.
+MIN_MTU = 68
+MAX_MTU = 65535
 # Runs one tcpdump on each interface that is up, all at the same time, and writes each line with its
 # interface first. "$1" is the seconds to listen, "$2" the count of packets, "$3" the filter. This is
 # the one command of ktest-api that needs a shell: the listeners must run in parallel, and one SSH
@@ -193,7 +196,9 @@ class Interface:
             JSONError: the output of ethtool has no driver line, or (in a pod) the output of crictl has a
                 wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         out = self._ethtool_optional("-i")
         if out is None:
             return None
@@ -226,7 +231,9 @@ class Interface:
             JSONError: the output of ethtool has no line "Link detected", or (in a pod) the output of crictl
                 has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         cmd, res = self._ethtool_run()
         if _stderr.says(res.rc, res.stdout + res.stderr, _stderr.NO_LINK_DATA):
             return None
@@ -263,7 +270,9 @@ class Interface:
             JSONError: the output of ethtool has no feature, or (in a pod) the output of crictl has a wrong
                 form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         out = self._ethtool_optional("-k")
         if out is None:
             return None
@@ -297,7 +306,9 @@ class Interface:
             JSONError: the output of ethtool has no "Pre-set maximums" or no "Current hardware settings",
                 or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         out = self._ethtool_optional("-g")
         return None if out is None else _sizes(f"{self.netns.label}: ethtool -g {self.name}", out, raw) or None
 
@@ -319,7 +330,9 @@ class Interface:
             JSONError: the output of ethtool has no "Pre-set maximums" or no "Current hardware settings",
                 or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         out = self._ethtool_optional("-l")
         return None if out is None else _sizes(f"{self.netns.label}: ethtool -l {self.name}", out, raw) or None
 
@@ -402,7 +415,9 @@ class Interface:
             JSONError: the output of ip is not JSON or has a wrong form, or (in a pod) the output of
                 crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         argv = ["ip", "-j", "-s", "-s", "link", "show", "dev", _values.ifname(self.name)]
         res = self.netns.run(argv, timeout=30, check=False)
         if _stderr.says(res.rc, res.stderr, _stderr.NO_IP_DEVICE):
@@ -610,7 +625,9 @@ class NftRuleset:
             The NftRuleset. An empty ruleset gives empty lists.
 
         Raises:
-            JSONError: the output has a wrong form, for example a handle that is not a number."""
+            JSONError: the output has a wrong form, for example a handle that is not a number.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         what = "nft -j list ruleset"
         objects = field_list(obj, what, "nftables")
         rules = [_nft_rule(o["rule"], what) for o in objects if isinstance(o.get("rule"), dict)]
@@ -752,7 +769,12 @@ class NetNS:
             InvalidValue: `timeout` is not a duration. The command does not run.
             JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in `timeout`, or crictl does not end in time."""
+            WaitTimeout: the command does not end in `timeout`, or crictl does not end in time.
+            TypeError: sudo or check is not a bool, or argv is not a list of str (a str is not a list: it
+                would run in a shell). Nothing runs."""
+        _values.boolean(sudo, "sudo")
+        _values.boolean(check, "check")
+        argv = _values.texts(argv, "argv")  # a str would run in a shell on the host: argv is exact arguments
         if self.pod is None:
             return self.node.run(argv, sudo=sudo, timeout=timeout, stdin=stdin, check=check)
         res = self.node.run(_nsenter(self.node, self.pod, argv), sudo=True, timeout=timeout, stdin=stdin, check=False)
@@ -794,7 +816,9 @@ class NetNS:
             JSONError: the output of nft is not JSON or has a wrong form, or (in a pod) the output of
                 crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         out = self.run(["nft", "-j", "list", "ruleset"], sudo=True, timeout=30)
         return NftRuleset.from_raw(out.json(), raw)
 
@@ -812,7 +836,9 @@ class NetNS:
             JSONError: the output of ip is not JSON, or has a wrong form (for example an interface
                 with no name or no mtu), or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         links = self.run(["ip", "-j", "-d", "addr", "show"], timeout=30).json_list()
         try:
             return [_interface(link, self, raw) for link in links]
@@ -834,7 +860,8 @@ class NetNS:
                 crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time.
-            TypeError: name is not a str. Nothing runs."""
+            TypeError: raw is not a bool, or name is not a str. Nothing runs."""
+        _values.boolean(raw, "raw")
         _values.text(name, "name")
         return next((i for i in self.interfaces(raw) if i.name == name), None)
 
@@ -904,7 +931,7 @@ class NetNS:
         Raises:
             InvalidValue: name is not a DNS name, type is not A, AAAA, SRV or PTR, or server is not an IP
                 address: nothing runs. Also: kubelet gives the pod a DNS server that is not an IP address.
-            TypeError: name or type is not a str, or server is not a str or None. Nothing runs.
+            TypeError: raw is not a bool, or name or type is not a str, or server is not a str or None. Nothing runs.
             NotFound: the namespace is of a pod that has no ready sandbox now, crictl inspectp gives no pid
                 for the sandbox, or (with server=None) kubelet gives the pod no DNS server.
             CommandFailed: dig is not installed on the node, dig fails for another cause (an exit code that
@@ -913,6 +940,7 @@ class NetNS:
                 output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: dig does not end in time."""
+        _values.boolean(raw, "raw")
         name = _values.dns_name(name)
         type = _values.dns_type(type)
         if server is not None:
@@ -946,7 +974,7 @@ class NetNS:
 
         Raises:
             InvalidValue: the interface name has a wrong form. Nothing runs.
-            TypeError: ifname is not a str. Nothing runs.
+            TypeError: raw is not a bool, or ifname is not a str. Nothing runs.
             NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: tc fails for another cause (also tc filter show for a device that is deleted
@@ -955,6 +983,7 @@ class NetNS:
                 has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        _values.boolean(raw, "raw")
         argv = ["tc", "-j", "-s", "-d", "qdisc", "show", "dev", _values.ifname(ifname)]
         qdiscs = self.run(argv, timeout=30, check=False)
         if _stderr.says(qdiscs.rc, qdiscs.stderr, _stderr.NO_TC_DEVICE):
@@ -982,7 +1011,9 @@ class NetNS:
             CommandFailed: ss fails, or (in a pod) crictl fails.
             JSONError: a line of ss has a wrong form, or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         out = self.run(["ss", "-H", "-l", "-n", "-t", "-u", "-p"], sudo=True, timeout=30).stdout
         return [_socket(self.label, line, raw) for line in out.splitlines() if line.strip()]
 
@@ -1001,7 +1032,9 @@ class NetNS:
             JSONError: the output of ip is not a JSON list of objects, a route has no dst, or (in a pod) the
                 output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         found = self.run(["ip", "-j", "route", "show", "table", "main"], timeout=30).json_list()
         return [_route(self.label, r, raw) for r in found]
 
@@ -1020,7 +1053,9 @@ class NetNS:
             JSONError: the output of ip is not a JSON list of objects, or a rule has no priority, or (in a
                 pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         found = self.run(["ip", "-j", "rule", "show"], timeout=30).json_list()
         return [_route_rule(self.label, r, raw) for r in found]
 
@@ -1040,7 +1075,7 @@ class NetNS:
 
         Raises:
             InvalidValue: the interface name has a wrong form. Nothing runs.
-            TypeError: ifname is not a str. Nothing runs.
+            TypeError: raw is not a bool, or ifname is not a str. Nothing runs.
             NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: ip fails for another cause, bridge fails, or (in a pod) crictl fails.
@@ -1049,6 +1084,7 @@ class NetNS:
             Unreachable: SSH does not reach the node, or bridge exits with 255 (the device is deleted after
                 the check of ip).
             WaitTimeout: the command does not end in time."""
+        _values.boolean(raw, "raw")
         link = ["ip", "-j", "link", "show", "dev", _values.ifname(ifname)]
         res = self.run(link, timeout=30, check=False)
         if res.rc == 1 and _stderr.says(res.rc, res.stderr, _stderr.NO_IP_DEVICE):
@@ -1073,7 +1109,9 @@ class NetNS:
             JSONError: the output of ip is not a JSON list of objects, a neighbor has no dst, or (in a pod)
                 the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         found = self.run(["ip", "-j", "neigh", "show"], timeout=30).json_list()
         return [_neighbor(self.label, n, raw) for n in found]
 
@@ -1489,7 +1527,10 @@ class ProbeResult:
             The Expectation.
 
         Raises:
-            Nothing."""
+            TypeError: below is not a number.
+            InvalidValue: below is not more than 0 and at most 100."""
+        if not 0 < _values.real_number(below, "below") <= 100:
+            raise InvalidValue(f"below {below}: give a percent more than 0 and at most 100")
         loss = 100.0
         if self.sent:
             loss = 100.0 * (self.sent - self.received) / self.sent
@@ -1508,7 +1549,10 @@ class ProbeResult:
             The Expectation.
 
         Raises:
-            Nothing."""
+            TypeError: max_below_ms is not a number.
+            InvalidValue: max_below_ms is not more than 0."""
+        if not _values.real_number(max_below_ms, "max_below_ms") > 0:
+            raise InvalidValue(f"max_below_ms {max_below_ms}: give more than 0")
         ok = self.rtt_max is not None and self.rtt_max < max_below_ms
         name = f"latency under {max_below_ms:g} ms: {self.probe.describe()}"
         return _expect(name, ok, self.probe.source.node.name, self._evidence())
@@ -1524,7 +1568,9 @@ class ProbeResult:
             The Expectation.
 
         Raises:
-            Nothing."""
+            TypeError: out, source or arrives_on is not a str or None."""
+        for value, what in ((out, "out"), (source, "source"), (arrives_on, "arrives_on")):
+            _values.optional_text(value, what)
         problems = []
         if out is not None and self.out_interface != out:
             problems.append(f"left through {self.out_interface or '?'}, not {out}")
@@ -1546,12 +1592,18 @@ class ProbeResult:
             The Expectation. It is a measurement: no reply is a result, not an exception.
 
         Raises:
+            TypeError: mtu is not an int. Nothing runs.
+            InvalidValue: mtu is less than MIN_MTU (68, the least MTU of IPv4) or more than MAX_MTU (65535).
+                Nothing runs.
             NotFound: the source namespace is of a pod that has no ready sandbox now (for example the pod is
                 deleted), or crictl inspectp gives no pid for the sandbox.
-            CommandFailed: (in a pod) crictl fails.
-            JSONError: (in a pod) the output of crictl has a wrong form.
+            CommandFailed: ping is not installed (exit code 127), or (in a pod) crictl fails.
+            JSONError: ping exits with 0 and gives no summary, or (in a pod) the output of crictl has a wrong
+                form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: ping does not end in time."""
+        if not MIN_MTU <= _values.integer(mtu, "mtu") <= MAX_MTU:
+            raise InvalidValue(f"mtu {mtu}: give {MIN_MTU} to {MAX_MTU}")
         fits = self._resend(mtu)
         too_big = self._resend(mtu + 1)
         ok = fits.received > 0 and too_big.received == 0
@@ -1655,7 +1707,9 @@ def parse_qdisc(obj: dict[str, Any], raw: bool = False) -> "Qdisc":
         The Qdisc. A field that tc does not show has its empty value.
 
     Raises:
-        JSONError: options is not an object, or a count is not a whole number."""
+        JSONError: options is not an object, or a count is not a whole number.
+        TypeError: raw is not a bool. Nothing runs."""
+    _values.boolean(raw, "raw")
     what = "tc qdisc"
     return Qdisc(
         kind=str(obj.get("kind") or ""),
@@ -1679,7 +1733,9 @@ def parse_filter(obj: dict[str, Any], direction: str, raw: bool = False) -> "TcF
         The TcFilter. A field that tc does not show has its empty value.
 
     Raises:
-        JSONError: options is not an object, or a count is not a whole number."""
+        JSONError: options is not an object, or a count is not a whole number.
+        TypeError: raw is not a bool. Nothing runs."""
+    _values.boolean(raw, "raw")
     what = "tc filter"
     options = dict(field_dict(obj, what, "options"))
     handle = options.get("handle")
@@ -1805,7 +1861,8 @@ class TcState:
             The Expectation.
 
         Raises:
-            Nothing."""
+            TypeError: kind is not a str."""
+        _values.text(kind, "kind")
         kinds = [q.kind for q in self.qdiscs]
         return _expect(
             f"tc qdisc {kind} on {self.netns.label} {self.dev}", kind in kinds, self.netns.node.name, {"qdiscs": kinds}
@@ -1821,7 +1878,10 @@ class TcState:
             The Expectation.
 
         Raises:
-            InvalidValue: direction is not "ingress" or "egress"."""
+            InvalidValue: direction is not "ingress" or "egress".
+            TypeError: offloaded is not a bool. Nothing runs."""
+        if offloaded is not None:
+            _values.boolean(offloaded, "offloaded")
         found = self.find(direction, kind, match)
         if offloaded is not None:
             found = [f for f in found if f.in_hw == offloaded]

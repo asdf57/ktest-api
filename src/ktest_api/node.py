@@ -174,7 +174,8 @@ def parse_cmdline(line: str, raw: bool = False) -> KernelCmdline:
         The KernelCmdline. A parameter that is on the line more than once has its last value in params.
 
     Raises:
-        Nothing."""
+        TypeError: raw is not a bool."""
+    _values.boolean(raw, "raw")
     text = line.rstrip("\n")
     params_all: dict[str, list[str | None]] = {}
     rest = text.lstrip()
@@ -330,7 +331,9 @@ def parse_df(text: str, raw: bool = False) -> "list[Filesystem]":
 
     Raises:
         JSONError: a line has fewer fields, a number of a wrong form, or a mount point and a source that
-            the column of the header does not separate."""
+            the column of the header does not separate.
+        TypeError: raw is not a bool. Nothing runs."""
+    _values.boolean(raw, "raw")
     lines = text.splitlines()
     column = lines[0].find("Filesystem") if lines else -1
     found = []
@@ -390,7 +393,9 @@ def parse_x509(path: str, text: str, raw: bool = False) -> Certificate:
         The Certificate.
 
     Raises:
-        JSONError: the output has no subject, issuer or notAfter, or the end date has a wrong form."""
+        JSONError: the output has no subject, issuer or notAfter, or the end date has a wrong form.
+        TypeError: raw is not a bool. Nothing runs."""
+    _values.boolean(raw, "raw")
     fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
     subject, issuer, not_after = fields.get("subject"), fields.get("issuer"), fields.get("notAfter")
     if subject is None or issuer is None or not_after is None:
@@ -560,7 +565,9 @@ class Node:
                 btime or uptime, lscpu output that is not JSON or has no CPU count, no NTPSynchronized, or a
                 clock offset that is not a number.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: a command does not end in time."""
+            WaitTimeout: a command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         uname = self.run(["uname", "-n", "-r", "-m"]).stdout
         grep = ["grep", "-H", *FACT_LINES, "--", *FACT_FILES]
         found = self.run(grep, check=False)
@@ -589,7 +596,9 @@ class Node:
         Raises:
             CommandFailed: cat fails.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         return parse_cmdline(self.run(["cat", "/proc/cmdline"]).stdout, raw)
 
     def conntrack(self, raw: bool = False) -> Conntrack | None:
@@ -612,7 +621,9 @@ class Node:
             CommandFailed: grep fails for a cause other than a missing file, for example "Permission denied".
             JSONError: a value is not a number, or the stat file has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         for path in CONNTRACK_FILES:
             why = self.limits.path_refusal(path, "allowed_file_paths")
             if why:
@@ -633,7 +644,9 @@ class Node:
                 directory").
             JSONError: a line has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         res = self.run(["cat", "/proc/modules"], check=False)
         if not res.ok and path_not_there(res.rc, res.stderr):
             return []
@@ -748,12 +761,14 @@ class Node:
         Raises:
             InvalidValue: cmd is a list and cwd is given, cmd or cwd has a NUL or a lone surrogate, or
                 `timeout` is not a duration. Nothing runs.
-            TypeError: cwd, or a part of cmd, is not a str. Nothing runs.
+            TypeError: sudo or check is not a bool, or cwd, or a part of cmd, is not a str. Nothing runs.
             CommandFailed: check=True and the exit code is not 0 (and not 255).
             NotFound: cwd is not a directory on the node, also with check=False.
             Unreachable: SSH does not reach the node, or the exit code is 255. ssh gives 255 for its own
                 failure, so a command that exits with 255 also gives Unreachable.
             WaitTimeout: the command does not end in `timeout`. ktest-api kills the local ssh client."""
+        _values.boolean(sudo, "sudo")
+        _values.boolean(check, "check")
         _values.text(cwd, "cwd")
         if isinstance(cmd, list):
             if cwd:
@@ -824,13 +839,14 @@ class Node:
             The Boot, when the node answers with a new boot ID.
 
         Raises:
-            InvalidValue: `timeout` is not a duration, or it is negative. This comes after the first read of
-                the boot ID, and before the start of the reboot.
-            TypeError: `timeout` is not a str, an int or a float. This comes at the same time as InvalidValue.
+            InvalidValue: `timeout` is not a duration, or it is negative. Nothing runs.
+            TypeError: `timeout` is not a str, an int or a float, or `via` is not a function or None. Nothing
+                runs.
             Unreachable: SSH does not reach the node before the reboot, or during the default start.
-            WaitTimeout: the node does not come back with a new boot ID in `timeout`. .result.state
-                tells the old boot ID and if the node was seen down. Also: the read of the boot ID before
-                the reboot, or the default start, does not end in time.
+            WaitTimeout: the node does not come back with a new boot ID in `timeout`. .result.state tells the
+                last read: {"boot_id": <the boot ID of the last read>} or {"error": <the failure of the last
+                read>}, and "down_seen" (True if a read failed). Also: the read of the boot ID before the
+                reboot, or the default start, does not end in time.
             CommandFailed: cat of the boot ID fails before the reboot, or the default start (systemd-run)
                 fails.
             JSONError: the boot ID before the reboot is empty.
@@ -838,10 +854,13 @@ class Node:
             An exception of via() goes to the caller as it is. While ktest-api waits for the new boot
             ID, it ignores each failure of the read: the node is down."""
         refuse_write(self.limits, self.name, "reboot()")
+        limit_s = seconds(timeout)
+        if via is not None:
+            _values.function(via, "via")
         name = _start_name(via) if via else "ssh"
         old = self.boot_id()
         requested = time.time()
-        wait = Deadline(seconds(timeout))
+        wait = Deadline(limit_s)
         log.info("rebooting %s via %s (boot_id %s)", self.name, name, old)
         if via is None:
             self.run(SSH_REBOOT, timeout=60, sudo=True)
@@ -849,20 +868,23 @@ class Node:
             via()
         issued = timestamp()
         down: str | None = None
+        last: dict[str, Any] = {"boot_id": old}
         while True:
             try:
                 new = self._ssh.boot_id(wait.capped(30), self._spec)  # a read ends by `timeout`
-            except Error:
+            except Error as e:
+                last = {"error": str(e)}
                 if down is None:
                     down = timestamp()
                     log.info("%s is down", self.name)
             else:
+                last = {"boot_id": new}
                 if new != old:
                     after = time.time() - requested
                     log.info("%s is back with boot_id %s, %.0fs after the request", self.name, new, after)
                     return Boot(self.name, old, new, issued, down, timestamp())
             if wait.expired():
-                state = {"boot_id": old, "down_seen": down is not None}
+                state = {**last, "down_seen": down is not None}
                 raise WaitTimeout(
                     f"reboot of {self.name}: a new boot ID", WaitResult(False, time.time() - requested, state)
                 )
@@ -991,8 +1013,9 @@ class Node:
             WaitTimeout: a command does not end in time.
             Refused: Limits.read_only is True. Nothing runs.
             InvalidValue: `path` is not an absolute path, or it has a NUL or a lone surrogate. Nothing runs.
-            TypeError: `path` is not a str. Nothing runs."""
+            TypeError: ignore_not_found is not a bool, or `path` is not a str. Nothing runs."""
         refuse_write(self.limits, self.name, "restore_file()")
+        _values.boolean(ignore_not_found, "ignore_not_found")
         new, orig = _replace_paths(path)
         self.run(["rm", "-f", "--", new], sudo=True, check=False)
         if not self._exists(orig, sudo=True):
@@ -1079,17 +1102,17 @@ class Node:
         Raises:
             InvalidValue: the path is not an absolute path or has a NUL or a lone surrogate, timeout is not
                 a duration, or max_bytes is less than 1. Nothing runs.
-            TypeError: the path is not a str. Nothing runs.
+            TypeError: sudo is not a bool, max_bytes is not an int, or the path is not a str. Nothing runs.
             Refused: the limits refuse the path or its real path. The node reads nothing.
             CommandFailed: the file exists but ktest-api cannot read it (for example, it is a directory or
                 access is denied), or realpath fails.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the read does not end in `timeout` (for example, a FIFO blocks it)."""
+        _values.boolean(sudo, "sudo")
         _values.absolute_path(path, "the path")
         limit_s = at_most(seconds(timeout), self.limits.max_seconds)
         assert limit_s is not None  # seconds() gives a float
-        if max_bytes is not None and max_bytes < 1:
-            raise InvalidValue(f"max_bytes {max_bytes}: give 1 or more")
+        _values.optional_count(max_bytes, "max_bytes")
         target = self._checked_path(path, "allowed_file_paths", sudo)
         if target is None:
             return None
@@ -1118,12 +1141,13 @@ class Node:
 
         Raises:
             InvalidValue: the path is not an absolute path, or it has a NUL or a lone surrogate. Nothing runs.
-            TypeError: the path is not a str. Nothing runs.
+            TypeError: sudo is not a bool, or the path is not a str. Nothing runs.
             Refused: the limits refuse the path or its real path.
             CommandFailed: stat or realpath fails for another cause, for example "Permission denied" (the SSH
                 user cannot search a directory of the path: use sudo=True), or sudo needs a password.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        _values.boolean(sudo, "sudo")
         target = self._checked_path(_values.absolute_path(path, "the path"), "allowed_file_paths", sudo)
         return target is not None and self._exists(target, sudo)
 
@@ -1141,11 +1165,12 @@ class Node:
 
         Raises:
             InvalidValue: the path is not an absolute path, or it has a NUL or a lone surrogate. Nothing runs.
-            TypeError: the path is not a str. Nothing runs.
+            TypeError: sudo is not a bool, or the path is not a str. Nothing runs.
             Refused: the limits refuse the path (realpath does not run) or the real path.
             CommandFailed: realpath fails for another cause, for example no access.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        _values.boolean(sudo, "sudo")
         _values.absolute_path(path, "the path")
         why = self.limits.path_refusal(path, "allowed_file_paths")
         if why:
@@ -1179,11 +1204,12 @@ class Node:
 
         Raises:
             InvalidValue: `comm` is not a valid regexp. Nothing runs.
-            TypeError: `comm` is not a str. Nothing runs.
+            TypeError: raw is not a bool, or `comm` is not a str. Nothing runs.
             CommandFailed: ps fails.
             JSONError: a line of ps has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        _values.boolean(raw, "raw")
         try:
             pattern = re.compile(_values.text(comm, "comm"))
         except re.error as e:
@@ -1220,7 +1246,9 @@ class Node:
                 least one mount, when each stderr line is about one mount.
             JSONError: a line of df has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time, for example if a mount does not answer."""
+            WaitTimeout: the command does not end in time, for example if a mount does not answer.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         res = self.run(DF_COMMAND, sudo=False, check=False)
         rows = len(res.stdout.splitlines()) > 1
         if not res.ok and not (res.rc == 1 and rows and only(res.rc, res.stderr, DF_MOUNT_ERROR)):
@@ -1247,13 +1275,15 @@ class Node:
 
         Raises:
             InvalidValue: the path is not an absolute path, or it has a NUL or a lone surrogate. Nothing runs.
-            TypeError: the path is not a str. Nothing runs.
+            TypeError: sudo or raw is not a bool, or the path is not a str. Nothing runs.
             Refused: the limits refuse the path or its real path. openssl does not run.
             CommandFailed: openssl fails for another cause, for example no read access or no openssl on the
                 node (exit code 127), or realpath fails.
             JSONError: the output of openssl has no subject, issuer or end date.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        _values.boolean(sudo, "sudo")
+        _values.boolean(raw, "raw")
         _values.absolute_path(path, "the path")
         target = self._checked_path(path, "allowed_certificate_paths", sudo)
         if target is None:
