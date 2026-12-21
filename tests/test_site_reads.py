@@ -71,14 +71,19 @@ class SiteReadTest(SDKTestCase):
                 (grep + files, False),
                 (["lscpu", "-J"], False),
                 (["timedatectl", "show"], False),
-                (["timedatectl", "timesync-status"], False),
+                (["timeout", "-k", "1", "5", "timedatectl", "timesync-status"], False),
             ],
         )
 
-    def test_no_offset_without_timesyncd(self) -> None:
+    def test_no_offset_without_timesyncd_or_in_time(self) -> None:
         stderr = "Failed to query server: The name org.freedesktop.timesync1 was not provided by any .service files"
         self.answer("exec", Table({**FACTS, "timesync-status": Result(1, "", stderr, 0.0)}))
         self.assertIsNone(self.node_named("w1").facts().clock_offset)
+        for rc in (124, 137):  # the node stopped timesync-status: D-Bus waits for a start of timesyncd
+            self.answer("exec", Table({**FACTS, "timesync-status": Result(rc, "", "", 5.0)}))
+            facts = self.node_named("w1").facts()
+            self.assertIsNone(facts.clock_offset)
+            self.assertEqual(facts.hostname, "beelink")
         self.answer("exec", Table({**FACTS, "timesync-status": Result(1, "", "Permission denied", 0.0)}))
         with self.assertRaises(CommandFailed):
             self.node_named("w1").facts()

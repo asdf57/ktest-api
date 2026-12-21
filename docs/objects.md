@@ -87,6 +87,8 @@ These are the methods of a node:
 - `ntp_synchronized` (`timedatectl show`);
 - `clock_offset`: the offset of the clock in seconds (`timedatectl timesync-status`).
   It is `None` if systemd-timesyncd does not run, or has no offset yet.
+  It is also `None` if `timesync-status` does not end in 5 seconds.
+  The node stops it with `timeout`: D-Bus can wait 25 seconds for a start of timesyncd.
 
 The commands run as the SSH user.
 

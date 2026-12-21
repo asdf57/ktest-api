@@ -121,7 +121,7 @@ class Facts:
     uptime: float  # the seconds since the boot (/proc/uptime)
     boot_time: float  # the Unix time of the boot (btime of /proc/stat)
     ntp_synchronized: bool  # NTPSynchronized of timedatectl show: the kernel clock is in sync
-    clock_offset: float | None  # seconds: the Offset of timedatectl timesync-status; None if timesyncd does not run
+    clock_offset: float | None  # seconds: the Offset of timedatectl timesync-status; None if it gives no offset
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the output of each command
 
 
@@ -178,6 +178,10 @@ def parse_cmdline(line: str, raw: bool = False) -> KernelCmdline:
 # The files and the lines that Node.facts() reads with one grep -H. Each line of grep starts with its
 # file. "^[0-9]" is the one line of /proc/uptime: no line of the other files starts with a digit.
 FACT_FILES = ("/etc/os-release", "/proc/meminfo", "/proc/stat", "/proc/uptime")
+# The seconds that Node.facts() waits for timedatectl timesync-status, and its exact command. The node stops
+# the command (timeout exits 124). Without it, D-Bus can wait 25 s for a start of systemd-timesyncd.
+TIMESYNC_SECONDS = 5
+TIMESYNC_STATUS = ["timeout", "-k", "1", str(TIMESYNC_SECONDS), "timedatectl", "timesync-status"]
 FACT_LINES = ("-e", "^NAME=", "-e", "^VERSION_ID=", "-e", "^MemTotal:", "-e", "^btime ", "-e", "^[0-9]")
 # The offset of the clock in the output of timedatectl timesync-status: "Offset: -14.453ms".
 _OFFSET = re.compile(r"^\s*Offset:\s*([+-]?[0-9.]+)(ns|us|µs|ms|s|min)\s*$", re.MULTILINE)
@@ -467,12 +471,16 @@ class Node:
     def facts(self, raw: bool = False) -> Facts:
         """The basic facts of the node. Five exact commands run as the SSH user:
         `uname -n -r -m`, `grep -H` of /etc/os-release, /proc/meminfo, /proc/stat and /proc/uptime (only the
-        lines that it needs), `lscpu -J`, `timedatectl show` and `timedatectl timesync-status`.
+        lines that it needs), `lscpu -J`, `timedatectl show` and
+        `timeout -k 1 5 timedatectl timesync-status`.
+        The node stops timesync-status after TIMESYNC_SECONDS (5).
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
-            The Facts. clock_offset is None if systemd-timesyncd does not run (timesync-status fails with
-            "timesync1" in its stderr), or if it shows no offset yet.
+            The Facts. clock_offset is None if timesync-status gives no offset:
+            - systemd-timesyncd does not run (timesync-status fails with "timesync1" in its stderr),
+            - timesync-status does not end in TIMESYNC_SECONDS (timeout exits 124, or 137 after the kill),
+            - timesyncd has no offset yet.
 
         Raises:
             CommandFailed: a command fails, also timedatectl timesync-status for another cause.
@@ -484,9 +492,9 @@ class Node:
         files = self.run(["grep", "-H", *FACT_LINES, "--", *FACT_FILES]).stdout
         lscpu = self.run(["lscpu", "-J"]).json()
         clock = self.run(["timedatectl", "show"]).stdout
-        timesync = self.run(["timedatectl", "timesync-status"], check=False)
-        if not timesync.ok and "timesync1" not in timesync.stderr:
-            raise CommandFailed(self.name, "timedatectl timesync-status", timesync)
+        timesync = self.run(TIMESYNC_STATUS, check=False)
+        if not timesync.ok and timesync.rc not in (124, 137) and "timesync1" not in timesync.stderr:
+            raise CommandFailed(self.name, shlex.join(TIMESYNC_STATUS), timesync)
         status = timesync.stdout if timesync.ok else None
         return _facts(self.name, uname, files, lscpu, clock, status, raw)
 
@@ -1229,7 +1237,7 @@ class Nodes:
         if not self._sockets:
             return
         try:
-            self._ssh.close_masters([n._spec for n in self._nodes])  # pylint: disable=protected-access
+            self._ssh.close_masters([n._spec for n in self._nodes])  # noqa: SLF001  # Nodes and Node are one unit
         finally:
             shutil.rmtree(self._sockets, ignore_errors=True)
             self._sockets = ""
