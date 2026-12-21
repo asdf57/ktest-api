@@ -66,6 +66,7 @@ These are the methods of a node:
 - `node.devices()`: the devices behind the interfaces. See [Network interfaces and devices](network.md).
 - `node.mlnx_ofed_version()`: the Mellanox OFED version, or `None`.
 - `node.facts()`: the host, the OS, the kernel, the CPUs, the memory, the boot and the clock (see below).
+- `node.conntrack()`, `node.kernel_modules()`, `node.sysctl(names)`: see [The kernel](#the-kernel).
 
 `node.kernel_cmdline()` gives the parameters of the kernel command line (`/proc/cmdline`) as a
 `KernelCmdline`:
@@ -95,6 +96,24 @@ The commands run as the SSH user.
 - It does not read the kernel command line.
   A parameter on the command line is only a request.
   The mount shows the version that the node uses.
+
+## The kernel
+
+These questions read files of `/proc` as the SSH user (`ktest_api.kernel`).
+A normal user can read these files. Some sysctls are the exception.
+
+- `node.conntrack()` gives the connection tracking table as a `Conntrack`, or `None` if the module
+  `nf_conntrack` is not loaded.
+  - `count` and `max`: `nf_conntrack_count` and `nf_conntrack_max`.
+  - `found`, `invalid`, `insert_failed`, `drop`, `early_drop`, `search_restart`: the counters of
+    `/proc/net/stat/nf_conntrack`, summed over the CPUs.
+  - A counter is `None` if the kernel does not count it.
+  - It needs no `conntrack` tool.
+- `node.kernel_modules()` gives each loaded module as a `KernelModule`: `name`, `size`, `used_by`, `state`.
+- `node.sysctl(names)` gives a dict: the value of each name, or `None` if the kernel has no such sysctl.
+  - A name is `net.ipv4.ip_forward`, or `net/ipv4/conf/eth0.100/rp_filter` for an interface name with a dot.
+  - A file that only root can read (`net.ipv4.tcp_fastopen_key`) raises `CommandFailed`.
+  - A group of sysctls (`net.ipv4`) raises `CommandFailed`: it is a directory.
 
 ## The journal and systemd
 

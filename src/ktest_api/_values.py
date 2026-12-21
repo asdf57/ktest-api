@@ -25,6 +25,8 @@ DEVICE_ADDRESS = re.compile(r"[A-Za-z0-9:._-]{1,64}")  # a sysfs device name: "0
 # range of items "ESWITCH_HAIRPIN_DESCRIPTORS[0..2]".
 MLX_SETTING = re.compile(r"[A-Z][A-Z0-9_]{0,127}(\[[0-9]{1,4}(\.\.[0-9]{1,4})?\])?")
 FILE_MODE = re.compile(r"[0-7]{3,4}")  # an octal file mode for chmod: "644", "0644", "4755"
+SYSCTL_DOTTED = re.compile(r"[A-Za-z0-9_-]{1,64}(\.[A-Za-z0-9_-]{1,64}){0,15}")  # "net.ipv4.ip_forward"
+SYSCTL_SLASHED = re.compile(r"[A-Za-z0-9_.-]{1,64}(/[A-Za-z0-9_.-]{1,64}){0,15}")  # "net/ipv4/conf/eth0.100/mtu"
 RUNTIME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")  # a container or sandbox ID of crictl, or its prefix
 
 
@@ -187,3 +189,15 @@ def runtime_id(value: str) -> str:
     if not RUNTIME_ID.fullmatch(value):
         raise InvalidValue(f"{value!r} is not a container or sandbox ID")
     return value
+
+
+def sysctl_path(name: str) -> str:
+    """Returns the file under /proc/sys of a sysctl name, as sysctl(8) reads the name:
+    - "net.ipv4.ip_forward": each "." is a "/".
+    - "net/ipv4/conf/eth0.100/rp_filter": the name has a "/", so a "." stays a "." (an interface name with a dot).
+    Raises InvalidValue if the name has another form, or a part of a slashed name is "." or ".."."""
+    if SYSCTL_DOTTED.fullmatch(name):
+        return "/proc/sys/" + name.replace(".", "/")
+    if SYSCTL_SLASHED.fullmatch(name) and "/" in name and not any(p in (".", "..") for p in name.split("/")):
+        return "/proc/sys/" + name
+    raise InvalidValue(f"{name!r} is not a sysctl name, for example net.ipv4.ip_forward")

@@ -26,6 +26,7 @@ from ktest_api import (
     deb,
     device as device_module,
     journal,
+    kernel,
     kubernetes,
     net,
     node,
@@ -37,7 +38,7 @@ from ktest_api.kubernetes import Event, K8sNode, NodeUsage, ServiceEndpoints, Wo
 from ktest_api.device import Mlx
 from ktest_api.shields import Shield, Shields
 
-MODULES = (cri, deb, device_module, journal, kubernetes, net, node, osb_module, shields, systemd)
+MODULES = (cri, deb, device_module, journal, kernel, kubernetes, net, node, osb_module, shields, systemd)
 FIXTURES = Path(__file__).parent / "fixtures" / "crictl"
 BEELINK = Path(__file__).parent / "fixtures" / "beelink"
 
@@ -311,6 +312,21 @@ CASES: dict[str, RawCase] = {
                 "timesync-status": ok(beelink("timesync-status.txt")),
             }
         ),
+    ),
+    "Node.conntrack": RawCase(
+        lambda e, raw: w1(e).conntrack(raw=raw),
+        run({"grep": ok(beelink("conntrack.txt"))}),
+    ),
+    "parse_conntrack": RawCase(
+        lambda e, raw: kernel.parse_conntrack({kernel.CONNTRACK_COUNT: ["1"], kernel.CONNTRACK_MAX: ["2"]}, raw)
+    ),
+    "Node.kernel_modules": RawCase(
+        lambda e, raw: w1(e).kernel_modules(raw=raw),
+        run({"/proc/modules": ok(beelink("modules.txt"))}),
+        beelink("modules.txt").splitlines()[0],
+    ),
+    "parse_modules": RawCase(
+        lambda e, raw: kernel.parse_modules(beelink("modules.txt"), raw), {}, beelink("modules.txt").splitlines()[0]
     ),
     "Node.kernel_cmdline": RawCase(
         lambda e, raw: w1(e).kernel_cmdline(raw=raw), run({"/proc/cmdline": ok("ro quiet\n")}), "ro quiet"

@@ -92,6 +92,9 @@ These questions give the state that a diagnosis reads first:
   The kubelet measures them. No metrics-server is necessary.
 - `node.systemd.unit(name)`: the state of one systemd unit: active or not, the result, the restarts and the exit of
   the main process.
+- `node.conntrack()`: the connection tracking table: the count, the most entries and the drop counters.
+- `node.kernel_modules()`: the loaded kernel modules.
+- `node.sysctl(names)`: the values of sysctls, for example `net.ipv4.ip_forward`.
 - `api.k8s.service_endpoints(namespace, name)`: a Service and its endpoints, with their conditions, nodes and pods.
 
 [The objects](docs/objects.md) tells the fields.

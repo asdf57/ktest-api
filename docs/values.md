@@ -7,7 +7,11 @@ It does this check before it runs a command.
 
 ktest-api checks these values:
 
-- systemd unit names, also globs (`journal.entries(units=...)`, `boot_timeline(units=...)`);
+- systemd unit names, also globs (`journal.entries(units=...)`, `boot_timeline(units=...)`), and one unit name with no
+  glob (`systemd.unit(name)`);
+- sysctl names (`node.sysctl(names)`): `net.ipv4.ip_forward`, or `net/ipv4/conf/eth0.100/rp_filter` with `/`.
+  A part is letters, digits, `_` and `-` (with `/`, also `.`), and never `.` or `..`.
+  The file is always under `/proc/sys`;
 - journal priorities (`"err"`, `"0..3"`) and journalctl time strings (`"-10m"`,
   `"2026-12-15 10:00:00"`);
 - dpkg package names (`dpkg.package`, `dpkg.files`) and globs (`dpkg.packages`);
@@ -23,6 +27,7 @@ A method of `k8s` checks the values that it puts in a URL or a selector:
 - apiVersions, kinds, object names, namespaces and container names (`k8s.get`, `list`, `logs`,
   `patch`, `delete`);
 - patch types, and the kinds of `scale` (`ScaleKind`) and `rollout_restart` (`RestartKind`);
+- the Service name of `service_endpoints()`: a DNS label. It goes into a label selector.
 - the node name of `pods(node=...)` and the object name of `events(object_name=...)`.
   They go into a field selector with escapes.
   Thus a name cannot add a term to the selector.

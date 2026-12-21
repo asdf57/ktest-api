@@ -35,6 +35,7 @@ from ._proc import Deadline, timestamp
 from ._ssh import Client as SSHClient
 from .deb import Dpkg
 from .journal import NodeJournal
+from .kernel import CONNTRACK_FILES, Conntrack, KernelModule, grep_files, parse_conntrack, parse_modules
 from .limits import Limits, PathField, at_most, refuse_write
 from .net import NetNS
 from .systemd import Systemd
@@ -324,6 +325,11 @@ def parse_x509(path: str, text: str, raw: bool = False) -> Certificate:
     return Certificate(path, subject.strip(), issuer.strip(), end, raw=raw_data(raw, fields))
 
 
+def _joined(lines: list[str] | None) -> str | None:
+    """Returns the lines of a file as one text with a newline between them, or None for None. Raises nothing."""
+    return "\n".join(lines) if lines is not None else None
+
+
 def _write_member(tar: tarfile.TarFile, member: tarfile.TarInfo, local: str) -> None:
     """Write a regular file of the archive below `local`. Other members, and paths that leave `local`,
     are skipped. Raises OSError if the local file cannot be written, and tarfile.TarError if the archive
@@ -497,6 +503,81 @@ class Node:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         return parse_cmdline(self.run(["cat", "/proc/cmdline"]).stdout, raw)
+
+    def conntrack(self, raw: bool = False) -> Conntrack | None:
+        """The connection tracking table of the host network namespace: the count of entries, the most entries,
+        and the counters of the kernel (the sums over the CPUs). It reads nf_conntrack_count and
+        nf_conntrack_max of /proc/sys/net/netfilter, and /proc/net/stat/nf_conntrack, with the exact command
+        `grep -H ^ -- <the three files>` as the SSH user. Each user can read these files. It needs no conntrack
+        tool.
+        raw=True: .raw holds the lines of each file. Else .raw is None.
+
+        Returns:
+            The Conntrack, or None if nf_conntrack_count does not exist: the module nf_conntrack is not
+            loaded. A counter is None if the kernel does not count it.
+
+        Raises:
+            CommandFailed: grep fails for another cause than a missing file, for example "Permission denied".
+            JSONError: a value is not a number, or the stat file has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        return parse_conntrack(self._grep_files(list(CONNTRACK_FILES)), raw)
+
+    def kernel_modules(self, raw: bool = False) -> "builtins.list[KernelModule]":
+        """The loaded kernel modules: the name, the size, the modules that use each one, and the state. It
+        runs the exact command `cat /proc/modules` as the SSH user.
+        raw=True: .raw holds the line of each module. Else .raw is None.
+
+        Returns:
+            The modules, in the order of /proc/modules. The list is empty if the kernel has no
+            /proc/modules (a kernel without modules).
+
+        Raises:
+            CommandFailed: cat fails for another cause than a missing file.
+            JSONError: a line has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        res = self.run(["cat", "/proc/modules"], check=False)
+        if not res.ok and "No such file" in res.stderr:
+            return []
+        if not res.ok:
+            raise CommandFailed(self.name, "cat /proc/modules", res)
+        return parse_modules(res.stdout, raw)
+
+    def sysctl(self, names: "builtins.list[str]") -> dict[str, str | None]:
+        """The values of kernel parameters (sysctls) of the host network namespace, as `sysctl -n` shows them.
+        A name is "net.ipv4.ip_forward", or "net/ipv4/conf/eth0.100/rp_filter" for an interface name with a
+        dot. It reads the files under /proc/sys with the exact command `grep -H ^ -- <the files>` as the
+        SSH user. A file that only root can read (for example net.ipv4.tcp_fastopen_key) raises
+        CommandFailed.
+
+        Returns:
+            The value of each name, as the name was given. A value of more than one line has a newline between the
+            lines. The value is None if the kernel has no such sysctl. No names give {}, and nothing runs.
+
+        Raises:
+            InvalidValue: a name has a wrong form. Nothing runs then.
+            CommandFailed: grep fails for another cause than a missing file, for example "Permission denied"
+                or "Is a directory" (the name of a group of sysctls).
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        paths = {name: _values.sysctl_path(name) for name in names}
+        if not paths:
+            return {}
+        files = self._grep_files(sorted(set(paths.values())))
+        return {name: _joined(files[path]) for name, path in paths.items()}
+
+    def _grep_files(self, paths: "builtins.list[str]") -> dict[str, "builtins.list[str] | None"]:
+        """Read small text files with the exact command `grep -H ^ -- <paths>` as the SSH user. A path has no
+        ":". Returns the lines of each path, or None for a file that does not exist. Raises CommandFailed if
+        grep fails for another cause (also when it reads the other files), and Unreachable or WaitTimeout
+        from the command."""
+        cmd = ["grep", "-H", "^", "--", *paths]
+        res = self.run(cmd, check=False)
+        files, other = grep_files(res.stdout, res.stderr, paths)
+        if res.rc not in (0, 1, 2) or other:
+            raise CommandFailed(self.name, shlex.join(cmd), res)
+        return files
 
     def cgroup_version(self) -> int:
         """The cgroup version that the node uses: 2 for the unified hierarchy, 1 for the legacy or the

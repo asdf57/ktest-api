@@ -58,6 +58,7 @@ from .node import (
     Process,
 )
 from .systemd import BootTimeline, Systemd, Unit
+from .kernel import Conntrack, KernelModule
 from .result import Boot, Handle, Items, LogText, Result, WaitResult
 from .wait import Wait
 from .errors import (
@@ -114,8 +115,10 @@ __all__ = [
     "Facts",
     "FdbEntry",
     "KernelCmdline",
+    "KernelModule",
     "CommandFailed",
     "ConcourseError",
+    "Conntrack",
     "ContainerUsage",
     "DebError",
     "Device",

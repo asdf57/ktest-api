@@ -755,6 +755,49 @@ CONTRACT: dict[str, Entry] = {
         corrupt=Case(lambda e: w1(e).facts(), run({"uname": ok("x\n")}), JSONError),
         static="each Linux node has facts: there is nothing to miss",
     ),
+    "Node.conntrack": Entry(
+        "question",
+        missing=Case(
+            lambda e: w1(e).conntrack(),
+            run({"grep": fails("grep: /proc/sys/net/netfilter/nf_conntrack_count: No such file or directory\n", 2)}),
+            None,
+        ),
+        failure=Case(lambda e: w1(e).conntrack(), run({"grep": fails("grep: x: Permission denied", 2)}), CommandFailed),
+        corrupt=Case(
+            lambda e: w1(e).conntrack(),
+            run(
+                {
+                    "grep": ok(
+                        "/proc/sys/net/netfilter/nf_conntrack_count:x\n/proc/sys/net/netfilter/nf_conntrack_max:1\n"
+                    )
+                }
+            ),
+            JSONError,
+        ),
+    ),
+    "Node.kernel_modules": Entry(
+        "question",
+        missing=Case(
+            lambda e: w1(e).kernel_modules(), run({"/proc/modules": fails("cat: /proc/modules: No such file")}), []
+        ),
+        failure=Case(lambda e: w1(e).kernel_modules(), run({"/proc/modules": DENIED}), CommandFailed),
+        corrupt=Case(lambda e: w1(e).kernel_modules(), run({"/proc/modules": ok("x\n")}), JSONError),
+    ),
+    "Node.sysctl": Entry(
+        "question",
+        missing=Case(
+            lambda e: w1(e).sysctl(["net.nosuch"]),
+            run({"grep": fails("grep: /proc/sys/net/nosuch: No such file or directory\n", 2)}),
+            {"net.nosuch": None},
+        ),
+        failure=Case(
+            lambda e: w1(e).sysctl(["net.ipv4.tcp_fastopen_key"]),
+            run({"grep": fails("grep: /proc/sys/net/ipv4/tcp_fastopen_key: Permission denied\n", 2)}),
+            CommandFailed,
+        ),
+        bad=Case(lambda e: w1(e).sysctl(["net/../../etc/shadow"]), expect=InvalidValue),
+        static="a sysctl file has text: there is no wrong form",
+    ),
     "Node.kernel_cmdline": Entry(
         "question",
         failure=Case(lambda e: w1(e).kernel_cmdline(), run({"/proc/cmdline": DENIED}), CommandFailed),
