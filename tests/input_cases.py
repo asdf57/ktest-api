@@ -345,6 +345,9 @@ TABLE: tuple[Target, ...] = (
     Target(
         Node, "sysctl", "names", "net.ipv4.ip_forward", lambda e, v: e.limited.sysctl(v), shape="list", limited=True
     ),
+    Target(Node, "set_sysctl", "name", "net.ipv4.ip_forward", lambda e, v: e.node.set_sysctl(v, "1")),
+    Target(Node, "set_sysctl", "name", "net.ipv4.ip_forward", lambda e, v: e.limited.set_sysctl(v, "1"), limited=True),
+    Target(Node, "set_sysctl", "value", "1", lambda e, v: e.node.set_sysctl("net.ipv4.ip_forward", v), free_form=True),
     Target(Node, "run", "cwd", "/var/tmp", lambda e, v: e.node.run("true", cwd=v)),
     Target(Node, "run", "cmd", "echo ok", lambda e, v: e.node.run(v), free_form=True),
     Target(Node, "run", "cmd", "ok", lambda e, v: e.node.run(["echo", v]), free_form=True, variant="argv"),

@@ -179,7 +179,7 @@ api = ktest_api.Platform(limits=limits)
 |-------|-------|--------|
 | `read_only` | each named write action; each Kubernetes request | Refuses each named write action, and each Kubernetes request other than a read. See [Read-only](#read-only). |
 | `kinds` | each Kubernetes request for an object | Refuses each other kind. A pod log is of the kind `Pod`. |
-| `allowed_file_paths` | `node.file()`, `node.has_file()`, `node.real_path()`, `node.pull()`, `node.sysctl()`, `node.conntrack()`, `node.systemd.boot_timeline(files=)`, `node.dpkg.package_of()` | Reads only a path that matches a pattern (see below). |
+| `allowed_file_paths` | `node.file()`, `node.has_file()`, `node.real_path()`, `node.pull()`, `node.sysctl()`, `node.set_sysctl()`, `node.conntrack()`, `node.systemd.boot_timeline(files=)`, `node.dpkg.package_of()` | Reads only a path that matches a pattern (see below). |
 | `allowed_certificate_paths` | `node.certificate()` | Reads only a path that matches a pattern (see below). |
 | `max_seconds` | each node command (also `node.run()`), each Kubernetes request | The timeout is the smaller of the timeout of the call and `max_seconds`. The node ends a node command at that time (`timeout`). |
 
@@ -236,7 +236,7 @@ These actions are refused:
 | Object | Actions |
 |--------|---------|
 | `k8s` | `apply()` (`<where>` is the URL of the API server), `create_namespace()`, `set_labels()`, `set_annotations()`, `patch()`, `delete()`, `scale()`, `rollout_restart()`, `cordon()`, `uncordon()` |
-| `node` | `reboot()`, `replace_file()`, `restore_file()` |
+| `node` | `reboot()`, `replace_file()`, `restore_file()`, `set_sysctl()` |
 | `node.cri` | `stop()`, `remove()`, `stop_sandbox()`, `remove_sandbox()`, `exec()`, `pull()` |
 | `Osb` | `cold_boot(node)`: the `read_only` of the node applies. The one check before the refusal: the node must be a `Node`, because the limits are on the node. |
 | `Ansible` | `play()`: the message has the form `ansible <play>: play(): the limits refuse it (read_only)` |
@@ -302,6 +302,13 @@ Two methods check the text of the path only:
 - Example: `net.ipv4.ip_forward` is `/proc/sys/net/ipv4/ip_forward`.
 - The check uses the text of the path only: `/proc/sys` has no symlinks.
 - If a name does not match, `sysctl()` raises `Refused` and runs nothing.
+
+`node.set_sysctl(name, value)` reads the old value with `sysctl()` before it writes.
+Thus the same check applies to it:
+
+- The file of the name must match a pattern of `allowed_file_paths`.
+- If it does not match, `set_sysctl()` raises `Refused`. It reads nothing and writes nothing.
+- `read_only` refuses `set_sysctl()` first.
 
 `node.pull(remote, local)` copies the files of a directory.
 With `allowed_file_paths`, it does these steps:

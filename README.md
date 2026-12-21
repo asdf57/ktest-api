@@ -57,13 +57,13 @@ with ktest_api.Nodes("hosts.yaml", ssh_key="~/.ssh/id_ed25519") as hosts:  # the
 with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519", kubeconfig="~/.kube/lab") as api:
     node = api.node("worker-1")          # None if the inventory has no host worker-1
     print(node.run("uname -r").stdout)
-    node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", sudo=True)
+    keepalive = node.set_sysctl("net.ipv4.tcp_keepalive_time", "600")   # a Handle with the old value
     demo = api.k8s.create_namespace("demo")     # a Handle with the old state
     try:
         api.wait.pods_settled(node, timeout="5m")
     finally:
         demo.undo()                      # deletes the namespace, because this call made it
-        node.run("sysctl -w net.ipv4.tcp_keepalive_time=7200", sudo=True)
+        keepalive.undo()                 # writes the old value back
 ```
 
 [Kubernetes, Nodes and Platform](docs/platform.md) tells the settings.
@@ -121,7 +121,7 @@ The rule of `read_only`: no named call of ktest-api changes the site.
 It refuses these actions:
 
 - the Kubernetes actions;
-- `node.reboot()`, `node.replace_file()` and `node.restore_file()`;
+- `node.reboot()`, `node.replace_file()`, `node.restore_file()` and `node.set_sysctl()`;
 - the `node.cri` actions;
 - `Osb.cold_boot()` and `Ansible.play()`.
 
@@ -129,8 +129,8 @@ It refuses these actions:
 Only `max_seconds` applies to them.
 
 `allowed_file_paths` limits each path that a caller gives to a node question (`node.file()`, `node.has_file()`,
-`node.real_path()`, `node.pull()`, `node.dpkg.package_of()`, `boot_timeline(files=)`), and `node.sysctl()` and
-`node.conntrack()`.
+`node.real_path()`, `node.pull()`, `node.dpkg.package_of()`, `boot_timeline(files=)`), and `node.sysctl()`,
+`node.set_sysctl()` and `node.conntrack()`.
 `allowed_certificate_paths` limits `node.certificate()`.
 The two fields are separate: `node.certificate()` gives no file content.
 

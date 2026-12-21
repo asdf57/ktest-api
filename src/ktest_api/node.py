@@ -693,6 +693,51 @@ class Node:
         files = self._grep_files(sorted(set(paths.values())))
         return {name: _joined(files[path]) for name, path in paths.items()}
 
+    def set_sysctl(self, name: str, value: str) -> Handle:
+        """Write one kernel parameter (sysctl) of the host network namespace. It needs root: it runs under sudo.
+        1. sysctl([name]) reads the old value as the SSH user.
+        2. The exact command `tee -- <the file under /proc/sys>` under sudo writes `value` and a newline.
+        It writes the file itself, as `sysctl -w` does. sysctl -w exits with 255 for each failure, and 255 is
+        also the failure of ssh. The name has the forms of sysctl(): "net.ipv4.ip_forward" or
+        "net/ipv4/conf/eth0.100/rp_filter". The value is text, as sysctl() gives it, for example "1" or
+        "32768\\t60999". The kernel checks the value.
+
+        The Limits of Nodes apply:
+        - Limits.read_only refuses the call first.
+        - With allowed_file_paths, the file of the name must match a pattern, as in sysctl(). The read of the
+          old value does this check.
+
+        Returns:
+            A Handle. Its undo() writes the old value back with the same command. undo() raises
+            CommandFailed, Unreachable or WaitTimeout as the write.
+
+        Raises:
+            Refused: Limits.read_only is True, or the limits refuse the file of the name. Nothing runs, and
+                nothing changes.
+            InvalidValue: the name has a wrong form, or the value has a NUL, a newline or a lone surrogate.
+                Nothing runs.
+            TypeError: the name or the value is not a str. Nothing runs.
+            NotFound: the kernel has no such sysctl. Nothing changes.
+            CommandFailed: the read fails (see sysctl()), or tee fails, for example "Invalid argument" (the
+                kernel refuses the value) or "Permission denied" (a read-only sysctl).
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time."""
+        refuse_write(self.limits, self.name, "set_sysctl()")
+        path = _values.sysctl_path(name)
+        _values.sysctl_value(value)
+        old = self.sysctl([name])[name]
+        if old is None:
+            raise NotFound(f"{self.name}: no sysctl {name} ({path})")
+        self._write_sysctl(name, path, value)
+        return Handle(lambda: self._write_sysctl(name, path, old))
+
+    def _write_sysctl(self, name: str, path: str, value: str) -> None:
+        """Write `value` and a newline to the sysctl file `path` with the exact command `tee -- <path>` under
+        sudo. Returns nothing. Raises CommandFailed if tee fails, and Unreachable or WaitTimeout from the
+        command."""
+        log.info("%s: set sysctl %s to %r", self.name, name, value)
+        self.run(["tee", "--", path], sudo=True, stdin=value + "\n")
+
     def _grep_files(self, paths: "builtins.list[str]") -> dict[str, "builtins.list[str] | None"]:
         """Read small text files with the exact command `grep -H ^ -- <paths>` as the SSH user. A path has no
         ":". Returns the lines of each path, or None for a file that does not exist. Raises CommandFailed if

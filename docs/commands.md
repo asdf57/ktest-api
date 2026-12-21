@@ -103,6 +103,7 @@ With `Limits(read_only=True)`, these write actions raise `Refused`:
 
 - `node.reboot()`
 - `node.replace_file()`, `node.restore_file()`
+- `node.set_sysctl()` (`tee -- /proc/sys/<name>`)
 - `node.cri.stop()`, `remove()`, `stop_sandbox()`, `remove_sandbox()`, `exec()`, `pull()`
 
 They raise before they run a command.

@@ -232,6 +232,7 @@ An action that changes the site returns a `Handle`.
 | `k8s.scale` | the old replica count | scales back |
 | `k8s.cordon(node)`, `k8s.uncordon(node)` | the old value of `spec.unschedulable` | sets the old value again |
 | `node.replace_file()` | the original file, kept on the node | moves the original back |
+| `node.set_sysctl()` | the old value of the sysctl | writes the old value back |
 | `node.run(cmd)` | no handle: a command has no known inverse | - |
 
 An undo restores the old state.

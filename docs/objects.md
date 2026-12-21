@@ -96,7 +96,7 @@ if others is not None:
 - `node.devices()`: the devices behind the interfaces. See [Network interfaces and devices](network.md).
 - `node.mlnx_ofed_version()`: the Mellanox OFED version. A missing `ofed_info` raises `CommandFailed`.
 - `node.facts()`: the host, the OS, the kernel, the CPUs, the memory, the boot and the clock (see below).
-- `node.conntrack()`, `node.kernel_modules()`, `node.sysctl(names)`: see [The kernel](#the-kernel).
+- `node.conntrack()`, `node.kernel_modules()`, `node.sysctl(names)`, `node.set_sysctl(name, value)`: see [The kernel](#the-kernel).
 
 `node.kernel_cmdline()` gives the parameters of the kernel command line (`/proc/cmdline`) as a
 `KernelCmdline`:
@@ -147,6 +147,12 @@ A normal user can read these files. Some sysctls are the exception.
   - A name is `net.ipv4.ip_forward`, or `net/ipv4/conf/eth0.100/rp_filter` for an interface name with a dot.
   - A file that only root can read (`net.ipv4.tcp_fastopen_key`) raises `CommandFailed`.
   - A group of sysctls (`net.ipv4`) raises `CommandFailed`: it is a directory.
+- `node.set_sysctl(name, value)` writes one sysctl and returns a `Handle`. See [Changes and undo](changes.md).
+  - It reads the old value with `node.sysctl()` first. `handle.undo()` writes the old value back.
+  - It writes the file under `/proc/sys` with `tee` under sudo, as `sysctl -w` does.
+    `sysctl -w` exits with 255 for each failure, and 255 is also the failure of ssh.
+  - A sysctl that the kernel does not have raises `NotFound`. Nothing changes.
+  - A value that the kernel refuses raises `CommandFailed` ("Invalid argument").
 
 ## The journal and systemd
 

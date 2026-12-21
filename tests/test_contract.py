@@ -900,6 +900,22 @@ CONTRACT: dict[str, Entry] = {
         bad=Case(lambda e: w1(e).sysctl(["net/../../etc/shadow"]), expect=InvalidValue),
         static="a sysctl file has text: there is no wrong form",
     ),
+    "Node.set_sysctl": Entry(
+        "action",
+        missing=Case(
+            lambda e: w1(e).set_sysctl("net.nosuch", "1"),
+            run({"grep": fails("grep: /proc/sys/net/nosuch: No such file or directory\n", 2)}),
+            NotFound,
+        ),
+        failure=Case(
+            lambda e: w1(e).set_sysctl("net.ipv4.ip_forward", "x"),
+            run({"tee": fails("tee: /proc/sys/net/ipv4/ip_forward: Invalid argument\n")}),
+            CommandFailed,
+        ),
+        bad=Case(lambda e: w1(e).set_sysctl("net.ipv4.ip_forward", "1\n2"), expect=InvalidValue),
+        refused=Case(lambda e: w1(e).set_sysctl("net.ipv4.ip_forward", "1"), expect=Refused),
+        static="a write gives no output to read: there is no wrong form",
+    ),
     "Node.kernel_cmdline": Entry(
         "question",
         failure=Case(lambda e: w1(e).kernel_cmdline(), run({"/proc/cmdline": DENIED}), CommandFailed),

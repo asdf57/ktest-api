@@ -14,6 +14,7 @@ The handle keeps the old state in memory:
 | `k8s.set_labels`, `k8s.set_annotations`, `k8s.patch` (merge or strategic), `k8s.scale` | sets the old values of the changed keys |
 | `k8s.cordon(node)`, `k8s.uncordon(node)` | sets the old value of `spec.unschedulable` |
 | `node.replace_file(path, content)` | moves the original file back (also `node.restore_file(path)`) |
+| `node.set_sysctl(name, value)` | writes the old value of the sysctl back |
 
 Nothing calls `undo()` unless the caller calls it.
 

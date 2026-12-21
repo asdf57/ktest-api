@@ -169,6 +169,7 @@ class Handle:
         - k8s.set_labels(), k8s.set_annotations(), k8s.patch(), k8s.scale(), k8s.cordon(), k8s.uncordon(): set the old
           values of the changed keys with a merge patch.
         - node.replace_file(): node.restore_file(path) moves the saved original back.
+        - node.set_sysctl(): write the old value of the sysctl back.
         - A Handle of an action with ignore_not_found=True that found no object: nothing.
 
         Raises:
@@ -176,7 +177,7 @@ class Handle:
                 of an object to apply again), or the saved original of replace_file() is gone.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
-            CommandFailed: the move of restore_file() fails.
+            CommandFailed: the move of restore_file() fails, or the write of the old sysctl value fails.
             Unreachable: the API or SSH does not answer.
             WaitTimeout: the API or the command does not answer in time, or a deleted object is still
                 there after 600 s."""

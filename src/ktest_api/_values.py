@@ -440,6 +440,16 @@ def sysctl_path(name: str) -> str:
     raise InvalidValue(f"{name!r} is not a sysctl name, for example net.ipv4.ip_forward")
 
 
+def sysctl_value(value: str) -> str:
+    """Returns the value if it is a value of one sysctl that a write can carry: a str with no NUL, no newline
+    and no lone surrogate. An empty str is a value. Raises TypeError if the value is not a str, and
+    InvalidValue if it has a NUL, a newline or a lone surrogate."""
+    plain_text(value, "the sysctl value")
+    if "\n" in value or "\r" in value:
+        raise InvalidValue(f"the sysctl value {value!r} has a newline: give one line")
+    return value
+
+
 def dns_name(name: str) -> str:
     """Returns the name if it is a DNS name, for example "kubernetes.default.svc.cluster.local". Raises
     InvalidValue if not, and TypeError if it is not a str."""

@@ -12,6 +12,8 @@ ktest-api checks these values:
 - sysctl names (`node.sysctl(names)`): `net.ipv4.ip_forward`, or `net/ipv4/conf/eth0.100/rp_filter` with `/`.
   A part is letters, digits, `_` and `-` (with `/`, also `.`), and never `.` or `..`.
   The file is always under `/proc/sys`;
+- sysctl values (`node.set_sysctl(name, value)`): a str with no NUL and no newline. An empty str is a value.
+  A number such as `1` raises `TypeError`: give `"1"`, as `node.sysctl()` gives it;
 - journal priorities (`"err"`, `"0..3"`) and journalctl time strings (`"-10m"`,
   `"2026-12-15 10:00:00"`);
 - journal field names (`journal.entries(fields=...)`): `A-Z`, `0-9` and `_`, not a digit first, at most 64

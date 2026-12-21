@@ -1,11 +1,12 @@
-"""node.conntrack(), node.kernel_modules() and node.sysctl() against the output of beelink (Debian, kernel 6.1)."""
+"""node.conntrack(), node.kernel_modules(), node.sysctl() and node.set_sysctl() against the output of beelink
+(Debian, kernel 6.1)."""
 
 from pathlib import Path
 from typing import Any, override
 
 from _fake import SDKTestCase, fake_platform
 
-from ktest_api import CommandFailed, InvalidValue, KernelModule, Limits, Refused, Result
+from ktest_api import CommandFailed, InvalidValue, KernelModule, Limits, NotFound, Refused, Result
 from ktest_api._inventory import Node as SiteNode
 from ktest_api._values import sysctl_path
 
@@ -148,3 +149,67 @@ class KernelTest(SDKTestCase):
         ):
             with self.subTest(name=bad), self.assertRaises(InvalidValue):
                 sysctl_path(bad)
+
+
+class SetSysctlTest(SDKTestCase):
+    """node.set_sysctl(): read the old value, write the new one with tee under sudo, and undo() writes the old one."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.answer("node_list", NODES)
+
+    def writes(self) -> list[tuple[Any, bool, Any]]:
+        return [(c["cmd"], c["sudo"], c["stdin"]) for m, c in self.calls if m == "exec" and c["cmd"][0] == "tee"]
+
+    def test_the_write_and_the_undo(self) -> None:
+        self.answer("exec", answer("/proc/sys/net/ipv4/ip_local_port_range:32768\t60999\n"))
+        handle = self.node_named("w1").set_sysctl("net.ipv4.ip_local_port_range", "1024 65000")
+        tee = ["tee", "--", "/proc/sys/net/ipv4/ip_local_port_range"]
+        self.assertEqual(self.writes(), [(tee, True, "1024 65000\n")])
+        reads = [c["cmd"] for m, c in self.calls if m == "exec" and c["cmd"][0] == "grep"]
+        self.assertEqual(reads, [[*GREP, "/proc/sys/net/ipv4/ip_local_port_range"]])
+        handle.undo()
+        handle.undo()  # a second undo does nothing
+        self.assertEqual(self.writes(), [(tee, True, "1024 65000\n"), (tee, True, "32768\t60999\n")])
+
+    def test_a_missing_sysctl_raises_not_found_and_writes_nothing(self) -> None:
+        self.answer("exec", answer("", "grep: /proc/sys/net/nosuch: No such file or directory\n", 2))
+        with self.assertRaises(NotFound):
+            self.node_named("w1").set_sysctl("net.nosuch", "1")
+        self.assertEqual(self.writes(), [])
+
+    def test_a_refused_value_raises_command_failed(self) -> None:
+        self.answer(
+            "exec",
+            lambda cmd, **_: (
+                Result(1, "", "tee: /proc/sys/net/ipv4/ip_forward: Invalid argument\n", 0.0)
+                if cmd[0] == "tee"
+                else Result(0, "/proc/sys/net/ipv4/ip_forward:0\n", "", 0.0)
+            ),
+        )
+        with self.assertRaisesRegex(CommandFailed, "Invalid argument"):
+            self.node_named("w1").set_sysctl("net.ipv4.ip_forward", "x")
+
+    def test_a_bad_value_runs_nothing(self) -> None:
+        for value in ("1\n2", "1\r", "a\x00b"):
+            with self.subTest(value=value), self.assertRaises(InvalidValue):
+                self.node_named("w1").set_sysctl("net.ipv4.ip_forward", value)
+        with self.assertRaises(TypeError):
+            self.node_named("w1").set_sysctl("net.ipv4.ip_forward", 1)  # ty: ignore[invalid-argument-type]
+        with self.assertRaises(InvalidValue):
+            self.node_named("w1").set_sysctl("net/../../etc/shadow", "1")
+        self.assertEqual([m for m, _ in self.calls if m == "exec"], [])
+
+    def test_the_limits_apply(self) -> None:
+        self.answer("exec", answer("/proc/sys/net/ipv4/ip_forward:0\n"))
+        limited = fake_platform(self.fake, Limits(allowed_file_paths=("/proc/sys/net/*",))).node("w1")
+        read_only = fake_platform(self.fake, Limits(read_only=True)).node("w1")
+        assert limited is not None and read_only is not None
+        with self.assertRaises(Refused):
+            limited.set_sysctl("kernel.core_pattern", "core")
+        with self.assertRaisesRegex(Refused, r"set_sysctl\(\): the limits refuse it \(read_only\)"):
+            read_only.set_sysctl("net.ipv4.ip_forward", 5)  # ty: ignore[invalid-argument-type]
+        self.assertEqual([m for m, _ in self.calls if m == "exec"], [])
+        limited.set_sysctl("net.ipv4.ip_forward", "1")
+        self.assertEqual(len(self.writes()), 1)
