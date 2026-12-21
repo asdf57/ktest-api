@@ -1180,15 +1180,18 @@ class Kubernetes:
         Raises:
             Refused: Limits.kinds does not have the kind. Nothing is sent.
             InvalidValue: an apiVersion, a kind or a namespace has a wrong form, a selector is "" or has a
-                lone surrogate, or limit is less than 1.
+                lone surrogate, limit is less than 1, or the call gives a namespace and all_namespaces=True.
+                Nothing is sent.
             TypeError: a namespace or a selector is not a str, limit is not an int, or all_namespaces is
-                not a bool.
+                not a bool. Nothing is sent.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or it has no list of items.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.collection_ref(api_version, kind, namespace)
         _values.boolean(all_namespaces, "all_namespaces")
+        if all_namespaces and namespace is not None:
+            raise InvalidValue(f"{kind}: give a namespace ({namespace!r}) or all_namespaces=True, not both")
         for selector, what in ((label_selector, "label_selector"), (field_selector, "field_selector")):
             found = _values.optional_filter(selector, what)
             if found is not None:

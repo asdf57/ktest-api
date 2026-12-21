@@ -109,6 +109,7 @@ class MethodTest(SDKTestCase):
             lambda: self.node.systemd.boot_timeline(units=["kubelet; id"]),
             lambda: self.t.k8s.get("v1", "Pod", "a/b", "ns"),
             lambda: self.t.k8s.list("v1", "Pod", namespace="a/../secrets"),
+            lambda: self.t.k8s.list("v1", "Pod", namespace="ns", all_namespaces=True),
             lambda: self.t.k8s.logs("ns", "p", container="a b"),
             lambda: self.t.k8s.delete("v1", "pods", "x"),
             lambda: self.t.k8s.patch("v1", "Node", "w1", {}, type="apply"),

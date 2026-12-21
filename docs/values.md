@@ -38,6 +38,9 @@ A method of `k8s` checks the values that it puts in a URL or a selector:
 - the node name of `pods(node=...)` and the object name of `events(object_name=...)`.
   They go into a field selector with escapes.
   Thus a name cannot add a term to the selector.
+- `k8s.list()` with a namespace and `all_namespaces=True`: the call cannot do both, so it raises
+  `InvalidValue`. The other list calls (`pods()`, `running_pods()`, `events()`, `workloads()`) take
+  `namespace=None` for all namespaces.
 
 - each path of a node that a caller gives (`node.file()`, `has_file()`, `real_path()`, `certificate()`,
   `pull(remote)`, `replace_file()`, `restore_file()`, `dpkg.package_of()`, `boot_timeline(files=)`): it must be
