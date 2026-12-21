@@ -97,9 +97,11 @@ class Image:
         Raises:
             NotFound: the registry has no image with this name and tag or digest (HTTP 404 for the
                 manifest). The image is the object of the call, so this is NotFound also for a question.
-            RegistryError: the registry refuses the image, the manifest, a layer or the token (.code), the
-                image has no manifest for the platform, or the data is not correct (a wrong digest, a manifest
-                that is not a JSON object, a layer that is not a tar or is zstd).
+            RegistryError: one of these:
+                - The registry refuses the image, the manifest, a layer or the token (.code).
+                - The image has no manifest for the platform.
+                - The data is not correct: a wrong digest, a manifest that is not a JSON object, or a layer
+                  that is not a tar or is zstd.
             Unreachable: the registry does not answer, or the connection breaks.
             WaitTimeout: the registry does not answer in time."""
         return self._manifest[0]
@@ -110,33 +112,38 @@ class Image:
         Returns:
             The content, or None if the image exists but has no regular file at the path: no file, a
             directory, a device, a file that a whiteout removes, a link to a path that does not exist, or
-            more than 16 links in a row.
+            16 or more links in a row.
 
         Raises:
             NotFound: the registry has no image with this name and tag or digest (HTTP 404 for the
                 manifest). The image is the object of the call, so this is NotFound also for a question.
-            RegistryError: the registry refuses the image, the manifest, a layer or the token (.code), the
-                image has no manifest for the platform, or the data is not correct (a wrong digest, a manifest
-                that is not a JSON object, a layer that is not a tar or is zstd).
+            RegistryError: one of these:
+                - The registry refuses the image, the manifest, a layer or the token (.code).
+                - The image has no manifest for the platform.
+                - The data is not correct: a wrong digest, a manifest that is not a JSON object, or a layer
+                  that is not a tar or is zstd.
             Unreachable: the registry does not answer, or the connection breaks.
             WaitTimeout: the registry does not answer in time."""
         found = self._find(path)
         return found[0] if found else None
 
     def extract(self, path: str, dest: str) -> None:
-        """Write the file at the path in the image to dest, with the mode of the file in the image.
+        """Write the file at the path in the image to dest, with the permission bits (0o777) of the file in
+        the image.
 
         Raises:
             InvalidValue: dest has a NUL or a lone surrogate. Nothing is read or written.
             TypeError: dest is not a str. Nothing is read or written.
             NotFound: the registry has no image with this name and tag or digest (HTTP 404 for the
                 manifest), or the image has no regular file at the path (as file() gives None).
-            RegistryError: the registry refuses the image, the manifest, a layer or the token (.code), the
-                image has no manifest for the platform, or the data is not correct (a wrong digest, a manifest
-                that is not a JSON object, a layer that is not a tar or is zstd).
+            RegistryError: one of these:
+                - The registry refuses the image, the manifest, a layer or the token (.code).
+                - The image has no manifest for the platform.
+                - The data is not correct: a wrong digest, a manifest that is not a JSON object, or a layer
+                  that is not a tar or is zstd.
             Unreachable: the registry does not answer, or the connection breaks.
             WaitTimeout: the registry does not answer in time.
-            Error: dest cannot be written."""
+            Error: Python cannot write dest."""
         _values.plain_text(dest, "dest")
         found = self._find(path)
         if found is None:
@@ -208,7 +215,7 @@ class Image:
     def _find(self, path: str) -> tuple[bytes, int] | None:
         """The data and the mode of the regular file at the path. It follows symbolic links and hard
         links inside the image. Returns None if the image has no regular file at the path, also after
-        more than _MAX_LINKS links in a row.
+        _MAX_LINKS or more links in a row.
 
         Raises NotFound, RegistryError, Unreachable or WaitTimeout as _manifest and _search do."""
         path = posixpath.normpath("/" + path).lstrip("/")

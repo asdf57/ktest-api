@@ -32,10 +32,10 @@ class Node:
     port: int = 0
     options: list[str] = field(default_factory=list)
     in_cluster: bool = False
-    inventory_name: str = ""  # the name of the entry in the site or the inventory, for example an IP address
+    inventory_name: str = ""  # the name of the host in the inventory, for example an IP address
 
     def to_json(self) -> dict[str, Any]:
-        """Returns the node as a JSON object. Empty fields are left out. Raises nothing."""
+        """Returns the node as a JSON object, without its empty fields. Raises nothing."""
         out: dict[str, Any] = {"name": self.name, "address": self.address}
         if self.inventory_name and self.inventory_name != self.name:
             out["inventory_name"] = self.inventory_name
@@ -59,7 +59,7 @@ class Discovered:
 
 
 def match(spec: NodeSpec, discovered: list[Discovered]) -> Discovered | None:
-    """The Kubernetes node of a site entry. They match if the name or the address of the entry is the
+    """The Kubernetes node of an inventory host. They match if the name or the address of the host is the
     name or one of the addresses of the node (InternalIP, ExternalIP, Hostname). Thus an inventory that
     lists the nodes by IP address works. Returns the first node that matches, or None if no node
     matches. Raises nothing."""
@@ -206,7 +206,7 @@ def inventory_nodes(inventory: str, group: str) -> list[NodeSpec]:
 
 def ssh_options(args: str) -> list[str]:
     """Returns the -o options of an ssh argument string (ansible_ssh_common_args). For example,
-    "-o HostKeyAlias=x -oUser=y" gives [HostKeyAlias=x, User=y]. Other arguments are left out. Raises
+    "-o HostKeyAlias=x -oUser=y" gives [HostKeyAlias=x, User=y]. It skips the other arguments. Raises
     nothing."""
     out: list[str] = []
     fields = args.split()

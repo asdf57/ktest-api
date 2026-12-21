@@ -111,7 +111,8 @@ class Concourse:
                 MAX_NAME, or has a NUL or a lone surrogate. Nothing is sent.
             TypeError: the pipeline or the job is not a str. Nothing is sent.
             ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code).
-            JSONError: an answer is not JSON, the list has a wrong form, or the login answer has no token.
+            JSONError: an answer is not JSON, the list has a wrong form, a build has no id or a number of a
+                wrong type, or the login answer has no token.
             Unreachable: Concourse does not answer.
             WaitTimeout: Concourse does not answer in time."""
         if limit is not None and limit < 1:
@@ -141,8 +142,10 @@ class Concourse:
             InvalidValue: the pipeline or the job name is empty, ".", "..", longer than
                 MAX_NAME, or has a NUL or a lone surrogate. Nothing is sent.
             TypeError: the pipeline or the job is not a str. Nothing is sent.
-            ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code).
-            JSONError: an answer is not JSON, or has no build id or token.
+            ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code), or the
+                event stream has a wrong form.
+            JSONError: an answer or the data of a log event is not JSON, or an answer has no build id or
+                token.
             Unreachable: Concourse does not answer, or the connection breaks.
             WaitTimeout: Concourse does not answer in time."""
         events = self._events(pipeline, job, build, attempt)
@@ -156,11 +159,8 @@ class Concourse:
         """The log lines of a build, one at a time, without the line end. The lines come as Concourse sends
         them, so the first lines come quickly also for a large log. Call close() to stop the download.
 
-        max_bytes: the lines stop after the line that reaches max_bytes, and the download stops. Each line
-        counts its UTF-8 bytes and 1 for the line end. Thus the lines can have some bytes more than
-        max_bytes: the last line is complete. LogLines.truncated is True if max_bytes stopped the lines
-        before the end of the log. It is valid after the loop. The read does not wait for more text after
-        the limit: a log that ends exactly at the limit also gives True.
+        max_bytes: the lines stop after the line that reaches max_bytes, and the download stops. See
+        LogLines for the count of the bytes and for truncated.
 
         Returns:
             The LogLines, or None if the build does not exist (Concourse answers 404 for the build or for
@@ -170,8 +170,10 @@ class Concourse:
             InvalidValue: max_bytes is less than 1, or the pipeline or the job name is empty, ".", "..", longer than
                 MAX_NAME, or has a NUL or a lone surrogate. Nothing is sent.
             TypeError: the pipeline or the job is not a str. Nothing is sent.
-            ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code).
-            JSONError: an answer is not JSON, or has no build id or token. Also during the loop.
+            ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code), or the
+                event stream has a wrong form. Also during the loop.
+            JSONError: an answer or the data of a log event is not JSON, or an answer has no build id or
+                token. Also during the loop.
             Unreachable: Concourse does not answer. Also during the loop, if the connection breaks.
             WaitTimeout: Concourse does not answer in time. Also during the loop."""
         if max_bytes is not None and max_bytes < 1:
@@ -193,8 +195,10 @@ class Concourse:
             InvalidValue: tail is less than 1, or the pipeline or the job name is empty, ".", "..", longer than
                 MAX_NAME, or has a NUL or a lone surrogate. Nothing is sent.
             TypeError: the pipeline or the job is not a str. Nothing is sent.
-            ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code).
-            JSONError: an answer is not JSON, or has no build id or token.
+            ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code), or the
+                event stream has a wrong form.
+            JSONError: an answer or the data of a log event is not JSON, or an answer has no build id or
+                token.
             Unreachable: Concourse does not answer, or the connection breaks.
             WaitTimeout: Concourse does not answer in time."""
         if tail is not None and tail < 1:
@@ -226,7 +230,7 @@ class Concourse:
 
     def _get(self, path: str, accept: str = "application/json", stream: bool = False) -> httpx.Response | None:
         """GET a path with the token, and log in first if there is no token. Returns the answer, or None if
-        Concourse answers 404. With stream=True, the body is not read yet: the caller closes the answer.
+        Concourse answers 404. With stream=True, the method does not read the body: the caller closes the answer.
         Raises ConcourseError if Concourse refuses the login or the call (not 404); JSONError if the login
         answer is not JSON or has no token; Unreachable if Concourse does not answer; WaitTimeout if the
         answer does not come in `timeout`."""
@@ -281,6 +285,9 @@ class LogLines:
     when it arrives, without the line end.
 
     - close() stops the download. The end of the loop and the end of the log also stop it.
+    - max_bytes: each line counts its UTF-8 bytes and 1 for the line end. The lines stop after the line
+      that reaches max_bytes. Thus the lines can have some bytes more than max_bytes: the last line is
+      complete.
     - truncated is True if max_bytes stopped the lines before the end of the log. It is valid after the
       loop. The read does not wait for more text after the limit: a log that ends exactly at the limit
       also gives True. A loop that the caller stops early does not set it."""
@@ -314,8 +321,8 @@ class LogLines:
     def _read(self, events: httpx.Response, timeout: float) -> Generator[str, None, None]:
         """Yields the lines of the event stream. With max_bytes, it stops after the line that reaches
         max_bytes, and sets truncated. It reads nothing after the limit: a build that still runs would
-        block the read. The stream closes at the end, or when the
-        caller stops. Returns nothing at the end.
+        block the read. It closes the stream at the end, or when the caller stops. Returns nothing at the
+        end.
 
         Raises what _log_payloads raises: JSONError, WaitTimeout, Unreachable or
         ConcourseError."""

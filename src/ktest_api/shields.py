@@ -109,10 +109,13 @@ class Shields:
 
         Raises:
             InvalidValue: the namespace has a wrong form, or limit is less than 1.
+            Refused: Limits.kinds does not have the kind Shield. Nothing is sent.
+            TypeError: the namespace is not a str. Nothing is sent.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             Unreachable: the API does not answer.
-            JSONError: the answer of the API is not JSON.
-            WaitTimeout: the API does not answer in time."""
+            JSONError: the answer of the API is not a JSON object, or a Shield has a field of a wrong type
+                (Shield.from_raw).
+            WaitTimeout: the API does not answer in 60 s."""
         found = self.k8s.list(API_VERSION, KIND, namespace=namespace, all_namespaces=namespace is None, limit=limit)
         return Items((Shield.from_raw(o, raw) for o in found), found.truncated)
 
@@ -126,10 +129,11 @@ class Shields:
 
         Raises:
             InvalidValue: limit is less than 1.
+            Refused: Limits.kinds does not have the kind Pod. Nothing is sent.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             Unreachable: the API does not answer.
-            JSONError: the answer of the API is not JSON.
-            WaitTimeout: the API does not answer in time."""
+            JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
+            WaitTimeout: the API does not answer in 60 s."""
         return self.k8s.pods(namespace=NAMESPACE, label_selector=POD_SELECTOR, limit=limit, raw=raw)
 
     def installed(self) -> bool:
@@ -139,10 +143,11 @@ class Shields:
             True if the CRD exists. False if it does not exist.
 
         Raises:
+            Refused: Limits.kinds does not have the kind CustomResourceDefinition. Nothing is sent.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             Unreachable: the API does not answer.
-            JSONError: the answer of the API is not JSON.
-            WaitTimeout: the API does not answer in time."""
+            JSONError: the answer of the API is not a JSON object.
+            WaitTimeout: the API does not answer in 60 s."""
         return (
             self.k8s.get("apiextensions.k8s.io/v1", "CustomResourceDefinition", "shields.shields.ktest.io") is not None
         )
@@ -154,10 +159,11 @@ class Shields:
             The Expectation. It passes if at least one controller pod runs. With no pods, it fails.
 
         Raises:
+            Refused: Limits.kinds does not have the kind Pod. Nothing is sent.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             Unreachable: the API does not answer.
-            JSONError: the answer of the API is not JSON.
-            WaitTimeout: the API does not answer in time."""
+            JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
+            WaitTimeout: the API does not answer in 60 s."""
         pods = self.pods()
         names = [p.name for p in pods]
         running = [p.name for p in pods if p.running]
@@ -171,10 +177,13 @@ class Shields:
 
         Raises:
             InvalidValue: the namespace has a wrong form.
+            Refused: Limits.kinds does not have the kind Shield. Nothing is sent.
+            TypeError: the namespace is not a str. Nothing is sent.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             Unreachable: the API does not answer.
-            JSONError: the answer of the API is not JSON.
-            WaitTimeout: the API does not answer in time."""
+            JSONError: the answer of the API is not a JSON object, or a Shield has a field of a wrong type
+                (Shield.from_raw).
+            WaitTimeout: the API does not answer in 60 s."""
         objs = self.shields(namespace)
         bad = [o.name for o in objs if o.protected is not True]
         return Expectation(

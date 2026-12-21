@@ -5,7 +5,7 @@ runs `crictl <command> -o json` with no filter flags. The flags differ between v
 data in Python.
 
 The methods read only the core fields of the CRI messages. Each crictl version prints these fields. A newer field is
-None when a version does not print it. Each object keeps all the crictl output in `raw`.
+None if a version does not print it. With raw=True, each object keeps all the crictl output in `raw`.
 
 Some crictl versions cannot speak to some runtimes. For example, crictl v1.23 speaks only CRI v1alpha2, and
 containerd 2 speaks only CRI v1. Then the method raises CommandFailed with the crictl message.
@@ -41,11 +41,11 @@ if TYPE_CHECKING:
 _SANDBOX_STATES = {0: "ready", 1: "notready"}
 _CONTAINER_STATES = {0: "created", 1: "running", 2: "exited", 3: "unknown"}
 
-# This command writes the time now and the uptime on the first line. The methods use them to get the boot time.
-
 
 @dataclass
 class RuntimeVersion:
+    """The versions of crictl, of the runtime and of the CRI API."""
+
     crictl: str  # the version of crictl, for example "v1.37.0"
     runtime_name: str  # for example "containerd"
     runtime_version: str
@@ -72,6 +72,8 @@ class Sandbox:
 
 @dataclass
 class Container:
+    """A container as the runtime sees it."""
+
     id: str
     name: str  # the name of the container in its pod
     sandbox_id: str
@@ -120,6 +122,8 @@ class ContainerStatus:
 
 @dataclass
 class Image:
+    """An image on the node, as the runtime sees it."""
+
     id: str
     tags: list[str]
     digests: list[str]
@@ -130,7 +134,7 @@ class Image:
 
 @dataclass
 class ContainerStats:
-    """The resource use of one container. A value is None when the runtime does not give it."""
+    """The resource use of one container. A value is None if the runtime does not give it."""
 
     container_id: str
     cpu_ns: int | None  # the CPU time of the container, in nanoseconds
@@ -156,7 +160,7 @@ class Cri:
         Raises:
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: a command does not end in time."""
         client = self.node.run(["crictl", "--version"], check=True, sudo=True).stdout
         runtime = self.node.run(["crictl", "version"], check=True, sudo=True).stdout
         return parse_version(client + runtime, raw)
@@ -175,7 +179,7 @@ class Cri:
             JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
                 node gives no time and uptime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: a command does not end in time."""
         boot, out = self._crictl(["pods", "-o", "json"])
         found = parse_sandboxes(out or "{}", boot, raw)
         return [s for s in found if namespace in (None, s.namespace) and state in (None, s.state)]
@@ -195,7 +199,7 @@ class Cri:
             JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
                 node gives no time and uptime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: a command does not end in time."""
         mine = [s for s in self.sandboxes(raw=raw) if s.pod_uid == pod.runtime_uid]
         ready = [s for s in mine if s.state == "ready"]
         return (ready or mine)[-1] if mine else None
@@ -214,7 +218,7 @@ class Cri:
             JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
                 node gives no time and uptime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: a command does not end in time."""
         boot, out = self._crictl(["ps", "-a", "-o", "json"])
         found = parse_containers(out or "{}", boot, raw)
         return [c for c in found if (pod is None or c.pod_uid == pod.runtime_uid) and state in (None, c.state)]
@@ -233,19 +237,19 @@ class Cri:
             TypeError: the container is not a Container or a str. Nothing runs.
             CommandFailed: crictl fails, for example when it cannot reach the runtime, or the command that
                 reads the clock of the node fails.
-            JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
+            JSONError: the output of crictl is not a JSON object or has no status ID, or the clock of the
                 node gives no time and uptime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: a command does not end in time."""
         cid = _cid(container, "container")
         boot, out = self._crictl(["inspect", "-o", "json", cid], missing_ok=True)
         return parse_status(out, boot, raw) if out is not None else None
 
     def inspect(self, item: "Container | Sandbox | str", sandbox: bool = False, raw: bool = False) -> Inspect | None:
         """crictl inspect of a container. The method uses crictl inspectp for a Sandbox, or when
-        sandbox=True. With raw=True, .raw has all the output, with the "info" of the runtime (the cgroup, the mounts,
-        ...). crictl runs under sudo.
-        raw=True: .raw holds what the source sent. Else .raw is None.
+        sandbox=True. crictl runs under sudo.
+        raw=True: .raw holds what the source sent (all the output, with the "info" of the runtime: the cgroup,
+        the mounts, ...). Else .raw is None.
 
         Returns:
             The Inspect, or None if the runtime has no container or sandbox with that ID (crictl reports
@@ -259,7 +263,7 @@ class Cri:
             JSONError: the output of crictl is not a JSON object or has no status ID, or the clock of the
                 node gives no time and uptime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: a command does not end in time."""
         command = "inspectp" if sandbox or isinstance(item, Sandbox) else "inspect"
         _, out = self._crictl([command, "-o", "json", _cid(item, "item")], missing_ok=True)
         return parse_inspect(out, command == "inspectp", raw) if out is not None else None
@@ -273,7 +277,8 @@ class Cri:
         lines of the two streams in order and removes the times.
 
         max_bytes: crictl sends at most this many bytes, from the start of the lines that tail selects.
-        The bytes of crictl include the time of each line, so the text is shorter than max_bytes. crictl
+        The text has at most max_bytes bytes. It is usually shorter, because the bytes of crictl include the
+        time of each line. crictl
         sends one byte more (--limit-bytes <max_bytes + 1>), so that .truncated tells if the log is longer.
         .truncated tells only the byte cut: tail is a selection of lines, not a cut.
 
@@ -284,7 +289,7 @@ class Cri:
         Raises:
             InvalidValue: the ID has a wrong form, or tail or max_bytes is less than 1. Nothing runs.
             TypeError: the container is not a Container or a str. Nothing runs.
-            CommandFailed: crictl fails for another reason.
+            CommandFailed: crictl fails for another cause.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cid = _cid(container, "container")
@@ -324,7 +329,7 @@ class Cri:
         lines can be up to 1 s older. A datetime without a time zone is the local time of this machine.
         tail: only the last lines (after since).
         max_bytes: crictl sends at most this many bytes, from the start of the lines that tail selects, with
-        the time of each line (--limit-bytes <max_bytes + 1>). The line that goes over the limit is left out.
+        the time of each line (--limit-bytes <max_bytes + 1>). The method skips the line that goes over the limit.
         .truncated of the Items tells only the byte cut: tail is a selection of lines, not a cut.
 
         Returns:
@@ -334,7 +339,7 @@ class Cri:
         Raises:
             InvalidValue: the ID has a wrong form, or tail or max_bytes is less than 1. Nothing runs.
             TypeError: the container is not a Container or a str. Nothing runs.
-            CommandFailed: crictl fails for another reason.
+            CommandFailed: crictl fails for another cause.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cid = _cid(container, "container")
@@ -373,7 +378,7 @@ class Cri:
         return parse_images(self.node.run(["crictl", "images", "-o", "json"], sudo=True).stdout or "{}", raw)
 
     def stats(self, raw: bool = False) -> list[ContainerStats]:
-        """The resource use of the running containers. A value is None when the runtime does not give it. For
+        """The resource use of the running containers. A value is None if the runtime does not give it. For
         example, containerd 2 gives no CPU and memory values for some containers. crictl runs under sudo.
         raw=True: .raw holds what the source sent. Else .raw is None.
 
@@ -453,7 +458,7 @@ class Cri:
                 only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time.
+            WaitTimeout: a command does not end in time.
             Refused: Limits.read_only of the node is True. Nothing runs."""
         refuse_write(self.node.limits, self.node.name, "cri.remove_sandbox()")
         sid = _cid(sandbox, "sandbox")
@@ -756,7 +761,7 @@ def exec_status(stderr: str) -> tuple[int | None, str]:
     line. Each version from v1.11 does this.
 
     Returns:
-        The exit code of the command and the stderr of the command. The exit code is None when crictl
+        The exit code of the command and the stderr of the command. The exit code is None if crictl
         itself failed, for example when the container does not exist: then the stderr is all the input.
 
     Raises:
@@ -792,7 +797,7 @@ def _not_found(text: str) -> bool:
 
 
 def _since_or_none(value: Any, boot: float) -> float | None:
-    """Change a CRI time to seconds since the boot. Returns None if the time is not set or cannot be read.
+    """Change a CRI time to seconds since the boot. Returns None if the time is not set or has a wrong form.
     Raises nothing."""
     seconds = _epoch(value)
     return round(seconds - boot, 3) if seconds is not None else None
@@ -849,7 +854,7 @@ def _epoch(value: Any) -> float | None:
     """Change a CRI time to seconds since 1970.
 
     The lists give nanoseconds since 1970, as a string or a number. inspect gives RFC 3339 text. Returns None if the
-    time is not set or cannot be read. A time that is not set is 0, 1970-01-01 or 0001-01-01. Raises
+    time is not set or has a wrong form. A time that is not set is 0, 1970-01-01 or 0001-01-01. Raises
     nothing."""
     if isinstance(value, str) and not value.isdigit():
         try:

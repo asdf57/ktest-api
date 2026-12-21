@@ -127,7 +127,7 @@ class Ansible:
         Raises:
             AnsibleError: ansible-inventory is not found or fails.
             JSONError: the output of ansible-inventory has a wrong form.
-            WaitTimeout: ansible-inventory does not end in 300 seconds."""
+            WaitTimeout: ansible-inventory does not end in 300 s."""
         return parse_inventory(self._list(export=False))
 
     def group_vars(self) -> dict[str, dict[str, Any]]:
@@ -139,7 +139,7 @@ class Ansible:
         Raises:
             AnsibleError: ansible-inventory is not found or fails.
             JSONError: the output of ansible-inventory has a wrong form.
-            WaitTimeout: ansible-inventory does not end in 300 seconds."""
+            WaitTimeout: ansible-inventory does not end in 300 s."""
         return parse_group_vars(self._list(export=True))
 
     def _list(self, export: bool) -> dict[str, Any]:
@@ -149,7 +149,7 @@ class Ansible:
 
 
 def _line(text: str, tail: list[str]) -> None:
-    """Log a line of a play, and keep the last 20 lines in `tail`. An empty line is left out. Raises
+    """Log a line of a play, and keep the last 20 lines in `tail`. It skips an empty line. Raises
     nothing."""
     if not text.strip():
         return

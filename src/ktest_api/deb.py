@@ -51,8 +51,8 @@ _INDEXES = (("Packages.xz", lzma.decompress), ("Packages.gz", gzip.decompress), 
 
 
 class Package:
-    """One .deb package: from a file, from a URL, or from Repository.package(). Nothing is read
-    until a method needs the data."""
+    """One .deb package: from a file, from a URL, or from Repository.package(). A method reads the
+    data only when it needs it."""
 
     def __init__(self, source: str, sha256: str = "", timeout: float = 120) -> None:
         """source: a file path or an http(s) URL. sha256: if set, the data of the package must have this
@@ -66,7 +66,7 @@ class Package:
     def _data(self) -> bytes:
         """Returns the bytes of the package, from the URL or the file. The value is kept after the first
         success. Raises NotFound if the file does not exist or the URL gives 404; DebError if the server
-        refuses the URL, the file cannot be read, or the sha256 is wrong; Unreachable or WaitTimeout if the
+        refuses the URL, Python cannot read the file, or the sha256 is wrong; Unreachable or WaitTimeout if the
         server does not answer."""
         if re.match(r"https?://", self.source):
             data = _get(self.source, self.timeout)
@@ -93,8 +93,8 @@ class Package:
 
     def _tar(self, prefix: str) -> tarfile.TarFile:
         """Returns the open tar of the first member whose name starts with prefix. Raises DebError if the
-        package has no such member, the member is zstd and Python is older than 3.14, or the tar cannot be
-        opened; and what _members raises."""
+        package has no such member, the member is zstd and Python is older than 3.14, or tarfile cannot open
+        the tar; and what _members raises."""
         for name, data in self._members.items():
             if name.startswith(prefix):
                 try:
@@ -105,8 +105,8 @@ class Package:
 
     @cached_property
     def _files(self) -> dict[str, tarfile.TarInfo]:
-        """Returns the members of data.tar by their absolute path. Raises DebError if data.tar cannot be
-        read, and what _tar raises."""
+        """Returns the members of data.tar by their absolute path. Raises DebError if tarfile cannot read
+        data.tar, and what _tar raises."""
         with self._tar("data.tar") as tar:
             try:
                 return {_path(m.name): m for m in tar.getmembers()}
@@ -124,8 +124,9 @@ class Package:
         Raises:
             NotFound: the file or the URL of the package does not exist. The package is the object of the
                 call, so this is NotFound also for a question.
-            DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
-                correct, the data is not a .deb file, or the package has no control file.
+            DebError: ktest-api cannot read the package: the server refuses the URL (.code), the sha256 is
+                not correct, the data is not a .deb file, the package has no control.tar or no control file,
+                or control.tar is zstd and Python is older than 3.14.
             Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time."""
         with self._tar("control.tar") as tar:
@@ -147,8 +148,9 @@ class Package:
         Raises:
             NotFound: the file or the URL of the package does not exist. The package is the object of the
                 call, so this is NotFound also for a question.
-            DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
-                correct, or the data is not a .deb file.
+            DebError: ktest-api cannot read the package: the server refuses the URL (.code), the sha256 is
+                not correct, the data is not a .deb file, the package has no data.tar, or data.tar is zstd
+                and Python is older than 3.14.
             Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time."""
         return sorted(p for p, m in self._files.items() if not m.isdir())
@@ -158,14 +160,15 @@ class Package:
 
         Returns:
             The content, or None if the package exists but has no regular file at the path: no member, a
-            directory, a link to a path that does not exist, or more than 16 links in a row.
+            directory, a link to a path that does not exist, or 16 or more links in a row.
 
         Raises:
             TypeError: the path is not a str. Nothing is read.
             NotFound: the file or the URL of the package does not exist. The package is the object of the
                 call, so this is NotFound also for a question.
-            DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
-                correct, or the data is not a .deb file.
+            DebError: ktest-api cannot read the package: the server refuses the URL (.code), the sha256 is
+                not correct, the data is not a .deb file, the package has no data.tar, or data.tar is zstd
+                and Python is older than 3.14.
             Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time."""
         path = _path(_values.text(path, "the path"))
@@ -187,18 +190,20 @@ class Package:
                 raise DebError(f"{self.source}: data.tar: {e}") from e
 
     def extract(self, path: str, dest: str) -> None:
-        """Write a file of the package to dest, with the mode of the file.
+        """Write a file of the package to dest, with the mode of the file. For a link, dest gets the mode of
+        the link.
 
         Raises:
             InvalidValue: dest has a NUL or a lone surrogate. Nothing is read or written.
             TypeError: the path or dest is not a str. Nothing is read or written.
             NotFound: the file or the URL of the package does not exist, or the package has no regular
                 file at the path (as file() gives None).
-            DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
-                correct, or the data is not a .deb file.
+            DebError: ktest-api cannot read the package: the server refuses the URL (.code), the sha256 is
+                not correct, the data is not a .deb file, the package has no data.tar, or data.tar is zstd
+                and Python is older than 3.14.
             Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time.
-            Error: dest cannot be written."""
+            Error: Python cannot write dest."""
         _values.text(path, "the path")
         _values.plain_text(dest, "dest")
         data = self.file(path)
@@ -245,10 +250,12 @@ class Repository:
             NotFound: the repository has no Release file (404 for InRelease and Release), or the Release
                 file lists no Packages index for the component and the architecture. The repository is the
                 object of the call, so this is NotFound also for a question.
-            DebError: the server refuses the Release file or the index (.code), the Release file has no
-                SHA256 list, the server gives 404 for an index that the Release file lists, the sha256 of
-                the index is wrong, the index cannot be decompressed, or a version in the index has a
-                wrong form.
+            DebError: one of these:
+                - The server refuses the Release file or the index (.code).
+                - The Release file has no SHA256 list.
+                - The server gives 404 for an index that the Release file lists.
+                - The sha256 of the index is wrong, or Python cannot decompress the index.
+                - A version in the index has a wrong form.
             Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time."""
         found = {e.get("Version", "") for e in self._entries(arch) if _matches(e, name, arch)} - {""}
@@ -259,7 +266,7 @@ class Repository:
 
     def package(self, name: str, version: str = "", arch: str = "amd64") -> Package | None:
         """The package with this name, version and architecture. Without a version: the newest version.
-        Nothing is downloaded until a method of the Package needs the data.
+        The method downloads no package. A method of the Package downloads the data when it needs it.
 
         Returns:
             The Package, or None if the repository does not have the name, the version or the
@@ -269,10 +276,12 @@ class Repository:
             NotFound: the repository has no Release file (404 for InRelease and Release), or the Release
                 file lists no Packages index for the component and the architecture. The repository is the
                 object of the call, so this is NotFound also for a question.
-            DebError: the server refuses the Release file or the index (.code), the Release file has no
-                SHA256 list, the server gives 404 for an index that the Release file lists, the sha256 of
-                the index is wrong, the index cannot be decompressed, or a version in the index has a
-                wrong form.
+            DebError: one of these:
+                - The server refuses the Release file or the index (.code).
+                - The Release file has no SHA256 list.
+                - The server gives 404 for an index that the Release file lists.
+                - The sha256 of the index is wrong, or Python cannot decompress the index.
+                - A version in the index has a wrong form.
             Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time."""
         versions = [version] if version else self.versions(name, arch)
@@ -304,7 +313,7 @@ def parse_installed(text: str, raw: bool = False) -> list[InstalledPackage]:
     raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
-        The installed packages. A line that does not have 4 fields is left out. Empty text gives [].
+        The installed packages. The function skips a line that does not have 4 fields. Empty text gives [].
 
     Raises:
         Nothing."""
@@ -380,7 +389,7 @@ def _apt_changes(action: str, value: str) -> list[AptChange]:
 
 def parse_apt_history(text: str, node: str = "", raw: bool = False) -> list[AptEvent]:
     """The events of the apt history logs (the text of history.log and its rotated files, one after
-    the other). A blank line ends a stanza. A stanza without Start-Date is left out.
+    the other). A blank line ends a stanza. The function skips a stanza without Start-Date.
     raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
@@ -429,7 +438,7 @@ def _read_index(base: str, directory: str, timeout: float) -> str:
     first form in _INDEXES that the Release file at base lists. The sha256 of the index must be the
     sha256 in the Release file. Raises NotFound if there is no Release file or it lists no index;
     DebError if the server refuses a file (not 404), gives 404 for a listed index, the sha256 is wrong,
-    or the index cannot be decompressed; Unreachable or WaitTimeout if the server does not answer."""
+    or Python cannot decompress the index; Unreachable or WaitTimeout if the server does not answer."""
     release, hashes = _release(base, timeout)
     for name, decompress in _INDEXES:
         sha256 = hashes.get(directory + name)
@@ -578,7 +587,7 @@ class Dpkg:
 
     def packages(self, pattern: str = "*", raw: bool = False) -> "list[InstalledPackage]":
         """The packages that dpkg has installed on the node, whose names match the glob pattern (as
-        dpkg-query -W takes it, for example "kube*"). Needs no sudo.
+        dpkg-query -W takes it, for example "kube*"). dpkg-query runs as the SSH user, with no sudo.
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
@@ -597,7 +606,7 @@ class Dpkg:
         return parse_installed(res.stdout, raw)
 
     def package(self, name: str, raw: bool = False) -> "InstalledPackage | None":
-        """The installed package with this name (or name:arch).
+        """The installed package with this name (or name:arch). dpkg-query runs as the SSH user, with no sudo.
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
@@ -615,15 +624,16 @@ class Dpkg:
 
     def package_of(self, path: str) -> str | None:
         """The name of the installed package that has the file at path. dpkg knows the path as the package
-        lists it: with a merged /usr, ask for /usr/bin/x, not /bin/x.
+        lists it: with a merged /usr, ask for /usr/bin/x, not /bin/x. dpkg-query runs as the SSH user, with
+        no sudo.
 
         Returns:
             The package name (the first one if more packages list the file), or None if no package has
             the file. A diversion line does not count.
 
         Raises:
-            InvalidValue: the path has a NUL or a lone surrogate. Nothing runs then.
-            TypeError: the path is not a str. Nothing runs then.
+            InvalidValue: the path has a NUL or a lone surrogate. Nothing runs.
+            TypeError: the path is not a str. Nothing runs.
             CommandFailed: dpkg-query exits with a code other than 0 and 1 ("no package").
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -638,7 +648,8 @@ class Dpkg:
         return None
 
     def files(self, name: str) -> "list[str] | None":
-        """The paths that the installed package has, as dpkg lists them (directories included).
+        """The paths that the installed package has, as dpkg lists them (directories included). dpkg-query
+        runs as the SSH user, with no sudo.
 
         Returns:
             The paths, or None if the package is not installed (dpkg-query exits 1).
@@ -674,7 +685,7 @@ class Dpkg:
 
         Raises:
             InvalidValue: package is not a package name; since has a time zone.
-            CommandFailed: find fails for another cause than a missing /var/log/apt; zcat fails.
+            CommandFailed: find fails for a cause other than a missing /var/log/apt, or zcat fails.
             JSONError: a date of the log has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""

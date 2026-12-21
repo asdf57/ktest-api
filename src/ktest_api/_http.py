@@ -20,8 +20,10 @@ def client(timeout: float, context: ssl.SSLContext | None = None) -> httpx.Clien
 
 
 def check(response: httpx.Response) -> None:
-    """Raise httpx.HTTPStatusError if the answer is not a success (2xx). It reads the body of an error
-    answer first, so that errors() can put the cause in the message."""
+    """Check the status of an answer. It reads the body of an error answer first, so that errors() can put
+    the cause in the message. Returns nothing.
+
+    Raises httpx.HTTPStatusError if the answer is not a success (2xx)."""
     if not response.is_success:
         response.read()
         response.raise_for_status()
@@ -32,10 +34,13 @@ def errors(what: str, timeout: float, refused: Callable[[str, int], Error]) -> G
     """In the block, change each httpx error to an error of ktest-api, with `from e`. Other exceptions
     go through. Yields once and returns nothing.
 
-    Raises the error that refused() returns (with the HTTP status, at most 300 characters of the body)
-    for an answer that is not a success (check()), and with the code 0 for an answer of a wrong form (a
-    bad content encoding, too many redirects); WaitTimeout if an answer or a part of it does not come in
-    `timeout`; Unreachable if the connection fails or breaks (connection, DNS, TLS, protocol)."""
+    Raises:
+        The error of refused(): the answer is not a success (check()). The error has the HTTP status
+            and at most 300 characters of the body.
+        The error of refused() with the code 0: the answer has a wrong form, for example a bad content
+            encoding or too many redirects.
+        WaitTimeout: an answer or a part of it does not come in `timeout`.
+        Unreachable: the connection fails or breaks (connection, DNS, TLS, protocol)."""
     try:
         yield
     except httpx.HTTPStatusError as e:
