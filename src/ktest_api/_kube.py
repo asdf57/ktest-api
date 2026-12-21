@@ -105,14 +105,17 @@ class PodState:
 # start them, so a read-only client refuses them.
 STREAM_SUBRESOURCES = ("exec", "attach", "portforward", "proxy")
 
-# The one proxy path that a read-only client allows, after /api/v1/nodes/<node>: the stats summary of the
-# kubelet (k8s.usage()). It only reads.
+# The proxy paths that a read-only client allows, after /api/v1/nodes/<node>: the stats summary of the
+# kubelet (k8s.usage()) and its configuration (k8s.kubelet_config()). The kubelet only reads for them.
 NODE_STATS = "proxy/stats/summary"
+NODE_CONFIGZ = "proxy/configz"
+NODE_PROXY_PATHS = (NODE_STATS, NODE_CONFIGZ)
 
 
 def refused_read_only(method: str, path: str) -> bool:
     """Tell if a read-only client refuses the request: a method other than GET, or a GET of a
-    subresource in STREAM_SUBRESOURCES. The GET of NODE_STATS of a node is allowed. path has no query.
+    subresource in STREAM_SUBRESOURCES. The GET of a path of NODE_PROXY_PATHS of a node is allowed. path has
+    no query.
 
     Returns:
         True if the client must not send the request. Raises nothing."""
@@ -120,8 +123,8 @@ def refused_read_only(method: str, path: str) -> bool:
         return True
     words = path.strip("/").split("/")
     rest = words[2:] if words[:1] == ["api"] else words[3:]  # after /api/v1 or /apis/<group>/<version>
-    if words[:2] == ["api", "v1"] and rest[:1] == ["nodes"] and rest[2:] == NODE_STATS.split("/"):
-        return False  # the stats summary of the kubelet of one node
+    if words[:2] == ["api", "v1"] and rest[:1] == ["nodes"] and "/".join(rest[2:]) in NODE_PROXY_PATHS:
+        return False  # the stats summary or the configuration of the kubelet of one node
     if rest[:1] == ["proxy"]:
         return True  # the old form: /api/v1/proxy/...
     if rest[:1] == ["namespaces"] and len(rest) > 3:
@@ -452,16 +455,19 @@ class Client:
             return data, False
         return data[:limit], True
 
-    def node_stats(self, deadline: Deadline, node: str) -> JSON:
-        """Returns the stats summary of the kubelet of a node, through the API server: GET
-        /api/v1/nodes/<node>/proxy/stats/summary. Raises Refused, InvalidValue or KubeError as _mapping()
-        does (the kind Node). Raises KubeNotFound if the API answers 404, StatusError for another error
-        answer (for example 503 if the kubelet does not answer), Unreachable, WaitTimeout and JSONError as
-        request() does, and JSONError if the answer is empty."""
+    def node_proxy(self, deadline: Deadline, node: str, path: str) -> JSON:
+        """Returns the answer of the kubelet of a node for a path of NODE_PROXY_PATHS, through the API
+        server: GET /api/v1/nodes/<node>/<path>. Raises InvalidValue if the path is not in
+        NODE_PROXY_PATHS. Raises Refused, InvalidValue or KubeError as _mapping() does (the kind Node).
+        Raises KubeNotFound if the API answers 404, StatusError for another error answer (for example 503
+        if the kubelet does not answer), Unreachable, WaitTimeout and JSONError as request() does, and
+        JSONError if the answer is empty."""
+        if path not in NODE_PROXY_PATHS:
+            raise InvalidValue(f"{path!r} is not a proxy path of ktest-api: give one of {', '.join(NODE_PROXY_PATHS)}")
         m = self._mapping(deadline, "v1", "Node")
-        found = self.request(deadline, "GET", self._url(m, None, node, NODE_STATS))
+        found = self.request(deadline, "GET", self._url(m, None, node, path))
         if found is None:
-            raise JSONError(f"GET stats summary of the node {node}: the answer is empty")
+            raise JSONError(f"GET {path} of the node {node}: the answer is empty")
         return found
 
     def server_version(self, deadline: Deadline) -> str:

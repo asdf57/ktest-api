@@ -16,12 +16,12 @@ from typing import TYPE_CHECKING, Any, get_args
 
 from . import _values
 from ._json import api_object, field_dict, field_int, field_list, field_values, plain
+from ._kube import NODE_CONFIGZ, NODE_STATS, ListOptions, Ref, applyable, decode, is_not_found
 from ._kube import Client as KubeClient
-from ._kube import ListOptions, Ref, applyable, decode, is_not_found
 from ._proc import Deadline
 from ._util import Duration, abs_path, name_of, raw_data, seconds, setting
 from ._values import RestartKind, ScaleKind
-from .errors import InvalidValue, KubeNotFound, NotFound, StatusError
+from .errors import InvalidValue, JSONError, KubeNotFound, NotFound, StatusError
 from .limits import Limits, refuse_write
 from .result import Handle, Items, LogLine, LogText, log_lines, log_since
 
@@ -258,6 +258,124 @@ def _bytes(stats: dict[str, Any], what: str, *path: str) -> int | None:
     JSONError if a part of the path is not an object, or the value is not a whole number."""
     value = field_dict(stats, what, *path[:-1]).get(path[-1])
     return field_int(value, what, ".".join(path)) if value is not None else None
+
+
+@dataclass(frozen=True)
+class KubeletConfig:
+    """The configuration that the kubelet of a node uses now (GET /api/v1/nodes/<node>/proxy/configz). It
+    has the fields that a diagnosis reads first. A field that the kubelet does not send has its empty value:
+    "", None, [] or {}. .raw has all the fields of the kubelet."""
+
+    node: str
+    cgroup_driver: str  # "systemd" or "cgroupfs"
+    cgroup_root: str
+    max_pods: int | None
+    pod_pids_limit: int | None  # -1: no limit
+    eviction_hard: dict[str, str]  # for example {"memory.available": "100Mi"}
+    eviction_soft: dict[str, str]
+    kube_reserved: dict[str, str]  # for example {"cpu": "100m"}
+    system_reserved: dict[str, str]
+    enforce_node_allocatable: list[str]  # for example ["pods"]
+    container_log_max_size: str  # for example "10Mi"
+    container_log_max_files: int | None
+    serialize_image_pulls: bool | None
+    max_parallel_image_pulls: int | None
+    cluster_dns: list[str]
+    cluster_domain: str
+    feature_gates: dict[str, bool]
+    fail_swap_on: bool | None
+    cpu_manager_policy: str
+    memory_manager_policy: str
+    topology_manager_policy: str
+    resolv_conf: str
+    static_pod_path: str
+    container_runtime_endpoint: str  # "" before Kubernetes 1.27: then it is a flag of the kubelet
+    image_gc_high_threshold_percent: int | None
+    image_gc_low_threshold_percent: int | None
+    shutdown_grace_period: str  # for example "0s"
+    shutdown_grace_period_critical_pods: str
+    runtime_request_timeout: str
+    node_status_update_frequency: str
+    kube_api_qps: int | None
+    kube_api_burst: int | None
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the answer of configz
+
+    @classmethod
+    def from_raw(cls, node: str, obj: dict[str, Any], raw: bool = False) -> "KubeletConfig":
+        """The configuration in the answer of configz of the kubelet of node: {"kubeletconfig": {...}}.
+        raw=True: .raw holds the answer. Else .raw is None.
+
+        Returns:
+            The KubeletConfig. A missing field has its empty value.
+
+        Raises:
+            JSONError: a field has a wrong type, for example a maxPods that is not a number."""
+        what = f"configz of the kubelet of {node}"
+        c = field_dict(obj, what, "kubeletconfig")
+        return cls(
+            node=node,
+            cgroup_driver=str(c.get("cgroupDriver") or ""),
+            cgroup_root=str(c.get("cgroupRoot") or ""),
+            max_pods=_config_int(c, "maxPods", what),
+            pod_pids_limit=_config_int(c, "podPidsLimit", what),
+            eviction_hard=_config_strings(c, "evictionHard", what),
+            eviction_soft=_config_strings(c, "evictionSoft", what),
+            kube_reserved=_config_strings(c, "kubeReserved", what),
+            system_reserved=_config_strings(c, "systemReserved", what),
+            enforce_node_allocatable=[str(v) for v in field_values(c, what, "enforceNodeAllocatable")],
+            container_log_max_size=str(c.get("containerLogMaxSize") or ""),
+            container_log_max_files=_config_int(c, "containerLogMaxFiles", what),
+            serialize_image_pulls=_config_bool(c, "serializeImagePulls", what),
+            max_parallel_image_pulls=_config_int(c, "maxParallelImagePulls", what),
+            cluster_dns=[str(v) for v in field_values(c, what, "clusterDNS")],
+            cluster_domain=str(c.get("clusterDomain") or ""),
+            feature_gates=_feature_gates(c, what),
+            fail_swap_on=_config_bool(c, "failSwapOn", what),
+            cpu_manager_policy=str(c.get("cpuManagerPolicy") or ""),
+            memory_manager_policy=str(c.get("memoryManagerPolicy") or ""),
+            topology_manager_policy=str(c.get("topologyManagerPolicy") or ""),
+            resolv_conf=str(c.get("resolvConf") or ""),
+            static_pod_path=str(c.get("staticPodPath") or ""),
+            container_runtime_endpoint=str(c.get("containerRuntimeEndpoint") or ""),
+            image_gc_high_threshold_percent=_config_int(c, "imageGCHighThresholdPercent", what),
+            image_gc_low_threshold_percent=_config_int(c, "imageGCLowThresholdPercent", what),
+            shutdown_grace_period=str(c.get("shutdownGracePeriod") or ""),
+            shutdown_grace_period_critical_pods=str(c.get("shutdownGracePeriodCriticalPods") or ""),
+            runtime_request_timeout=str(c.get("runtimeRequestTimeout") or ""),
+            node_status_update_frequency=str(c.get("nodeStatusUpdateFrequency") or ""),
+            kube_api_qps=_config_int(c, "kubeAPIQPS", what),
+            kube_api_burst=_config_int(c, "kubeAPIBurst", what),
+            raw=raw_data(raw, obj),
+        )
+
+
+def _config_int(config: dict[str, Any], key: str, what: str) -> int | None:
+    """Returns the number at key of a kubelet configuration, or None if it is missing. Raises JSONError if
+    it is not a whole number."""
+    value = config.get(key)
+    return field_int(value, what, key) if value is not None else None
+
+
+def _config_bool(config: dict[str, Any], key: str, what: str) -> bool | None:
+    """Returns the bool at key of a kubelet configuration, or None if it is missing. Raises JSONError if it
+    is not a bool."""
+    value = config.get(key)
+    if value is not None and not isinstance(value, bool):
+        raise JSONError(f"{what}: {key} is not a bool: {str(value)[:100]!r}")
+    return value
+
+
+def _feature_gates(config: dict[str, Any], what: str) -> dict[str, bool]:
+    """Returns the featureGates of a kubelet configuration, or {} if it is missing. Raises JSONError if it is
+    not an object, or a value is not a bool."""
+    gates = field_dict(config, what, "featureGates")
+    return {str(k): _config_bool(gates, k, what) is True for k in gates}
+
+
+def _config_strings(config: dict[str, Any], key: str, what: str) -> dict[str, str]:
+    """Returns the object at key of a kubelet configuration with its values as text, or {} if it is missing.
+    Raises JSONError if it is not an object."""
+    return {str(k): str(v) for k, v in field_dict(config, what, key).items()}
 
 
 @dataclass(frozen=True)
@@ -1281,14 +1399,45 @@ class Kubernetes:
             JSONError: the answer is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
+        found = self._node_proxy(_values.object_name(name_of(node)), NODE_STATS)
+        return NodeUsage.from_raw(found, raw) if found is not None else None
+
+    def kubelet_config(self, node: "Node | str", raw: bool = False) -> KubeletConfig | None:
+        """The configuration that the kubelet of a node uses now: the cgroup driver, the pod limit, the
+        eviction thresholds, the reserved resources, the log rotation, the DNS, the feature gates and more.
+        The method reads it through the API server: the fixed request GET
+        /api/v1/nodes/<node>/proxy/configz.
+        - The caller gives only the node. The path is fixed.
+        - It works with each Kubernetes version since 1.23.
+        - Limits.read_only allows this one proxy request. Limits.kinds must have the kind Node.
+        raw=True: .raw holds the answer of the kubelet: all its fields. Else .raw is None.
+
+        Returns:
+            The KubeletConfig, or None if the node is not in the API: the API answers 404, and a second
+            read finds no Node object.
+
+        Raises:
+            Refused: Limits.kinds does not have the kind Node. Nothing is sent.
+            InvalidValue: the node name has a wrong form.
+            KubeNotFound: the API answers 404, but the node exists.
+            KubeError: the API does not know the kind, or refuses the call (a StatusError with .code), for
+                example 503 when the kubelet does not answer.
+            JSONError: the answer is not a JSON object, or a field has a wrong type.
+            Unreachable: the API does not answer.
+            WaitTimeout: the API does not answer in 60 s."""
         name = _values.object_name(name_of(node))
+        found = self._node_proxy(name, NODE_CONFIGZ)
+        return KubeletConfig.from_raw(name, found, raw) if found is not None else None
+
+    def _node_proxy(self, name: str, path: str) -> dict[str, Any] | None:
+        """Returns the answer of the kubelet of the node for a path of NODE_PROXY_PATHS, or None if the API
+        answers 404 and the node is not in the API. Raises the errors of usage()."""
         try:
-            found = self._api.node_stats(Deadline(), name)
+            return self._api.node_proxy(Deadline(), name, path)
         except KubeNotFound:
             if self.get("v1", "Node", name) is None:
                 return None
             raise
-        return NodeUsage.from_raw(found, raw)
 
     def nodes(self, limit: int | None = None, raw: bool = False) -> Items[K8sNode]:
         """The Node objects of each node in the API. With limit, the API sends at most limit nodes: the

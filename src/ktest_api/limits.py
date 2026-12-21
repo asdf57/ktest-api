@@ -32,7 +32,8 @@ class Limits:
         actions of Kubernetes (apply, patch, delete, cordon, ...), node.reboot(), node.replace_file(),
         node.restore_file(), the actions of node.cri, Osb.cold_boot() and Ansible.play(). The Kubernetes
         client also refuses each request other than GET, and a GET of the subresources exec, attach,
-        portforward and proxy. It allows one proxy path: the GET of the stats summary of a node (k8s.usage()).
+        portforward and proxy. It allows two proxy paths of a node: the GET of the stats summary
+        (k8s.usage()) and of the configuration of the kubelet (k8s.kubelet_config()).
         node.run() and netns.run() run any command: read_only does not cover them.
     kinds: the Kubernetes client sends a request only for an object of these kinds. Logs are of the kind Pod.
     allowed_file_paths: node.file() reads only a path that matches one of these patterns. Each pattern is

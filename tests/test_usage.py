@@ -48,10 +48,10 @@ class UsageTest(unittest.TestCase):
 class UsageRequestTest(SDKTestCase):
     def test_the_node_name_goes_to_the_fixed_path(self) -> None:
         self.answer("node_list", [SiteNode("w1", "10.0.0.1", in_cluster=True)])
-        self.answer("k8s_node_stats", summary("1.37"))
+        self.answer("k8s_node_proxy", summary("1.37"))
         usage = self.t.k8s.usage(self.node_named("w1"))
         assert usage is not None
-        self.assertEqual(self.calls[-1], ("k8s_node_stats", {"node": "w1"}))
+        self.assertEqual(self.calls[-1], ("k8s_node_proxy", {"node": "w1", "path": "proxy/stats/summary"}))
 
     def test_a_404_with_a_node_raises(self) -> None:
         self.answer("k8s_get", {"metadata": {"name": "w1"}})

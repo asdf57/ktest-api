@@ -51,7 +51,7 @@ from ktest_api.ansible import Ansible, InventoryEntry
 from ktest_api.concourse import Concourse, LogLines
 from ktest_api.deb import Package, Repository
 from ktest_api.device import Device, Mlx
-from ktest_api.kubernetes import Event, K8sNode, NodeUsage, ServiceEndpoints, Workload
+from ktest_api.kubernetes import Event, K8sNode, KubeletConfig, NodeUsage, ServiceEndpoints, Workload
 from ktest_api.net import NetNS, NftRuleset, TcState
 from ktest_api.node import parse_cmdline
 from ktest_api.osb import Osb
@@ -593,8 +593,8 @@ CONTRACT: dict[str, Entry] = {
     "Kubernetes.usage": Entry(
         "question",
         missing=Case(lambda e: e.p.k8s.usage("nosuch"), expect=None),
-        failure=Case(lambda e: e.p.k8s.usage("w1"), {"k8s_node_stats": refused(503)}, StatusError),
-        corrupt=Case(lambda e: e.p.k8s.usage("w1"), {"k8s_node_stats": {"pods": "x"}}, JSONError),
+        failure=Case(lambda e: e.p.k8s.usage("w1"), {"k8s_node_proxy": refused(503)}, StatusError),
+        corrupt=Case(lambda e: e.p.k8s.usage("w1"), {"k8s_node_proxy": {"pods": "x"}}, JSONError),
         bad=Case(lambda e: e.p.k8s.usage("a/b"), expect=InvalidValue),
     ),
     "Kubernetes.service_endpoints": Entry(
@@ -603,6 +603,21 @@ CONTRACT: dict[str, Entry] = {
         failure=Case(lambda e: e.p.k8s.service_endpoints("n", "x"), {"k8s_get": refused()}, StatusError),
         corrupt=Case(lambda e: e.p.k8s.service_endpoints("n", "x"), {"k8s_get": {"spec": {"ports": "x"}}}, JSONError),
         bad=Case(lambda e: e.p.k8s.service_endpoints("n", "x,y"), expect=InvalidValue),
+    ),
+    "Kubernetes.kubelet_config": Entry(
+        "question",
+        missing=Case(lambda e: e.p.k8s.kubelet_config("nosuch"), expect=None),
+        failure=Case(lambda e: e.p.k8s.kubelet_config("w1"), {"k8s_node_proxy": refused(503)}, StatusError),
+        corrupt=Case(
+            lambda e: e.p.k8s.kubelet_config("w1"), {"k8s_node_proxy": {"kubeletconfig": {"maxPods": "x"}}}, JSONError
+        ),
+        bad=Case(lambda e: e.p.k8s.kubelet_config("a/b"), expect=InvalidValue),
+    ),
+    "KubeletConfig.from_raw": Entry(
+        "other",
+        corrupt=Case(
+            lambda e: KubeletConfig.from_raw("w1", {"kubeletconfig": {"featureGates": {"A": 1}}}), expect=JSONError
+        ),
     ),
     "Kubernetes.nodes": Entry(
         "question",

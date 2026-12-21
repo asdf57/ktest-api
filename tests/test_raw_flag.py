@@ -34,7 +34,7 @@ from ktest_api import (
 from ktest_api import device as device_module
 from ktest_api import osb as osb_module
 from ktest_api.device import Mlx
-from ktest_api.kubernetes import Event, K8sNode, NodeUsage, ServiceEndpoints, Workload
+from ktest_api.kubernetes import Event, K8sNode, KubeletConfig, NodeUsage, ServiceEndpoints, Workload
 from ktest_api.shields import Shield, Shields
 
 MODULES = (cri, deb, device_module, journal, kernel, kubernetes, net, node, osb_module, shields, systemd)
@@ -75,6 +75,7 @@ NODE_OBJ = {"metadata": {"name": "w1"}, "spec": {}, "status": {}}
 DEPLOY = {"kind": "Deployment", "metadata": {"name": "web", "namespace": "n"}, "spec": {"replicas": 1}}
 EVENT = {"metadata": {"name": "e", "namespace": "n"}, "type": "Normal", "involvedObject": {"kind": "Pod"}}
 NFT = json.loads((Path(__file__).parent / "fixtures" / "node" / "nft-kind-1.37.json").read_text())
+CONFIGZ = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "configz-1.23.json").read_text())
 USAGE = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "stats-summary-1.23.json").read_text())
 SERVICE = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "service-kube-dns-1.23.json").read_text())
 SLICES = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "endpointslices-kube-dns-1.23.json").read_text())
@@ -232,7 +233,7 @@ CASES: dict[str, RawCase] = {
     ),
     "Kubernetes.node": RawCase(lambda e, raw: e.p.k8s.node("w1", raw=raw), k8s(get=NODE_OBJ), NODE_OBJ),
     "NodeUsage.from_raw": RawCase(lambda e, raw: NodeUsage.from_raw(USAGE, raw), {}, USAGE),
-    "Kubernetes.usage": RawCase(lambda e, raw: e.p.k8s.usage("w1", raw=raw), {"k8s_node_stats": USAGE}, USAGE),
+    "Kubernetes.usage": RawCase(lambda e, raw: e.p.k8s.usage("w1", raw=raw), {"k8s_node_proxy": USAGE}, USAGE),
     "ServiceEndpoints.from_raw": RawCase(
         lambda e, raw: ServiceEndpoints.from_raw(SERVICE, SLICES["items"], raw),
         {},
@@ -240,6 +241,10 @@ CASES: dict[str, RawCase] = {
     ),
     "Kubernetes.service_endpoints": RawCase(
         lambda e, raw: e.p.k8s.service_endpoints("kube-system", "kube-dns", raw=raw), k8s(SLICES["items"], SERVICE)
+    ),
+    "KubeletConfig.from_raw": RawCase(lambda e, raw: KubeletConfig.from_raw("w1", CONFIGZ, raw), {}, CONFIGZ),
+    "Kubernetes.kubelet_config": RawCase(
+        lambda e, raw: e.p.k8s.kubelet_config("w1", raw=raw), {"k8s_node_proxy": CONFIGZ}, CONFIGZ
     ),
     "Kubernetes.nodes": RawCase(lambda e, raw: e.p.k8s.nodes(raw=raw), k8s([NODE_OBJ]), NODE_OBJ),
     "Kubernetes.workload": RawCase(

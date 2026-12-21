@@ -187,7 +187,7 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 
 `api.k8s` has these calls: `version`, `apply`, `get`, `list`, `pods`, `running_pods`, `logs`,
 `log_lines`, `namespace`, `label`, `annotate`, `patch`, `delete`, `scale`, `rollout_restart`, `cordon`,
-`uncordon`, `node`, `nodes`, `usage`, `service_endpoints`, `workload`, `workloads`, `events`.
+`uncordon`, `node`, `nodes`, `usage`, `kubelet_config`, `service_endpoints`, `workload`, `workloads`, `events`.
 
 `api.k8s.node(node)` and `api.k8s.nodes()` give the Node object of the API as a typed `K8sNode`.
 
@@ -203,6 +203,23 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 - A field that the kubelet did not report yet is empty.
 
 `api.k8s.usage(node)` gives the resource use of a node and of its pods as a `NodeUsage`.
+
+`api.k8s.kubelet_config(node)` gives the configuration that the kubelet of a node uses now, as a `KubeletConfig`.
+
+- The request is fixed: `GET /api/v1/nodes/<node>/proxy/configz`. The caller gives only the node.
+- It works with each Kubernetes version since 1.23.
+- `read_only` allows this one proxy request. `kinds` must have the kind `Node`.
+- It returns `None` if the node is not in the API.
+- A `KubeletConfig` has the fields that a diagnosis reads first:
+  `cgroup_driver`, `cgroup_root`, `max_pods`, `pod_pids_limit`, `eviction_hard`, `eviction_soft`,
+  `kube_reserved`, `system_reserved`, `enforce_node_allocatable`, `container_log_max_size`,
+  `container_log_max_files`, `serialize_image_pulls`, `max_parallel_image_pulls`, `cluster_dns`,
+  `cluster_domain`, `feature_gates`, `fail_swap_on`, the manager policies, `resolv_conf`, `static_pod_path`,
+  `container_runtime_endpoint`, the image GC thresholds, the shutdown grace periods,
+  `runtime_request_timeout`, `node_status_update_frequency`, `kube_api_qps` and `kube_api_burst`.
+- A field that the kubelet does not send has its empty value.
+  For example, Kubernetes 1.23 has no `containerRuntimeEndpoint` in the configuration.
+- `.raw` (with `raw=True`) has all the fields of the kubelet.
 
 - The kubelet measures the values. The method reads the stats summary of the kubelet through the API server.
 - The request is fixed: `GET /api/v1/nodes/<node>/proxy/stats/summary`. The caller gives only the node.
