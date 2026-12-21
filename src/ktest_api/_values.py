@@ -67,6 +67,14 @@ def integer(value: object, what: str) -> int:
     return value
 
 
+def boolean(value: object, what: str) -> bool:
+    """Returns the value if it is a bool. An int is not a bool here: 1 is not True. `what` names the value in
+    the message. Raises TypeError if not: the message tells its type."""
+    if not isinstance(value, bool):
+        raise TypeError(f"{what} must be a bool, not {type(value).__name__}")
+    return value
+
+
 def instance[T](value: object, cls: type[T], what: str) -> T:
     """Returns the value if it is an instance of cls. `what` names the value in the message. Raises TypeError
     if not: the message tells its type."""
@@ -110,6 +118,23 @@ def plain_text(value: str, what: str) -> str:
         raise InvalidValue(f"{what} has a NUL character")
     no_surrogate(value, what)
     return value
+
+
+def absolute_path(value: object, what: str) -> str:
+    """Returns the value if it is an absolute path of a node: a str that starts with "/", with no NUL and no
+    lone surrogate. A relative path has no fixed meaning on a node (it depends on the directory of the
+    command), so it is refused. `what` names the value in the message.
+
+    Returns:
+        The path.
+
+    Raises:
+        TypeError: the value is not a str.
+        InvalidValue: the path does not start with "/", or it has a NUL or a lone surrogate."""
+    path = plain_text(text(value, what), what)
+    if not path.startswith("/"):
+        raise InvalidValue(f"{what} {path!r} is not an absolute path: give a path that starts with /")
+    return path
 
 
 def unit_name(name: str) -> str:

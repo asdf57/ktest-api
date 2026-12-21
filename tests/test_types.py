@@ -161,3 +161,19 @@ class ImageTest(unittest.TestCase):
             image.file(5)  # ty: ignore[invalid-argument-type]
         with self.assertRaisesRegex(TypeError, "path must be a str, not list"):
             image.extract(["/opt/tool"], "/tmp/x")  # ty: ignore[invalid-argument-type]
+
+
+class BooleanAndPathTest(unittest.TestCase):
+    def test_boolean_refuses_a_value_that_is_not_a_bool(self) -> None:
+        for value in (1, 0, "yes", None, "False"):
+            with self.subTest(value=value), self.assertRaisesRegex(TypeError, "sudo must be a bool, not "):
+                _values.boolean(value, "sudo")
+        self.assertIs(_values.boolean(False, "sudo"), False)
+
+    def test_absolute_path(self) -> None:
+        self.assertEqual(_values.absolute_path("/etc/hosts", "the path"), "/etc/hosts")
+        for value in ("etc/hosts", "", "./x", "~/x", "/etc/\x00x"):
+            with self.subTest(value=value), self.assertRaises(InvalidValue):
+                _values.absolute_path(value, "the path")
+        with self.assertRaisesRegex(TypeError, "the path must be a str, not int"):
+            _values.absolute_path(5, "the path")
