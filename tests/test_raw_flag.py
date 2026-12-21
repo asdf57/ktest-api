@@ -121,6 +121,18 @@ def k8s(lists: Any = None, get: Any = None) -> dict[str, Any]:
     return {"k8s_list": lambda **_: lists or [], "k8s_get": lambda **_: get}
 
 
+# The device behind eth0 of w1: the output of find (a path and its link target) and of grep (numa_node).
+SYS = "/sys/class/net/eth0/device"
+FIND = f"{SYS}\t../../../0000:3b:00.0\n{SYS}/subsystem\t../../bus/pci\n{SYS}/driver\t../mlx5_core\n"
+PHYSFN = "/sys/bus/pci/devices/0000:3b:00.0/physfn"  # the PF of the VF device() of test_contract
+NUMA = f"{SYS}/numa_node:0\n"
+DEVICE_SOURCE = {
+    "links": {SYS: "../../../0000:3b:00.0", f"{SYS}/subsystem": "../../bus/pci", f"{SYS}/driver": "../mlx5_core"},
+    "numa_node": "0",
+}
+MSTCONFIG = "Configurations:  Default  Current  Next Boot\n*  SRIOV_EN  False(0)  True(1)  True(1)\n"
+
+
 def nic(env: Env) -> Any:
     found = w1(env).netns.interface("eth0")
     assert found is not None
@@ -210,6 +222,40 @@ CASES: dict[str, RawCase] = {
         ),
         DEVLINK_PARAM,
     ),
+    "Node.devices": RawCase(
+        lambda e, raw: w1(e).devices(raw=raw),
+        run({"ls -1": ok("eth0\n"), "find": ok(FIND), "grep": ok(NUMA)}),
+        DEVICE_SOURCE,
+    ),
+    "Interface.device": RawCase(
+        lambda e, raw: nic(e).device(raw=raw),
+        run({"ip -j": ok(IP_ADDR), "find": ok(FIND), "grep": ok(NUMA)}),
+        DEVICE_SOURCE,
+    ),
+    "device_at": RawCase(
+        lambda e, raw: device_module.device_at(w1(e), SYS, raw), run({"find": ok(FIND), "grep": ok(NUMA)})
+    ),
+    "read_devices": RawCase(
+        lambda e, raw: device_module.read_devices(w1(e), [SYS], raw), run({"find": ok(FIND), "grep": ok(NUMA)})
+    ),
+    "parse_devices": RawCase(
+        lambda e, raw: device_module.parse_devices(w1(e), [SYS], FIND, NUMA, raw), {}, DEVICE_SOURCE
+    ),
+    "Device.pf": RawCase(
+        lambda e, raw: device(e, "vf").pf(raw=raw),
+        run({"find": ok(FIND.replace(SYS, PHYSFN)), "grep": ok(NUMA.replace(SYS, PHYSFN))}),
+    ),
+    "Device.vf_count": RawCase(
+        lambda e, raw: device(e, "pf").vf_count(raw=raw),
+        run({"cat": ok("8\n64\n")}),
+        {"sriov_numvfs": "8", "sriov_totalvfs": "64"},
+    ),
+    "Mlx.config": RawCase(
+        lambda e, raw: Mlx(w1(e), "0000:3b:00.0").config(raw=raw),
+        run({"mstconfig": ok(MSTCONFIG)}),
+        "*  SRIOV_EN  False(0)  True(1)  True(1)",
+    ),
+    "parse_mstconfig": RawCase(lambda e, raw: device_module.parse_mstconfig(MSTCONFIG, raw)),
     "Mlx.firmware": RawCase(
         lambda e, raw: Mlx(w1(e), "0000:3b:00.0").firmware(raw=raw),
         run({"mstflint": ok("FW Version: 1.2.3\nPSID: MT_1\n")}),

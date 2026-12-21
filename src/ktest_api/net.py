@@ -463,8 +463,9 @@ class Interface:
             return None
         raise CommandFailed(self.netns.node.name, cmd, res)
 
-    def device(self) -> Device | None:
+    def device(self, raw: bool = False) -> Device | None:
         """The hardware behind the interface: its PCI function (or other bus device).
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The Device, or None for an interface that exists and has no device (veth, bridge, vxlan, lo),
@@ -476,11 +477,13 @@ class Interface:
             CommandFailed: find or grep fails when it reads /sys, or `stat` fails.
             JSONError: the numa_node of the device is not a number.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         if self.netns.pod is not None:
             return None
         path = f"/sys/class/net/{_values.ifname(self.name)}"
-        found = device_at(self.netns.node, f"{path}/device")
+        found = device_at(self.netns.node, f"{path}/device", raw)
         if found is None:
             raise_if_gone(self.netns.node, path, f"the interface {self.name}")
         return found

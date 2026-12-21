@@ -18,13 +18,11 @@ MODULES = (ktest_api, concourse, cri, deb, device, journal, kernel, kubernetes, 
 COMPUTED = {
     "BootTimeline",
     "Boot",
-    "Device",
     "Expectation",
     "Handle",
     "InventoryEntry",
     "Journal",
     "Mlx",
-    "MlxParam",
     "ProbeResult",
     "Result",
     "Taint",
@@ -47,7 +45,6 @@ COMPUTED = {
     "HealthCheck",  # a part of Health: Health.raw is the text of readyz and livez
     "Target",
     "TcState",
-    "VfCount",
     "WaitResult",
     "FileContent",  # .text is the data as the node sends it
     "LogText",  # .text is the data as the API sends it

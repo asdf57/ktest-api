@@ -40,6 +40,7 @@ class VfCount:
 
     enabled: int  # sriov_numvfs
     total: int  # sriov_totalvfs: the most VFs the PF can have
+    raw: dict[str, str] | None = field(default=None, compare=False, repr=False)  # the text of each sysfs file
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,7 @@ class MlxParam:
     default: str  # the default value of the firmware, for example "False(0)"
     current: str  # the value that the card uses now
     next_boot: str  # differs from current while a change waits for a reboot or a firmware reset
+    raw: str | None = field(default=None, compare=False, repr=False)  # the row of mstconfig query
 
 
 @dataclass(frozen=True)
@@ -156,6 +158,8 @@ class Device:
     driver: str  # "mlx5_core", "ixgbe", "virtio_net"; "" if no driver is bound
     role: Role
     numa_node: int | None  # None if the device has no NUMA node
+    # The link targets of find ({"<path>/driver": "../../mlx5_core", ...}) and the text of numa_node
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)
 
     def _path(self) -> str:
         """Returns the sysfs path of the device. Raises InvalidValue if the bus or the address has a wrong
@@ -184,8 +188,9 @@ class Device:
             return []
         raise CommandFailed(self.node.name, shlex.join(argv), res)
 
-    def pf(self) -> "Device | None":
+    def pf(self, raw: bool = False) -> "Device | None":
         """The PF of a VF.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The PF, or None if the device is not a VF (nothing runs), or if the VF exists and has no
@@ -197,16 +202,19 @@ class Device:
             CommandFailed: find or grep fails when it reads /sys, or `stat` fails.
             JSONError: the numa_node of the PF is not a number.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         if self.role != "vf":
             return None
-        found = device_at(self.node, f"{self._path()}/physfn")
+        found = device_at(self.node, f"{self._path()}/physfn", raw)
         if found is None:
             raise_if_gone(self.node, self._path(), f"the device {self.address}")
         return found
 
-    def vf_count(self) -> VfCount | None:
+    def vf_count(self, raw: bool = False) -> VfCount | None:
         """The enabled and the most VFs of a PF.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The VfCount, or None if the device is not a PF (nothing runs).
@@ -217,13 +225,16 @@ class Device:
             CommandFailed: cat fails for another cause, or `stat` fails.
             JSONError: a sysfs file does not hold a number.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         if self.role != "pf":
             return None
         argv = ["cat", "--", f"{self._path()}/sriov_numvfs", f"{self._path()}/sriov_totalvfs"]
         lines = run_on_device(self.node, argv, self._path(), f"the device {self.address}").lines()
         try:
-            return VfCount(enabled=int(lines[0]), total=int(lines[1]))
+            data = {"sriov_numvfs": lines[0], "sriov_totalvfs": lines[1]}
+            return VfCount(enabled=int(lines[0]), total=int(lines[1]), raw=raw_data(raw, data))
         except (IndexError, ValueError) as e:
             raise JSONError(f"{self.node.name}: {self.address}: sriov_numvfs and sriov_totalvfs: {lines}") from e
 
@@ -412,7 +423,7 @@ class Mlx:
             raw=raw_data(raw, fields),
         )
 
-    def config(self, names: Sequence[str] | None = None) -> dict[str, MlxParam]:
+    def config(self, names: Sequence[str] | None = None, raw: bool = False) -> dict[str, MlxParam]:
         """The firmware settings of the card (mstconfig -d <address> -e query [names], under sudo). mstconfig
         is in the mstflint package. Example: {"SRIOV_EN": MlxParam("False(0)", "True(1)", "True(1)")}. The
         query of all settings takes about 4 seconds for each card.
@@ -423,6 +434,7 @@ class Mlx:
         Param / TLV with name 'X'", or "Failed to find Param / index out of range: X[1]" for an item of an
         array. Then the method runs mstconfig again without that name. For a range, mstconfig names one item
         of it ("X[0]" for "X[0..2]"). Then the method leaves out the whole range.
+        raw=True: .raw of each MlxParam holds its row of mstconfig. Else .raw is None.
 
         Returns:
             The settings by name (each item of a range by its own name). A name that the card does not have
@@ -432,11 +444,12 @@ class Mlx:
         Raises:
             NotFound: the card does not exist any more: mstconfig fails and the sysfs path is not there.
             InvalidValue: the address or a name has a wrong form. Nothing runs.
-            TypeError: names is not a list of str. Nothing runs.
+            TypeError: names is not a list of str, or raw is not a bool. Nothing runs.
             CommandFailed: mstconfig fails or is not installed, or `stat` fails.
             JSONError: the output of mstconfig has no line "Configurations:".
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""
+        _values.boolean(raw, "raw")
         address = _values.device_address(self.address)
         wanted = [_values.mlx_setting(n) for n in _values.texts(names, "names")] if names is not None else None
         while True:
@@ -445,7 +458,7 @@ class Mlx:
             argv = ["mstconfig", "-d", address, "-e", "query", *(wanted or [])]
             res = self.node.run(argv, sudo=True, timeout=120, check=False)
             if res.ok:
-                return parse_mstconfig(res.stdout)
+                return parse_mstconfig(res.stdout, raw)
             unknown = _stderr.unknown_mlx_setting(res.rc, res.stdout + res.stderr)
             dropped = _unknown_names(wanted, unknown) if wanted and unknown else []
             if wanted is None or not dropped:
@@ -516,7 +529,7 @@ def run_on_device(
     return res
 
 
-def device_at(node: "Node", path: str) -> Device | None:
+def device_at(node: "Node", path: str, raw: bool = False) -> Device | None:
     """Read the device at a sysfs path, for example /sys/class/net/eth0/device, as read_devices does.
 
     Returns:
@@ -527,11 +540,11 @@ def device_at(node: "Node", path: str) -> Device | None:
         JSONError: the numa_node of the device is not a number.
         Unreachable: SSH does not reach the node.
         WaitTimeout: a command does not end in time."""
-    found = read_devices(node, [path])
+    found = read_devices(node, [path], raw)
     return found[0] if found else None
 
 
-def read_devices(node: "Node", paths: list[str]) -> list[Device]:
+def read_devices(node: "Node", paths: list[str], raw: bool = False) -> list[Device]:
     """Read the devices at sysfs device paths, without duplicates. Two exact commands run as the SSH user:
     find prints each link and file of DEVICE_PARTS that exists, with its target, and grep prints each
     numa_node. A path that does not exist adds no device. A path under a regular file (for example
@@ -560,13 +573,14 @@ def read_devices(node: "Node", paths: list[str]) -> list[Device]:
     numa = node.run(argv, check=False)
     if numa.rc > 2:  # 1: no line; 2: a file is not there or cannot be read (the -s option hides the message)
         raise CommandFailed(node.name, f"grep -s -H -e '' -- <{len(found)} numa_node files>", numa)
-    return parse_devices(node, found, links.stdout, numa.stdout)
+    return parse_devices(node, found, links.stdout, numa.stdout, raw)
 
 
-def parse_devices(node: "Node", paths: list[str], links: str, numa: str) -> list[Device]:
+def parse_devices(node: "Node", paths: list[str], links: str, numa: str, raw: bool = False) -> list[Device]:
     """Read the devices at sysfs device paths, without duplicates.
     - links is the output of find in read_devices: a path and its link target on each line.
     - numa is the output of grep -H: a path, ":" and the value on each line.
+    raw=True: .raw holds the link targets of the path and the text of numa_node. Else .raw is None.
 
     Returns:
         The devices, in the order of the paths. A path that is not in links adds no device.
@@ -596,13 +610,22 @@ def parse_devices(node: "Node", paths: list[str], links: str, numa: str) -> list
             driver=posixpath.basename(targets.get(f"{path}/driver", "")),
             role=role,
             numa_node=numa_node if numa_node >= 0 else None,
+            raw=raw_data(raw, _device_raw(path, targets, text)),
         )
     return list(found.values())
 
 
-def parse_mstconfig(text: str) -> dict[str, MlxParam]:
+def _device_raw(path: str, targets: dict[str, str], numa: str) -> dict[str, Any]:
+    """Returns the .raw of a Device: the link target of each part of the path that find printed, and the
+    text of numa_node. Raises nothing."""
+    links = {k: v for k, v in targets.items() if k == path or k.startswith(f"{path}/")}
+    return {"links": links, "numa_node": numa}
+
+
+def parse_mstconfig(text: str, raw: bool = False) -> dict[str, MlxParam]:
     """Read the rows after "Configurations:" in mstconfig -e query: an optional "*" (changed from the
     default), the name, and the default, current and next-boot values.
+    raw=True: .raw of each MlxParam holds its row. Else .raw is None.
 
     Returns:
         The settings by name. A row with another count of columns (a note) is left out.
@@ -619,7 +642,7 @@ def parse_mstconfig(text: str) -> dict[str, MlxParam]:
             continue
         parts = line.replace("*", " ", 1).split() if line.startswith("*") else line.split()
         if rows and len(parts) == 4:
-            found[parts[0]] = MlxParam(default=parts[1], current=parts[2], next_boot=parts[3])
+            found[parts[0]] = MlxParam(parts[1], parts[2], parts[3], raw=raw_data(raw, line))
     return found
 
 

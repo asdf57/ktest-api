@@ -41,6 +41,11 @@ With `raw=True`, `.raw` holds the data that the source sent.
 - With raw=True, `.raw` is the source as it came: the JSON object, or the fields of the text line.
 - A field that the class does not have yet is in `.raw`. Ask for it with raw=True.
 - `.raw` is not part of `==`, `hash()` or `repr()`.
+- A class that is a part of another class has no `.raw` of its own: the `.raw` of the parent holds its
+  source. Examples: `Vxlan` (in `Interface.raw`), `NextHop` (in `Route.raw`), `NftRule` (in
+  `NftRuleset.raw`), `AptChange` (in `AptEvent.raw`).
+- `Device.raw` holds the link targets of find and the text of numa_node. `VfCount.raw` holds the text of
+  sriov_numvfs and sriov_totalvfs. `MlxParam.raw` holds its row of `mstconfig query`.
 
 `unit_timeline()`, `boot_timeline()` and `journal.entries()` also read more with raw=True.
 Without it, systemctl and journalctl send only the properties and fields that the class reads.

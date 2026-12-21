@@ -528,9 +528,10 @@ class Node:
     # The groups and the vars come from the Ansible inventory (Nodes(inventory=...)).
     # ktest-api reads the inventory one time, when a caller first asks.
 
-    def devices(self) -> builtins.list[Device]:
+    def devices(self, raw: bool = False) -> builtins.list[Device]:
         """The devices behind the interfaces of the node (from /sys/class/net/*/device), one entry for each
         device. Interfaces with no device (veth, bridge, vxlan, lo) add nothing.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The devices. The list is empty if no interface has a device.
@@ -539,9 +540,11 @@ class Node:
             CommandFailed: ls, find or grep fails (see read_devices).
             JSONError: a numa_node of a device is not a number.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: a command does not end in time."""
+            WaitTimeout: a command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         names = self.run(["ls", "-1", "--", "/sys/class/net"]).lines()
-        return read_devices(self, [f"/sys/class/net/{name}/device" for name in names])
+        return read_devices(self, [f"/sys/class/net/{name}/device" for name in names], raw)
 
     def facts(self, raw: bool = False) -> Facts:
         """The basic facts of the node. Five exact commands run as the SSH user:
