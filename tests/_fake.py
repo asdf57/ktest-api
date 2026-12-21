@@ -9,7 +9,7 @@ import unittest
 from collections.abc import Callable
 from typing import Any, TypeAlias, override
 
-from ktest_api import Ansible, Kubernetes, Limits, Node, Nodes, Platform, Result, Wait
+from ktest_api import Ansible, Items, Kubernetes, Limits, Node, Nodes, Platform, Result, Wait
 from ktest_api._kube import ListOptions, Ref
 from ktest_api.errors import KubeNotFound
 from ktest_api._proc import Deadline
@@ -66,7 +66,8 @@ class FakeKube:
         return self.fake.handle("k8s_get", None, **_ref(ref))
 
     def list(self, _deadline: Deadline, o: ListOptions) -> Any:
-        return self.fake.handle(
+        """The answer of "k8s_list": Items, or a list that becomes Items with truncated False."""
+        found = self.fake.handle(
             "k8s_list",
             [],
             api_version=o.api_version,
@@ -76,6 +77,7 @@ class FakeKube:
             label_selector=o.label_selector or None,
             field_selector=o.field_selector or None,
         )
+        return found if isinstance(found, Items) else Items(found)
 
     def apply(self, _deadline: Deadline, obj: dict[str, Any]) -> None:
         self.fake.handle("k8s_apply", obj=obj)
@@ -89,7 +91,7 @@ class FakeKube:
     def server_version(self, _deadline: Deadline) -> str:
         return str(self.fake.handle("k8s_version", "v1.31.0"))
 
-    def pod_log(self, _deadline: Deadline, namespace: str, pod: str, query: dict[str, str]) -> bytes:
+    def pod_log(self, _deadline: Deadline, namespace: str, pod: str, query: dict[str, str]) -> tuple[bytes, bool]:
         params = {
             "namespace": namespace,
             "pod": pod,
@@ -100,7 +102,7 @@ class FakeKube:
         text = self.fake.handle("k8s_logs", "", **params)
         if text is None:
             raise KubeNotFound(404, "NotFound", f"pods {params['pod']} not found")
-        return str(text).encode()
+        return str(text).encode(), False
 
 
 class FakeRunner:

@@ -32,7 +32,7 @@ from .errors import (
 )
 from ._json import loads_dict
 from .limits import Limits, at_most
-from .result import WaitResult
+from .result import Items, WaitResult
 from ._proc import Deadline
 
 JSON = dict[str, Any]
@@ -337,13 +337,14 @@ class Client:
                 return None
             raise _within(e, f"get {ref}") from e
 
-    def list(self, deadline: Deadline, o: ListOptions) -> list[JSON]:
+    def list(self, deadline: Deadline, o: ListOptions) -> Items[JSON]:
         """Returns the objects of a kind, each with apiVersion and kind. [] if there is none. A
         namespace that does not exist has no objects: []. The API limit is the smaller of o.limit and
-        Limits.max_items. Raises Refused as _mapping() does. Raises InvalidValue or KubeError (an unknown
-        kind, no discovery retry) as _mapping() does. Raises StatusError if the API refuses the list,
-        Unreachable, WaitTimeout and JSONError as request() does, and JSONError if an item is not an
-        object."""
+        Limits.max_items. Items.truncated is True if the answer has a metadata.continue, or a
+        metadata.remainingItemCount above 0: the API has more objects. Raises Refused as _mapping() does.
+        Raises InvalidValue or KubeError (an unknown kind, no discovery retry) as _mapping() does. Raises
+        StatusError if the API refuses the list, Unreachable, WaitTimeout and JSONError as request()
+        does, and JSONError if an item is not an object or remainingItemCount is not a number."""
         m = self._mapping(deadline, o.api_version, o.kind, retry=False)
         namespace = None if o.all_namespaces else (o.namespace or "default")
         query = {}
@@ -367,7 +368,7 @@ class Client:
             item.setdefault("apiVersion", listing.get("apiVersion", o.api_version))
             item.setdefault("kind", kind)
             items.append(item)
-        return items
+        return Items(items, truncated=has_more(listing))
 
     def patch(self, deadline: Deadline, ref: Ref, patch_type: str, patch: Any) -> None:
         """Patch an object with a merge, strategic or json patch. Raises InvalidValue for another patch
@@ -428,24 +429,42 @@ class Client:
 
     # --- typed reads ---
 
-    def pod_log(self, deadline: Deadline, namespace: str, pod: str, query: dict[str, str]) -> bytes:
-        """Returns the log of a pod as the API sends it. The query has the options of the API
-        (container, tailLines, limitBytes, previous). limitBytes is the smaller of the query value and
-        Limits.max_log_bytes. Raises Refused, InvalidValue or KubeError as _mapping() does. Raises
-        StatusError, KubeNotFound, Unreachable and WaitTimeout as request_bytes() does."""
+    def pod_log(self, deadline: Deadline, namespace: str, pod: str, query: dict[str, str]) -> tuple[bytes, bool]:
+        """Returns the log of a pod as the API sends it, and True if the byte limit cut it. The query has
+        the options of the API (container, tailLines, limitBytes, previous). The byte limit is the
+        smaller of the query value and Limits.max_log_bytes. The client asks for one byte more
+        (limitBytes = limit + 1): if that byte comes, the log is longer, and the client removes it.
+        Raises Refused, InvalidValue or KubeError as _mapping() does. Raises StatusError, KubeNotFound,
+        Unreachable and WaitTimeout as request_bytes() does."""
         m = self._mapping(deadline, "v1", "Pod")
         given = query.get("limitBytes")
         limit = at_most(int(given) if given else None, self.limits.max_log_bytes)
         sent = dict(query)
         if limit is not None:
-            sent["limitBytes"] = str(limit)
-        return self.request_bytes(deadline, "GET", self._url(m, namespace, pod, "log"), sent)
+            sent["limitBytes"] = str(limit + 1)
+        data = self.request_bytes(deadline, "GET", self._url(m, namespace, pod, "log"), sent)
+        if limit is None or len(data) <= limit:
+            return data, False
+        return data[:limit], True
 
     def server_version(self, deadline: Deadline) -> str:
         """Returns the gitVersion of the API server, or "" if the answer has none. Raises StatusError,
         Unreachable, WaitTimeout and JSONError as request() does."""
         info = self.request(deadline, "GET", "/version") or {}
         return str(info.get("gitVersion") or "")
+
+
+def has_more(listing: JSON) -> bool:
+    """Tells if a list answer of the API is a part of the list: its metadata has a continue token, or a
+    remainingItemCount above 0.
+
+    Returns:
+        True if the API has more objects. Raises JSONError if remainingItemCount is not a number."""
+    meta = listing.get("metadata") or {}
+    remaining = meta.get("remainingItemCount") or 0
+    if not isinstance(remaining, int):
+        raise JSONError(f"list: remainingItemCount is not a number: {str(remaining)[:200]}")
+    return bool(meta.get("continue")) or remaining > 0
 
 
 def pod_states(items: Iterable[JSON]) -> list[PodState]:

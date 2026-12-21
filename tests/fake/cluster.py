@@ -9,6 +9,7 @@ import os
 import pathlib
 import shutil
 import threading
+import urllib.parse
 from typing import TypedDict, override
 
 
@@ -40,13 +41,27 @@ DISCOVERY = {"/api/v1": RESOURCES, "/apis/apps/v1": APPS}
 
 
 class _API(http.server.BaseHTTPRequestHandler):
-    """An empty cluster: no nodes, no pods, no events. It records the method and the path of each call
-    in server.calls. It answers each call other than GET with an empty object."""
+    """A cluster with no nodes and no events. Its pods are server.pods (default: none). A pod log is
+    server.log. A list and a log apply limit, tailLines and limitBytes as the API does. It records the
+    method and the path of each call in server.calls. It answers each call other than GET with an empty
+    object."""
 
     def do_GET(self) -> None:
         assert isinstance(self.server, _Server)
         self.server.calls.append((self.command, self.path))
-        body = json.dumps(DISCOVERY.get(self.path.split("?")[0], {"items": []})).encode()
+        url = urllib.parse.urlsplit(self.path)
+        query = dict(urllib.parse.parse_qsl(url.query))
+        if url.path.endswith("/log"):
+            lines = self.server.log.splitlines(keepends=True)
+            text = "".join(lines[-int(query["tailLines"]) :] if "tailLines" in query else lines).encode()
+            body = text[: int(query["limitBytes"])] if "limitBytes" in query else text
+        elif url.path.endswith("/pods"):
+            items = [{"metadata": {"name": name, "namespace": "n"}} for name in self.server.pods]
+            limit = int(query.get("limit", len(items)))
+            listing = {"items": items[:limit], "metadata": {"continue": "next" if len(items) > limit else ""}}
+            body = json.dumps(listing).encode()
+        else:
+            body = json.dumps(DISCOVERY.get(url.path, {"items": []})).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -71,6 +86,8 @@ class _API(http.server.BaseHTTPRequestHandler):
 
 class _Server(http.server.ThreadingHTTPServer):
     calls: list[tuple[str, str]]
+    pods: list[str]
+    log: str
 
 
 class Cluster:
@@ -80,6 +97,8 @@ class Cluster:
         self.root = pathlib.Path(root)
         self.api = _Server(("127.0.0.1", 0), _API)
         self.api.calls = []
+        self.api.pods = []
+        self.api.log = ""
         threading.Thread(target=self.api.serve_forever, daemon=True).start()
         (self.root / "bin").mkdir()
         shutil.copy(FAKE_SSH, self.root / "bin" / "ssh")

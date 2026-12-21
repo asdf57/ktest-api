@@ -197,9 +197,9 @@ class KubernetesLimitsTest(unittest.TestCase):
         self.assertEqual(
             logs,
             [
-                "/api/v1/namespaces/n/pods/x/log?limitBytes=100",
-                "/api/v1/namespaces/n/pods/x/log?limitBytes=10",
-                "/api/v1/namespaces/n/pods/x/log?limitBytes=100",
+                "/api/v1/namespaces/n/pods/x/log?limitBytes=101",
+                "/api/v1/namespaces/n/pods/x/log?limitBytes=11",
+                "/api/v1/namespaces/n/pods/x/log?limitBytes=101",
             ],
         )
 

@@ -91,7 +91,23 @@ class JournalLimitsTest(SDKTestCase):
         node.journal.entries(limit=5)
         node.journal.entries(limit=50)
         node.journal.kernel_problems()
-        self.assertEqual([c[c.index("-n") + 1] for c in self.commands()], ["10", "5", "10", "10"])
+        self.assertEqual([c[c.index("-n") + 1] for c in self.commands()], ["11", "6", "11", "11"])
+
+    def test_one_entry_more_tells_truncated(self) -> None:
+        lines = "".join(f'{{"MESSAGE": "m{i}", "__MONOTONIC_TIMESTAMP": "{i}"}}\n' for i in range(4))
+        self.answer("exec", Result(0, lines, "", 0.0))
+        node = self.node_named("w1")
+        cut = node.journal.entries(limit=3)
+        self.assertEqual(([e.message for e in cut.entries], cut.matched, cut.truncated), (["m1", "m2", "m3"], 3, True))
+        whole = node.journal.entries(limit=4)
+        self.assertEqual((len(whole.entries), whole.truncated), (4, False))
+        self.assertFalse(node.journal.entries().truncated)
+
+    def test_keep_tells_truncated(self) -> None:
+        lines = "".join(f'{{"MESSAGE": "m{i}", "__MONOTONIC_TIMESTAMP": "{i}"}}\n' for i in range(4))
+        self.answer("exec", Result(0, lines, "", 0.0))
+        kept = self.node_named("w1").journal.entries(keep=2)
+        self.assertEqual((kept.matched, len(kept.entries), kept.truncated), (4, 2, True))
 
     def test_keep_limits_the_entries_but_not_the_counts(self) -> None:
         lines = "".join(f'{{"MESSAGE": "port {i} up", "__MONOTONIC_TIMESTAMP": "{i}"}}\n' for i in range(5))

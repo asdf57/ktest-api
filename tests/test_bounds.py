@@ -10,7 +10,7 @@ from unittest import mock
 
 from fake.cluster import Cluster
 
-from ktest_api import InvalidValue, Kubernetes, Platform
+from ktest_api import InvalidValue, Kubernetes, Limits, LogText, Platform
 
 
 class BoundsTest(unittest.TestCase):
@@ -39,8 +39,28 @@ class BoundsTest(unittest.TestCase):
 
     def test_logs_sends_limit_bytes(self) -> None:
         self.k8s.logs("n", "p", tail=10, limit_bytes=1024)
-        calls = [path for _, path in self.cluster.api_calls() if path.endswith(("log", "1024"))]
-        self.assertEqual(calls, ["/api/v1/namespaces/n/pods/p/log?tailLines=10&limitBytes=1024"])
+        calls = [path for _, path in self.cluster.api_calls() if "/log" in path]
+        self.assertEqual(calls, ["/api/v1/namespaces/n/pods/p/log?tailLines=10&limitBytes=1025"])
+
+    def test_a_continue_token_tells_truncated(self) -> None:
+        self.cluster.api.pods = ["a", "b", "c"]
+        cut = self.k8s.pods("n", limit=2)
+        self.assertEqual(([p.name for p in cut], cut.truncated), (["a", "b"], True))
+        self.assertFalse(self.k8s.pods("n", limit=3).truncated)
+        self.assertFalse(self.k8s.pods("n").truncated)
+        self.assertTrue(self.k8s.list("v1", "Pod", "n", limit=1).truncated)
+        self.assertFalse(self.k8s.running_pods("n").truncated)
+        self.assertEqual(
+            Kubernetes(self.cluster.config()["kubeconfig"], limits=Limits(max_items=2)).pods("n").truncated, True
+        )
+
+    def test_one_byte_more_tells_a_cut_log(self) -> None:
+        self.cluster.api.log = "0123456789"
+        self.assertEqual(self.k8s.logs("n", "p", limit_bytes=4), LogText("0123", True))
+        self.assertEqual(self.k8s.logs("n", "p", limit_bytes=10), LogText("0123456789", False))
+        self.assertEqual(self.k8s.logs("n", "p"), LogText("0123456789", False))
+        capped = Kubernetes(self.cluster.config()["kubeconfig"], limits=Limits(max_log_bytes=5))
+        self.assertEqual(capped.logs("n", "p", limit_bytes=50), LogText("01234", True))
 
     def test_a_limit_less_than_1_is_refused(self) -> None:
         with self.assertRaises(InvalidValue):

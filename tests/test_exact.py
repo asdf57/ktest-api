@@ -9,7 +9,7 @@ from unittest import mock
 from _fake import SDKTestCase
 
 import ktest_api
-from ktest_api import InvalidValue, Result
+from ktest_api import InvalidValue, LogText, Result
 from ktest_api.journal import parse_journal_boots
 from ktest_api.net import parse_iptables_save
 from ktest_api.node import parse_cmdline, parse_df
@@ -229,7 +229,8 @@ class NodeReadTest(SDKTestCase):
 
     def test_k8s_logs_asks_the_engine(self) -> None:
         self.answer("k8s_logs", "line 1\nline 2\n")
-        self.assertEqual(self.t.k8s.logs("kube-system", "multus", tail=2, previous=True), "line 1\nline 2\n")
+        found = self.t.k8s.logs("kube-system", "multus", tail=2, previous=True)
+        self.assertEqual(found, LogText("line 1\nline 2\n", False))
         self.assertEqual(
             self.calls[-1],
             ("k8s_logs", {"namespace": "kube-system", "pod": "multus", "container": None, "tail": 2, "previous": True}),

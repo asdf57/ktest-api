@@ -136,11 +136,17 @@ def journalctl_args(
 
 @dataclass
 class Journal:
-    """The matching journal entries of one boot."""
+    """The matching journal entries of one boot.
+
+    truncated is True if the source had more matches than `entries` holds. Two cuts set it:
+    - limit (-n, or Limits.max_entries) cut the matches on the node: journalctl had older matches.
+    - keep dropped matches: `matched` is more than len(entries).
+    `matched` and `groups` count only the matches that came from the node."""
 
     matched: int = 0
     entries: list[JournalEntry] = field(default_factory=list)
     groups: dict[str, int] = field(default_factory=dict)
+    truncated: bool = False
 
     @property
     def first(self) -> float | None:
@@ -205,12 +211,14 @@ class NodeJournal:
         - A journalctl time string ("-5m", "2026-12-08 10:00:00"). It is the local time of the node,
           unless it ends in UTC.
         Two values limit the entries:
-        - limit: the entries that journalctl sends (-n). journalctl sends only the newest `limit` entries
-          that match. Use it to limit the data that comes over SSH.
+        - limit: the entries that journalctl sends. journalctl sends only the newest `limit` entries
+          that match. Use it to limit the data that comes over SSH. ktest-api asks for one entry more
+          (-n limit+1): if it comes, the journal has more, and ktest-api drops that oldest entry.
         - keep: the entries that the result holds. `entries` holds the first `keep` (None: each entry).
-          `matched` and `groups` count each match, also a match that keep drops.
-        Limits.max_entries of the node is the ceiling of -n: -n is the smaller of limit and
+          `matched` and `groups` count each match that came, also a match that keep drops.
+        Limits.max_entries of the node is the ceiling of limit: the limit is the smaller of limit and
         Limits.max_entries (Limits.max_entries if limit is None).
+        Journal.truncated is True if limit or keep cut the result.
         `group` counts the matches by the first capture group. Each entry has .raw: the JSON entry of journalctl.
         It holds only the fields that the class reads, unless raw=True: then journalctl sends all fields (more data).
 
@@ -260,7 +268,7 @@ class NodeJournal:
             fields=fields,
             boot_wall=base,
             raw=raw,
-            limit=limit,
+            limit=None if limit is None else limit + 1,
         )
         res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
         if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # a journalctl without PCRE2
@@ -276,7 +284,7 @@ class NodeJournal:
                 fields=fields,
                 boot_wall=base,
                 raw=raw,
-                limit=limit,
+                limit=None if limit is None else limit + 1,
             )
             res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
         # journalctl --grep exits 1 if nothing matches. A boot that is not in the journal is also not a
@@ -287,8 +295,12 @@ class NodeJournal:
         hi = until if isinstance(until, (int, float)) else None
         wall_lo = since.timestamp() if isinstance(since, datetime.datetime) else None
         wall_hi = until.timestamp() if isinstance(until, datetime.datetime) else None
+        lines = res.stdout.splitlines()
+        cut = limit is not None and len(lines) > limit
+        if limit is not None and cut:
+            lines = lines[len(lines) - limit :]  # journalctl sends the oldest first: drop the extra oldest entry
         out = Journal()
-        for line in res.stdout.splitlines():
+        for line in lines:
             e = loads_dict(line, f"{self._node.name}: journalctl -o json")
             msg = e.get("MESSAGE", "")
             if isinstance(msg, list):
@@ -319,6 +331,7 @@ class NodeJournal:
                         raw=e,
                     )
                 )
+        out.truncated = cut or out.matched > len(out.entries)
         return out
 
     def boots(self, sudo: bool = True) -> "builtins.list[JournalBoot]":
@@ -339,8 +352,8 @@ class NodeJournal:
     def kernel_problems(self, boot: int | None = 0, keep: int | None = None, sudo: bool = True) -> "Journal":
         """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
         entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, keep=keep). keep and Limits.max_entries
-        apply as in entries(). Use entries() for other messages or for a time range around a problem. journalctl runs
-        under sudo, as in entries().
+        apply as in entries(). Journal.truncated is as in entries(). Use entries() for other messages or
+        for a time range around a problem. journalctl runs under sudo, as in entries().
 
         Returns:
             The Journal. It is empty if nothing matches or the boot is not in the journal.

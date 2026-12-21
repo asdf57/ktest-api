@@ -5,8 +5,8 @@ from unittest import mock
 
 import pytest
 
-from ktest_api import KubeNotFound, Limits, StatusError, Unreachable, WaitTimeout
-from ktest_api._kube import Client, Ref, _Mapping, _status_error
+from ktest_api import Items, JSONError, KubeNotFound, Limits, StatusError, Unreachable, WaitTimeout
+from ktest_api._kube import Client, Ref, _Mapping, _status_error, has_more
 from ktest_api._proc import Deadline
 
 REF = Ref("v1", "Pod", "x", "n")
@@ -65,3 +65,18 @@ def test_a_delete_that_waits_too_long_raises_wait_timeout() -> None:
         pytest.raises(WaitTimeout, match="delete Pod/n/x: gone not reached"),
     ):
         c.delete(Deadline(), REF, 0.01)
+
+
+def test_has_more_reads_continue_and_remaining_item_count() -> None:
+    assert has_more({"metadata": {"continue": "x"}})
+    assert has_more({"metadata": {"remainingItemCount": 3}})
+    assert not has_more({"metadata": {"continue": "", "remainingItemCount": 0}})
+    assert not has_more({})
+    with pytest.raises(JSONError):
+        has_more({"metadata": {"remainingItemCount": "many"}})
+
+
+def test_items_is_a_list_with_truncated() -> None:
+    items = Items([1, 2], truncated=True)
+    assert items == [1, 2] and items.truncated
+    assert not Items().truncated

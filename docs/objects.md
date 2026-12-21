@@ -83,7 +83,8 @@ These are the methods of a node:
   `keep=n` makes the result hold only the first `n` entries.
   `matched` and `groups` still count each match.
   The default of `keep` is `None`: the result holds each entry.
-  `Limits.max_entries` is the ceiling of `-n` (see [limits.md](limits.md)).
+  `Limits.max_entries` is the ceiling of `limit` (see [limits.md](limits.md)).
+  `truncated` is `True` if `limit` or `keep` cut the result (see [A cut result](limits.md#a-cut-result)).
 - `node.journal.boots()`: the boots in the journal, for `entries(boot=...)`.
 - `node.journal.kernel_problems(boot)`: a short form of `entries()` for common kernel problems
   (hung tasks, OOM kills, Oops). It takes `keep` as `entries()` does.
@@ -148,13 +149,18 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 `api.k8s.cordon(node)` and `uncordon(node)` return a `Handle`.
 
 `api.k8s.logs(namespace, pod, container=None, tail=None, previous=False, limit_bytes=None)` gives the
-log of a container from the API.
+log of a container from the API, as a `LogText`.
 
+- `.text` is the log.
 - `previous=True` gives the log before a restart.
-- With `limit_bytes`, the API sends at most that many bytes.
+- With `limit_bytes`, the text has at most that many bytes.
+- `.truncated` is `True` if the log is longer than `limit_bytes` (or `Limits.max_log_bytes`).
 
 `api.k8s.list(api_version, kind, ..., limit=None)`: with `limit`, the API sends at most `limit`
 objects (the first page of the list).
+
+Each Kubernetes list returns `Items`: a list with the field `truncated`.
+`truncated` is `True` if the limit cut the list (see [A cut result](limits.md#a-cut-result)).
 
 The other typed questions of `api.k8s`:
 

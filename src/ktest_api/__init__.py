@@ -26,11 +26,11 @@ logging.basicConfig(level=logging.INFO).
 
 from ._util import Duration, seconds
 from .ansible import Ansible, InventoryEntry
-from .kubernetes import Event, K8sNode, Kubernetes, Pod, Taint, Workload
+from .kubernetes import Event, K8sNode, Kubernetes, LogText, Pod, Taint, Workload
 from .journal import KERNEL_PROBLEMS, Journal, JournalBoot, JournalEntry, NodeJournal
 from .node import Certificate, FileContent, Filesystem, InventoryHost, KernelCmdline, Node, NodeGroup, Nodes, Process
 from .systemd import BootTimeline, Systemd, Unit
-from .result import Boot, Handle, Result, WaitResult
+from .result import Boot, Handle, Items, Result, WaitResult
 from .wait import Wait
 from .errors import (
     AnsibleError,
@@ -93,6 +93,7 @@ __all__ = [
     "FileContent",
     "Filesystem",
     "Handle",
+    "Items",
     "Interface",
     "InvalidValue",
     "InventoryEntry",
@@ -108,6 +109,7 @@ __all__ = [
     "Kubernetes",
     "Limit",
     "Limits",
+    "LogText",
     "LinkInfo",
     "Mlx",
     "MlxFirmware",

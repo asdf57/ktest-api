@@ -17,7 +17,7 @@ The product is not a part of ktest-api. In ktest, make kind installs it on the k
 from dataclasses import dataclass, field
 from typing import Any
 
-from ktest_api import Expectation, JSONError, Kubernetes, Pod
+from ktest_api import Expectation, Items, JSONError, Kubernetes, Pod
 
 API_VERSION = "shields.ktest.io/v1"
 KIND = "Shield"
@@ -97,11 +97,12 @@ class Shields:
         """Keep the Kubernetes client. The constructor sends no request. Raises nothing."""
         self.k8s = k8s
 
-    def objects(self, namespace: str | None = None) -> list[Shield]:
-        """The Shield objects of the namespace (None: all namespaces).
+    def objects(self, namespace: str | None = None) -> Items[Shield]:
+        """The Shield objects of the namespace (None: all namespaces). Limits.max_items of the Kubernetes
+        client applies as in k8s.list().
 
         Returns:
-            The objects. The list is empty if there is none.
+            The objects, as Items. The list is empty if there is none. .truncated is as in k8s.list().
 
         Raises:
             InvalidValue: the namespace has a wrong form.
@@ -110,13 +111,14 @@ class Shields:
             JSONError: the answer of the API is not JSON.
             WaitTimeout: the API does not answer in time."""
         found = self.k8s.list(API_VERSION, KIND, namespace=namespace, all_namespaces=namespace is None)
-        return [Shield.from_raw(o) for o in found]
+        return Items((Shield.from_raw(o) for o in found), found.truncated)
 
-    def pods(self) -> list[Pod]:
-        """The controller pods.
+    def pods(self) -> Items[Pod]:
+        """The controller pods. Limits.max_items of the Kubernetes client applies as in k8s.pods().
 
         Returns:
-            The pods. The list is empty if no controller pod exists.
+            The pods, as Items. The list is empty if no controller pod exists. .truncated is as in
+            k8s.pods().
 
         Raises:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).

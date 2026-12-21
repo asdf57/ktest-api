@@ -98,6 +98,9 @@ Limits does not make `node.run()` or `netns.run()` safe.
 ktest-api cannot judge an arbitrary command.
 A consumer that must be safe never gives `node.run()` or `netns.run()` to its users.
 
+A result that a limit can cut tells it with `truncated`:
+a Kubernetes list (`Items`), `k8s.logs()` (`LogText`), `node.journal.entries()` (`Journal`) and `node.file()` (`FileContent`).
+
 [Limits](docs/limits.md) tells each field.
 
 ## Tools for an agent

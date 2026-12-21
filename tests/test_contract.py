@@ -330,6 +330,7 @@ CONTRACT: dict[str, Entry] = {
     "TcState.expect_filter": Entry(
         "other", bad=Case(lambda e: tc_state(e).expect_filter("up", "flower"), expect=InvalidValue)
     ),
+    "Items.truncated": OTHER,
     "Handle.undo": Entry(
         "action",
         failure=Case(lambda e: Handle(lambda: throw(CommandFailed("w1", "mv", DENIED))).undo(), expect=CommandFailed),

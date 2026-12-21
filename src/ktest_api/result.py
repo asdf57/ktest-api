@@ -1,11 +1,38 @@
-"""The results of calls: command results, wait results, boots and handles."""
+"""The results of calls: command results, wait results, boots, handles and cut lists."""
 
 import builtins
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
 from ._json import loads_dict, loads_list
+
+
+class Items[T](builtins.list[T]):
+    """A list that tells if the source had more items than the list holds. A Kubernetes list returns it:
+    k8s.list(), pods(), running_pods(), nodes(), workloads(), events().
+
+    truncated is True if a limit cut the list: the limit of the call or Limits.max_items. The API then
+    sends metadata.continue (or metadata.remainingItemCount above 0). Without a limit, it is False.
+
+    Items is a list: len(), iteration, == and the index work. A slice, a copy or sorted() of it is a
+    plain list without truncated."""
+
+    def __init__(self, items: Iterable[T] = (), truncated: bool = False) -> None:
+        """Keep the items and the flag. Raises nothing."""
+        super().__init__(items)
+        self._truncated = truncated
+
+    @property
+    def truncated(self) -> bool:
+        """Tells if the source had more items than the list holds.
+
+        Returns:
+            True if a limit cut the list, else False.
+
+        Raises:
+            Nothing."""
+        return self._truncated
 
 
 class Handle:

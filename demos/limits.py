@@ -32,13 +32,15 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     with ktest_api.Platform(limits=LIMITS) as api:
-        log.info("%d nodes, %d pods in kube-system", len(api.k8s.nodes()), len(api.k8s.pods("kube-system")))
+        pods = api.k8s.pods("kube-system", limit=3)
+        log.info("%d nodes, %d pods in kube-system (truncated: %s)", len(api.k8s.nodes()), len(pods), pods.truncated)
         node = api.node(NODE)
         if node is None:
             raise SystemExit(f"no node {NODE} in the inventory")
         hostname = node.file("/etc/hostname")
         log.info("hostname: %s", hostname.text.strip() if hostname else "missing")
-        log.info("journal: %d entries (at most 100)", node.journal.entries().matched)
+        journal = node.journal.entries()
+        log.info("journal: %d entries (at most 100, truncated: %s)", journal.matched, journal.truncated)
         ca = node.certificate("/etc/kubernetes/pki/ca.crt")
         log.info("ca.crt: %s", f"ends {ca.not_after:.0f}" if ca else "missing")
         refused = [
