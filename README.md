@@ -84,6 +84,15 @@ A result is a typed class (`Pod`, `Interface`, `Unit`, ...).
 `.raw` is None unless you pass raw=True; then it holds what the source sent.
 For example: `k8s.pods("n", raw=True)[0].raw`.
 
+## The state of a node and of the cluster
+
+These questions give the state that a diagnosis reads first:
+
+- `api.k8s.usage(node)`: the CPU, the memory, the disk and the network of a node and of its pods.
+  The kubelet measures them. No metrics-server is necessary.
+
+[The objects](docs/objects.md) tells the fields.
+
 ## Limits
 
 ktest-api has no guards unless the caller turns them on with `ktest_api.Limits`.

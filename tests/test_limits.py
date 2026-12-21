@@ -484,7 +484,12 @@ class RefusedPathsTest(unittest.TestCase):
             ("GET", "/api/v1/namespaces/n/pods/x/portforward"),
             ("GET", "/api/v1/namespaces/n/services/x/proxy"),
             ("GET", "/api/v1/namespaces/n/services/x/proxy/metrics"),
-            ("GET", "/api/v1/nodes/w1/proxy/stats/summary"),
+            ("GET", "/api/v1/nodes/w1/proxy/stats"),
+            ("GET", "/api/v1/nodes/w1/proxy/stats/summary/x"),
+            ("GET", "/api/v1/nodes/w1/proxy/configz"),
+            ("GET", "/api/v1/nodes/w1/proxy/logs/"),
+            ("GET", "/api/v1/namespaces/n/services/x/proxy/stats/summary"),
+            ("GET", "/apis/x.io/v1/nodes/w1/proxy/stats/summary"),
             ("GET", "/api/v1/proxy/nodes/w1/"),
         ):
             self.assertTrue(refused_read_only(method, path), f"{method} {path}")
@@ -500,6 +505,7 @@ class RefusedPathsTest(unittest.TestCase):
             "/api/v1/namespaces/proxy/pods",
             "/api/v1/namespaces/n/pods/exec",
             "/api/v1/namespaces/n/pods/x/log",
+            "/api/v1/nodes/w1/proxy/stats/summary",
             "/apis/apps/v1/namespaces/n/deployments/x/status",
         ):
             self.assertFalse(refused_read_only("GET", path), path)

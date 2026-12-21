@@ -31,6 +31,9 @@ COMPUTED = {
     "NodeCondition",
     "SocketProcess",  # a part of Socket: Socket.raw is the line of ss
     "Vxlan",  # a part of Interface: Interface.raw is the object of ip
+    "ContainerUsage",  # a part of NodeUsage: NodeUsage.raw is the stats summary
+    "PodUsage",
+    "InterfaceUsage",
     "Target",
     "TcState",
     "VfCount",

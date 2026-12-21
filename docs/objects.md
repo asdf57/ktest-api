@@ -154,7 +154,7 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 
 `api.k8s` has these calls: `version`, `apply`, `get`, `list`, `pods`, `running_pods`, `logs`,
 `namespace`, `label`, `annotate`, `patch`, `delete`, `scale`, `rollout_restart`, `cordon`,
-`uncordon`, `node`, `nodes`, `workload`, `workloads`, `events`.
+`uncordon`, `node`, `nodes`, `usage`, `workload`, `workloads`, `events`.
 
 `api.k8s.node(node)` and `api.k8s.nodes()` give the Node object of the API as a typed `K8sNode`.
 
@@ -168,6 +168,19 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
   A `NodeCondition` has `status` (`"True"`, `"False"` or `"Unknown"`), `reason` and `last_transition_time`.
 - It has only the fields that each Kubernetes version since 1.23 has.
 - A field that the kubelet did not report yet is empty.
+
+`api.k8s.usage(node)` gives the resource use of a node and of its pods as a `NodeUsage`.
+
+- The kubelet measures the values. The method reads the stats summary of the kubelet through the API server.
+- The request is fixed: `GET /api/v1/nodes/<node>/proxy/stats/summary`. The caller gives only the node.
+- It needs no metrics-server. It works with each Kubernetes version since 1.23.
+- `read_only` allows this one proxy request. `kinds` must have the kind `Node`.
+- It returns `None` if the node is not in the API.
+- A `NodeUsage` has `node`, `cpu_cores`, `memory_bytes` (the working set, as `kubectl top`), `fs_used_bytes`,
+  `fs_capacity_bytes`, `interfaces` and `pods`.
+- Each `InterfaceUsage` has `name`, `rx_bytes` and `tx_bytes`.
+- Each `PodUsage` has `namespace`, `name`, `cpu_cores`, `memory_bytes` and `containers` (`ContainerUsage`).
+- A value is `None` when the kubelet has no value yet.
 
 `api.k8s.pods(node=node)` gives the pods on a node.
 

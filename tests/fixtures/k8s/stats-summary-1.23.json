@@ -1,0 +1,433 @@
+{
+ "node": {
+  "nodeName": "beelink",
+  "systemContainers": [
+   {
+    "name": "kubelet",
+    "startTime": "2026-12-20T23:05:00Z",
+    "cpu": {
+     "time": "2026-12-21T02:32:09Z",
+     "usageNanoCores": 73712170,
+     "usageCoreNanoSeconds": 856403200237
+    },
+    "memory": {
+     "time": "2026-12-21T02:32:09Z",
+     "usageBytes": 387186688,
+     "workingSetBytes": 305303552,
+     "rssBytes": 214499328,
+     "pageFaults": 174994,
+     "majorPageFaults": 639
+    }
+   },
+   {
+    "name": "pods",
+    "startTime": "2026-12-20T23:05:00Z",
+    "cpu": {
+     "time": "2026-12-21T02:32:14Z",
+     "usageNanoCores": 350690067,
+     "usageCoreNanoSeconds": 3792271899767
+    },
+    "memory": {
+     "time": "2026-12-21T02:32:14Z",
+     "availableBytes": 15856730112,
+     "usageBytes": 688328704,
+     "workingSetBytes": 670638080,
+     "rssBytes": 371073024,
+     "pageFaults": 0,
+     "majorPageFaults": 0
+    }
+   }
+  ],
+  "startTime": "2026-12-20T23:04:26Z",
+  "cpu": {
+   "time": "2026-12-21T02:32:13Z",
+   "usageNanoCores": 557240149,
+   "usageCoreNanoSeconds": 8642098435155
+  },
+  "memory": {
+   "time": "2026-12-21T02:32:13Z",
+   "availableBytes": 14101827584,
+   "usageBytes": 3848605696,
+   "workingSetBytes": 2425540608,
+   "rssBytes": 2089164800,
+   "pageFaults": 352365,
+   "majorPageFaults": 127
+  },
+  "network": {
+   "time": "2026-12-21T02:32:13Z",
+   "name": "",
+   "interfaces": [
+    {
+     "name": "enp1s0",
+     "rxBytes": 984740801,
+     "rxErrors": 0,
+     "txBytes": 478917228,
+     "txErrors": 0
+    },
+    {
+     "name": "enp2s0",
+     "rxBytes": 0,
+     "rxErrors": 0,
+     "txBytes": 0,
+     "txErrors": 0
+    },
+    {
+     "name": "flannel.1",
+     "rxBytes": 0,
+     "rxErrors": 0,
+     "txBytes": 0,
+     "txErrors": 0
+    },
+    {
+     "name": "cni0",
+     "rxBytes": 363780,
+     "rxErrors": 0,
+     "txBytes": 580,
+     "txErrors": 0
+    }
+   ]
+  },
+  "fs": {
+   "time": "2026-12-21T02:32:13Z",
+   "availableBytes": 465469431808,
+   "capacityBytes": 500277764096,
+   "usedBytes": 9320386560,
+   "inodesFree": 30951083,
+   "inodes": 31096832,
+   "inodesUsed": 145749
+  },
+  "runtime": {
+   "imageFs": {
+    "time": "2026-12-21T02:32:12Z",
+    "availableBytes": 465469431808,
+    "capacityBytes": 500277764096,
+    "usedBytes": 407412736,
+    "inodesFree": 30951083,
+    "inodes": 31096832,
+    "inodesUsed": 8068
+   }
+  },
+  "rlimit": {
+   "time": "2026-12-21T02:32:20Z",
+   "maxpid": 4194304,
+   "curproc": 1497
+  }
+ },
+ "pods": [
+  {
+   "podRef": {
+    "name": "kube-multus-ds-w8jtb",
+    "namespace": "kube-system",
+    "uid": "4fcaee6f-69c8-48f6-b436-c9d6c33b4fb1"
+   },
+   "startTime": "2026-12-20T23:05:03Z",
+   "containers": [
+    {
+     "name": "kube-multus",
+     "startTime": "2026-12-20T23:05:09Z",
+     "cpu": {
+      "time": "2026-12-21T02:32:19Z",
+      "usageNanoCores": 64578,
+      "usageCoreNanoSeconds": 1049406212
+     },
+     "memory": {
+      "time": "2026-12-21T02:32:19Z",
+      "availableBytes": 38072320,
+      "usageBytes": 14356480,
+      "workingSetBytes": 14356480,
+      "rssBytes": 12386304,
+      "pageFaults": 1528,
+      "majorPageFaults": 0
+     },
+     "rootfs": {
+      "time": "2026-12-21T02:32:12Z",
+      "availableBytes": 465469431808,
+      "capacityBytes": 500277764096,
+      "usedBytes": 53248,
+      "inodesFree": 30951083,
+      "inodes": 31096832,
+      "inodesUsed": 15
+     },
+     "logs": {
+      "time": "2026-12-21T02:32:20Z",
+      "availableBytes": 465469431808,
+      "capacityBytes": 500277764096,
+      "usedBytes": 352256,
+      "inodesFree": 30951083,
+      "inodes": 31096832,
+      "inodesUsed": 86
+     }
+    }
+   ],
+   "cpu": {
+    "time": "2026-12-21T02:32:14Z",
+    "usageNanoCores": 66413,
+    "usageCoreNanoSeconds": 1266969016
+   },
+   "memory": {
+    "time": "2026-12-21T02:32:14Z",
+    "usageBytes": 58507264,
+    "workingSetBytes": 41586688,
+    "rssBytes": 12431360,
+    "pageFaults": 0,
+    "majorPageFaults": 0
+   },
+   "network": {
+    "time": "2026-12-21T02:32:20Z",
+    "name": "",
+    "interfaces": [
+     {
+      "name": "enp1s0",
+      "rxBytes": 985055711,
+      "rxErrors": 0,
+      "txBytes": 479140729,
+      "txErrors": 0
+     },
+     {
+      "name": "enp2s0",
+      "rxBytes": 0,
+      "rxErrors": 0,
+      "txBytes": 0,
+      "txErrors": 0
+     },
+     {
+      "name": "flannel.1",
+      "rxBytes": 0,
+      "rxErrors": 0,
+      "txBytes": 0,
+      "txErrors": 0
+     },
+     {
+      "name": "cni0",
+      "rxBytes": 363780,
+      "rxErrors": 0,
+      "txBytes": 580,
+      "txErrors": 0
+     }
+    ]
+   },
+   "volume": [
+    {
+     "time": "2026-12-21T02:32:10Z",
+     "availableBytes": 16422498304,
+     "capacityBytes": 16422510592,
+     "usedBytes": 12288,
+     "inodesFree": 2017492,
+     "inodes": 2017501,
+     "inodesUsed": 9,
+     "name": "kube-api-access-j8zpf"
+    }
+   ],
+   "ephemeral-storage": {
+    "time": "2026-12-21T02:32:20Z",
+    "availableBytes": 465469431808,
+    "capacityBytes": 500277764096,
+    "usedBytes": 409600,
+    "inodesFree": 30951083,
+    "inodes": 31096832,
+    "inodesUsed": 102
+   },
+   "process_stats": {
+    "process_count": 0
+   }
+  },
+  {
+   "podRef": {
+    "name": "work-45-74f7498b6f-rsn72",
+    "namespace": "reboot-load",
+    "uid": "798d4762-c606-49a7-8dcd-b3f78ee54491"
+   },
+   "startTime": "2026-12-20T23:29:35Z",
+   "containers": [
+    {
+     "name": "pause",
+     "startTime": "2026-12-20T23:29:35Z",
+     "cpu": {
+      "time": "2026-12-21T02:32:18Z",
+      "usageNanoCores": 0,
+      "usageCoreNanoSeconds": 24180982
+     },
+     "memory": {
+      "time": "2026-12-21T02:32:18Z",
+      "usageBytes": 229376,
+      "workingSetBytes": 229376,
+      "rssBytes": 36864,
+      "pageFaults": 413,
+      "majorPageFaults": 0
+     },
+     "rootfs": {
+      "time": "2026-12-21T02:32:12Z",
+      "availableBytes": 465469431808,
+      "capacityBytes": 500277764096,
+      "usedBytes": 40960,
+      "inodesFree": 30951083,
+      "inodes": 31096832,
+      "inodesUsed": 13
+     },
+     "logs": {
+      "time": "2026-12-21T02:32:20Z",
+      "availableBytes": 465469431808,
+      "capacityBytes": 500277764096,
+      "usedBytes": 0,
+      "inodesFree": 30951083,
+      "inodes": 31096832,
+      "inodesUsed": 1
+     }
+    }
+   ],
+   "cpu": {
+    "time": "2026-12-21T02:32:13Z",
+    "usageNanoCores": 0,
+    "usageCoreNanoSeconds": 53886726
+   },
+   "memory": {
+    "time": "2026-12-21T02:32:13Z",
+    "usageBytes": 458752,
+    "workingSetBytes": 458752,
+    "rssBytes": 73728,
+    "pageFaults": 0,
+    "majorPageFaults": 0
+   },
+   "network": {
+    "time": "2026-12-21T02:32:15Z",
+    "name": "eth0",
+    "rxBytes": 171774,
+    "rxErrors": 0,
+    "txBytes": 1328,
+    "txErrors": 0,
+    "interfaces": [
+     {
+      "name": "eth0",
+      "rxBytes": 171774,
+      "rxErrors": 0,
+      "txBytes": 1328,
+      "txErrors": 0
+     }
+    ]
+   },
+   "volume": [
+    {
+     "time": "2026-12-21T02:32:15Z",
+     "availableBytes": 16422498304,
+     "capacityBytes": 16422510592,
+     "usedBytes": 12288,
+     "inodesFree": 2017492,
+     "inodes": 2017501,
+     "inodesUsed": 9,
+     "name": "kube-api-access-fqcd6"
+    }
+   ],
+   "ephemeral-storage": {
+    "time": "2026-12-21T02:32:20Z",
+    "availableBytes": 465469431808,
+    "capacityBytes": 500277764096,
+    "usedBytes": 45056,
+    "inodesFree": 30951083,
+    "inodes": 31096832,
+    "inodesUsed": 15
+   },
+   "process_stats": {
+    "process_count": 0
+   }
+  },
+  {
+   "podRef": {
+    "name": "work-34-67d8f57db5-8bljb",
+    "namespace": "reboot-load",
+    "uid": "4f4cc7b8-dc2f-4b1c-b9cd-9fe81e9a49ae"
+   },
+   "startTime": "2026-12-20T23:29:32Z",
+   "containers": [
+    {
+     "name": "pause",
+     "startTime": "2026-12-20T23:29:32Z",
+     "cpu": {
+      "time": "2026-12-21T02:32:17Z",
+      "usageNanoCores": 0,
+      "usageCoreNanoSeconds": 23349876
+     },
+     "memory": {
+      "time": "2026-12-21T02:32:17Z",
+      "usageBytes": 241664,
+      "workingSetBytes": 241664,
+      "rssBytes": 45056,
+      "pageFaults": 397,
+      "majorPageFaults": 0
+     },
+     "rootfs": {
+      "time": "2026-12-21T02:32:12Z",
+      "availableBytes": 465469431808,
+      "capacityBytes": 500277764096,
+      "usedBytes": 40960,
+      "inodesFree": 30951083,
+      "inodes": 31096832,
+      "inodesUsed": 13
+     },
+     "logs": {
+      "time": "2026-12-21T02:32:20Z",
+      "availableBytes": 465469431808,
+      "capacityBytes": 500277764096,
+      "usedBytes": 0,
+      "inodesFree": 30951083,
+      "inodes": 31096832,
+      "inodesUsed": 1
+     }
+    }
+   ],
+   "cpu": {
+    "time": "2026-12-21T02:32:14Z",
+    "usageNanoCores": 0,
+    "usageCoreNanoSeconds": 57519877
+   },
+   "memory": {
+    "time": "2026-12-21T02:32:14Z",
+    "usageBytes": 479232,
+    "workingSetBytes": 479232,
+    "rssBytes": 86016,
+    "pageFaults": 0,
+    "majorPageFaults": 0
+   },
+   "network": {
+    "time": "2026-12-21T02:32:17Z",
+    "name": "eth0",
+    "rxBytes": 178020,
+    "rxErrors": 0,
+    "txBytes": 1398,
+    "txErrors": 0,
+    "interfaces": [
+     {
+      "name": "eth0",
+      "rxBytes": 178020,
+      "rxErrors": 0,
+      "txBytes": 1398,
+      "txErrors": 0
+     }
+    ]
+   },
+   "volume": [
+    {
+     "time": "2026-12-21T02:30:40Z",
+     "availableBytes": 16422498304,
+     "capacityBytes": 16422510592,
+     "usedBytes": 12288,
+     "inodesFree": 2017492,
+     "inodes": 2017501,
+     "inodesUsed": 9,
+     "name": "kube-api-access-2p4xh"
+    }
+   ],
+   "ephemeral-storage": {
+    "time": "2026-12-21T02:32:20Z",
+    "availableBytes": 465469431808,
+    "capacityBytes": 500277764096,
+    "usedBytes": 45056,
+    "inodesFree": 30951083,
+    "inodes": 31096832,
+    "inodesUsed": 15
+   },
+   "process_stats": {
+    "process_count": 0
+   }
+  }
+ ]
+}

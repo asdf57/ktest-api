@@ -1,0 +1,1570 @@
+{
+ "node": {
+  "nodeName": "ktest-worker",
+  "systemContainers": [
+   {
+    "name": "kubelet",
+    "startTime": "2026-12-20T19:38:13Z",
+    "cpu": {
+     "time": "2026-12-21T02:32:16Z",
+     "usageNanoCores": 5932121,
+     "usageCoreNanoSeconds": 168373002000,
+     "psi": {
+      "full": {
+       "total": 14809512,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      },
+      "some": {
+       "total": 17892845,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0.02
+      }
+     }
+    },
+    "memory": {
+     "time": "2026-12-21T02:32:16Z",
+     "usageBytes": 63864832,
+     "workingSetBytes": 58601472,
+     "rssBytes": 45404160,
+     "pageFaults": 160141,
+     "majorPageFaults": 57,
+     "psi": {
+      "full": {
+       "total": 7,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      },
+      "some": {
+       "total": 10,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      }
+     }
+    },
+    "io": {
+     "time": "2026-12-21T02:32:16Z",
+     "psi": {
+      "full": {
+       "total": 39217,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      },
+      "some": {
+       "total": 41349,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      }
+     }
+    },
+    "swap": {
+     "time": "2026-12-21T02:32:16Z",
+     "swapUsageBytes": 0
+    }
+   },
+   {
+    "name": "runtime",
+    "startTime": "2026-12-13T21:14:45Z",
+    "cpu": {
+     "time": "2026-12-21T02:32:17Z",
+     "usageNanoCores": 8240061,
+     "usageCoreNanoSeconds": 4849880750000,
+     "psi": {
+      "full": {
+       "total": 115214229,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0.01
+      },
+      "some": {
+       "total": 153106476,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0.03
+      }
+     }
+    },
+    "memory": {
+     "time": "2026-12-21T02:32:17Z",
+     "usageBytes": 158044160,
+     "workingSetBytes": 123944960,
+     "rssBytes": 94396416,
+     "pageFaults": 36413272,
+     "majorPageFaults": 133782,
+     "psi": {
+      "full": {
+       "total": 347927,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      },
+      "some": {
+       "total": 355657,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      }
+     }
+    },
+    "io": {
+     "time": "2026-12-21T02:32:17Z",
+     "psi": {
+      "full": {
+       "total": 30217944,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      },
+      "some": {
+       "total": 30736423,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      }
+     }
+    },
+    "swap": {
+     "time": "2026-12-21T02:32:17Z",
+     "swapUsageBytes": 3297280
+    }
+   },
+   {
+    "name": "pods",
+    "startTime": "2026-12-13T21:14:46Z",
+    "cpu": {
+     "time": "2026-12-21T02:32:22Z",
+     "usageNanoCores": 4007654,
+     "usageCoreNanoSeconds": 2949919411000,
+     "psi": {
+      "full": {
+       "total": 50227873,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      },
+      "some": {
+       "total": 60957701,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      }
+     }
+    },
+    "memory": {
+     "time": "2026-12-21T02:32:22Z",
+     "availableBytes": 33241554944,
+     "usageBytes": 297082880,
+     "workingSetBytes": 280678400,
+     "rssBytes": 244998144,
+     "pageFaults": 34506732,
+     "majorPageFaults": 52597,
+     "psi": {
+      "full": {
+       "total": 2081956,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      },
+      "some": {
+       "total": 2094780,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      }
+     }
+    },
+    "io": {
+     "time": "2026-12-21T02:32:22Z",
+     "psi": {
+      "full": {
+       "total": 14164942,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      },
+      "some": {
+       "total": 14224309,
+       "avg10": 0,
+       "avg60": 0,
+       "avg300": 0
+      }
+     }
+    },
+    "swap": {
+     "time": "2026-12-21T02:32:22Z",
+     "swapUsageBytes": 0
+    }
+   }
+  ],
+  "startTime": "2026-12-13T21:14:12Z",
+  "cpu": {
+   "time": "2026-12-21T02:32:22Z",
+   "usageNanoCores": 19988665,
+   "usageCoreNanoSeconds": 11782382227000,
+   "psi": {
+    "full": {
+     "total": 181319521,
+     "avg10": 0,
+     "avg60": 0,
+     "avg300": 0.02
+    },
+    "some": {
+     "total": 233827810,
+     "avg10": 0,
+     "avg60": 0,
+     "avg300": 0.06
+    }
+   }
+  },
+  "memory": {
+   "time": "2026-12-21T02:32:22Z",
+   "availableBytes": 32970371072,
+   "usageBytes": 686833664,
+   "workingSetBytes": 551862272,
+   "rssBytes": 394137600,
+   "pageFaults": 85746725,
+   "majorPageFaults": 205938,
+   "psi": {
+    "full": {
+     "total": 2220383,
+     "avg10": 0,
+     "avg60": 0,
+     "avg300": 0
+    },
+    "some": {
+     "total": 2239453,
+     "avg10": 0,
+     "avg60": 0,
+     "avg300": 0
+    }
+   }
+  },
+  "io": {
+   "time": "2026-12-21T02:32:22Z",
+   "psi": {
+    "full": {
+     "total": 46229766,
+     "avg10": 0,
+     "avg60": 0,
+     "avg300": 0
+    },
+    "some": {
+     "total": 47047770,
+     "avg10": 0,
+     "avg60": 0,
+     "avg300": 0
+    }
+   }
+  },
+  "network": {
+   "time": "2026-12-21T02:32:22Z",
+   "name": "eth0",
+   "rxBytes": 3254021284,
+   "rxErrors": 0,
+   "txBytes": 2781644389,
+   "txErrors": 0,
+   "interfaces": [
+    {
+     "name": "eth0",
+     "rxBytes": 3254021284,
+     "rxErrors": 0,
+     "txBytes": 2781644389,
+     "txErrors": 0
+    }
+   ]
+  },
+  "fs": {
+   "time": "2026-12-21T02:32:22Z",
+   "availableBytes": 33279610880,
+   "capacityBytes": 978870185984,
+   "usedBytes": 895791185920,
+   "inodesFree": 53325320,
+   "inodes": 60776448,
+   "inodesUsed": 7451128
+  },
+  "runtime": {
+   "imageFs": {
+    "time": "2026-12-21T02:32:20Z",
+    "availableBytes": 33279610880,
+    "capacityBytes": 978870185984,
+    "usedBytes": 334340096,
+    "inodesFree": 53325320,
+    "inodes": 60776448,
+    "inodesUsed": 9033
+   },
+   "containerFs": {
+    "time": "2026-12-21T02:32:20Z",
+    "availableBytes": 33279610880,
+    "capacityBytes": 978870185984,
+    "usedBytes": 334340096,
+    "inodesFree": 53325320,
+    "inodes": 60776448,
+    "inodesUsed": 9033
+   }
+  },
+  "rlimit": {
+   "time": "2026-12-21T02:32:28Z",
+   "maxpid": 255315,
+   "curproc": 42145
+  },
+  "swap": {
+   "time": "2026-12-21T02:32:22Z",
+   "swapAvailableBytes": 3991912448,
+   "swapUsageBytes": 8400896
+  }
+ },
+ "pods": [
+  {
+   "podRef": {
+    "name": "coredns-5c9d8dc974-xsvlx",
+    "namespace": "kube-system",
+    "uid": "6d3fb20c-a23a-43a5-a337-7c7778909256"
+   },
+   "startTime": "2026-12-18T21:37:20Z",
+   "containers": [
+    {
+     "name": "coredns",
+     "startTime": "2026-12-18T21:37:21Z",
+     "cpu": {
+      "time": "2026-12-21T02:32:26Z",
+      "usageNanoCores": 927597,
+      "usageCoreNanoSeconds": 180010302000,
+      "psi": {
+       "full": {
+        "total": 21057843,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 23780256,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-21T02:32:26Z",
+      "availableBytes": 147308544,
+      "usageBytes": 32534528,
+      "workingSetBytes": 30949376,
+      "rssBytes": 23207936,
+      "pageFaults": 65679,
+      "majorPageFaults": 5766,
+      "psi": {
+       "full": {
+        "total": 225816,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 226064,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "io": {
+      "time": "2026-12-21T02:32:26Z",
+      "psi": {
+       "full": {
+        "total": 3584644,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 3600746,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "rootfs": {
+      "time": "2026-12-21T02:32:20Z",
+      "availableBytes": 33279610880,
+      "capacityBytes": 978870185984,
+      "usedBytes": 45056,
+      "inodesFree": 53325320,
+      "inodes": 60776448,
+      "inodesUsed": 13
+     },
+     "logs": {
+      "time": "2026-12-21T02:32:28Z",
+      "availableBytes": 33279610880,
+      "capacityBytes": 978870185984,
+      "usedBytes": 4096,
+      "inodesFree": 53325320,
+      "inodes": 60776448,
+      "inodesUsed": 1
+     },
+     "swap": {
+      "time": "2026-12-21T02:32:26Z",
+      "swapAvailableBytes": 0,
+      "swapUsageBytes": 0
+     }
+    }
+   ],
+   "cpu": {
+    "time": "2026-12-21T02:32:26Z",
+    "usageNanoCores": 932032,
+    "usageCoreNanoSeconds": 180059504000,
+    "psi": {
+     "full": {
+      "total": 21012713,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 23739157,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-21T02:32:26Z",
+    "availableBytes": 147005440,
+    "usageBytes": 32841728,
+    "workingSetBytes": 31252480,
+    "rssBytes": 23248896,
+    "pageFaults": 66802,
+    "majorPageFaults": 5767,
+    "psi": {
+     "full": {
+      "total": 225471,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 225719,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "io": {
+    "time": "2026-12-21T02:32:26Z",
+    "psi": {
+     "full": {
+      "total": 3582248,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 3598186,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "network": {
+    "time": "2026-12-21T02:32:22Z",
+    "name": "eth0",
+    "rxBytes": 78858228,
+    "rxErrors": 0,
+    "txBytes": 127337068,
+    "txErrors": 0,
+    "interfaces": [
+     {
+      "name": "eth0",
+      "rxBytes": 78858228,
+      "rxErrors": 0,
+      "txBytes": 127337068,
+      "txErrors": 0
+     }
+    ]
+   },
+   "volume": [
+    {
+     "time": "2026-12-21T02:30:44Z",
+     "availableBytes": 33268318208,
+     "capacityBytes": 978870185984,
+     "usedBytes": 12288,
+     "inodesFree": 53325243,
+     "inodes": 60776448,
+     "inodesUsed": 5,
+     "name": "config-volume"
+    },
+    {
+     "time": "2026-12-21T02:30:44Z",
+     "availableBytes": 178245632,
+     "capacityBytes": 178257920,
+     "usedBytes": 12288,
+     "inodesFree": 4092060,
+     "inodes": 4092069,
+     "inodesUsed": 9,
+     "name": "kube-api-access-b2zdj"
+    }
+   ],
+   "ephemeral-storage": {
+    "time": "2026-12-21T02:32:28Z",
+    "availableBytes": 33279610880,
+    "capacityBytes": 978870185984,
+    "usedBytes": 65536,
+    "inodesFree": 53325320,
+    "inodes": 60776448,
+    "inodesUsed": 20
+   },
+   "process_stats": {
+    "process_count": 1
+   },
+   "swap": {
+    "time": "2026-12-21T02:32:26Z",
+    "swapUsageBytes": 0
+   }
+  },
+  {
+   "podRef": {
+    "name": "kube-proxy-cmg6l",
+    "namespace": "kube-system",
+    "uid": "ed04391f-0a02-4e5c-84cf-55927c398e5d"
+   },
+   "startTime": "2026-12-13T21:14:51Z",
+   "containers": [
+    {
+     "name": "kube-proxy",
+     "startTime": "2026-12-13T21:14:52Z",
+     "cpu": {
+      "time": "2026-12-21T02:32:24Z",
+      "usageNanoCores": 169440,
+      "usageCoreNanoSeconds": 1084974665000,
+      "psi": {
+       "full": {
+        "total": 7930269,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 13245215,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-21T02:32:24Z",
+      "usageBytes": 175640576,
+      "workingSetBytes": 169172992,
+      "rssBytes": 161185792,
+      "pageFaults": 15754156,
+      "majorPageFaults": 23359,
+      "psi": {
+       "full": {
+        "total": 752553,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 765339,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "io": {
+      "time": "2026-12-21T02:32:24Z",
+      "psi": {
+       "full": {
+        "total": 5803594,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 5841093,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "rootfs": {
+      "time": "2026-12-21T02:32:20Z",
+      "availableBytes": 33279610880,
+      "capacityBytes": 978870185984,
+      "usedBytes": 73728,
+      "inodesFree": 53325320,
+      "inodes": 60776448,
+      "inodesUsed": 26
+     },
+     "logs": {
+      "time": "2026-12-21T02:32:28Z",
+      "availableBytes": 33279610880,
+      "capacityBytes": 978870185984,
+      "usedBytes": 12288,
+      "inodesFree": 53325320,
+      "inodes": 60776448,
+      "inodesUsed": 2
+     },
+     "swap": {
+      "time": "2026-12-21T02:32:24Z",
+      "swapAvailableBytes": 0,
+      "swapUsageBytes": 0
+     }
+    }
+   ],
+   "cpu": {
+    "time": "2026-12-21T02:32:21Z",
+    "usageNanoCores": 12331,
+    "usageCoreNanoSeconds": 1084980894000,
+    "psi": {
+     "full": {
+      "total": 7909918,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 13191863,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-21T02:32:21Z",
+    "usageBytes": 175910912,
+    "workingSetBytes": 169439232,
+    "rssBytes": 161222656,
+    "pageFaults": 15754354,
+    "majorPageFaults": 23359,
+    "psi": {
+     "full": {
+      "total": 753581,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 768133,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "io": {
+    "time": "2026-12-21T02:32:21Z",
+    "psi": {
+     "full": {
+      "total": 5687773,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 5725415,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "network": {
+    "time": "2026-12-21T02:32:24Z",
+    "name": "eth0",
+    "rxBytes": 3254029852,
+    "rxErrors": 0,
+    "txBytes": 2781652394,
+    "txErrors": 0,
+    "interfaces": [
+     {
+      "name": "eth0",
+      "rxBytes": 3254029852,
+      "rxErrors": 0,
+      "txBytes": 2781652394,
+      "txErrors": 0
+     }
+    ]
+   },
+   "volume": [
+    {
+     "time": "2026-12-21T02:31:06Z",
+     "availableBytes": 33262743552,
+     "capacityBytes": 978870185984,
+     "usedBytes": 16384,
+     "inodesFree": 53325245,
+     "inodes": 60776448,
+     "inodesUsed": 7,
+     "name": "kube-proxy"
+    },
+    {
+     "time": "2026-12-21T02:31:06Z",
+     "availableBytes": 33522221056,
+     "capacityBytes": 33522233344,
+     "usedBytes": 12288,
+     "inodesFree": 4092060,
+     "inodes": 4092069,
+     "inodesUsed": 9,
+     "name": "kube-api-access-d2qdx"
+    }
+   ],
+   "ephemeral-storage": {
+    "time": "2026-12-21T02:32:28Z",
+    "availableBytes": 33279610880,
+    "capacityBytes": 978870185984,
+    "usedBytes": 106496,
+    "inodesFree": 53325320,
+    "inodes": 60776448,
+    "inodesUsed": 36
+   },
+   "process_stats": {
+    "process_count": 1
+   },
+   "swap": {
+    "time": "2026-12-21T02:32:21Z",
+    "swapUsageBytes": 0
+   }
+  },
+  {
+   "podRef": {
+    "name": "shield-7b47c5dbd8-wj2kh",
+    "namespace": "shields-system",
+    "uid": "e749abd1-1479-4a3e-b4c6-92f8d7323ddd"
+   },
+   "startTime": "2026-12-13T21:14:51Z",
+   "containers": [
+    {
+     "name": "controller",
+     "startTime": "2026-12-13T21:14:51Z",
+     "cpu": {
+      "time": "2026-12-21T02:32:23Z",
+      "usageNanoCores": 899996,
+      "usageCoreNanoSeconds": 659770342000,
+      "psi": {
+       "full": {
+        "total": 20361105,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 20361105,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-21T02:32:23Z",
+      "availableBytes": 51990528,
+      "usageBytes": 15368192,
+      "workingSetBytes": 15118336,
+      "rssBytes": 11808768,
+      "pageFaults": 5069046,
+      "majorPageFaults": 297,
+      "psi": {
+       "full": {
+        "total": 240131,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 240131,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "io": {
+      "time": "2026-12-21T02:32:23Z",
+      "psi": {
+       "full": {
+        "total": 1346854,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 1346854,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "rootfs": {
+      "time": "2026-12-21T02:32:20Z",
+      "availableBytes": 33279610880,
+      "capacityBytes": 978870185984,
+      "usedBytes": 1814528,
+      "inodesFree": 53325320,
+      "inodes": 60776448,
+      "inodesUsed": 95
+     },
+     "logs": {
+      "time": "2026-12-21T02:32:28Z",
+      "availableBytes": 33279610880,
+      "capacityBytes": 978870185984,
+      "usedBytes": 8192,
+      "inodesFree": 53325320,
+      "inodes": 60776448,
+      "inodesUsed": 2
+     },
+     "swap": {
+      "time": "2026-12-21T02:32:23Z",
+      "swapAvailableBytes": 0,
+      "swapUsageBytes": 0
+     }
+    }
+   ],
+   "cpu": {
+    "time": "2026-12-21T02:32:21Z",
+    "usageNanoCores": 876175,
+    "usageCoreNanoSeconds": 659787569000,
+    "psi": {
+     "full": {
+      "total": 20381087,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 20381229,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-21T02:32:21Z",
+    "availableBytes": 51691520,
+    "usageBytes": 15671296,
+    "workingSetBytes": 15417344,
+    "rssBytes": 11849728,
+    "pageFaults": 5069761,
+    "majorPageFaults": 299,
+    "psi": {
+     "full": {
+      "total": 240093,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 240093,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "io": {
+    "time": "2026-12-21T02:32:21Z",
+    "psi": {
+     "full": {
+      "total": 1341525,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 1341525,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "network": {
+    "time": "2026-12-21T02:32:25Z",
+    "name": "eth0",
+    "rxBytes": 1551286237,
+    "rxErrors": 0,
+    "txBytes": 1294332817,
+    "txErrors": 0,
+    "interfaces": [
+     {
+      "name": "eth0",
+      "rxBytes": 1551286237,
+      "rxErrors": 0,
+      "txBytes": 1294332817,
+      "txErrors": 0
+     }
+    ]
+   },
+   "volume": [
+    {
+     "time": "2026-12-21T02:32:07Z",
+     "availableBytes": 33284108288,
+     "capacityBytes": 978870185984,
+     "usedBytes": 12288,
+     "inodesFree": 53325320,
+     "inodes": 60776448,
+     "inodesUsed": 5,
+     "name": "app"
+    },
+    {
+     "time": "2026-12-21T02:32:07Z",
+     "availableBytes": 67096576,
+     "capacityBytes": 67108864,
+     "usedBytes": 12288,
+     "inodesFree": 4092060,
+     "inodes": 4092069,
+     "inodesUsed": 9,
+     "name": "kube-api-access-8j6k9"
+    }
+   ],
+   "ephemeral-storage": {
+    "time": "2026-12-21T02:32:28Z",
+    "availableBytes": 33279610880,
+    "capacityBytes": 978870185984,
+    "usedBytes": 1839104,
+    "inodesFree": 53325320,
+    "inodes": 60776448,
+    "inodesUsed": 103
+   },
+   "process_stats": {
+    "process_count": 1
+   },
+   "swap": {
+    "time": "2026-12-21T02:32:21Z",
+    "swapUsageBytes": 0
+   }
+  },
+  {
+   "podRef": {
+    "name": "shield-7b47c5dbd8-zfwr4",
+    "namespace": "shields-system",
+    "uid": "6fa85f67-f853-4dc5-9759-d96509616260"
+   },
+   "startTime": "2026-12-13T21:14:51Z",
+   "containers": [
+    {
+     "name": "controller",
+     "startTime": "2026-12-13T21:14:51Z",
+     "cpu": {
+      "time": "2026-12-21T02:32:28Z",
+      "usageNanoCores": 1085784,
+      "usageCoreNanoSeconds": 660090893000,
+      "psi": {
+       "full": {
+        "total": 20346845,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 20346845,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-21T02:32:28Z",
+      "availableBytes": 54374400,
+      "usageBytes": 13295616,
+      "workingSetBytes": 12734464,
+      "rssBytes": 11816960,
+      "pageFaults": 5068755,
+      "majorPageFaults": 317,
+      "psi": {
+       "full": {
+        "total": 671834,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 671834,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "io": {
+      "time": "2026-12-21T02:32:28Z",
+      "psi": {
+       "full": {
+        "total": 925414,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 925414,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "rootfs": {
+      "time": "2026-12-21T02:32:20Z",
+      "availableBytes": 33279610880,
+      "capacityBytes": 978870185984,
+      "usedBytes": 1814528,
+      "inodesFree": 53325320,
+      "inodes": 60776448,
+      "inodesUsed": 95
+     },
+     "logs": {
+      "time": "2026-12-21T02:32:28Z",
+      "availableBytes": 33279610880,
+      "capacityBytes": 978870185984,
+      "usedBytes": 8192,
+      "inodesFree": 53325320,
+      "inodes": 60776448,
+      "inodesUsed": 2
+     },
+     "swap": {
+      "time": "2026-12-21T02:32:28Z",
+      "swapAvailableBytes": 0,
+      "swapUsageBytes": 0
+     }
+    }
+   ],
+   "cpu": {
+    "time": "2026-12-21T02:32:24Z",
+    "usageNanoCores": 1158755,
+    "usageCoreNanoSeconds": 660106547000,
+    "psi": {
+     "full": {
+      "total": 20368063,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 20368079,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-21T02:32:24Z",
+    "availableBytes": 54071296,
+    "usageBytes": 13602816,
+    "workingSetBytes": 13037568,
+    "rssBytes": 11862016,
+    "pageFaults": 5069515,
+    "majorPageFaults": 325,
+    "psi": {
+     "full": {
+      "total": 671438,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 671438,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "io": {
+    "time": "2026-12-21T02:32:24Z",
+    "psi": {
+     "full": {
+      "total": 923902,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 923902,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "network": {
+    "time": "2026-12-21T02:32:13Z",
+    "name": "eth0",
+    "rxBytes": 1551202978,
+    "rxErrors": 0,
+    "txBytes": 1294238384,
+    "txErrors": 0,
+    "interfaces": [
+     {
+      "name": "eth0",
+      "rxBytes": 1551202978,
+      "rxErrors": 0,
+      "txBytes": 1294238384,
+      "txErrors": 0
+     }
+    ]
+   },
+   "volume": [
+    {
+     "time": "2026-12-21T02:32:11Z",
+     "availableBytes": 33283452928,
+     "capacityBytes": 978870185984,
+     "usedBytes": 12288,
+     "inodesFree": 53325320,
+     "inodes": 60776448,
+     "inodesUsed": 5,
+     "name": "app"
+    },
+    {
+     "time": "2026-12-21T02:32:11Z",
+     "availableBytes": 67096576,
+     "capacityBytes": 67108864,
+     "usedBytes": 12288,
+     "inodesFree": 4092060,
+     "inodes": 4092069,
+     "inodesUsed": 9,
+     "name": "kube-api-access-8pb8n"
+    }
+   ],
+   "ephemeral-storage": {
+    "time": "2026-12-21T02:32:28Z",
+    "availableBytes": 33279610880,
+    "capacityBytes": 978870185984,
+    "usedBytes": 1839104,
+    "inodesFree": 53325320,
+    "inodes": 60776448,
+    "inodesUsed": 103
+   },
+   "process_stats": {
+    "process_count": 1
+   },
+   "swap": {
+    "time": "2026-12-21T02:32:24Z",
+    "swapUsageBytes": 0
+   }
+  },
+  {
+   "podRef": {
+    "name": "coredns-5c9d8dc974-mkfzh",
+    "namespace": "kube-system",
+    "uid": "71687242-6cd7-4b33-8444-edad1c70a19d"
+   },
+   "startTime": "2026-12-18T21:37:20Z",
+   "containers": [
+    {
+     "name": "coredns",
+     "startTime": "2026-12-18T21:37:21Z",
+     "cpu": {
+      "time": "2026-12-21T02:32:13Z",
+      "usageNanoCores": 898561,
+      "usageCoreNanoSeconds": 179823169000,
+      "psi": {
+       "full": {
+        "total": 21004713,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 23728905,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-21T02:32:13Z",
+      "availableBytes": 147877888,
+      "usageBytes": 31043584,
+      "workingSetBytes": 30380032,
+      "rssBytes": 24420352,
+      "pageFaults": 55192,
+      "majorPageFaults": 5822,
+      "psi": {
+       "full": {
+        "total": 251016,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 252704,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "io": {
+      "time": "2026-12-21T02:32:13Z",
+      "psi": {
+       "full": {
+        "total": 2675782,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 2683980,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "rootfs": {
+      "time": "2026-12-21T02:32:20Z",
+      "availableBytes": 33279610880,
+      "capacityBytes": 978870185984,
+      "usedBytes": 45056,
+      "inodesFree": 53325320,
+      "inodes": 60776448,
+      "inodesUsed": 13
+     },
+     "logs": {
+      "time": "2026-12-21T02:32:28Z",
+      "availableBytes": 33279610880,
+      "capacityBytes": 978870185984,
+      "usedBytes": 4096,
+      "inodesFree": 53325320,
+      "inodes": 60776448,
+      "inodesUsed": 1
+     },
+     "swap": {
+      "time": "2026-12-21T02:32:13Z",
+      "swapAvailableBytes": 0,
+      "swapUsageBytes": 0
+     }
+    }
+   ],
+   "cpu": {
+    "time": "2026-12-21T02:32:17Z",
+    "usageNanoCores": 930125,
+    "usageCoreNanoSeconds": 179864126000,
+    "psi": {
+     "full": {
+      "total": 20918681,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 23664962,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-21T02:32:17Z",
+    "availableBytes": 147283968,
+    "usageBytes": 31637504,
+    "workingSetBytes": 30973952,
+    "rssBytes": 24481792,
+    "pageFaults": 56316,
+    "majorPageFaults": 5822,
+    "psi": {
+     "full": {
+      "total": 251192,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 252881,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "io": {
+    "time": "2026-12-21T02:32:17Z",
+    "psi": {
+     "full": {
+      "total": 2667988,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 2676271,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "network": {
+    "time": "2026-12-21T02:32:22Z",
+    "name": "eth0",
+    "rxBytes": 78945964,
+    "rxErrors": 0,
+    "txBytes": 127502205,
+    "txErrors": 0,
+    "interfaces": [
+     {
+      "name": "eth0",
+      "rxBytes": 78945964,
+      "rxErrors": 0,
+      "txBytes": 127502205,
+      "txErrors": 0
+     }
+    ]
+   },
+   "volume": [
+    {
+     "time": "2026-12-21T02:31:18Z",
+     "availableBytes": 33259167744,
+     "capacityBytes": 978870185984,
+     "usedBytes": 12288,
+     "inodesFree": 53325240,
+     "inodes": 60776448,
+     "inodesUsed": 5,
+     "name": "config-volume"
+    },
+    {
+     "time": "2026-12-21T02:31:18Z",
+     "availableBytes": 178245632,
+     "capacityBytes": 178257920,
+     "usedBytes": 12288,
+     "inodesFree": 4092060,
+     "inodes": 4092069,
+     "inodesUsed": 9,
+     "name": "kube-api-access-wt8dg"
+    }
+   ],
+   "ephemeral-storage": {
+    "time": "2026-12-21T02:32:28Z",
+    "availableBytes": 33279610880,
+    "capacityBytes": 978870185984,
+    "usedBytes": 65536,
+    "inodesFree": 53325320,
+    "inodes": 60776448,
+    "inodesUsed": 20
+   },
+   "process_stats": {
+    "process_count": 1
+   },
+   "swap": {
+    "time": "2026-12-21T02:32:17Z",
+    "swapUsageBytes": 0
+   }
+  },
+  {
+   "podRef": {
+    "name": "kindnet-qhdrd",
+    "namespace": "kube-system",
+    "uid": "84ea253a-3d96-47ec-a4af-3b47796259ea"
+   },
+   "startTime": "2026-12-13T21:14:51Z",
+   "containers": [
+    {
+     "name": "kindnet-cni",
+     "startTime": "2026-12-13T21:14:52Z",
+     "cpu": {
+      "time": "2026-12-21T02:32:19Z",
+      "usageNanoCores": 178481,
+      "usageCoreNanoSeconds": 147492982000,
+      "psi": {
+       "full": {
+        "total": 4093556,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 4806418,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "memory": {
+      "time": "2026-12-21T02:32:19Z",
+      "usageBytes": 22077440,
+      "workingSetBytes": 18227200,
+      "rssBytes": 12222464,
+      "pageFaults": 6753776,
+      "majorPageFaults": 16986,
+      "psi": {
+       "full": {
+        "total": 812567,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 822060,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "io": {
+      "time": "2026-12-21T02:32:19Z",
+      "psi": {
+       "full": {
+        "total": 4050266,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       },
+       "some": {
+        "total": 4062293,
+        "avg10": 0,
+        "avg60": 0,
+        "avg300": 0
+       }
+      }
+     },
+     "rootfs": {
+      "time": "2026-12-21T02:32:20Z",
+      "availableBytes": 33279610880,
+      "capacityBytes": 978870185984,
+      "usedBytes": 77824,
+      "inodesFree": 53325320,
+      "inodes": 60776448,
+      "inodesUsed": 27
+     },
+     "logs": {
+      "time": "2026-12-21T02:32:28Z",
+      "availableBytes": 33279610880,
+      "capacityBytes": 978870185984,
+      "usedBytes": 41684992,
+      "inodesFree": 53325320,
+      "inodes": 60776448,
+      "inodesUsed": 5
+     },
+     "swap": {
+      "time": "2026-12-21T02:32:19Z",
+      "swapAvailableBytes": 0,
+      "swapUsageBytes": 0
+     }
+    }
+   ],
+   "cpu": {
+    "time": "2026-12-21T02:32:18Z",
+    "usageNanoCores": 174189,
+    "usageCoreNanoSeconds": 147519930000,
+    "psi": {
+     "full": {
+      "total": 4087616,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 4802795,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "memory": {
+    "time": "2026-12-21T02:32:18Z",
+    "usageBytes": 22384640,
+    "workingSetBytes": 18530304,
+    "rssBytes": 12267520,
+    "pageFaults": 6754482,
+    "majorPageFaults": 16986,
+    "psi": {
+     "full": {
+      "total": 780878,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 790371,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "io": {
+    "time": "2026-12-21T02:32:18Z",
+    "psi": {
+     "full": {
+      "total": 4002940,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     },
+     "some": {
+      "total": 4014973,
+      "avg10": 0,
+      "avg60": 0,
+      "avg300": 0
+     }
+    }
+   },
+   "network": {
+    "time": "2026-12-21T02:32:17Z",
+    "name": "eth0",
+    "rxBytes": 3254001469,
+    "rxErrors": 0,
+    "txBytes": 2781626455,
+    "txErrors": 0,
+    "interfaces": [
+     {
+      "name": "eth0",
+      "rxBytes": 3254001469,
+      "rxErrors": 0,
+      "txBytes": 2781626455,
+      "txErrors": 0
+     }
+    ]
+   },
+   "volume": [
+    {
+     "time": "2026-12-21T02:32:14Z",
+     "availableBytes": 33522221056,
+     "capacityBytes": 33522233344,
+     "usedBytes": 12288,
+     "inodesFree": 4092060,
+     "inodes": 4092069,
+     "inodesUsed": 9,
+     "name": "kube-api-access-92s7v"
+    }
+   ],
+   "ephemeral-storage": {
+    "time": "2026-12-21T02:32:28Z",
+    "availableBytes": 33279610880,
+    "capacityBytes": 978870185984,
+    "usedBytes": 41766912,
+    "inodesFree": 53325320,
+    "inodes": 60776448,
+    "inodesUsed": 33
+   },
+   "process_stats": {
+    "process_count": 1
+   },
+   "swap": {
+    "time": "2026-12-21T02:32:18Z",
+    "swapUsageBytes": 0
+   }
+  }
+ ]
+}

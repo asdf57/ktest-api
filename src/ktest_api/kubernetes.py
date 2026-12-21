@@ -158,6 +158,106 @@ class K8sNode:
         return {"ready": self.ready, "boot_id": self.boot_id, "unschedulable": self.unschedulable}
 
 
+@dataclass(frozen=True)
+class ContainerUsage:
+    """The resource use of one container, from the stats summary of the kubelet."""
+
+    name: str
+    cpu_cores: float | None  # usageNanoCores / 1e9; None: the kubelet has no value yet
+    memory_bytes: int | None  # the working set (workingSetBytes); None: the kubelet has no value yet
+
+
+@dataclass(frozen=True)
+class PodUsage:
+    """The resource use of one pod and of its containers, from the stats summary of the kubelet."""
+
+    namespace: str
+    name: str
+    cpu_cores: float | None  # None: the kubelet has no value yet
+    memory_bytes: int | None  # the working set; None: the kubelet has no value yet
+    containers: list[ContainerUsage]
+
+
+@dataclass(frozen=True)
+class InterfaceUsage:
+    """The bytes that one network interface of a node received and sent, from the stats summary."""
+
+    name: str
+    rx_bytes: int | None
+    tx_bytes: int | None
+
+
+@dataclass(frozen=True)
+class NodeUsage:
+    """The resource use of a node and of its pods, from the stats summary of the kubelet. The values are
+    the last values that the kubelet measured. A value is None when the kubelet has no value yet."""
+
+    node: str
+    cpu_cores: float | None  # usageNanoCores / 1e9
+    memory_bytes: int | None  # the working set (workingSetBytes), as `kubectl top node` shows it
+    fs_used_bytes: int | None  # the root filesystem of the node
+    fs_capacity_bytes: int | None
+    interfaces: list[InterfaceUsage]  # each interface of the node that the kubelet reports
+    pods: list[PodUsage]
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the stats summary
+
+    @classmethod
+    def from_raw(cls, obj: dict[str, Any], raw: bool = False) -> "NodeUsage":
+        """The usage of a stats summary of the kubelet (GET /api/v1/nodes/<node>/proxy/stats/summary).
+        raw=True: .raw holds the summary. Else .raw is None.
+
+        Returns:
+            The NodeUsage. A missing value is None. A missing list is [].
+
+        Raises:
+            JSONError: a field has a wrong type, for example a value that is not a number."""
+        node = field_dict(obj, "stats summary", "node")
+        what = f"stats summary of {node.get('nodeName') or '?'}"
+        return cls(
+            node=str(node.get("nodeName") or ""),
+            cpu_cores=_cores(node, what),
+            memory_bytes=_bytes(node, what, "memory", "workingSetBytes"),
+            fs_used_bytes=_bytes(node, what, "fs", "usedBytes"),
+            fs_capacity_bytes=_bytes(node, what, "fs", "capacityBytes"),
+            interfaces=[
+                InterfaceUsage(str(i.get("name") or ""), _bytes(i, what, "rxBytes"), _bytes(i, what, "txBytes"))
+                for i in field_list(node, what, "network", "interfaces")
+            ],
+            pods=[_pod_usage(p, what) for p in field_list(obj, what, "pods")],
+            raw=raw_data(raw, obj),
+        )
+
+
+def _pod_usage(pod: dict[str, Any], what: str) -> PodUsage:
+    """Returns the PodUsage of one pod of a stats summary. what names the summary in an error. Raises
+    JSONError if a field has a wrong type."""
+    ref = field_dict(pod, what, "podRef")
+    return PodUsage(
+        namespace=str(ref.get("namespace") or ""),
+        name=str(ref.get("name") or ""),
+        cpu_cores=_cores(pod, what),
+        memory_bytes=_bytes(pod, what, "memory", "workingSetBytes"),
+        containers=[
+            ContainerUsage(str(c.get("name") or ""), _cores(c, what), _bytes(c, what, "memory", "workingSetBytes"))
+            for c in field_list(pod, what, "containers")
+        ],
+    )
+
+
+def _cores(stats: dict[str, Any], what: str) -> float | None:
+    """Returns cpu.usageNanoCores of a part of a stats summary as cores, or None if it is missing. Raises
+    JSONError if it is not a whole number."""
+    nanos = _bytes(stats, what, "cpu", "usageNanoCores")
+    return nanos / 1e9 if nanos is not None else None
+
+
+def _bytes(stats: dict[str, Any], what: str, *path: str) -> int | None:
+    """Returns the count at the path of a part of a stats summary, or None if it is missing. Raises
+    JSONError if a part of the path is not an object, or the value is not a whole number."""
+    value = field_dict(stats, what, *path[:-1]).get(path[-1])
+    return field_int(value, what, ".".join(path)) if value is not None else None
+
+
 @dataclass
 class Workload:
     """A Deployment, StatefulSet or DaemonSet as the API shows it: the pod counts of its rollout. A count
@@ -844,6 +944,37 @@ class Kubernetes:
             WaitTimeout: the API does not answer in 60 s."""
         obj = self.get("v1", "Node", name_of(node))
         return K8sNode.from_raw(obj, raw) if obj is not None else None
+
+    def usage(self, node: "Node | str", raw: bool = False) -> NodeUsage | None:
+        """The resource use of a node and of its pods: the CPU, the memory, the root filesystem and the
+        network. The kubelet measures it. The method reads the stats summary of the kubelet through the API
+        server: the fixed request GET /api/v1/nodes/<node>/proxy/stats/summary.
+        - The caller gives only the node. The path is fixed.
+        - It needs no metrics-server. It works with each Kubernetes version since 1.23.
+        - Limits.read_only allows this one proxy request. Limits.kinds must have the kind Node.
+        raw=True: .raw holds the summary as the kubelet sent it (it can be large). Else .raw is None.
+
+        Returns:
+            The NodeUsage, or None if the node is not in the API: the API answers 404, and a second read
+            finds no Node object.
+
+        Raises:
+            Refused: Limits.kinds does not have the kind Node. Nothing is sent.
+            InvalidValue: the node name has a wrong form.
+            KubeNotFound: the API answers 404, but the node exists.
+            KubeError: the API does not know the kind, or refuses the call (a StatusError with .code), for
+                example 503 when the kubelet does not answer.
+            JSONError: the answer is not a JSON object, or a field has a wrong type.
+            Unreachable: the API does not answer.
+            WaitTimeout: the API does not answer in 60 s."""
+        name = _values.object_name(name_of(node))
+        try:
+            found = self._api.node_stats(Deadline(), name)
+        except KubeNotFound:
+            if self.get("v1", "Node", name) is None:
+                return None
+            raise
+        return NodeUsage.from_raw(found, raw)
 
     def nodes(self, limit: int | None = None, raw: bool = False) -> Items[K8sNode]:
         """The Node objects of each node in the API. With limit, the API sends at most limit nodes: the

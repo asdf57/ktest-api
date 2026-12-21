@@ -33,7 +33,7 @@ from ktest_api import (
     shields,
     systemd,
 )
-from ktest_api.kubernetes import Event, K8sNode, Workload
+from ktest_api.kubernetes import Event, K8sNode, NodeUsage, Workload
 from ktest_api.device import Mlx
 from ktest_api.shields import Shield, Shields
 
@@ -74,6 +74,7 @@ RUNNING = {**POD_OBJ, "status": {"phase": "Running", "containerStatuses": [{"rea
 NODE_OBJ = {"metadata": {"name": "w1"}, "spec": {}, "status": {}}
 DEPLOY = {"kind": "Deployment", "metadata": {"name": "web", "namespace": "n"}, "spec": {"replicas": 1}}
 EVENT = {"metadata": {"name": "e", "namespace": "n"}, "type": "Normal", "involvedObject": {"kind": "Pod"}}
+USAGE = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "stats-summary-1.23.json").read_text())
 SHIELD = {"metadata": {"name": "s", "namespace": "n"}, "spec": {"protect": True}, "status": {"protected": True}}
 LINK = json.loads(IP_ADDR)[0]
 ENTRY = {"MESSAGE": "Oops: x", "__MONOTONIC_TIMESTAMP": "2000000", "__REALTIME_TIMESTAMP": "5000000"}
@@ -217,6 +218,8 @@ CASES: dict[str, RawCase] = {
         RUNNING,
     ),
     "Kubernetes.node": RawCase(lambda e, raw: e.p.k8s.node("w1", raw=raw), k8s(get=NODE_OBJ), NODE_OBJ),
+    "NodeUsage.from_raw": RawCase(lambda e, raw: NodeUsage.from_raw(USAGE, raw), {}, USAGE),
+    "Kubernetes.usage": RawCase(lambda e, raw: e.p.k8s.usage("w1", raw=raw), {"k8s_node_stats": USAGE}, USAGE),
     "Kubernetes.nodes": RawCase(lambda e, raw: e.p.k8s.nodes(raw=raw), k8s([NODE_OBJ]), NODE_OBJ),
     "Kubernetes.workload": RawCase(
         lambda e, raw: e.p.k8s.workload("Deployment", "web", "n", raw=raw), k8s(get=DEPLOY), DEPLOY

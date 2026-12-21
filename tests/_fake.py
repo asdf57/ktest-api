@@ -53,7 +53,7 @@ class FakeSSH:
 
 class FakeKube:
     """The Kubernetes client: "k8s_get", "k8s_list", "k8s_apply", "k8s_patch", "k8s_delete", "k8s_logs",
-    "k8s_version"."""
+    "k8s_node_stats", "k8s_version"."""
 
     host = "https://fake"
 
@@ -90,6 +90,13 @@ class FakeKube:
 
     def delete(self, _deadline: Deadline, ref: Ref, wait: float, _progress: Any = None) -> None:
         self.fake.handle("k8s_delete", **_ref(ref), wait=wait)
+
+    def node_stats(self, _deadline: Deadline, node: str) -> Any:
+        """The answer of "k8s_node_stats": the stats summary. None gives a 404, as for a node that is not there."""
+        found = self.fake.handle("k8s_node_stats", None, node=node)
+        if found is None:
+            raise KubeNotFound(404, "NotFound", f'nodes "{node}" not found')
+        return found
 
     def server_version(self, _deadline: Deadline) -> str:
         return str(self.fake.handle("k8s_version", "v1.31.0"))

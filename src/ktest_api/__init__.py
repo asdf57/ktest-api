@@ -27,7 +27,19 @@ logging.basicConfig(level=logging.INFO).
 
 from ._util import Duration, seconds
 from .ansible import Ansible, InventoryEntry
-from .kubernetes import Event, K8sNode, Kubernetes, NodeCondition, Pod, Taint, Workload
+from .kubernetes import (
+    ContainerUsage,
+    Event,
+    InterfaceUsage,
+    K8sNode,
+    Kubernetes,
+    NodeCondition,
+    NodeUsage,
+    Pod,
+    PodUsage,
+    Taint,
+    Workload,
+)
 from .journal import KERNEL_PROBLEMS, Journal, JournalBoot, JournalEntry, NodeJournal
 from .node import (
     Certificate,
@@ -100,6 +112,7 @@ __all__ = [
     "KernelCmdline",
     "CommandFailed",
     "ConcourseError",
+    "ContainerUsage",
     "DebError",
     "Device",
     "DevlinkInfo",
@@ -116,6 +129,7 @@ __all__ = [
     "Handle",
     "Items",
     "Interface",
+    "InterfaceUsage",
     "InvalidValue",
     "InventoryEntry",
     "InventoryHost",
@@ -141,11 +155,13 @@ __all__ = [
     "NodeCondition",
     "NodeGroup",
     "NodeJournal",
+    "NodeUsage",
     "NotFound",
     "Nodes",
     "OsbError",
     "Platform",
     "Pod",
+    "PodUsage",
     "ProbeResult",
     "Process",
     "Qdisc",

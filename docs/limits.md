@@ -161,7 +161,7 @@ api = ktest_api.Platform(limits=limits)
 
 | Field | Where | Effect |
 |-------|-------|--------|
-| `read_only` | each named write action; each Kubernetes request | Refuses each write action of Kubernetes, of a node and of Ansible (see [Read-only](#read-only)). Refuses each Kubernetes request other than GET, and a GET of `exec`, `attach`, `portforward` and `proxy`. |
+| `read_only` | each named write action; each Kubernetes request | Refuses each write action of Kubernetes, of a node and of Ansible (see [Read-only](#read-only)). Refuses each Kubernetes request other than GET, and a GET of `exec`, `attach`, `portforward` and `proxy` (except the stats summary of `k8s.usage()`). |
 | `kinds` | each Kubernetes request for an object | Refuses each other kind. A pod log is of the kind `Pod`. |
 | `allowed_file_paths` | `node.file()`, `node.pull()` | Reads only a path that matches a pattern (see below). |
 | `allowed_certificate_paths` | `node.certificate()` | Reads only a path that matches a pattern (see below). |
@@ -220,6 +220,8 @@ These actions are refused:
 The Kubernetes client also checks each request.
 It refuses each method other than GET.
 It refuses a GET of the subresources `exec`, `attach`, `portforward` and `proxy`.
+It allows one proxy request: `GET /api/v1/nodes/<node>/proxy/stats/summary` of `k8s.usage()`.
+The kubelet only reads for it.
 This message has the form `<method> <path>: the limits refuse it (read_only)`.
 
 These calls are not covered:
