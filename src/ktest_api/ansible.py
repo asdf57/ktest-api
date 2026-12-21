@@ -162,11 +162,11 @@ def parse_group_vars(listing: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Read the vars of each group from the output of `ansible-inventory --list --export`.
 
     Returns:
-        {group: {var: value}}. A group with no vars has {}.
+        {group: {var: value}}. A group with no vars has {}. A null group (list_inventory allows it) has {}.
 
     Raises:
         Nothing for an output that ansible-inventory gives (list_inventory checks its form)."""
-    return {group: dict(data.get("vars") or {}) for group, data in listing.items() if group != "_meta"}
+    return {group: dict((data or {}).get("vars") or {}) for group, data in listing.items() if group != "_meta"}
 
 
 def parse_inventory(listing: dict[str, Any]) -> dict[str, InventoryEntry]:

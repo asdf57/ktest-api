@@ -1,12 +1,15 @@
 """The Kubernetes client below the fakes: its errors keep the code and the reason of the API, and a
 delete that waits too long raises WaitTimeout."""
 
+from typing import Any
 from unittest import mock
 
 import pytest
+from _fake import SDKTestCase
 
 from ktest_api import Items, JSONError, KubeNotFound, Limits, StatusError, Unreachable, WaitTimeout
-from ktest_api._kube import Client, Ref, _Mapping, _status_error, has_more
+from ktest_api._inventory import Node as SiteNode
+from ktest_api._kube import Client, Ref, _Mapping, _status_error, has_more, pod_state
 from ktest_api._proc import Deadline
 
 REF = Ref("v1", "Pod", "x", "n")
@@ -80,3 +83,24 @@ def test_items_is_a_list_with_truncated() -> None:
     items = Items([1, 2], truncated=True)
     assert items == [1, 2] and items.truncated
     assert not Items().truncated
+
+
+class PodStateTest(SDKTestCase):
+    def test_a_pod_of_a_wrong_form_raises_json_error(self) -> None:
+        bad: list[Any] = [
+            "x",
+            {"status": {"containerStatuses": ["x"]}},
+            {"status": {"containerStatuses": [{"state": "running"}]}},
+            {"status": {"phase": "Running", "conditions": "Ready"}},
+            {"metadata": ["x"]},
+        ]
+        for pod in bad:
+            with self.subTest(pod=pod), self.assertRaises(JSONError):
+                pod_state(pod)
+
+    def test_pods_settled_puts_the_json_error_in_the_state(self) -> None:
+        self.answer("node_list", [SiteNode("w1", "10.0.0.1", in_cluster=True)])
+        self.answer("k8s_list", [{"metadata": {"name": "p"}, "status": {"containerStatuses": [None, "x"]}}])
+        res = self.t.wait.pods_settled("w1", timeout=0.05, interval=0.01, check=False)
+        self.assertFalse(res.ok)
+        self.assertIn("is not an object", res.state["error"])

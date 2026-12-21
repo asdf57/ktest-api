@@ -18,7 +18,7 @@ from kubernetes import config as kube_config
 from kubernetes.client.exceptions import ApiException
 from kubernetes.config.config_exception import ConfigException
 
-from ._json import loads_dict
+from ._json import api_object, field_dict, field_list, loads_dict
 from ._proc import Deadline
 from ._util import PROGRESS_EVERY, progress_line
 from .errors import (
@@ -519,33 +519,34 @@ def has_more(listing: JSON) -> bool:
 
 
 def pod_states(items: Iterable[JSON]) -> list[PodState]:
-    """Returns the short state of each pod object, as in the STATUS column of kubectl. Raises nothing
-    for objects of the API (a field of another type raises AttributeError)."""
+    """Returns the short state of each pod object, as in the STATUS column of kubectl. Raises JSONError
+    if a pod or a field of a pod has a wrong type."""
     out = []
     for p in items:
         state, settled = pod_state(p)
-        meta = p.get("metadata") or {}
+        meta = field_dict(p, "Pod", "metadata")
         out.append(PodState(str(meta.get("namespace") or ""), str(meta.get("name") or ""), state, settled))
     return out
 
 
 def pod_state(p: JSON) -> tuple[str, bool]:
     """Returns a short state as in the STATUS column of kubectl, and True if the pod is settled. A
-    settled pod is running and ready, or finished, and has no deletionTimestamp. Raises nothing for an
-    object of the API (a field of another type raises AttributeError)."""
-    meta, status = p.get("metadata") or {}, p.get("status") or {}
+    settled pod is running and ready, or finished, and has no deletionTimestamp. Raises JSONError if the
+    pod is not an object, or a field that the state needs has a wrong type."""
+    p, what = api_object(p, "Pod")
+    meta, status = field_dict(p, what, "metadata"), field_dict(p, what, "status")
     if meta.get("deletionTimestamp"):
         return "Terminating", False
-    for s in [*(status.get("initContainerStatuses") or []), *(status.get("containerStatuses") or [])]:
-        waiting = (s.get("state") or {}).get("waiting")
-        reason = (waiting or {}).get("reason")
+    statuses = [*field_list(status, what, "initContainerStatuses"), *field_list(status, what, "containerStatuses")]
+    for s in statuses:
+        reason = field_dict(s, what, "state", "waiting").get("reason")
         if reason:
             return str(reason), False
     phase = str(status.get("phase") or "")
     if phase in ("Succeeded", "Failed"):
         return phase, True
     if phase == "Running":
-        for cond in status.get("conditions") or []:
+        for cond in field_list(status, what, "conditions"):
             if cond.get("type") == "Ready" and cond.get("status") == "True":
                 return "Running", True
         return "NotReady", False

@@ -3,6 +3,7 @@
 import json
 import unittest
 
+from ktest_api import JSONError
 from ktest_api.net import parse_filter, parse_qdisc
 
 QDISCS = (
@@ -34,6 +35,12 @@ class TcTest(unittest.TestCase):
     def test_an_old_tc_with_fewer_fields(self) -> None:
         f = parse_filter({"kind": "u32", "options": {"in_hw": True}}, "egress")
         self.assertEqual((f.pref, f.chain, f.handle, f.in_hw, f.actions), (0, 0, None, True, []))
+
+    def test_options_that_are_not_an_object_raise_json_error(self) -> None:
+        with self.assertRaisesRegex(JSONError, "options is not a dict"):
+            parse_qdisc({"kind": "netem", "options": "delay 10ms"})
+        with self.assertRaisesRegex(JSONError, "options is not a dict"):
+            parse_filter({"kind": "u32", "options": ["x"]}, "egress")
 
 
 if __name__ == "__main__":

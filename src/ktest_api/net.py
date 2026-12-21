@@ -927,7 +927,8 @@ class NetNS:
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: tc fails for another cause (also tc filter show for a device that is deleted
                 after tc qdisc show), or (in a pod) crictl fails.
-            JSONError: the output of tc is not JSON, or (in a pod) the output of crictl has a wrong form.
+            JSONError: the output of tc is not JSON or has a wrong form, or (in a pod) the output of crictl
+                has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         argv = ["tc", "-j", "-s", "-d", "qdisc", "show", "dev", _values.ifname(ifname)]
@@ -1598,12 +1599,12 @@ def parse_qdisc(obj: dict[str, Any], raw: bool = False) -> "Qdisc":
         The Qdisc. A field that tc does not show has its empty value.
 
     Raises:
-        Nothing."""
+        JSONError: options is not an object."""
     return Qdisc(
         kind=str(obj.get("kind") or ""),
         handle=str(obj.get("handle") or ""),
         parent="root" if obj.get("root") else str(obj.get("parent") or ""),
-        options=dict(obj.get("options") or {}),
+        options=dict(field_dict(obj, "tc qdisc", "options")),
         bytes=_int(obj.get("bytes")),
         packets=_int(obj.get("packets")),
         drops=_int(obj.get("drops")),
@@ -1621,8 +1622,8 @@ def parse_filter(obj: dict[str, Any], direction: str, raw: bool = False) -> "TcF
         The TcFilter. A field that tc does not show has its empty value.
 
     Raises:
-        Nothing."""
-    options = dict(obj.get("options") or {})
+        JSONError: options is not an object."""
+    options = dict(field_dict(obj, "tc filter", "options"))
     handle = options.get("handle")
     return TcFilter(
         direction=direction,

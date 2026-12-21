@@ -119,6 +119,9 @@ class AnsibleTest(unittest.TestCase):
         self.assertEqual(got["workers"], {"port": 8080, "tpl": "{{ port }}-x"})  # not merged, not rendered
         self.assertEqual(got["all"], {"site_wide": True})
 
+    def test_a_null_group_has_no_vars(self) -> None:
+        self.assertEqual(parse_group_vars({"empty": None, "g": {"vars": {"a": 1}}}), {"empty": {}, "g": {"a": 1}})
+
 
 if __name__ == "__main__":
     unittest.main()

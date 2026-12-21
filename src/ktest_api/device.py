@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from . import _values
-from ._json import dig, items
+from ._json import dig, field_dict, field_list, items
 from ._util import Duration, path_not_there, raw_data
 from .errors import CommandFailed, JSONError, NotFound
 
@@ -324,13 +324,14 @@ class Device:
         Returns:
             The parameters. The list is empty if the driver has none, if the driver has no devlink
             instance for the device, or if the device is not on the PCI bus (nothing runs). The list is
-            also empty if the output of devlink has no "param" object.
+            also empty if the output of devlink has no "param" object, or no item for the device.
 
         Raises:
             NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
             CommandFailed: devlink fails or is not installed, or `stat` fails.
-            JSONError: the output of devlink has a wrong form.
+            JSONError: the output of devlink has a wrong form: "param" is not an object, the item of the
+                device is not a list, or a parameter is not an object.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         handle = self._devlink_handle()
@@ -340,11 +341,12 @@ class Device:
         # not supported by kernel for this command"). The dump has the same form, by handle.
         argv = ["devlink", "-j", "dev", "param", "show"]
         res = run_on_device(self.node, argv, self._path(), f"the device {self.address}")
-        params = res.json().get("param")
-        if not isinstance(params, dict) or handle not in params:
+        what = f"{self.node.name}: {shlex.join(argv)}"
+        params = field_dict(res.json(), what, "param")
+        if handle not in params:
             raise_if_gone(self.node, self._path(), f"the device {self.address}")
             return []
-        return [parse_devlink_param(p, raw) for p in items(params, handle)]
+        return [parse_devlink_param(p, raw) for p in field_list(params, what, handle)]
 
     def mlx(self) -> "Mlx | None":
         """The Mellanox questions of the device.

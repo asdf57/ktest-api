@@ -7,7 +7,7 @@ from typing import Any, override
 
 from _fake import SDKTestCase
 
-from ktest_api import CommandFailed, NotFound, Result, VfCount
+from ktest_api import CommandFailed, JSONError, NotFound, Result, VfCount
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.device import Device, Mlx, parse_devlink_param, parse_mstconfig
 
@@ -294,6 +294,17 @@ class NicTest(SDKTestCase):
         self.exec.table["stat -L"] = Result(1, "", "stat: cannot statx: No such file or directory", 0.0)
         with self.assertRaisesRegex(NotFound, "does not exist any more"):
             pf.devlink_params()
+
+    def test_devlink_params_of_a_wrong_form_raise_json_error(self) -> None:
+        pf = self.node.devices()[0]
+        for dump in (
+            {"param": ["x"]},
+            {"param": {"pci/0000:3b:00.0": {"name": "x"}}},
+            {"param": {"pci/0000:3b:00.0": ["x"]}},
+        ):
+            self.exec.table["devlink -j dev param show"] = ok(json.dumps(dump))
+            with self.subTest(dump=dump), self.assertRaises(JSONError):
+                pf.devlink_params()
 
     def test_devices_and_roles(self) -> None:
         devices = self.node.devices()
