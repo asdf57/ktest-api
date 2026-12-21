@@ -51,7 +51,7 @@ from ktest_api.ansible import Ansible, InventoryEntry
 from ktest_api.concourse import Concourse, LogLines
 from ktest_api.deb import Package, Repository
 from ktest_api.device import Device, Mlx
-from ktest_api.kubernetes import Event, K8sNode, KubeletConfig, NodeUsage, ServiceEndpoints, Workload
+from ktest_api.kubernetes import Event, Health, K8sNode, KubeletConfig, NodeUsage, ServiceEndpoints, Workload
 from ktest_api.net import NetNS, NftRuleset, TcState
 from ktest_api.node import parse_cmdline
 from ktest_api.osb import Osb
@@ -603,6 +603,15 @@ CONTRACT: dict[str, Entry] = {
         failure=Case(lambda e: e.p.k8s.service_endpoints("n", "x"), {"k8s_get": refused()}, StatusError),
         corrupt=Case(lambda e: e.p.k8s.service_endpoints("n", "x"), {"k8s_get": {"spec": {"ports": "x"}}}, JSONError),
         bad=Case(lambda e: e.p.k8s.service_endpoints("n", "x,y"), expect=InvalidValue),
+    ),
+    "Kubernetes.health": Entry(
+        "question",
+        failure=Case(lambda e: e.p.k8s.health(), {"k8s_health": refused()}, StatusError),
+        corrupt=Case(lambda e: e.p.k8s.health(), {"k8s_health": (False, "[-]\n")}, JSONError),
+        static="the API server has readyz and livez since Kubernetes 1.16: no missing case",
+    ),
+    "Health.from_raw": Entry(
+        "other", corrupt=Case(lambda e: Health.from_raw(True, "[+]etcd\n", True, ""), expect=JSONError)
     ),
     "Kubernetes.kubelet_config": Entry(
         "question",

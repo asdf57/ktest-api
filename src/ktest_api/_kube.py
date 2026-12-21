@@ -111,6 +111,9 @@ NODE_STATS = "proxy/stats/summary"
 NODE_CONFIGZ = "proxy/configz"
 NODE_PROXY_PATHS = (NODE_STATS, NODE_CONFIGZ)
 
+# The health endpoints of the API server (k8s.health()).
+HEALTH_ENDPOINTS = ("readyz", "livez")
+
 
 def refused_read_only(method: str, path: str) -> bool:
     """Tell if a read-only client refuses the request: a method other than GET, or a GET of a
@@ -185,6 +188,22 @@ class Client:
         KubeNotFound for the code 404. Raises Unreachable if the API does not answer (connection, DNS,
         TLS), and WaitTimeout if the deadline ends before or during the call. The deadline is at most
         Limits.max_seconds: each request comes here, so this is the one cap for the API."""
+        code, data = self._send(deadline, method, path, query, body, content_type)
+        if code >= 400:
+            raise _status_error(code, data)
+        return data
+
+    def _send(
+        self,
+        deadline: Deadline,
+        method: str,
+        path: str,
+        query: dict[str, str] | None = None,
+        body: Any = None,
+        content_type: str = "application/json",
+    ) -> tuple[int, bytes]:
+        """Do one API call. Returns the HTTP code and the body of the answer, also for an error code.
+        Raises Refused, Unreachable and WaitTimeout as request_bytes() does."""
         deadline = deadline.capped(self.limits.max_seconds)
         if self.limits.read_only and refused_read_only(method, path):
             raise Refused(f"{method} {path}: the limits refuse it (read_only)")
@@ -215,16 +234,13 @@ class Client:
         except ApiException as e:
             if not e.status:
                 raise Unreachable(f'{method.title()} "{self.host}{path}": {e}') from e
-            body = e.body if isinstance(e.body, bytes) else str(e.body or e.reason or "").encode()
-            raise _status_error(e.status, body) from e
+            return int(e.status), e.body if isinstance(e.body, bytes) else str(e.body or e.reason or "").encode()
         except (urllib3.exceptions.HTTPError, OSError) as e:
             what = f'{method.title()} "{self.host}{path}"'
             if deadline.expired() or isinstance(e, (TimeoutError, urllib3.exceptions.TimeoutError)):
                 raise WaitTimeout(f"{what}: an answer", WaitResult(False, time.monotonic() - start, str(e))) from e
             raise Unreachable(f"{what}: {e}") from e
-        if resp.status >= 400:
-            raise _status_error(resp.status, data)
-        return data
+        return int(resp.status), data
 
     # --- discovery ---
 
@@ -469,6 +485,18 @@ class Client:
         if found is None:
             raise JSONError(f"GET {path} of the node {node}: the answer is empty")
         return found
+
+    def health(self, deadline: Deadline, endpoint: str) -> tuple[bool, str]:
+        """Returns the answer of a health endpoint of the API server: GET /<endpoint>?verbose. The bool is
+        True for the code 200 and False for 500 (a check fails). The text has one line for each check.
+        Raises InvalidValue if endpoint is not "readyz" or "livez". Raises StatusError for another error
+        code, and Refused, Unreachable and WaitTimeout as request_bytes() does."""
+        if endpoint not in HEALTH_ENDPOINTS:
+            raise InvalidValue(f"{endpoint!r} is not a health endpoint: give one of {', '.join(HEALTH_ENDPOINTS)}")
+        code, data = self._send(deadline, "GET", f"/{endpoint}", {"verbose": "true"})
+        if code not in (200, 500):
+            raise _status_error(code, data)
+        return code == 200, data.decode(errors="replace")
 
     def server_version(self, deadline: Deadline) -> str:
         """Returns the gitVersion of the API server, or "" if the answer has none. Raises StatusError,

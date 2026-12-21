@@ -187,7 +187,7 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 
 `api.k8s` has these calls: `version`, `apply`, `get`, `list`, `pods`, `running_pods`, `logs`,
 `log_lines`, `namespace`, `label`, `annotate`, `patch`, `delete`, `scale`, `rollout_restart`, `cordon`,
-`uncordon`, `node`, `nodes`, `usage`, `kubelet_config`, `service_endpoints`, `workload`, `workloads`, `events`.
+`uncordon`, `node`, `nodes`, `usage`, `kubelet_config`, `health`, `service_endpoints`, `workload`, `workloads`, `events`.
 
 `api.k8s.node(node)` and `api.k8s.nodes()` give the Node object of the API as a typed `K8sNode`.
 
@@ -203,6 +203,15 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 - A field that the kubelet did not report yet is empty.
 
 `api.k8s.usage(node)` gives the resource use of a node and of its pods as a `NodeUsage`.
+
+`api.k8s.health()` gives the health of the API server as a `Health`.
+
+- The requests are fixed: `GET /readyz?verbose` and `GET /livez?verbose`.
+- `ready` is `True` if readyz answers 200. `live` is `True` if livez answers 200.
+- A failed check is an answer, not an error: the endpoint answers 500, and `ready` or `live` is `False`.
+- `checks` has each `HealthCheck`: `endpoint`, `name`, `ok` and `reason`.
+  The API server sends `reason withheld` for most failed checks. Its log has the cause.
+- It works with each Kubernetes version since 1.23. `read_only` allows the requests.
 
 `api.k8s.kubelet_config(node)` gives the configuration that the kubelet of a node uses now, as a `KubeletConfig`.
 

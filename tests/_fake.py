@@ -53,7 +53,7 @@ class FakeSSH:
 
 class FakeKube:
     """The Kubernetes client: "k8s_get", "k8s_list", "k8s_apply", "k8s_patch", "k8s_delete", "k8s_logs",
-    "k8s_node_proxy", "k8s_version"."""
+    "k8s_node_proxy", "k8s_health", "k8s_version"."""
 
     host = "https://fake"
 
@@ -98,6 +98,13 @@ class FakeKube:
         if found is None:
             raise KubeNotFound(404, "NotFound", f'nodes "{node}" not found')
         return found
+
+    def health(self, _deadline: Deadline, endpoint: str) -> tuple[bool, str]:
+        """The answer of "k8s_health": (True for 200, the text). The default is a healthy API server."""
+        ready, text = self.fake.handle(
+            "k8s_health", (True, f"[+]ping ok\n{endpoint} check passed\n"), endpoint=endpoint
+        )
+        return bool(ready), str(text)
 
     def server_version(self, _deadline: Deadline) -> str:
         return str(self.fake.handle("k8s_version", "v1.31.0"))

@@ -43,6 +43,7 @@ COMPUTED = {
     "NftTable",  # a part of NftRuleset: NftRuleset.raw is the output of nft
     "NftChain",
     "NftRule",
+    "HealthCheck",  # a part of Health: Health.raw is the text of readyz and livez
     "Target",
     "TcState",
     "VfCount",

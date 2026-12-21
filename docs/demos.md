@@ -48,6 +48,7 @@ These demos change nothing:
 | `unit_timeline.py` | each unit that started in this boot, in the order of its start |
 | `node_facts.py` | the facts of each node (`node.facts()`: the OS, the CPUs, the memory, the clock), the API and the journal |
 | `node_usage.py` | the CPU and the memory of each node and its busiest pods (`k8s.usage()`), with the allocatable values of the API |
+| `api_health.py` | the health of the API server: readyz, livez and each check that fails (`k8s.health()`) |
 | `kubelet_config.py` | the kubelet configuration of each node, and the fields that are not the same on all nodes (`k8s.kubelet_config()`) |
 | `service_endpoints.py` | the Services of a namespace and their endpoints that are not ready (`k8s.service_endpoints()`) |
 | `vxlan.py` | the VXLAN interfaces of each node, their FDB and their neighbor entries |

@@ -34,7 +34,7 @@ from ktest_api import (
 from ktest_api import device as device_module
 from ktest_api import osb as osb_module
 from ktest_api.device import Mlx
-from ktest_api.kubernetes import Event, K8sNode, KubeletConfig, NodeUsage, ServiceEndpoints, Workload
+from ktest_api.kubernetes import Event, Health, K8sNode, KubeletConfig, NodeUsage, ServiceEndpoints, Workload
 from ktest_api.shields import Shield, Shields
 
 MODULES = (cri, deb, device_module, journal, kernel, kubernetes, net, node, osb_module, shields, systemd)
@@ -242,6 +242,8 @@ CASES: dict[str, RawCase] = {
     "Kubernetes.service_endpoints": RawCase(
         lambda e, raw: e.p.k8s.service_endpoints("kube-system", "kube-dns", raw=raw), k8s(SLICES["items"], SERVICE)
     ),
+    "Health.from_raw": RawCase(lambda e, raw: Health.from_raw(True, "[+]ping ok\n", True, "[+]ping ok\n", raw)),
+    "Kubernetes.health": RawCase(lambda e, raw: e.p.k8s.health(raw=raw)),
     "KubeletConfig.from_raw": RawCase(lambda e, raw: KubeletConfig.from_raw("w1", CONFIGZ, raw), {}, CONFIGZ),
     "Kubernetes.kubelet_config": RawCase(
         lambda e, raw: e.p.k8s.kubelet_config("w1", raw=raw), {"k8s_node_proxy": CONFIGZ}, CONFIGZ

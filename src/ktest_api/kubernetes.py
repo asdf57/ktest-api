@@ -261,6 +261,55 @@ def _bytes(stats: dict[str, Any], what: str, *path: str) -> int | None:
 
 
 @dataclass(frozen=True)
+class HealthCheck:
+    """One check of a health endpoint of the API server, for example "etcd" of readyz."""
+
+    endpoint: str  # "readyz" or "livez"
+    name: str  # for example "etcd" or "poststarthook/rbac/bootstrap-roles"
+    ok: bool
+    reason: str  # the text after "failed: " ("reason withheld" for most checks); "" if the check passes
+
+
+@dataclass(frozen=True)
+class Health:
+    """The health of the API server: the answers of GET /readyz?verbose and GET /livez?verbose."""
+
+    ready: bool  # readyz answers 200: the API server serves requests
+    live: bool  # livez answers 200: the API server does not need a restart
+    checks: list[HealthCheck]  # the checks of readyz, then the checks of livez, in the order of the API
+    raw: dict[str, str] | None = field(default=None, compare=False, repr=False)  # {"readyz": text, "livez": text}
+
+    @classmethod
+    def from_raw(cls, ready: bool, readyz: str, live: bool, livez: str, raw: bool = False) -> "Health":
+        """The health of the answers of readyz and livez. ready and live tell if the endpoint answered 200.
+        A line of a check has the form "[+]name ok" or "[-]name failed: reason". Other lines are left out.
+        raw=True: .raw holds the two texts. Else .raw is None.
+
+        Returns:
+            The Health.
+
+        Raises:
+            JSONError: a line that starts with "[+]" or "[-]" has a wrong form."""
+        checks = _health_checks("readyz", readyz) + _health_checks("livez", livez)
+        return cls(ready, live, checks, raw=raw_data(raw, {"readyz": readyz, "livez": livez}))
+
+
+def _health_checks(endpoint: str, text: str) -> list[HealthCheck]:
+    """Returns the checks in the verbose answer of a health endpoint. Raises JSONError if a line that starts
+    with "[+]" or "[-]" has a wrong form."""
+    found = []
+    for line in text.splitlines():
+        if not line.startswith(("[+]", "[-]")):
+            continue
+        name, _, rest = line[3:].partition(" ")
+        if not name or not rest:
+            raise JSONError(f"GET /{endpoint}?verbose: a check line of a wrong form: {line[:100]!r}")
+        ok = line.startswith("[+]")
+        found.append(HealthCheck(endpoint, name, ok, "" if ok else rest.removeprefix("failed:").strip()))
+    return found
+
+
+@dataclass(frozen=True)
 class KubeletConfig:
     """The configuration that the kubelet of a node uses now (GET /api/v1/nodes/<node>/proxy/configz). It
     has the fields that a diagnosis reads first. A field that the kubelet does not send has its empty value:
@@ -864,6 +913,26 @@ class Kubernetes:
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 30 s."""
         return self._api.server_version(Deadline(30))
+
+    def health(self, raw: bool = False) -> Health:
+        """The health of the API server: the fixed requests GET /readyz?verbose and GET /livez?verbose. A
+        failed check is an answer, not an error: the endpoint answers 500, and the Health tells it. The
+        requests need no kind: Limits.kinds does not apply. Limits.read_only allows them.
+        raw=True: .raw holds the two texts. Else .raw is None.
+
+        Returns:
+            The Health: ready, live and each check with its reason.
+
+        Raises:
+            KubeError: the API refuses a call with a code other than 500 (a StatusError with .code), for
+                example 403.
+            JSONError: a check line has a wrong form.
+            Unreachable: the API does not answer.
+            WaitTimeout: the API does not answer in 30 s."""
+        deadline = Deadline(30)
+        ready, readyz = self._api.health(deadline, "readyz")
+        live, livez = self._api.health(deadline, "livez")
+        return Health.from_raw(ready, readyz, live, livez, raw)
 
     def apply(self, manifest: str | Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> Handle:
         """Server-side apply YAML or JSON text, a dict, or a list of dicts, as it is.
