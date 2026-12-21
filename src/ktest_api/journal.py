@@ -107,8 +107,8 @@ def journalctl_args(
         The command, as exact arguments.
 
     Raises:
-        InvalidValue: a unit, a priority or a time string has a wrong form, or since/until is in seconds and
-            boot_wall is None.
+        InvalidValue: a unit, a priority, a time string or a field name has a wrong form, or since/until is
+            in seconds and boot_wall is None.
         TypeError: since or until is not a str, a number, a datetime or None."""
     cmd: list[str] = ["journalctl", "-o", "json", "--no-pager"]
     if not raw:
@@ -141,7 +141,7 @@ def journalctl_args(
         else:
             cmd.append(f"{flag}=@{max(0, int(boot_wall + value + margin))}")
     for k, v in (fields or {}).items():
-        cmd.append(f"{k}={v}")
+        cmd.append(f"{_values.journal_field(k)}={v}")
     return cmd
 
 
@@ -241,8 +241,8 @@ class NodeJournal:
 
         Raises:
             InvalidValue: since/until is in seconds and boot is None; match or group is not a valid regexp;
-                a unit name, a priority or a time string has a wrong form; or tail is less than 1. Nothing
-                runs.
+                a unit name, a priority, a time string or a field name has a wrong form; or tail is less
+                than 1. Nothing runs.
             TypeError: units or identifiers is not a list of str; fields is not a dict of str; match, group
                 or priority is not a str; tail is not an int; or since or until is not a str, a number, a
                 datetime or None. Nothing runs.
@@ -263,7 +263,7 @@ class NodeJournal:
         if identifiers is not None:
             identifiers = _values.texts(identifiers, "identifiers")
         if fields is not None:
-            fields = _values.text_map(fields, "fields")
+            fields = {_values.journal_field(k): v for k, v in _values.text_map(fields, "fields").items()}
         if priority is not None:
             _values.priority(priority)
         check_time(since, "since")

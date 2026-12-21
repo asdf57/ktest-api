@@ -8,7 +8,7 @@ from typing import Any, override
 
 from _fake import SDKTestCase
 
-from ktest_api import Result
+from ktest_api import InvalidValue, Result
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.journal import CLOCK_MARGIN, Journal, _journal_errors, journalctl_args
 
@@ -41,6 +41,12 @@ class JournalctlTest(unittest.TestCase):
             "--until=2026-12-08 10:00:00",
         ):
             self.assertIn(arg, cmd)
+
+    def test_a_field_name_that_is_not_a_journal_field_is_refused(self) -> None:
+        for name in ("--file=/etc/shadow", "-x", "_pid", "1PID", "A" * 65, "A B", ""):
+            with self.subTest(name=name), self.assertRaises(InvalidValue):
+                journalctl_args(fields={name: "1"})
+        self.assertIn("SYSLOG_IDENTIFIER=x", journalctl_args(fields={"SYSLOG_IDENTIFIER": "x"}))
 
     def test_limit_becomes_n(self) -> None:
         cmd = journalctl_args(tail=50)
@@ -83,6 +89,11 @@ class JournalLimitsTest(SDKTestCase):
 
     def commands(self) -> list[list[str]]:
         return [params["cmd"] for m, params in self.calls if m == "exec"]
+
+    def test_a_dash_field_name_runs_nothing(self) -> None:
+        with self.assertRaises(InvalidValue):
+            self.node_named("w1").journal.entries(fields={"--file=/etc/shadow": "x"}, since=10.0)
+        self.assertEqual(self.commands(), [])
 
     def test_tail_is_the_n_of_journalctl(self) -> None:
         node = self.node_named("w1")

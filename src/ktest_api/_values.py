@@ -17,6 +17,9 @@ DNS_TYPES = tuple(str(t) for t in get_args(DnsType))
 UNIT = re.compile(r"[A-Za-z0-9:_.\\@*?\[\]-]{1,255}")  # a systemd unit name, or a glob of names
 PRIORITY = ("emerg", "alert", "crit", "err", "warning", "notice", "info", "debug", *"01234567")
 JOURNAL_TIME = re.compile(r"[\w :+.@-]{1,40}")  # "-10m", "2026-12-15 10:00:00", "today", "@1765000000"
+# A journal field name as systemd checks it (journal_field_valid): A-Z, 0-9 and "_", not a digit first, at most 64
+# characters. A leading "_" is a trusted field: a match can use it.
+JOURNAL_FIELD = re.compile(r"[A-Z_][A-Z0-9_]{0,63}")
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9.+-]*(:[a-z0-9-]+)?")  # a dpkg name, also name:arch
 DNS_LABEL = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")  # a namespace or a container name
 API_VERSION = re.compile(r"([a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?/)?v[0-9]+((alpha|beta)[0-9]+)?")  # "v1", "apps/v1"
@@ -141,6 +144,15 @@ def journal_time(value: str) -> str:
     if not JOURNAL_TIME.fullmatch(text(value, "the journal time")):
         raise InvalidValue(f"{value!r} is not a journalctl time, for example -10m or 2026-12-15 10:00:00")
     return value
+
+
+def journal_field(name: str) -> str:
+    """Returns the name if it is a journal field name ("_PID", "SYSLOG_IDENTIFIER"). Thus a match cannot start
+    with "-" and become an option of journalctl. Raises InvalidValue if not, and TypeError if it is not a
+    str."""
+    if not JOURNAL_FIELD.fullmatch(text(name, "the journal field")):
+        raise InvalidValue(f"{name!r} is not a journal field name: give A-Z, 0-9 and _, for example _PID")
+    return name
 
 
 def file_mode(mode: str) -> str:

@@ -14,6 +14,8 @@ ktest-api checks these values:
   The file is always under `/proc/sys`;
 - journal priorities (`"err"`, `"0..3"`) and journalctl time strings (`"-10m"`,
   `"2026-12-15 10:00:00"`);
+- journal field names (`journal.entries(fields=...)`): `A-Z`, `0-9` and `_`, not a digit first, at most 64
+  characters. Thus a match cannot become an option of journalctl;
 - dpkg package names (`dpkg.package`, `dpkg.files`) and globs (`dpkg.packages`);
 - iptables tables (`Table`: filter, nat, mangle, raw, security);
 - file modes (`node.replace_file(..., mode=...)`);
@@ -35,6 +37,7 @@ A method of `k8s` checks the values that it puts in a URL or a selector:
   Thus a name cannot add a term to the selector.
 
 A value of a wrong form raises `InvalidValue`.
+A value of a wrong type raises `TypeError`: the message names the parameter and the type.
 Then nothing goes out.
 
 A value goes to the node as one argument of an exact command.
