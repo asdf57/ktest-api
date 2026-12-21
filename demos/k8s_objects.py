@@ -65,7 +65,7 @@ def main() -> None:
 
         # Labels and annotations on the node. None removes a label. undo() sets the old values again.
         before = node_values(api, NODE)
-        label = api.k8s.label("v1", "Node", NODE, {LABEL: "test"})
+        label = api.k8s.set_labels("v1", "Node", NODE, {LABEL: "test"})
         note = api.k8s.annotate("v1", "Node", NODE, {NOTE: "a demo ran here"})
         log.info("label and annotation: %s", node_values(api, NODE))
 

@@ -49,7 +49,7 @@ class K8sHandleTest(SDKTestCase):
 
     def test_label_undo_sets_the_old_values(self) -> None:
         self.answer("k8s_get", {"metadata": {"labels": {"role": "old"}}})
-        h = self.t.k8s.label("v1", "Node", "w1", {"role": "new", "extra": "x"})
+        h = self.t.k8s.set_labels("v1", "Node", "w1", {"role": "new", "extra": "x"})
         h.undo()
         self.assertEqual(self.calls[-1][1]["patch"], {"metadata": {"labels": {"role": "old", "extra": None}}})
         self.assertEqual(self.calls[-1][1]["type"], "merge")

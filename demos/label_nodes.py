@@ -31,7 +31,7 @@ def main() -> None:
             if not DRY_RUN:
                 # The handle can restore the old value. The demo does not call undo(): it wants the
                 # change to stay. Nothing calls undo() later.
-                api.k8s.label("v1", "Node", node.name, {"role": role})
+                api.k8s.set_labels("v1", "Node", node.name, {"role": role})
 
 
 if __name__ == "__main__":

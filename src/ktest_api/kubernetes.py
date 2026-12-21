@@ -1256,7 +1256,7 @@ class Kubernetes:
             metadata["labels"] = dict(labels)
         return self.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": metadata})
 
-    def label(
+    def set_labels(
         self,
         api_version: str,
         kind: str,
@@ -1266,7 +1266,7 @@ class Kubernetes:
         ignore_not_found: bool = False,
     ) -> Handle:
         """Set labels on an object. None removes a label. For example:
-        api.k8s.label("v1", "Node", "beelink", {"lab/flannel": None}).
+        api.k8s.set_labels("v1", "Node", "beelink", {"lab/flannel": None}).
 
         Returns:
             A Handle. Its undo() sets the old values again with a merge patch. It raises KubeNotFound if
@@ -1281,7 +1281,7 @@ class Kubernetes:
             Unreachable: the API does not answer.
             Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
-        refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "label()")
+        refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "set_labels()")
         patch = {"metadata": {"labels": dict(labels)}}
         return self.patch(api_version, kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
 
@@ -1294,7 +1294,7 @@ class Kubernetes:
         namespace: str | None = None,
         ignore_not_found: bool = False,
     ) -> Handle:
-        """Set annotations on an object, as label() sets labels.
+        """Set annotations on an object, as set_labels() sets labels.
 
         Returns:
             A Handle. Its undo() sets the old values again with a merge patch. It raises KubeNotFound if

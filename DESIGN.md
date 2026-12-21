@@ -207,7 +207,7 @@ The consumer decides what to do with it.
 **Durations** are seconds or strings ("10m").
 Each remote call and each wait has a timeout.
 
-**Wrappers** exist only for core operations (`k8s.create_namespace`, `k8s.label`, `k8s.cordon`).
+**Wrappers** exist only for core operations (`k8s.create_namespace`, `k8s.set_labels`, `k8s.cordon`).
 The general call (`k8s.apply` with a full manifest, `node.run`) always works.
 
 ## 5. Changes and undo
@@ -223,7 +223,7 @@ An action that changes the site returns a `Handle`.
 |---|---|---|
 | `k8s.apply(m)` | for each object: its old manifest, or "did not exist" | applies the old manifest again, or deletes the object |
 | `k8s.create_namespace(n)` | whether the namespace existed | deletes the namespace only if the call made it |
-| `k8s.label`, `k8s.annotate`, `k8s.patch` (merge or strategic) | the old value of each changed key | sets the old values again |
+| `k8s.set_labels`, `k8s.annotate`, `k8s.patch` (merge or strategic) | the old value of each changed key | sets the old values again |
 | `k8s.scale` | the old replica count | scales back |
 | `k8s.cordon(node)`, `k8s.uncordon(node)` | the old value of `spec.unschedulable` | sets the old value again |
 | `node.replace_file()` | the original file, kept on the node | moves the original back |

@@ -707,9 +707,9 @@ CONTRACT: dict[str, Entry] = {
         )
         for name, call, call_ignored in (
             (
-                "label",
-                lambda e: e.p.k8s.label("v1", "Node", "w1", {"a": "b"}),
-                lambda e: e.p.k8s.label("v1", "Node", "w1", {"a": "b"}, ignore_not_found=True),
+                "set_labels",
+                lambda e: e.p.k8s.set_labels("v1", "Node", "w1", {"a": "b"}),
+                lambda e: e.p.k8s.set_labels("v1", "Node", "w1", {"a": "b"}, ignore_not_found=True),
             ),
             (
                 "annotate",
