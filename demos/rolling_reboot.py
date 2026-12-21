@@ -35,8 +35,8 @@ def main() -> None:
             down = not_ready(api, api.nodes.others(node))
             if down:
                 raise SystemExit(f"not rebooting {node.name}: these nodes are not Ready: {', '.join(down)}")
-            # One action: read the boot ID, start the reboot (default: systemctl reboot over SSH),
-            # wait for a new boot ID. No prompt, no guard.
+            # One action: read the boot ID, start the reboot, and wait for a new boot ID. No prompt, no guard.
+            # The default start: systemd-run --on-active=2 systemctl reboot, under sudo.
             boot = node.reboot(timeout="15m")
             api.wait.node_ready(node, boot_id=boot.new_boot_id, timeout="10m")
             api.wait.pods_settled(node, timeout="10m")

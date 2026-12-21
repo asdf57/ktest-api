@@ -38,7 +38,7 @@ def run_reboot_command(command: str, node: ktest_api.Node) -> None:
 
 def reboot_start(node: ktest_api.Node) -> Callable[[], object] | None:
     """The start of the reboot: KTEST_REBOOT_COMMAND, the operator script of the lab, or None.
-    None: node.reboot() uses systemctl reboot over SSH."""
+    None: node.reboot() runs systemd-run --on-active=2 systemctl reboot under sudo."""
     command = REBOOT_COMMAND or (OPERATOR_SCRIPT if os.path.exists(OPERATOR_SCRIPT) else "")
     if not command:
         return None
