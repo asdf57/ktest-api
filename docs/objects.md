@@ -32,7 +32,8 @@ Then check the result.
 
 Each class that ktest-api builds from the output of a command or an API has `.raw`.
 
-`.raw` is None unless you pass raw=True; then it holds what the source sent.
+`.raw` is `None` by default.
+With `raw=True`, `.raw` holds the data that the source sent.
 
 - Each method that returns such a class has the parameter `raw: bool = False`.
 - The flag also applies to the objects inside the result: the entries of a `Journal`, the units of a
@@ -48,7 +49,25 @@ With raw=True, they send all of them (more data).
 ## The node
 
 `api.nodes` and `api.node(name)` give the nodes.
-These are the methods of a node:
+
+### All the nodes
+
+`api.nodes` is a `Nodes`.
+
+- `nodes.get(name)` gives one node, or `None`.
+- `nodes.group(name)` gives the nodes of an inventory group as a `NodeGroup`, sorted by name.
+- `nodes.others(node)` gives all the nodes except one, as a `NodeGroup`.
+- `nodes.run(fn)` and `group.run(fn)` call `fn(node)` for each node at the same time.
+  Each node has its own thread.
+  The call returns the results of `fn` in a list, in the order of the nodes.
+- `nodes.inventory_data()` gives each inventory host as an `InventoryEntry`, by its inventory name.
+
+```python
+api.nodes.run(lambda n: n.run("uname -r").stdout.strip())   # ["6.12.0", "6.12.0", ...]
+api.nodes.others(node).run(lambda n: n.reachable())          # the other nodes only
+```
+
+### The methods of a node
 
 - `node.run(cmd, sudo=..., cwd=...)`: a command. See [Commands on a node](commands.md).
 - `node.reboot(via=...)`: a reboot. See [Reboots](reboots.md).
@@ -62,7 +81,7 @@ These are the methods of a node:
 - `node.processes(comm)`: the processes, with the state and the command line.
 - `node.filesystems()`: the size, the use and the inodes, as `df`.
   A mount that `df` cannot read (for example "Operation not permitted") is not in the list.
-- `node.certificate(path)`: the subject and the end date, or `None`.
+- `node.certificate(path)`: the subject, the issuer and the end date, or `None`.
 - `node.boot_id()` and `node.reachable()`.
 - `node.devices()`: the devices behind the interfaces. See [Network interfaces and devices](network.md).
 - `node.mlnx_ofed_version()`: the Mellanox OFED version, or `None`.
@@ -129,11 +148,12 @@ A normal user can read these files. Some sysctls are the exception.
 - `node.journal.boots()`: the boots in the journal, for `entries(boot=...)`.
 - `node.journal.kernel_problems(boot)`: a short form of `entries()` for common kernel problems
   (hung tasks, OOM kills, Oops). It takes `tail` as `entries()` does.
+  `ktest_api.KERNEL_PROBLEMS` is its regular expression.
 - `node.systemd.unit(name)`: the state of one unit now, as a `Unit`, or `None` if systemd has no such unit.
   - The fields: `name`, `load_state`, `active_state`, `sub_state`, `result`, `restarts`, `main_pid`,
     `exec_main_code` and `exec_main_status` (the exit of the last main process), `fragment_path` (the unit file).
-  - The times of the last start and stop are seconds since the boot: `activating`, `active`, `deactivating`,
-    `inactive`.
+  - The times of the last start and stop are seconds since the boot: `activating`, `active`, `main_started`,
+    `deactivating`, `inactive`.
   - `systemctl show` sends only a fixed list of properties, also with raw=True.
     `Environment` is never among them, because it can hold a secret.
   - It reads as the SSH user.
@@ -150,6 +170,7 @@ A normal user can read these files. Some sysctls are the exception.
 - `api.nodes.group_vars(name)` gives the vars of the group itself, as `group_vars/<name>.yml` and the
   inventory set them.
   ktest-api does not render the values: `{{ ... }}` stays as text.
+- `api.ansible.group_vars()` gives the vars of each group, as `{group: {var: value}}`.
 - `api.ansible.play(...)` runs an Ansible play.
   `ktest_api.Ansible(inventory)` gives the same without a cluster.
 
@@ -187,25 +208,50 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 
 ## Kubernetes
 
-`api.k8s` has these calls: `version`, `apply`, `get`, `list`, `pod`, `pods`, `running_pods`, `logs`,
-`log_lines`, `create_namespace`, `set_labels`, `set_annotations`, `patch`, `delete`, `scale`, `rollout_restart`,
-`cordon`, `uncordon`, `node`, `nodes`, `usage`, `kubelet_config`, `health`, `service_endpoints`, `workload`,
-`workloads`, `events`.
+`api.k8s` has these calls:
+
+| Kind | Calls |
+|---|---|
+| Questions | `version`, `get`, `list`, `pod`, `pods`, `running_pods`, `logs`, `log_lines`, `node`, `nodes` |
+| Typed questions | `usage`, `kubelet_config`, `health`, `service_endpoints`, `workload`, `workloads`, `events` |
+| Actions | `apply`, `create_namespace`, `set_labels`, `set_annotations`, `patch`, `delete`, `scale`, `rollout_restart`, `cordon`, `uncordon` |
+
+### Nodes of the API
 
 `api.k8s.node(node)` and `api.k8s.nodes()` give the Node object of the API as a typed `K8sNode`.
 
 - `node()` returns `None` if the node is not in the cluster.
-- A `K8sNode` is the whole object, as `kubectl get node -o yaml`.
+- A `K8sNode` has the fields below.
+  With `raw=True`, `.raw` has the whole object, as `kubectl get node -o yaml`.
 - Its fields: `name`, `labels`, `annotations`, `unschedulable`, `taints`, `pod_cidrs`, `ready`,
   `conditions`, `internal_ip`, `addresses`, `capacity` and `allocatable`
   (`{"pods": "110", ...}`), `boot_id`, `kubelet_version`, `kernel_version`, `os_image`,
   `container_runtime`, and `raw`.
+- `taints` has a `Taint` for each taint: `key`, `value` and `effect`.
 - `conditions` has a `NodeCondition` for each type (`"Ready"`, `"MemoryPressure"`, ...).
   A `NodeCondition` has `status` (`"True"`, `"False"` or `"Unknown"`), `reason` and `last_transition_time`.
+- `to_json()` gives the fields without `raw` as a dict. A wait shows it as its last state.
 - It has only the fields that each Kubernetes version since 1.23 has.
 - A field that the kubelet did not report yet is empty.
 
+`api.k8s.cordon(node)` and `uncordon(node)` return a `Handle`.
+
+### Resource use
+
 `api.k8s.usage(node)` gives the resource use of a node and of its pods as a `NodeUsage`.
+
+- The kubelet measures the values. The method reads the stats summary of the kubelet through the API server.
+- The request is fixed: `GET /api/v1/nodes/<node>/proxy/stats/summary`. The caller gives only the node.
+- It needs no metrics-server. It works with each Kubernetes version since 1.23.
+- `read_only` allows this one proxy request. `kinds` must have the kind `Node`.
+- It returns `None` if the node is not in the API.
+- A `NodeUsage` has `node`, `cpu_cores`, `memory_bytes` (the working set, as `kubectl top`), `fs_used_bytes`,
+  `fs_capacity_bytes`, `interfaces` and `pods`.
+- Each `InterfaceUsage` has `name`, `rx_bytes` and `tx_bytes`.
+- Each `PodUsage` has `namespace`, `name`, `cpu_cores`, `memory_bytes` and `containers` (`ContainerUsage`).
+- A value is `None` when the kubelet has no value yet.
+
+### Health of the API server
 
 `api.k8s.health()` gives the health of the API server as a `Health`.
 
@@ -215,6 +261,8 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 - `checks` has each `HealthCheck`: `endpoint`, `name`, `ok` and `reason`.
   The API server sends `reason withheld` for most failed checks. Its log has the cause.
 - It works with each Kubernetes version since 1.23. `read_only` allows the requests.
+
+### Kubelet configuration
 
 `api.k8s.kubelet_config(node)` gives the configuration that the kubelet of a node uses now, as a `KubeletConfig`.
 
@@ -233,16 +281,7 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
   For example, Kubernetes 1.23 has no `containerRuntimeEndpoint` in the configuration.
 - `.raw` (with `raw=True`) has all the fields of the kubelet.
 
-- The kubelet measures the values. The method reads the stats summary of the kubelet through the API server.
-- The request is fixed: `GET /api/v1/nodes/<node>/proxy/stats/summary`. The caller gives only the node.
-- It needs no metrics-server. It works with each Kubernetes version since 1.23.
-- `read_only` allows this one proxy request. `kinds` must have the kind `Node`.
-- It returns `None` if the node is not in the API.
-- A `NodeUsage` has `node`, `cpu_cores`, `memory_bytes` (the working set, as `kubectl top`), `fs_used_bytes`,
-  `fs_capacity_bytes`, `interfaces` and `pods`.
-- Each `InterfaceUsage` has `name`, `rx_bytes` and `tx_bytes`.
-- Each `PodUsage` has `namespace`, `name`, `cpu_cores`, `memory_bytes` and `containers` (`ContainerUsage`).
-- A value is `None` when the kubelet has no value yet.
+### Services and endpoints
 
 `api.k8s.service_endpoints(namespace, name)` gives a Service and its endpoints as a `ServiceEndpoints`.
 
@@ -252,8 +291,11 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 - It returns `None` if the Service does not exist.
 - A `ServiceEndpoints` has `namespace`, `name`, `type`, `cluster_ip`, `ports` (`ServicePort`), `selector` and
   `endpoints`.
-- Each `Endpoint` is one address: `ip`, `ready`, `serving`, `terminating`, `node`, `pod` and `ports`.
+- Each `Endpoint` is one address: `ip`, `ready`, `serving`, `terminating`, `node`, `pod` and `ports`
+  (`EndpointPort`).
 - The conditions follow the API: a missing `ready` or `serving` is `True`, a missing `terminating` is `False`.
+
+### Pods of the API
 
 `api.k8s.pods(node=node)` gives the pods on a node.
 
@@ -263,7 +305,9 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 - With `raw=True`, `.raw` has the API object.
 - `api.k8s.get("v1", "Pod", name, namespace)` stays: it gives the object as a dict.
 
-`api.k8s.cordon(node)` and `uncordon(node)` return a `Handle`.
+See [Pods](#pods) for the fields.
+
+### Logs
 
 `api.k8s.logs(namespace, pod, container=None, tail=None, previous=False, max_bytes=None)` gives the
 log of a container from the API, as a `LogText`.
@@ -286,13 +330,15 @@ the lines of the log as `Items[LogLine]`.
 - `None` and the exceptions are as for `logs()`.
 - `logs()` stays: it gives the text without the times.
 
+### Lists
+
 `api.k8s.list(api_version, kind, ..., limit=None)`: with `limit`, the API sends at most `limit`
 objects (the first page of the list).
 
 Each Kubernetes list returns `Items`: a list with the field `truncated`.
 `truncated` is `True` if the limit cut the list (see [A cut result](limits.md#a-cut-result)).
 
-The other typed questions of `api.k8s`:
+### Workloads and events
 
 - `workload(kind, name, ns)` and `workloads(kind, ns, label_selector)` give a `Workload` (a Deployment,
   StatefulSet or DaemonSet): `desired`, `ready`, `updated`, `available` and `rolled_out`.
@@ -302,10 +348,20 @@ The other typed questions of `api.k8s`:
 ## Pods
 
 A `Pod` comes from `api.k8s.pod(...)`, `pods(...)` or `running_pods(...)`.
-Its fields: `name`, `namespace`, `uid`, `node`, `phase`, `state`, `ready`, `restarts`, `deleting`,
-`ips` (the IP addresses from `status.podIPs`, IPv4 and IPv6) and `raw` (the full object).
 
-The fields that tell where the pod can run, and who made it:
+Its fields:
+
+- `name`, `namespace`, `uid`, `node`, `phase`, `state`, `ready`, `restarts` and `deleting`;
+- `ips`: the IP addresses from `status.podIPs`, IPv4 and IPv6;
+- `runtime_uid`: the UID that the container runtime knows. For a static pod, it is the UID of the mirror pod.
+- `raw`: the API object with `raw=True`, else `None`.
+
+Two properties:
+
+- `label`: the text `namespace/name`.
+- `running`: `True` if the phase is `Running`, each container is ready, and the pod is not being deleted.
+
+### Where the pod can run
 
 - `owner`: the controller owner as `"Kind/name"`, for example `"ReplicaSet/work-01-6b6d5546c5"`.
   It is `None` if the pod has no owner with `controller: true`.
@@ -314,11 +370,13 @@ The fields that tell where the pod can run, and who made it:
   A `Toleration` has `key`, `operator` (`"Equal"` if the API has none), `value`, `effect` and `seconds`.
 - `unschedulable`: the message of the condition `PodScheduled` if its status is `False`, else `None`.
 
-The other fields of the status:
+### The other fields of the status
 
 - `start_time`: `status.startTime` (RFC 3339), or `""` before the kubelet takes the pod.
 - `qos_class`: `"Guaranteed"`, `"Burstable"` or `"BestEffort"`.
 - `priority_class`: `spec.priorityClassName`, or `""`.
+
+### Containers
 
 `containers` has a `PodContainer` for each container: the init containers first, then the others.
 A `PodContainer` joins the spec and the status of the container by its name:
@@ -331,6 +389,8 @@ A `PodContainer` joins the spec and the status of the container by its name:
 - `cpu_request`, `cpu_limit`, `memory_request` and `memory_limit`: the text of the API (`"100m"`, `"50Mi"`).
   A value is `None` if the spec has none.
 
+### The network of a pod
+
 A `Pod` is data: it has no link to the nodes.
 
 - `api.pod_netns(pod)` is the network namespace of the pod.
@@ -341,9 +401,30 @@ A `Pod` is data: it has no link to the nodes.
 `api.wait` has `node_ready`, `pods_settled`, `pods_ready`, `new_boot` and `until`.
 
 - A long wait writes a "still waiting" line each 60 seconds.
+- `until(..., status=fn)` adds the return value of `fn()` to the line.
+- `until(..., report_every="5s")` writes the line more often.
 
-`api.wait.pods_ready(namespace, label_selector, node, name, min_count=0, timeout="10m", interval="5s")` waits
-until the pods are ready.
+### The result of a wait
+
+`node_ready`, `pods_settled` and `pods_ready` return a `WaitResult`:
+
+- `ok`: `True` if the wait reached its condition. A `WaitResult` is true if `ok` is true.
+- `elapsed`: the seconds of the wait.
+- `state`: the last state that the wait saw.
+
+With `check=True` (the default), a wait that runs out of time raises `WaitTimeout`.
+Its `.result` is the `WaitResult`.
+With `check=False`, the wait returns the `WaitResult` with `ok` `False`.
+
+`new_boot()` returns `True` when the boot ID changes, or `False` if `stopping` is set first.
+
+`until(fn)` returns the first true value of `fn()`.
+It returns `None` if `stopping` is set first, or if the time runs out with `check=False`.
+
+### Wait until pods are ready
+
+`api.wait.pods_ready(namespace, label_selector, node, name, min_count=0, timeout="10m", interval="5s",
+check=True)` waits until the pods are ready.
 
 - The filters are those of `api.k8s.pods()`. `namespace=None` selects all namespaces.
 - Each `interval`, the wait reads a new list of the pods.
@@ -356,53 +437,100 @@ until the pods are ready.
 - The "still waiting" line shows the summary, for example `1 of 2 ready (min_count 2) Running=2`.
 - `min_count` less than 0 raises `InvalidValue`.
 - `api.k8s.pods()` and `api.wait.until()` stay: use them for another condition.
-- `until(..., status=fn)` adds the return value of `fn()` to the line.
-- `until(..., report_every="5s")` writes the line more frequently.
 
-## Network namespaces and probes
+## Network namespaces
 
 `ktest_api.net` has the network namespaces and the probes.
 
 - `node.netns` is the host network namespace of a node.
 - `api.pod_netns(pod)` is the namespace of a pod.
-- `a.probe(b).run()` (two `NetNS`) pings from one namespace to a different namespace.
-- `b.at("eth0.100")` selects one interface of `b` as the target.
-- `netns.dns(name, type="A", server=None)` sends one DNS query from the namespace and gives a `DnsAnswer`.
-  - The node needs dig: the Debian package `bind9-dnsutils`.
-    Without dig, the call raises `CommandFailed` with "dig is not installed on <node>: install bind9-dnsutils".
-  - It runs one exact command: `dig +yaml +time=2 +tries=2 -t <type> @<server> <name>`.
-    In a pod, nsenter runs it under sudo.
-  - `type` is `A`, `AAAA`, `SRV` or `PTR`. For `PTR`, give the name in `in-addr.arpa` or `ip6.arpa`.
-  - `server=None` in a pod: the first DNS server that kubelet gives the pod (`crictl inspectp`,
-    `info.config.dns_config.servers`).
-    In the host namespace, dig uses `/etc/resolv.conf` of the node.
-  - A `DnsAnswer` has `name`, `type`, `server`, `rcode`, `answers` and `time_ms`.
-  - `rcode` is the status of the reply, for example `NOERROR` or `NXDOMAIN`.
-    It is `timeout` if no server replies. A timeout is an answer, not an exception.
-  - `answers` has the data of each answer record of the type, for example `10.96.0.1`.
-    A CNAME record is not in `answers`.
-- When the target is a namespace, tcpdump in the target sees the interface where the pings arrive.
-  Each version of tcpdump works.
-- If a part of the probe cannot see its data (for example, tcpdump is not installed),
-  `result.errors` and the evidence of `expect_path` tell the cause.
 - `netns.iptables(table)` gives the rules by chain.
-- `netns.nftables()` gives the nftables ruleset as an `NftRuleset`.
-  - It runs `nft -j list ruleset` under sudo.
-  - `tables` has each `NftTable`: `family`, `name` and `handle`.
-  - `chains` has each `NftChain`: `family`, `table`, `name`, `handle`, `type`, `hook`, `priority`, `policy`
-    and `rule_count`.
-    A regular chain has no type, hook, priority and policy: `""` and `None`.
-  - `rules` has each `NftRule`: `family`, `table`, `chain`, `handle`, `expr`, `packets`, `bytes` and `comment`.
-  - `expr` is a short text of the expressions, for example `ip daddr 172.22.0.1 counter jump DOCKER_OUTPUT`.
-    It is not the exact syntax of nft.
-  - `packets` and `bytes` come from the counter of the rule. A rule with no counter has `None`.
-  - A rule of iptables-nft has `xt` expressions. nft shows only their names, for example `xt match comment`.
-  - A namespace with no nftables rules gives empty lists.
-- `netns.tc(ifname)` gives a `TcState`, or `None` if the device does not exist.
-  A `TcState` has the `Qdisc`s and the `TcFilter`s of a device (with their `TcAction`s and counters).
-  `expect_qdisc()`, `expect_filter()` and `packets()` read it.
 - `device.devlink_info()` and `device.devlink_params()` give a `DevlinkInfo` and `DevlinkParam`s.
   See [Network interfaces and devices](network.md).
+
+### Probes
+
+A probe sends pings from one namespace to a target.
+It is a measurement: a probe with no replies is a result, not an exception.
+
+```python
+res = node.netns.probe(api.pod_netns(pod)).count(5).run()
+res.expect_reachable().ok
+res.expect_path(out="eth0", arrives_on="eth0").evidence
+```
+
+- `a.probe(b)` builds a probe from `a`. The target `b` is a `NetNS`, a target of `at()`, or an IP address.
+- `b.at("eth0.100")` selects one interface of `b` as the target.
+- `.via(ifname)` sends through one interface of the source (`ping -I`).
+- `.count(n)` sets the number of pings. The default is 3.
+- `.run()` sends the probe: `ip route get`, then ping. ip, ping and tcpdump run under sudo.
+  Nothing goes out before `run()`.
+
+When the target is a namespace, tcpdump in the target sees the interface where the pings arrive.
+Each version of tcpdump works.
+
+`run()` gives a `ProbeResult`:
+
+- `sent` and `received`: the count of pings and of replies;
+- `rtt_avg` and `rtt_max`: the round trip times in ms, or `None`;
+- `out_interface` and `source_address`: the route at the source;
+- `arrivals`: an `Arrival` (`interface`, `source_address`) for each ping that tcpdump saw in the target;
+- `output`: the output of ping;
+- `errors`: the failures of ip or tcpdump.
+
+If a part of the probe cannot see its data (for example, tcpdump is not installed),
+`errors` and the evidence of `expect_path()` tell the cause.
+
+The expectations of a `ProbeResult`:
+
+- `expect_reachable()`: at least one reply came back.
+- `expect_unreachable()`: no reply came back.
+- `expect_loss(below)`: less than `below` percent of the pings were lost.
+- `expect_latency(max_below_ms)`: each reply came back in less than `max_below_ms` ms.
+- `expect_path(out, source, arrives_on)`: the route at the source, and the interface in the target.
+- `expect_mtu(mtu)`: the path carries packets of exactly `mtu` bytes with Don't Fragment, and nothing larger.
+  It sends two more pings.
+
+### DNS
+
+`netns.dns(name, type="A", server=None)` sends one DNS query from the namespace and gives a `DnsAnswer`.
+
+- The node needs dig: the Debian package `bind9-dnsutils`.
+  Without dig, the call raises `CommandFailed` with "dig is not installed on <node>: install bind9-dnsutils".
+- It runs one exact command: `dig +yaml +time=2 +tries=2 -t <type> @<server> <name>`.
+  In a pod, nsenter runs it under sudo.
+- `type` is `A`, `AAAA`, `SRV` or `PTR`. For `PTR`, give the name in `in-addr.arpa` or `ip6.arpa`.
+- `server=None` in a pod: the first DNS server that kubelet gives the pod (`crictl inspectp`,
+  `info.config.dns_config.servers`).
+  In the host namespace, dig uses `/etc/resolv.conf` of the node.
+- A `DnsAnswer` has `name`, `type`, `server`, `rcode`, `answers` and `time_ms`.
+- `rcode` is the status of the reply, for example `NOERROR` or `NXDOMAIN`.
+  It is `timeout` if no server replies. A timeout is an answer, not an exception.
+- `answers` has the data of each answer record of the type, for example `10.96.0.1`.
+  A CNAME record is not in `answers`.
+
+### nftables
+
+`netns.nftables()` gives the nftables ruleset as an `NftRuleset`.
+
+- It runs `nft -j list ruleset` under sudo.
+- `tables` has each `NftTable`: `family`, `name` and `handle`.
+- `chains` has each `NftChain`: `family`, `table`, `name`, `handle`, `type`, `hook`, `priority`, `policy`
+  and `rule_count`.
+  A regular chain has no type, hook, priority and policy: `""` and `None`.
+- `rules` has each `NftRule`: `family`, `table`, `chain`, `handle`, `expr`, `packets`, `bytes` and `comment`.
+- `expr` is a short text of the expressions, for example `ip daddr 172.22.0.1 counter jump DOCKER_OUTPUT`.
+  It is not the exact syntax of nft.
+- `packets` and `bytes` come from the counter of the rule. A rule with no counter has `None`.
+- A rule of iptables-nft has `xt` expressions. nft shows only their names, for example `xt match comment`.
+- A namespace with no nftables rules gives empty lists.
+
+### tc
+
+`netns.tc(ifname)` gives a `TcState`, or `None` if the device does not exist.
+
+- A `TcState` has the `Qdisc`s and the `TcFilter`s of a device, with their `TcAction`s and counters.
+- `expect_qdisc()`, `expect_filter()` and `packets()` read it.
 
 ## Clients for other systems
 
@@ -413,7 +541,7 @@ Both need no platform.
 `ktest_api.osb`, `ktest_api.shields` and `ktest_api.concourse` are clients for other systems.
 See [Clients for other systems](clients.md).
 
-## Checks
+## Expectations
 
 An `expect_*` method returns an `Expectation`: a name, a result (`ok`), the node and the evidence.
 It records nothing.

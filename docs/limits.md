@@ -23,7 +23,7 @@ Examples: `pods(limit=50)`, `logs(tail=100)`, `file(path, max_bytes=4096)`, `ent
 - With no size parameter, the call returns the full result.
 - ktest-api adds no hidden cap.
 - A size parameter is for convenience and speed.
-- `raw=True` is also a call parameter. `.raw` is None unless you pass raw=True; then it holds what the source sent.
+- `raw=True` is also a call parameter. See [the raw flag](objects.md#the-raw-flag).
 
 ### The size parameters
 
@@ -31,7 +31,7 @@ Each name has one meaning.
 
 | Name | Meaning | Calls |
 |------|---------|-------|
-| `limit` | the first N items that the source sends | `k8s.list()`, `pods()`, `running_pods()`, `nodes()`, `events()`, `workloads()`, `Shields.shields()`, `Shields.pods()` |
+| `limit` | the first N items that the source sends | `k8s.list()`, `pods()`, `running_pods()`, `nodes()`, `events()`, `workloads()`, `Shields.shields()`, `Shields.pods()`, `Concourse.builds()` |
 | `tail` | the last (newest) N lines or entries | `k8s.logs()`, `node.cri.logs()`, `k8s.log_lines()`, `node.cri.log_lines()`, `node.journal.entries()`, `kernel_problems()`, `Concourse.build_log_tail()` |
 | `max_bytes` | at most N bytes | `k8s.logs()`, `node.cri.logs()`, `k8s.log_lines()`, `node.cri.log_lines()`, `node.file()`, `Concourse.build_log_lines()` |
 
@@ -46,7 +46,7 @@ One exception:
 - The last line is complete.
 - Thus the lines can have some bytes more than `n`.
 
-### Limits: what every call may do
+### Limits: what each call can do
 
 The consumer gives one `Limits` object when it builds the client: `Platform(limits=Limits(...))`.
 
@@ -67,7 +67,8 @@ Thus Limits cuts no list, no log and no file.
 A consumer that needs a size bound gives the size parameter on each call.
 
 The rule of `read_only`: no named call of ktest-api changes the site.
-`node.run()` and `netns.run()` are outside Limits.
+`read_only` and the path limits do not cover `node.run()` and `netns.run()`.
+Only `max_seconds` applies to them.
 See [Read-only](#read-only).
 
 A call that runs longer than `max_seconds` raises `WaitTimeout`.
@@ -106,18 +107,22 @@ Why:
 | `k8s.logs()`, `node.cri.logs()` | `LogText` | the log is longer than `max_bytes` |
 | `k8s.log_lines()`, `node.cri.log_lines()` | `Items[LogLine]` | the log is longer than `max_bytes` (the bytes include the time of each line) |
 | `node.file()` | `FileContent` | the file is longer than `max_bytes` |
+| `Shields.shields()`, `Shields.pods()` | `Items` | `limit` cut the list: the API has more objects |
+| `Concourse.builds()` | `Items` | Concourse sent `limit` builds |
 | `Concourse.build_log_lines()` | `LogLines` | `max_bytes` stopped the lines before the end of the log |
 
 `node.journal.entries()` and `kernel_problems()` give a `Journal`.
 It has no `truncated`: its size parameter is `tail`.
 
-ktest-api finds a cut without a guess:
+ktest-api finds a cut as follows:
 
 - An API list sends `metadata.continue` (or `remainingItemCount`) when the API has more.
 - For a pod log, ktest-api asks for one byte more (`limitBytes = max_bytes + 1`).
 - For a container log of crictl, ktest-api asks for one byte more (`--limit-bytes <max_bytes + 1>`).
 - For a file, ktest-api reads one byte more (`head -c <max_bytes + 1>`).
 - For a Concourse log, ktest-api reads the stream up to the next text or the end.
+- For `Concourse.builds()`, `truncated` is `True` when Concourse sends `limit` builds.
+  A job with exactly `limit` builds also gives `True`.
 
 `Items` is a list.
 A slice, a copy or `sorted()` of it is a plain list without `truncated`.
@@ -162,7 +167,7 @@ api = ktest_api.Platform(limits=limits)
 
 | Field | Where | Effect |
 |-------|-------|--------|
-| `read_only` | each named write action; each Kubernetes request | Refuses each write action of Kubernetes, of a node and of Ansible (see [Read-only](#read-only)). Refuses each Kubernetes request other than GET, and a GET of `exec`, `attach`, `portforward` and `proxy` (except the stats summary of `k8s.usage()` and the configuration of `k8s.kubelet_config()`). |
+| `read_only` | each named write action; each Kubernetes request | Refuses each named write action, and each Kubernetes request other than a read. See [Read-only](#read-only). |
 | `kinds` | each Kubernetes request for an object | Refuses each other kind. A pod log is of the kind `Pod`. |
 | `allowed_file_paths` | `node.file()`, `node.pull()`, `node.sysctl()` | Reads only a path that matches a pattern (see below). |
 | `allowed_certificate_paths` | `node.certificate()` | Reads only a path that matches a pattern (see below). |
@@ -199,7 +204,7 @@ ktest-api uses `max_seconds`.
 ## Read-only
 
 The rule: no named call of ktest-api changes the site.
-`node.run()` and `netns.run()` are outside Limits.
+`read_only` does not cover `node.run()` and `netns.run()`.
 
 With `read_only`, each named write action raises `Refused` as its first step.
 It reads nothing, runs nothing and sends nothing.

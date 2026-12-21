@@ -36,14 +36,14 @@ A client outside ktest-api has the same API.
 The constructor takes the settings.
 A client reads no environment variables.
 
-**Questions, actions and checks.**
+**Questions, actions and expectations.**
 
 - A question returns data, or `None` for "not there".
 - The name of an action is a verb.
 - If an action cannot do its work, it raises an exception.
 - A change returns a `Handle`.
-- The name of a check is `expect_<expected result>`.
-- A check returns an `Expectation` and records nothing.
+- The name of an expectation is `expect_<expected result>`.
+- An expectation returns an `Expectation` and records nothing.
 
 **Fresh data.**
 Each method reads the system again.
@@ -76,6 +76,14 @@ Shields (`shields.ktest.io/v1`) is a product on the cluster.
 The client does not install it.
 In ktest, `make kind` installs it (`hack/shields.yaml`).
 
+`shields.Shields(k8s)` has these calls:
+
+- `installed()`: `True` if the Shield CRD exists.
+- `shields(namespace, limit)`: each `Shield` (`name`, `namespace`, `protect`, `protected`), as `Items`.
+- `pods(limit)`: the pods of the controller, as `Items`.
+- `expect_controller_running()`: at least one controller pod runs.
+- `expect_all_protected(namespace)`: there is at least one Shield, and each Shield is protected.
+
 ## Concourse build logs
 
 `ktest_api.concourse` reads the builds of a job and the log of a build.
@@ -85,6 +93,8 @@ In ktest, `make kind` installs it (`hack/shields.yaml`).
 - It sends the token only to that Concourse.
 
 ```python
+import itertools
+
 from ktest_api.concourse import Concourse
 
 ci = Concourse("https://ci.example", username="ktest", password=password, team="main")

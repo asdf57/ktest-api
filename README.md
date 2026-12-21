@@ -81,7 +81,7 @@ Each public method is a question or an action.
 [Results, not found and errors](docs/errors.md) gives all the rules and the exceptions.
 
 A result is a typed class (`Pod`, `Interface`, `Unit`, ...).
-`.raw` is None unless you pass raw=True; then it holds what the source sent.
+See [the raw flag](docs/objects.md#the-raw-flag) for `.raw`.
 For example: `k8s.pods("n", raw=True)[0].raw`.
 
 ## The state of a node and of the cluster
@@ -118,11 +118,17 @@ ktest-api enforces them.
 A refused call raises `Refused`, and the refused request does not go out.
 
 The rule of `read_only`: no named call of ktest-api changes the site.
-It refuses the Kubernetes actions, `node.reboot()`,
-`node.replace_file()`, `node.restore_file()`, the `node.cri` actions, `Osb.cold_boot()` and `Ansible.play()`.
-`node.run()` and `netns.run()` are outside Limits.
+It refuses these actions:
 
-`allowed_file_paths` limits `node.file()` and `node.pull()`.
+- the Kubernetes actions;
+- `node.reboot()`, `node.replace_file()` and `node.restore_file()`;
+- the `node.cri` actions;
+- `Osb.cold_boot()` and `Ansible.play()`.
+
+`read_only` and the path limits do not cover `node.run()` and `netns.run()`.
+Only `max_seconds` applies to them.
+
+`allowed_file_paths` limits `node.file()`, `node.pull()` and `node.sysctl()`.
 `allowed_certificate_paths` limits `node.certificate()`.
 The two fields are separate: `node.certificate()` gives no file content.
 
@@ -134,7 +140,7 @@ Limits has no size cap.
 A call that can return much data has its own size parameter.
 Each name has one meaning:
 
-- `limit`: the first N items that the source sends (the Kubernetes lists).
+- `limit`: the first N items that the source sends (the Kubernetes lists, Shields and `Concourse.builds()`).
 - `tail`: the last N lines or entries (the logs, the journal).
 - `max_bytes`: at most N bytes (the logs, `node.file()`).
 
@@ -144,9 +150,13 @@ Each name has one meaning:
 `tail` selects data and never sets it.
 A cut list or text gives a wrong answer if nobody sees the cut.
 Older data after `tail` is expected.
-These results have `truncated`: a Kubernetes list (`Items`), `k8s.logs()` and `node.cri.logs()` (`LogText`),
-`k8s.log_lines()` and `node.cri.log_lines()` (`Items[LogLine]`),
-`node.file()` (`FileContent`) and `Concourse.build_log_lines()` (`LogLines`).
+These results have `truncated`:
+
+- a Kubernetes list, `Shields.shields()`, `Shields.pods()` and `Concourse.builds()` (`Items`);
+- `k8s.logs()` and `node.cri.logs()` (`LogText`);
+- `k8s.log_lines()` and `node.cri.log_lines()` (`Items[LogLine]`);
+- `node.file()` (`FileContent`);
+- `Concourse.build_log_lines()` (`LogLines`).
 
 [Limits](docs/limits.md) tells each field.
 
@@ -164,13 +174,11 @@ It gives an agent read tools on a site.
 
 - [Kubernetes, Nodes and Platform](docs/platform.md): the settings of each class, the logging,
   Ctrl-C and IPython.
-- [Commands on a node](docs/commands.md): `node.run()`, `netns.run()`, the SSH user and sudo.
-  The sudo rule: a question has the default `sudo=False`.
-  It has the default `sudo=True` only when a normal SSH user cannot read the data, and its docstring tells this.
+- [Commands on a node](docs/commands.md): `node.run()`, `netns.run()`, the result, the SSH user and sudo.
 - [Results, not found and errors](docs/errors.md): the answers of questions and the exceptions.
 - [Limits](docs/limits.md): the guards that a caller turns on.
 - [Changes and undo](docs/changes.md): the `Handle` of each change, and a cleanup after a crash.
-- [The objects](docs/objects.md): the parts of a node, the typed classes, and `.raw`.
+- [The objects](docs/objects.md): the parts of a node, the typed classes, `.raw`, the waits and the probes.
 - [Reboots](docs/reboots.md): `node.reboot(via=...)` and the start of a reboot.
 - [Network interfaces and devices](docs/network.md): ethtool, VXLAN, sockets, routes, the FDB, neighbors, SR-IOV,
   devlink and Mellanox data.

@@ -10,6 +10,7 @@ Back to the [README](../README.md).
 - The log lines of ktest-api (the logger `ktest_api`) show in the same output.
 - Most demos set the logger `httpx` to `WARNING`.
 - A demo has no command-line options.
+  `pod_dns.py` is the exception: it takes an optional namespace.
 
 Run a demo from the root of the checkout, for example `uv run python demos/tour_node.py`.
 
@@ -23,13 +24,13 @@ Set these environment variables:
 
 - `KTEST_INVENTORY`: the Ansible inventory. `Platform` and `Nodes` read it.
 - `KTEST_SSH_KEY`: the SSH key. `Platform` and `Nodes` read it. Without it, SSH uses the agent.
-- `KTEST_KUBECONFIG`: the kubeconfig. `Platform` reads it.
+- `KTEST_KUBECONFIG`: the kubeconfig. `Platform` and `Kubernetes` read it.
 - `KTEST_NODE`: the node that the demo uses.
 - `KTEST_REBOOT_COMMAND`: a reboot command on this machine (only `reboot.py` and
   `reboot_timeline.py`).
   The command gets `KTEST_NODE` and `KTEST_BOOT_ID` in its environment.
   If it is not set, the demo uses the operator script of the lab.
-  If that script does not exist, the demo uses `systemctl reboot` over SSH.
+  If that script does not exist, the demo uses the default of `node.reboot()` (see [Reboots](reboots.md)).
 - `CONCOURSE_URL`, `CONCOURSE_USER`, `CONCOURSE_PASSWORD`, `CONCOURSE_TEAM`, `CONCOURSE_PIPELINE`,
   `CONCOURSE_JOB`, `CONCOURSE_BUILD`, `CONCOURSE_ATTEMPT`: the build for `concourse_log.py`, and the job for
   `ci_builds.py`.
@@ -66,7 +67,7 @@ These demos change nothing:
 | `apt_history.py` | the apt runs of the last 30 days on each node, and the last change of one package (`node.dpkg.history()`) |
 | `packages.py` | the Kubernetes packages on each node against the newest in the repository |
 | `write_client.py` | a client for a system: a plain class whose methods take the node |
-| `limits.py` | a client with `Limits`: the questions work, and a cut list tells `truncated`; Limits cuts nothing, each call gives its own size parameter; a Kubernetes action, `node.reboot()`, a kind outside `kinds`, a file outside `allowed_file_paths` and a certificate outside `allowed_certificate_paths` raise `Refused` |
+| `limits.py` | a client with `Limits`: the questions work, and each refused call raises `Refused` (also an Ansible play) |
 | `reboot_methods.py` | the start of a reboot (`via=`), and a start that fails (no reboot) |
 | `image_file.py` | a file from a container image (no platform) |
 | `deb_file.py` | a file from a Debian package in an apt repository (no platform) |

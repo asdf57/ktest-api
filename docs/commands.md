@@ -18,6 +18,23 @@ See [The PATH and the language of a command](#the-path-and-the-language-of-a-com
 `cwd=` sets the working directory of a str command.
 A list command with `cwd=` raises `InvalidValue`.
 
+## The result
+
+`node.run()`, `netns.run()` and `cri.exec()` return a `Result`.
+
+- `rc`: the exit code. It is `-1` if a signal stopped the ssh client.
+- `stdout` and `stderr`: the output as text.
+- `duration`: the seconds that the command took.
+- `ok`: `True` if `rc` is 0.
+- `json()`: stdout as a JSON object (a dict).
+- `json_list()`: stdout as a JSON list of objects. Empty output gives `[]`.
+- `lines()`: the lines of stdout that are not empty, without the spaces at the start and the end.
+
+`json()` and `json_list()` raise `JSONError` if stdout does not have that form.
+
+With `check=True` (the default), an exit code other than 0 raises `CommandFailed`.
+With `check=False`, the call returns the `Result`, and the caller examines `rc`.
+
 ## The PATH and the language of a command
 
 ktest-api builds each remote node command at one place.
@@ -176,13 +193,22 @@ Each needs root for its data, and its docstring tells this.
 - `Mlx.firmware()`, `Mlx.config()`: the tools of the card need root.
 - each call in the network namespace of a pod: nsenter needs root.
 
-These questions read as the SSH user: `netns.tc()`, `netns.fdb()`, `Interface.stats()`, `node.systemd.unit()`,
-`node.systemd.unit_timeline()`, `node.processes()`, `node.conntrack()`, `node.kernel_modules()`, `node.sysctl()`.
-`netns.dns()` runs dig as the SSH user in the host namespace, and under sudo (nsenter) in a pod.
+### Questions that read as the SSH user
+
+These questions use no sudo in the host namespace:
+
+- `netns.tc()` and `netns.fdb()`;
+- `Interface.stats()`;
+- `node.systemd.unit()` and `node.systemd.unit_timeline()`;
+- `node.processes()`;
+- `node.conntrack()`, `node.kernel_modules()` and `node.sysctl()`.
+
+`netns.dns()` runs dig as the SSH user in the host namespace.
+In a pod, it runs under sudo (nsenter).
 
 ### Actions
 
-- `node.reboot()` (the default `via`)
+- `node.reboot()` (the default `via`: `systemd-run --on-active=2 systemctl reboot`)
 - `node.pull()`
 - `node.replace_file()`, `node.restore_file()`
 - all the `node.cri` actions

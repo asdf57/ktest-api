@@ -33,7 +33,7 @@ Thus `None` always means "not there".
 It never means "unknown".
 
 A returned object is a typed class.
-`.raw` is None unless you pass raw=True; then it holds what the source sent.
+See [the raw flag](objects.md#the-raw-flag) for `.raw`.
 
 ## Actions
 
@@ -81,14 +81,15 @@ eth.rings()                         # NotFound: eth1 was deleted after the first
 | A command fails | `CommandFailed` | `CommandFailed` (`check=False`: the result) |
 | SSH, the API or an HTTP server does not answer | `Unreachable` | `Unreachable` |
 | The time runs out | `WaitTimeout` | `WaitTimeout` (a wait with `check=False`: the result) |
-| The API refuses the call | `StatusError` (`.code`) | `StatusError` (`.code`) |
+| The API refuses the call | `StatusError` (`.code`), or the class of the client (`.code`) | the same |
 | The output has a wrong form | `JSONError`, or the class of the client | `JSONError`, or the class of the client |
 
 A wrong type raises TypeError.
 For example, a list where the method expects a str, or a str where it expects a list.
 The message names the parameter and the type that it got.
 
-A wrong output never gives a bare `ValueError`, `KeyError`, `TypeError` or `IndexError`.
+A wrong output never gives a bare `ValueError`, `KeyError`, `TypeError`, `IndexError`, `OSError`, `re.error`
+or `json.JSONDecodeError`.
 
 A wrong output never gives an empty result.
 
@@ -115,7 +116,7 @@ The list is `ktest_api._ssh.NOISE_PATTERNS`.
 
 | Exception | When | Data |
 |---|---|---|
-| `Error` | The base of all. Also: a local file or directory that ktest-api cannot write (`node.pull()`, `extract()`, `share_connections`), and a failure of the tcpdump thread of a probe. | |
+| `Error` | The base of all. Also: a local file or directory that ktest-api cannot write, and a failure of the tcpdump thread of a probe. | |
 | `NotFound` | An action, or a call on an object, finds no object. | |
 | `InvalidValue` | A value of the caller has a wrong form. Nothing runs. | |
 | `Refused` | The `Limits` of a client refuse a call. The refused request does not go out. | |
@@ -127,12 +128,15 @@ The list is `ktest_api._ssh.NOISE_PATTERNS`.
 | `StatusError` | A `KubeError` with an error answer of the API. | `.code`, `.reason` |
 | `KubeNotFound` | A `StatusError` with the code 404. It is also a `NotFound`. | `.code`, `.reason` |
 | `AnsibleError` | `ansible-playbook` or `ansible-inventory` is not found or fails. | |
-| `RegistryError` | A registry refuses a request, or an image layer has a wrong form. | `.code`: the HTTP status, or 0 |
+| `RegistryError` | A registry refuses a request, or an image layer has a wrong form. | `.image`; `.code`: the HTTP status, or 0 |
 | `DebError` | An apt repository refuses a request, or a .deb package or an index has a wrong form. | `.code`: the HTTP status, or 0 |
 | `OsbError` | The OSB API refuses a request, or the cold boot script fails. | `.code`: the HTTP status, or 0 |
 | `ConcourseError` | Concourse refuses the login or a request, or an answer has a wrong form. | `.code`: the HTTP status, or 0 |
 
 `except ktest_api.Error` catches each failure of ktest-api and nothing else.
+
+`Error` is also raised for a local file or directory that ktest-api cannot write.
+Examples: `node.pull()`, `extract()` and the directory of `share_connections`.
 
 All the classes are in `ktest_api.errors`.
 The package exports each class.

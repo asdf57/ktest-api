@@ -2,7 +2,7 @@
 
 via is a function with no arguments. It starts the reboot and returns, or it raises an exception if
 the reboot did not start. node.reboot() reads the boot ID before it, and waits for a new boot ID
-after it. Without via, the node reboots with systemctl reboot over SSH. For example:
+after it. Without via, the node runs systemd-run --on-active=2 systemctl reboot over SSH. For example:
     node.reboot(via=lambda: osb.cold_boot(node))
     node.reboot(via=lambda: subprocess.run(["./bmc-cycle.sh", node.address], check=True))
 

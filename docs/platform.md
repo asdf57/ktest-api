@@ -91,10 +91,13 @@ The default is the directory of the inventory.
 - A node that is not reachable does not make the constructor fail. The logger `ktest_api` gives a
   warning, and the first command to the node connects directly and reports the failure.
 - Stop the processes with `with` or `close()`. Python also calls `close()` at exit.
-- `close()` stops each SSH process of the client with SIGTERM: the master processes, and also the
-  commands that run through them now. It sends SIGKILL to a process that is still there after
-  0.5 seconds. Then it removes the temporary directory. Thus the end of a `with` block or of the
-  program takes at most about 0.5 seconds, and leaves no process and no directory.
+- `close()` does these steps:
+  - It sends SIGTERM to each SSH process of the client: the master processes and the commands that
+    run through them now.
+  - After 0.5 seconds, it sends SIGKILL to each process that is still there.
+  - It removes the temporary directory.
+- Thus the end of a `with` block or of the program takes about 0.5 seconds, plus two scans of `/proc`.
+  It leaves no process and no directory.
 - After `close()`, a command connects directly. No new master process starts.
 - Shared connections work on Linux only: `close()` finds the processes in `/proc`. On another system,
   the constructor raises `Error`.
@@ -120,7 +123,7 @@ api = ktest_api.Platform(share_connections=ktest_api.SharedConnectionConfig(do_p
   SSH on its node).
 - It takes the keywords of `Kubernetes` and `Nodes`.
 - It gives `k8s_nodes` to `Nodes` itself.
-- It gives `limits` to `Kubernetes` and to `Nodes`.
+- It gives `limits` to `Kubernetes`, `Nodes` and `Ansible`.
 
 Each class is independent.
 Thus a program can open one for each site:
@@ -131,6 +134,15 @@ prod = ktest_api.Platform(inventory="prod.yaml", ssh_key="~/.ssh/prod", kubeconf
 lab.node("beelink").run("uname -r")
 prod.k8s.pods("kube-system")
 ```
+
+## Durations
+
+A parameter of the type `ktest_api.Duration` is a time.
+
+- A number is seconds, for example `90` or `0.5`.
+- A string has units: `"90s"`, `"10m"`, `"1h30m"` or `"250ms"`.
+- `ktest_api.seconds(d)` gives the seconds of a duration as a float.
+- A string of a wrong form raises `InvalidValue`.
 
 ## Logging
 

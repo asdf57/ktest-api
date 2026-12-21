@@ -65,7 +65,8 @@ Example: a consumer that must not have two nodes down checks the other nodes bef
 
 **Limits are a mechanism.**
 
-- A caller can turn on guards with `Limits`: read-only, the kinds, the file paths and the time.
+- A caller can turn on guards with `Limits`: read-only, the kinds, the file paths, the certificate paths and
+  the time.
 - By default nothing is limited.
 - The caller selects the values.
 - ktest-api enforces them at its choke points: the Kubernetes request, the kind mapping, the path
@@ -74,6 +75,7 @@ Example: a consumer that must not have two nodes down checks the other nodes bef
 - A call that can return much data has its own size parameter: `limit`, `tail` or `max_bytes`.
 - ktest-api never adds a guard by itself.
 - Limits does not make `node.run()` or `netns.run()` safe: an arbitrary command cannot be judged.
+- Only `max_seconds` applies to `node.run()` and `netns.run()`.
 
 **No callbacks.**
 ktest-api calls no code of the consumer at its own events.
@@ -96,18 +98,19 @@ Put it in the consumer.
 consumer (ktest, ktest-mcp, a script)
    │
    ├─ Kubernetes(kubeconfig)          ─► _kube.py      a small REST client for the API server
-   ├─ Nodes(inventory, k8s_nodes=)    ─► _ssh.py       OpenSSH; optional master connections
+   ├─ Nodes(inventory, k8s_nodes=)    ─► _ssh.py       OpenSSH; optional shared connections
    │                                     _inventory.py the inventory hosts, matched to the cluster
    ├─ Ansible(inventory)              ─► ansible.py    ansible-playbook and ansible-inventory
    ├─ Wait(kubernetes)
    └─ Platform(...): all of them for one site, linked
- Node, Pod, NodeGroup, net, device, cri, journal, systemd, registry, deb, osb, shields, concourse
+ Node, Pod, NodeGroup, net, device, cri, journal, systemd, kernel, registry, deb, osb, shields, concourse
 ```
 
 **The clients.**
 
 - There is one module for each: `kubernetes.py`, `node.py`, `wait.py`, `ansible.py`.
-  The data types are in `result.py`.
+- `result.py` has the shared types: `Result`, `Handle`, `Boot`, `Items`, `LogText`, `LogLine`, `WaitResult`.
+- Each other data type is in the module of its part, for example `Pod` in `kubernetes.py`.
 - `Kubernetes` holds the client of the API server.
 - `Nodes` holds the SSH client and the inventory.
 - Each object calls its client directly.
@@ -132,9 +135,11 @@ consumer (ktest, ktest-mcp, a script)
 - Python calls `close()` at exit (`atexit`).
   This is the one automatic step, and it is local only.
 
-**The private modules** (`_ssh`, `_kube`, `_proc`, `_http`).
+**The private modules** (`_ssh`, `_kube`, `_proc`, `_http`, `_inventory`, `_json`, `_util`, `_values`).
 
-- They are the SSH, Kubernetes, process and HTTP clients.
+- `_ssh`, `_kube`, `_proc` and `_http` are the SSH, Kubernetes, process and HTTP clients.
+- `_inventory` reads the inventory. `_json` reads JSON data. `_util` has small shared helpers.
+- `_values` checks the values of the caller.
 - They know nothing about tests or consumers.
 - They log with the logging module, and they raise `ktest_api.Error` subclasses.
 
@@ -143,7 +148,7 @@ consumer (ktest, ktest-mcp, a script)
 - An object that ktest-api understands is a typed class (`Pod`, `Sandbox`, `Interface`, `Unit`, ...).
 - Raw data is a plain `dict`: Kubernetes objects, `.json()`, inventory vars, the `.raw` field of a
   class.
-- `.raw` is None unless you pass raw=True; then it holds what the source sent.
+- `.raw` is `None` by default. See [the raw flag](docs/objects.md#the-raw-flag).
 - Code reads raw data with `.get()`, not with `[]` chains, and checks the result.
 - A parser raises `JSONError` if a value that it needs is missing (the private helpers in
   `_json.py`).
@@ -188,7 +193,7 @@ Its name tells which.
 - If it cannot do its work, it raises.
 - If it returns a value, the value is the result of the work (a `Boot`, a `Handle`), not a status.
 - The one form that does not raise is `check=False`.
-  It exists only where many callers expect the failure (`node.run`, the waits).
+  It exists only where many callers expect the failure (`node.run`, `netns.run`, `cri.exec`, the waits).
 
 **An expectation** (`expect_*`) judges data and returns an `Expectation` (name, ok, node,
 evidence).
@@ -282,27 +287,19 @@ Exceptions:
 - The message tells what failed, where (the node or the object), and the cause (stderr, the API
   message).
 - The original exception stays (`raise ... from e`).
-- No bare `ValueError`, `KeyError`, `OSError`, `re.error` or `json.JSONDecodeError` escapes.
+- No bare `ValueError`, `KeyError`, `TypeError`, `IndexError`, `OSError`, `re.error` or `json.JSONDecodeError`
+  escapes for a wrong output.
+- A value of the caller with a wrong type raises `TypeError`, before anything runs.
 - A docstring tells each subclass that the function raises, and when.
 - `tests/test_contract.py` checks the rules for each public method.
 
-| Situation | Question | Action |
-|---|---|---|
-| The object or the name does not exist | `None`, `[]` or `False` | `NotFound`, unless `ignore_not_found=True` |
-| The object that is called is gone | `NotFound` | `NotFound` |
-| A value of the caller has a wrong form | `InvalidValue`, before anything runs | `InvalidValue`, before anything runs |
-| The `Limits` of the client refuse the call | `Refused` | `Refused` |
-| A command fails | `CommandFailed` | `CommandFailed`, or the result with `check=False` |
-| SSH, the API or an HTTP server does not answer | `Unreachable` | `Unreachable` |
-| The time runs out | `WaitTimeout` | `WaitTimeout`, or the result of a wait with `check=False` |
-| The API refuses the call | `StatusError` (`.code`), or the class of the client | the same |
-| The output has a wrong form | `JSONError`, or the class of the client | the same |
+docs/errors.md has the table of results for each situation.
 
 ## 7. Ctrl-C and timeouts
 
 ktest-api installs no signal handler and has no interrupt API.
 
-- Ctrl-C raises `KeyboardInterrupt` in the main thread, as in any Python program.
+- Ctrl-C raises `KeyboardInterrupt` in the main thread, as in each Python program.
 - A running call stops at once.
 - `_proc.run_command` kills its child process (the whole process group) on each exception.
   Thus the remote command also stops.
@@ -324,7 +321,7 @@ A thread that must stop early uses a short timeout, or `wait.until(..., stopping
 1. ktest-api reads the boot ID over SSH.
 2. `via()` starts the reboot.
    `via` is a function with no arguments.
-   The default is `systemctl reboot` over SSH, under sudo.
+   The default is `systemd-run --on-active=2 systemctl reboot` over SSH, under sudo.
 3. ktest-api waits for a new boot ID, and returns the new `Boot`.
    If no new boot ID comes in time, it raises `WaitTimeout`.
 

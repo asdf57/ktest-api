@@ -18,6 +18,7 @@ They change nothing.
 eth = node.netns.interface("enp59s0f0")   # None if there is no such interface
 eth.name, eth.kind, eth.mtu, eth.up       # "enp59s0f0", "" (a plain device), 1500, True
 eth.addresses, eth.mac                    # ["10.1.1.243", "fe80::..."], "e8:ff:1e:d4:03:fa"
+eth.vlan_id, eth.netns                    # the VLAN ID of a vlan interface (else None), the NetNS of the interface
 eth.driver()                              # DriverInfo(driver="mlx5_core", version=..., firmware="16.35.2000 (...)", bus="0000:3b:00.0"); None for lo
 eth.link()                                # LinkInfo(speed_mbps=25000, duplex="full", autoneg=True, up=True); None for pimreg
 eth.features().get("tcp-segmentation-offload")  # Feature(on=True, fixed=False)      (ethtool -k)
@@ -83,10 +84,11 @@ node.netns.route_rules()                  # [RouteRule(priority=0, source="all",
 dev = eth.device()                        # None for veth, bridge, vxlan, lo, and in a pod
 dev.address, dev.bus, dev.driver          # "0000:3b:00.0", "pci", "mlx5_core"
 dev.role                                  # "pf" (can have VFs), "vf", or "device"
+dev.numa_node                             # the NUMA node of the device, or None
 dev.interfaces()                          # ["enp59s0f0"]
 dev.vf_count()                            # VfCount(enabled=8, total=64)       (None if not a PF)
 dev.vfs()                                 # [Vf(index=0, address="0000:3b:00.2", mac=..., vlan=100, ...)]  ([] if not a PF)
-vf.pf()                                   # the PF of a VF; None for another device
+vf_dev.pf()                               # the PF of a Device with role "vf"; None for another device
 dev.devlink_info()                        # DevlinkInfo (devlink -j dev info)
 dev.devlink_params()                      # [DevlinkParam, ...] (devlink -j dev param show)
 node.devices()                            # the devices behind all the interfaces of the node
@@ -102,7 +104,9 @@ if (mlx := dev.mlx()):                    # None if not mlx4 or mlx5, not PCI, o
 node.mlnx_ofed_version()                  # "MLNX_OFED_LINUX-5.8-1.1.2.1", or None if OFED is not installed
 ```
 
-- `mlx()` on a VF returns `None`, because the firmware belongs to the card. Use `vf.pf().mlx()`.
+- `mlx()` on a VF returns `None`, because the firmware belongs to the card.
+- Call `pf().mlx()` on the `Device` of the VF, not on a `Vf` of `vfs()`.
+- A `Vf` of `vfs()` is the settings of one VF, as the PF shows them (`ip -j -d link`). It has no methods.
 - `mlx.config()` reads all settings. This takes about 4 seconds for each card.
 - `mlx.config(names)` reads only the named settings.
 - A name can select an item of an array (`NUM_PF_MSIX[1]`) or a range
