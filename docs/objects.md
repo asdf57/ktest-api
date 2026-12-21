@@ -26,17 +26,24 @@ Examples: the `.raw` field of a class, `k8s.get()` and `k8s.list()`, `result.jso
 
 Read raw data with `.get()`, not with `[]` chains.
 Then check the result.
-`pod.raw.get("spec", {}).get("nodeName")` gives `None` if a level is missing.
+`k8s.pods("n", raw=True)[0].raw.get("spec", {}).get("nodeName")` gives `None` if a level is missing.
 
-Each class that ktest-api builds from the output of a command or an API has `.raw`:
+### The raw flag
 
-- `.raw` is the source as it came (the JSON object, or the fields of the text line).
-- A field that the class does not have yet is always in `.raw`.
+Each class that ktest-api builds from the output of a command or an API has `.raw`.
+
+`.raw` is None unless you pass raw=True; then it holds what the source sent.
+
+- Each method that returns such a class has the parameter `raw: bool = False`.
+- The flag also applies to the objects inside the result: the entries of a `Journal`, the units of a
+  `BootTimeline`, the filters of a `TcState`.
+- With raw=True, `.raw` is the source as it came: the JSON object, or the fields of the text line.
+- A field that the class does not have yet is in `.raw`. Ask for it with raw=True.
 - `.raw` is not part of `==`, `hash()` or `repr()`.
 
-`Unit` and `JournalEntry` keep only the data that the call read.
-`raw=True` on `unit_timeline()`, `boot_timeline()` and `journal.entries()` reads all the properties
-or fields (more data).
+`unit_timeline()`, `boot_timeline()` and `journal.entries()` also read more with raw=True.
+Without it, systemctl and journalctl send only the properties and fields that the class reads.
+With raw=True, they send all of them (more data).
 
 ## The node
 
@@ -121,8 +128,8 @@ Questions: `version()`, `sandboxes()`, `sandbox(pod)`, `containers(pod=...)`, `s
 `inspect(c)`, `logs(c, tail=...)`, `images()`, `stats()`.
 
 - `status()` gives the exit code, the reason and the times.
-- `inspect()` gives an `Inspect`: the ID, the state, the pid, and `.raw` with the "info" of the
-  runtime.
+- `inspect()` gives an `Inspect`: the ID, the state and the pid. With raw=True, `.raw` has the
+  "info" of the runtime.
 
 Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c, argv)`,
 `pull(image)`.

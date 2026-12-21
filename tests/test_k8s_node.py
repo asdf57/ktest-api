@@ -15,7 +15,7 @@ class K8sNodeTest(unittest.TestCase):
         for version in ("v1.23", "v1.37"):
             with self.subTest(version=version):
                 raw = json.loads((FIXTURES / f"{version}.json").read_text())
-                status = K8sNode.from_raw(raw)
+                status = K8sNode.from_raw(raw, raw=True)
                 self.assertTrue(status.name.endswith("-worker"))
                 self.assertTrue(status.ready)
                 self.assertEqual(status.conditions["Ready"], "True")

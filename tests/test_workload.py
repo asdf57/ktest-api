@@ -13,10 +13,11 @@ class WorkloadTest(unittest.TestCase):
             "spec": {"replicas": 2},
             "status": {"observedGeneration": 3, "readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2},
         }
-        w = Workload.from_raw(raw)
+        w = Workload.from_raw(raw, raw=True)
         self.assertEqual((w.kind, w.namespace, w.name, w.desired, w.ready), ("Deployment", "ns", "web", 2, 2))
         self.assertTrue(w.rolled_out)
         self.assertIs(w.raw, raw)
+        self.assertIsNone(Workload.from_raw(raw).raw)
 
     def test_a_daemonset_in_rollout(self) -> None:
         raw = {

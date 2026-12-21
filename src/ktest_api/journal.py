@@ -13,7 +13,7 @@ from . import _values
 from .errors import CommandFailed, InvalidValue, JSONError
 from ._json import loads_dict
 from .limits import at_most
-from ._util import utc_seconds
+from ._util import raw_data, utc_seconds
 
 if TYPE_CHECKING:
     from .node import Node
@@ -25,15 +25,16 @@ class JournalBoot:
     boot_id: str
     first_entry: float  # the Unix time in seconds of the first journal entry of the boot
     last_entry: float  # the Unix time in seconds of the last journal entry of the boot
-    raw: dict[str, str] = field(
-        default_factory=dict, compare=False, repr=False
+    raw: dict[str, str] | None = field(
+        default=None, compare=False, repr=False
     )  # the columns of the line of --list-boots
 
 
-def parse_journal_boots(text: str) -> "list[JournalBoot]":
+def parse_journal_boots(text: str, raw: bool = False) -> "list[JournalBoot]":
     """Read the boots in the output of `TZ=UTC journalctl --list-boots`, for example
     `-1 60b6b271... Sun 2026-12-13 21:54:54 UTC Sun 2026-12-13 23:33:10 UTC`. A newer journalctl
     prints a header line first.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The boots, in the order of the output. A line that does not have 10 columns is left out.
@@ -54,7 +55,7 @@ def parse_journal_boots(text: str) -> "list[JournalBoot]":
                     f[1],
                     utc_seconds(first, fmt),
                     utc_seconds(last, fmt),
-                    raw={"index": f[0], "boot_id": f[1], "first": first, "last": last},
+                    raw_data(raw, {"index": f[0], "boot_id": f[1], "first": first, "last": last}),
                 )
             )
     return boots
@@ -67,9 +68,9 @@ class JournalEntry:
     message: str
     wall: float = 0.0  # the Unix time in seconds
     identifier: str = ""  # SYSLOG_IDENTIFIER
-    raw: dict[str, Any] = field(
-        default_factory=dict, compare=False, repr=False
-    )  # the JSON entry: all fields with entries(raw=True)
+    raw: dict[str, Any] | None = field(
+        default=None, compare=False, repr=False
+    )  # the JSON entry with all fields: only with entries(raw=True)
 
 
 # The wall-clock margin in seconds for since/until in seconds since the boot. NTP can change the
@@ -219,8 +220,8 @@ class NodeJournal:
         Limits.max_entries of the node is the ceiling of limit: the limit is the smaller of limit and
         Limits.max_entries (Limits.max_entries if limit is None).
         Journal.truncated is True if limit or keep cut the result.
-        `group` counts the matches by the first capture group. Each entry has .raw: the JSON entry of journalctl.
-        It holds only the fields that the class reads, unless raw=True: then journalctl sends all fields (more data).
+        `group` counts the matches by the first capture group. raw=True: journalctl sends all fields (more
+        data), and .raw of each entry holds the JSON entry. Else .raw is None.
 
         Returns:
             The Journal. It is empty if nothing matches or the boot is not in the journal. journalctl
@@ -328,15 +329,16 @@ class NodeJournal:
                         message=msg,
                         wall=wall,
                         identifier=e.get("SYSLOG_IDENTIFIER", ""),
-                        raw=e,
+                        raw=raw_data(raw, e),
                     )
                 )
         out.truncated = cut or out.matched > len(out.entries)
         return out
 
-    def boots(self, sudo: bool = True) -> "builtins.list[JournalBoot]":
+    def boots(self, sudo: bool = True, raw: bool = False) -> "builtins.list[JournalBoot]":
         """The boots in the journal of the node, oldest first, as `journalctl --list-boots`. The index 0 is
         the current boot. journalctl runs under sudo. With sudo=False, it runs as the SSH user.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The boots. The list is empty if the journal has none.
@@ -347,12 +349,14 @@ class NodeJournal:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cmd = ["env", "TZ=UTC", "journalctl", "--list-boots", "--no-pager"]
-        return parse_journal_boots(self._node.run(cmd, sudo=sudo).stdout)
+        return parse_journal_boots(self._node.run(cmd, sudo=sudo).stdout, raw)
 
-    def kernel_problems(self, boot: int | None = 0, keep: int | None = None, sudo: bool = True) -> "Journal":
+    def kernel_problems(
+        self, boot: int | None = 0, keep: int | None = None, sudo: bool = True, raw: bool = False
+    ) -> "Journal":
         """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
         entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, keep=keep). keep and Limits.max_entries
-        apply as in entries(). Journal.truncated is as in entries(). Use entries() for other messages or
+        apply as in entries(). Journal.truncated and raw are as in entries(). Use entries() for other messages or
         for a time range around a problem. journalctl runs under sudo, as in entries().
 
         Returns:
@@ -363,7 +367,7 @@ class NodeJournal:
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        return self.entries(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, keep=keep, sudo=sudo)
+        return self.entries(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, keep=keep, sudo=sudo, raw=raw)
 
     def _boot_wall(self, boot: int, sudo: bool) -> float | None:
         """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries, or

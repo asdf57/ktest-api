@@ -19,6 +19,7 @@ Examples: `pods(limit=50)`, `logs(tail=100)`, `file(path, timeout=10)`, `entries
 - With no size parameter, the call returns the full result.
 - ktest-api adds no hidden cap.
 - A parameter is for convenience and speed.
+- `raw=True` is also a call parameter. `.raw` is None unless you pass raw=True; then it holds what the source sent.
 
 ### Limits: what every call may do
 

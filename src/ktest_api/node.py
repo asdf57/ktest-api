@@ -38,7 +38,7 @@ from .limits import Limits, PathField, at_most, refuse_write
 from .net import NetNS
 from .systemd import Systemd
 from .result import Boot, Handle, Result, WaitResult
-from ._util import Duration, abs_path, name_of, seconds, setting, utc_seconds
+from ._util import Duration, abs_path, name_of, raw_data, seconds, setting, utc_seconds
 
 if TYPE_CHECKING:
     from .kubernetes import K8sNode
@@ -71,7 +71,7 @@ class Process:
     comm: str
     state: str = ""  # as the STAT column of ps: R running, S sleeping, D uninterruptible, Z zombie, ...
     args: str = ""  # the command line
-    raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+    raw: dict[str, str] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -84,7 +84,7 @@ class Filesystem:
     inodes: int
     inodes_used: int
     mount: str  # the mount point
-    raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+    raw: dict[str, str] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -100,7 +100,7 @@ class Certificate:
     subject: str
     issuer: str
     not_after: float  # the Unix time in seconds when the certificate ends
-    raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+    raw: dict[str, str] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -110,7 +110,7 @@ class KernelCmdline:
 
     params: dict[str, str | None]  # the last value of each parameter
     params_all: dict[str, list[str | None]]  # each value of each parameter, in the order of the line
-    raw: str = field(compare=False, repr=False)  # the line, without the newline
+    raw: str | None = field(default=None, compare=False, repr=False)  # the line, without the newline
 
     def get(self, name: str) -> str | None:
         """The last value of a parameter.
@@ -133,23 +133,24 @@ class KernelCmdline:
         return name in self.params
 
 
-def parse_cmdline(line: str) -> KernelCmdline:
+def parse_cmdline(line: str, raw: bool = False) -> KernelCmdline:
     """Read a kernel command line as the kernel does (next_arg in lib/cmdline.c). A space in double
     quotes does not end a parameter. The kernel removes the quotes around a value (a="b c") and around a
     whole parameter ("a=b c").
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The KernelCmdline. A parameter that is on the line more than once has its last value in params.
 
     Raises:
         Nothing."""
-    raw = line.rstrip("\n")
+    text = line.rstrip("\n")
     params_all: dict[str, list[str | None]] = {}
-    rest = raw.lstrip()
+    rest = text.lstrip()
     while rest:
         name, value, rest = _next_param(rest)
         params_all.setdefault(name, []).append(value)
-    return KernelCmdline({k: v[-1] for k, v in params_all.items()}, params_all, raw)
+    return KernelCmdline({k: v[-1] for k, v in params_all.items()}, params_all, raw_data(raw, text))
 
 
 def _next_param(text: str) -> tuple[str, str | None, str]:
@@ -178,9 +179,10 @@ def _next_param(text: str) -> tuple[str, str | None, str]:
 DF_FIELDS = "source,fstype,size,used,avail,itotal,iused,target"
 
 
-def parse_df(text: str) -> "list[Filesystem]":
+def parse_df(text: str, raw: bool = False) -> "list[Filesystem]":
     """Read the filesystems in the output of `df -B1 --output=<DF_FIELDS>`. The first line is the header.
     The mount point is the last field. A "-" number is 0.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         One Filesystem for each line. Output with only the header gives [].
@@ -194,13 +196,14 @@ def parse_df(text: str) -> "list[Filesystem]":
             num = [0 if v == "-" else int(v) for v in (size, used, avail, inodes, iused)]
         except ValueError as e:
             raise JSONError(f"df: a line of a wrong form: {line!r}") from e
-        raw: dict[str, str] = dict(zip(DF_FIELDS.split(","), (source, kind, size, used, avail, inodes, iused, mount)))
-        found.append(Filesystem(source, kind, *num, mount, raw=raw))
+        data: dict[str, str] = dict(zip(DF_FIELDS.split(","), (source, kind, size, used, avail, inodes, iused, mount)))
+        found.append(Filesystem(source, kind, *num, mount, raw=raw_data(raw, data)))
     return found
 
 
-def parse_x509(path: str, text: str) -> Certificate:
+def parse_x509(path: str, text: str, raw: bool = False) -> Certificate:
     """Read the certificate in the output of `openssl x509 -noout -subject -issuer -enddate`.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The Certificate.
@@ -212,7 +215,7 @@ def parse_x509(path: str, text: str) -> Certificate:
     if subject is None or issuer is None or not_after is None:
         raise JSONError(f"{path}: openssl x509 gives no subject, issuer or notAfter")
     end = utc_seconds(" ".join(not_after.split()), "%b %d %H:%M:%S %Y GMT")
-    return Certificate(path, subject.strip(), issuer.strip(), end, raw=fields)
+    return Certificate(path, subject.strip(), issuer.strip(), end, raw=raw_data(raw, fields))
 
 
 def _write_member(tar: tarfile.TarFile, member: tarfile.TarInfo, local: str) -> None:
@@ -349,9 +352,10 @@ class Node:
         names = self.run(["ls", "-1", "--", "/sys/class/net"]).lines()
         return read_devices(self, [f"/sys/class/net/{name}/device" for name in names])
 
-    def kernel_cmdline(self) -> KernelCmdline:
+    def kernel_cmdline(self, raw: bool = False) -> KernelCmdline:
         """The parameters of the kernel command line of the running kernel, from the exact command
         `cat /proc/cmdline` as the SSH user.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The KernelCmdline.
@@ -360,7 +364,7 @@ class Node:
             CommandFailed: cat fails.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        return parse_cmdline(self.run(["cat", "/proc/cmdline"]).stdout)
+        return parse_cmdline(self.run(["cat", "/proc/cmdline"]).stdout, raw)
 
     def cgroup_version(self) -> int:
         """The cgroup version that the node uses: 2 for the unified hierarchy, 1 for the legacy or the
@@ -790,10 +794,11 @@ class Node:
             return None
         raise CommandFailed(self.name, f"realpath -e -- {path}", res)
 
-    def processes(self, comm: str) -> "builtins.list[Process]":
+    def processes(self, comm: str, raw: bool = False) -> "builtins.list[Process]":
         """The processes whose command name (comm, at most 15 characters) matches the regexp `comm`. For
         example: node.processes(r"^(iptables|ip6tables|portmap)$"). It runs the exact command
         `ps -eo pid=,ppid=,etimes=,stat=,comm:15=,args=` with no sudo and no shell.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The matching processes. The list is empty if no process matches.
@@ -818,12 +823,13 @@ class Node:
             except ValueError as e:
                 raise JSONError(f"{self.name}: ps: a line of a wrong form: {line!r}") from e
             if pattern.search(name):
-                raw = {"pid": pid, "ppid": ppid, "etimes": age, "stat": state, "comm": name, "args": cmdline}
-                found.append(dataclasses.replace(process, raw=raw))
+                data = {"pid": pid, "ppid": ppid, "etimes": age, "stat": state, "comm": name, "args": cmdline}
+                found.append(dataclasses.replace(process, raw=raw_data(raw, data)))
         return found
 
-    def filesystems(self) -> "builtins.list[Filesystem]":
+    def filesystems(self, raw: bool = False) -> "builtins.list[Filesystem]":
         """The mounted filesystems of the node, with their size and inodes (GNU df). Needs no sudo.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             One Filesystem for each mount.
@@ -833,9 +839,9 @@ class Node:
             JSONError: a line of df has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        return parse_df(self.run(["df", "-B1", f"--output={DF_FIELDS}"], sudo=False).stdout)
+        return parse_df(self.run(["df", "-B1", f"--output={DF_FIELDS}"], sudo=False).stdout, raw)
 
-    def certificate(self, path: str, sudo: bool = True) -> Certificate | None:
+    def certificate(self, path: str, sudo: bool = True, raw: bool = False) -> Certificate | None:
         """The X.509 certificate in the file at path (PEM). It runs the exact command
         `openssl x509 -noout -subject -issuer -enddate -in <path>`. It reads under sudo. With
         sudo=False, it reads as the SSH user.
@@ -844,6 +850,7 @@ class Node:
         - With allowed_certificate_paths, the path must be absolute and normalized, and match a pattern.
           Then `realpath -e -- <path>` resolves the path on the node, and the real path must also match a
           pattern. Thus a symlink cannot lead to a path that the limits refuse. openssl runs only then.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The Certificate, or None if the file does not exist: openssl fails and its stderr contains
@@ -863,7 +870,7 @@ class Node:
             return None
         if not res.ok:
             raise CommandFailed(self.name, shlex.join(cmd), res)
-        return parse_x509(path, res.stdout)
+        return parse_x509(path, res.stdout, raw)
 
 
 class NodeGroup(builtins.list[Node]):

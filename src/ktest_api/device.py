@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from . import _values
 from ._json import dig, items
-from ._util import Duration
+from ._util import Duration, raw_data
 from .errors import CommandFailed, JSONError, NotFound
 
 if TYPE_CHECKING:
@@ -49,7 +49,7 @@ class Vf:
     spoof_check: bool
     trust: bool
     link_state: str  # "auto", "enable", "disable"
-    raw: dict[str, Any] = field(compare=False, repr=False)  # the VF object of ip -j -d link
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the VF object of ip -j -d link
 
 
 @dataclass
@@ -62,7 +62,7 @@ class DevlinkInfo:
     fixed: dict[str, str]  # the versions of the hardware, for example {"board.id": "MT_0000000080"}
     running: dict[str, str]  # the versions that run now, for example {"fw.version": "16.35.2000"}
     stored: dict[str, str]  # the versions in the flash, for the next boot
-    raw: dict[str, Any] = field(compare=False, repr=False)  # the JSON object of devlink
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the JSON object of devlink
 
 
 @dataclass
@@ -72,7 +72,7 @@ class DevlinkParam:
     name: str  # for example "enable_roce"
     type: str  # "generic" or "driver-specific"
     values: dict[str, Any]  # the value of each configuration mode, for example {"driverinit": True}
-    raw: dict[str, Any] = field(compare=False, repr=False)  # the JSON object of devlink
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the JSON object of devlink
 
 
 def _versions(info: dict[str, Any], kind: str) -> dict[str, str]:
@@ -82,8 +82,9 @@ def _versions(info: dict[str, Any], kind: str) -> dict[str, str]:
     return {str(k): str(v) for k, v in found.items()} if isinstance(found, dict) else {}
 
 
-def parse_devlink_info(info: dict[str, Any]) -> DevlinkInfo:
+def parse_devlink_info(info: dict[str, Any], raw: bool = False) -> DevlinkInfo:
     """Read the information of one device, from the "info" of devlink -j dev info.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The DevlinkInfo. A field that devlink does not show is empty.
@@ -96,12 +97,13 @@ def parse_devlink_info(info: dict[str, Any]) -> DevlinkInfo:
         fixed=_versions(info, "fixed"),
         running=_versions(info, "running"),
         stored=_versions(info, "stored"),
-        raw=info,
+        raw=raw_data(raw, info),
     )
 
 
-def parse_devlink_param(param: dict[str, Any]) -> DevlinkParam:
+def parse_devlink_param(param: dict[str, Any], raw: bool = False) -> DevlinkParam:
     """Read one parameter of devlink -j dev param show.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The DevlinkParam. A field that devlink does not show is empty.
@@ -112,7 +114,7 @@ def parse_devlink_param(param: dict[str, Any]) -> DevlinkParam:
         name=str(param.get("name") or ""),
         type=str(param.get("type") or ""),
         values={str(v.get("cmode")): v.get("value") for v in items(param, "values")},
-        raw=param,
+        raw=raw_data(raw, param),
     )
 
 
@@ -121,7 +123,9 @@ class MlxFirmware:
     version: str  # "FW Version"
     psid: str  # "PSID": the board ID that a firmware image must match
     release_date: str  # "FW Release Date"
-    raw: dict[str, str] = field(compare=False, repr=False)  # all the "key: value" lines of mstflint query
+    raw: dict[str, str] | None = field(
+        default=None, compare=False, repr=False
+    )  # all the "key: value" lines of mstflint query
 
 
 @dataclass(frozen=True)
@@ -213,8 +217,9 @@ class Device:
         except (IndexError, ValueError) as e:
             raise JSONError(f"{self.node.name}: {self.address}: sriov_numvfs and sriov_totalvfs: {lines}") from e
 
-    def vfs(self) -> list[Vf]:
+    def vfs(self, raw: bool = False) -> list[Vf]:
         """The VFs of a PF, with their settings from ip -j -d link.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The VFs. The list is empty if the device is not a PF (nothing runs), if no VF is enabled, or
@@ -240,7 +245,7 @@ class Device:
                 int(name.removeprefix("virtfn")): posixpath.basename(target)
                 for name, _, target in (line.partition("\t") for line in lines)
             }
-            return [_vf(vf, addresses) for link in links for vf in items(link, "vfinfo_list")]
+            return [_vf(vf, addresses, raw) for link in links for vf in items(link, "vfinfo_list")]
         except (KeyError, TypeError, ValueError) as e:
             raise JSONError(f"{self.node.name}: ip -j -d link: unexpected output: {e!r}") from e
 
@@ -267,9 +272,10 @@ class Device:
             raise JSONError(f"{self.node.name}: devlink dev show: unexpected output")
         return handle if handle in listed else None
 
-    def devlink_info(self) -> DevlinkInfo | None:
+    def devlink_info(self, raw: bool = False) -> DevlinkInfo | None:
         """The devlink information of the device (devlink -j dev info): the driver, the serial number, and the
         running and stored firmware versions.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The DevlinkInfo, or None if the device is not on the PCI bus (nothing runs), or if its driver
@@ -291,10 +297,11 @@ class Device:
         info = dig(res.json(), "info", handle, default={})
         if not isinstance(info, dict):
             raise JSONError(f"{self.node.name}: devlink dev info: unexpected output for {handle}")
-        return parse_devlink_info(info)
+        return parse_devlink_info(info, raw)
 
-    def devlink_params(self) -> list[DevlinkParam]:
+    def devlink_params(self, raw: bool = False) -> list[DevlinkParam]:
         """The devlink parameters of the device (devlink -j dev param show).
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The parameters. The list is empty if the driver has none, if the driver has no devlink
@@ -314,7 +321,7 @@ class Device:
             self.node, ["devlink", "-j", "dev", "param", "show", handle], self._path(), f"the device {self.address}"
         )
         found = items(res.json(), "param", handle)
-        return [parse_devlink_param(p) for p in found]
+        return [parse_devlink_param(p, raw) for p in found]
 
     def mlx(self) -> "Mlx | None":
         """The Mellanox questions of the device.
@@ -339,8 +346,9 @@ class Mlx:
     node: "Node" = field(compare=False, repr=False)
     address: str  # the PCI address of the card
 
-    def firmware(self) -> MlxFirmware:
+    def firmware(self, raw: bool = False) -> MlxFirmware:
         """The firmware of the card (mstflint -d <address> query, under sudo).
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The MlxFirmware. A field that mstflint does not show is "".
@@ -360,7 +368,7 @@ class Mlx:
             version=fields.get("FW Version", ""),
             psid=fields.get("PSID", ""),
             release_date=fields.get("FW Release Date", ""),
-            raw=fields,
+            raw=raw_data(raw, fields),
         )
 
     def config(self, names: Sequence[str] | None = None) -> dict[str, MlxParam]:
@@ -571,10 +579,10 @@ def colon_pairs(text: str) -> dict[str, str]:
     return found
 
 
-def _vf(vf: dict[str, Any], addresses: dict[int, str]) -> "Vf":
-    """Returns the Vf of one item of the vfinfo_list of ip -j -d link. Raises JSONError if the item has
-    no index, and ValueError or TypeError if the VLAN is not a number (Device.vfs turns them into
-    JSONError)."""
+def _vf(vf: dict[str, Any], addresses: dict[int, str], raw: bool = False) -> "Vf":
+    """Returns the Vf of one item of the vfinfo_list of ip -j -d link (.raw: the item with raw=True).
+    Raises JSONError if the item has no index, and ValueError or TypeError if the VLAN is not a number
+    (Device.vfs turns them into JSONError)."""
     index = vf.get("vf")
     if not isinstance(index, int):
         raise JSONError(f"ip -j -d link: a VF with no index: {vf}")
@@ -587,5 +595,5 @@ def _vf(vf: dict[str, Any], addresses: dict[int, str]) -> "Vf":
         spoof_check=vf.get("spoofchk") is True,
         trust=vf.get("trust") is True,
         link_state=str(vf.get("link_state") or ""),
-        raw=vf,
+        raw=raw_data(raw, vf),
     )

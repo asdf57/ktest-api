@@ -39,6 +39,7 @@ from debian import arfile, deb822
 
 from . import _http, _values
 from .errors import CommandFailed, DebError, Error, InvalidValue, NotFound
+from ._util import raw_data
 
 if TYPE_CHECKING:
     from .node import Node
@@ -283,17 +284,18 @@ class InstalledPackage:
     version: str
     arch: str
     held: bool  # apt-mark hold: apt does not upgrade the package
-    raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)  # the fields of DPKG_FORMAT
+    raw: dict[str, str] | None = field(default=None, compare=False, repr=False)  # the fields of DPKG_FORMAT
 
 
 # The output of dpkg-query for node.dpkg.packages(): one line for each package.
 DPKG_FORMAT = r"${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n"
 
 
-def parse_installed(text: str) -> list[InstalledPackage]:
+def parse_installed(text: str, raw: bool = False) -> list[InstalledPackage]:
     """The installed packages in the output of dpkg-query -W -f DPKG_FORMAT. The status has two
     letters: the selection (h: hold) and the state (i: installed). A package that is removed but
     has its config files (rc) is not installed.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The installed packages. A line that does not have 4 fields is left out. Empty text gives [].
@@ -304,8 +306,8 @@ def parse_installed(text: str) -> list[InstalledPackage]:
     for line in text.splitlines():
         fields = line.split("\t")
         if len(fields) == 4 and fields[3][1:2] == "i":
-            raw = dict(zip(("Package", "Version", "Architecture", "db:Status-Abbrev"), fields))
-            found.append(InstalledPackage(fields[0], fields[1], fields[2], fields[3][:1] == "h", raw=raw))
+            data = dict(zip(("Package", "Version", "Architecture", "db:Status-Abbrev"), fields))
+            found.append(InstalledPackage(fields[0], fields[1], fields[2], fields[3][:1] == "h", raw_data(raw, data)))
     return found
 
 
@@ -467,9 +469,10 @@ class Dpkg:
         """Keep the node. The constructor runs no command. Raises nothing."""
         self._node = node
 
-    def packages(self, pattern: str = "*") -> "list[InstalledPackage]":
+    def packages(self, pattern: str = "*", raw: bool = False) -> "list[InstalledPackage]":
         """The packages that dpkg has installed on the node, whose names match the glob pattern (as
         dpkg-query -W takes it, for example "kube*"). Needs no sudo.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The installed packages. The list is empty if none match (dpkg-query exits 1).
@@ -484,10 +487,11 @@ class Dpkg:
         res = self._node.run(cmd, check=False)
         if res.rc not in (0, 1):  # 1: no package matches the pattern
             raise CommandFailed(self._node.name, shlex.join(cmd), res)
-        return parse_installed(res.stdout)
+        return parse_installed(res.stdout, raw)
 
-    def package(self, name: str) -> "InstalledPackage | None":
+    def package(self, name: str, raw: bool = False) -> "InstalledPackage | None":
         """The installed package with this name (or name:arch).
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The InstalledPackage, or None if it is not installed. A package that is removed but has its
@@ -499,7 +503,7 @@ class Dpkg:
                 dpkg.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        found = self.packages(_values.package_name(name))
+        found = self.packages(_values.package_name(name), raw)
         return next((p for p in found if name in (p.name, f"{p.name}:{p.arch}")), None)
 
     def package_of(self, path: str) -> str | None:

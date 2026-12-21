@@ -22,6 +22,7 @@ from typing import Any
 from ktest_api import Duration, JSONError, Node, NotFound, OsbError, WaitResult, WaitTimeout, seconds
 from ktest_api import _http
 from ktest_api.limits import refuse_write
+from ktest_api._util import raw_data
 
 
 @dataclass(frozen=True)
@@ -29,7 +30,7 @@ class OsbEntry:
     """The OSB entry of a node."""
 
     lom: str  # the LOM address
-    raw: dict[str, Any] = field(compare=False, repr=False)  # the whole entry
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the whole entry
 
 
 class Osb:
@@ -46,8 +47,9 @@ class Osb:
         self.cert, self.key, self.ca = cert, key, ca
         self.cold_boot_script = cold_boot_script
 
-    def entry(self, node: Node, timeout: float = 30) -> OsbEntry | None:
+    def entry(self, node: Node, timeout: float = 30, raw: bool = False) -> OsbEntry | None:
         """The entry of the node: GET <url>/nodes/<node name>.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The OsbEntry, or None if OSB has no entry for the node (HTTP 404).
@@ -81,7 +83,7 @@ class Osb:
         lom = found.get("lom")
         if not isinstance(lom, str):
             raise JSONError(f"OSB entry of {node.name}: GET {url}: the entry has no lom")
-        return OsbEntry(lom=lom, raw=found)
+        return OsbEntry(lom=lom, raw=raw_data(raw, found))
 
     def cold_boot(self, node: Node, timeout: Duration = "10m") -> None:
         """Start a cold boot of the node through its LOM: run cold_boot_script <LOM address> on this machine.

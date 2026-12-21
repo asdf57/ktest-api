@@ -26,6 +26,7 @@ from . import _values
 from .errors import CommandFailed, Error, InvalidValue, JSONError, NotFound
 from .device import Device, colon_pairs, device_at, raise_if_gone
 from ._json import dig, items, plain
+from ._util import raw_data
 
 if TYPE_CHECKING:
     from ._util import Duration
@@ -73,7 +74,9 @@ class DriverInfo:
     version: str
     firmware: str  # "" if the driver reports none
     bus: str  # the device address, for example "0000:3b:00.0"; "" for a virtual interface
-    raw: dict[str, str] = field(compare=False, repr=False)  # all the "key: value" lines of ethtool -i
+    raw: dict[str, str] | None = field(
+        default=None, compare=False, repr=False
+    )  # all the "key: value" lines of ethtool -i
 
 
 @dataclass(frozen=True)
@@ -82,21 +85,21 @@ class LinkInfo:
     duplex: str | None  # "full", "half", or None if unknown
     autoneg: bool | None
     up: bool  # "Link detected: yes"
-    raw: dict[str, str] = field(compare=False, repr=False)  # all the "key: value" lines of ethtool
+    raw: dict[str, str] | None = field(default=None, compare=False, repr=False)  # all the "key: value" lines of ethtool
 
 
 @dataclass(frozen=True)
 class Feature:
     on: bool
     fixed: bool  # the driver cannot change it
-    raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+    raw: dict[str, str] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
 class Limit:
     current: int
     max: int
-    raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+    raw: dict[str, str] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -112,8 +115,8 @@ class Interface:
     mtu: int
     up: bool
     addresses: list[str]  # IPv4 and IPv6, without prefix length
-    raw: dict[str, Any] = field(compare=False, repr=False)  # the object of ip -j -d addr
     netns: "NetNS" = field(compare=False, repr=False)
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the object of ip -j -d addr
 
     def _ethtool_run(self, *args: str, sudo: bool = False) -> "tuple[str, Result]":
         """Run ethtool with args and the interface name in the namespace, with check=False. Returns the
@@ -144,8 +147,9 @@ class Interface:
             return None
         raise CommandFailed(self.netns.node.name, cmd, res)
 
-    def driver(self) -> DriverInfo:
+    def driver(self, raw: bool = False) -> DriverInfo:
         """The driver of the interface (ethtool -i).
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The DriverInfo.
@@ -164,11 +168,12 @@ class Interface:
             fields.get("version", ""),
             fields.get("firmware-version", ""),
             fields.get("bus-info", ""),
-            raw=fields,
+            raw=raw_data(raw, fields),
         )
 
-    def link(self) -> LinkInfo:
+    def link(self, raw: bool = False) -> LinkInfo:
         """The link state (ethtool).
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The LinkInfo. A field is None if ethtool does not report it.
@@ -190,12 +195,13 @@ class Interface:
             duplex=duplex if duplex in ("full", "half") else None,
             autoneg=None if autoneg is None else autoneg == "on",
             up=fields.get("Link detected") == "yes",
-            raw=fields,
+            raw=raw_data(raw, fields),
         )
 
-    def features(self) -> dict[str, Feature]:
+    def features(self, raw: bool = False) -> dict[str, Feature]:
         """The offload features (ethtool -k), for example {"tcp-segmentation-offload": Feature(on=True,
         fixed=False)}.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The features by name.
@@ -212,12 +218,15 @@ class Interface:
         for line in self._ethtool("-k").splitlines()[1:]:
             name, sep, rest = line.strip().partition(": ")
             if sep and rest.split(" ")[0] in ("on", "off"):
-                found[name] = Feature(on=rest.startswith("on"), fixed="[fixed]" in rest, raw={name: rest})
+                found[name] = Feature(
+                    on=rest.startswith("on"), fixed="[fixed]" in rest, raw=raw_data(raw, {name: rest})
+                )
         return found
 
-    def rings(self) -> dict[str, Limit] | None:
+    def rings(self, raw: bool = False) -> dict[str, Limit] | None:
         """The ring sizes (ethtool -g), for example {"rx": Limit(current=1024, max=8192)}. A name with spaces
         gets "-" ("rx-mini").
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The ring sizes, or None if the driver does not support the question: the stderr of ethtool
@@ -233,10 +242,11 @@ class Interface:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-g")
-        return None if out is None else _limits(out)
+        return None if out is None else _limits(out, raw)
 
-    def channels(self) -> dict[str, Limit] | None:
+    def channels(self, raw: bool = False) -> dict[str, Limit] | None:
         """The queue counts (ethtool -l), for example {"combined": Limit(current=8, max=63)}.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The queue counts, or None if the driver does not support the question: the stderr of ethtool
@@ -252,7 +262,7 @@ class Interface:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-l")
-        return None if out is None else _limits(out)
+        return None if out is None else _limits(out, raw)
 
     def coalesce(self) -> dict[str, str] | None:
         """The interrupt coalescing settings (ethtool -c), for example {"rx-usecs": "8", "adaptive-rx": "on",
@@ -374,9 +384,10 @@ class Interface:
         return found
 
 
-def _limits(text: str) -> dict[str, Limit]:
+def _limits(text: str, raw: bool = False) -> dict[str, Limit]:
     """Returns the Limits in the two sections of ethtool -g and -l: "Pre-set maximums" and "Current
-    hardware settings". A name with no maximum is left out. Raises nothing."""
+    hardware settings". A name with no maximum is left out. .raw holds the two values with raw=True. Raises
+    nothing."""
     maxes: dict[str, int] = {}
     current: dict[str, int] = {}
     section: dict[str, int] | None = None
@@ -391,7 +402,9 @@ def _limits(text: str) -> dict[str, Limit]:
             if sep and value.strip().isdigit():
                 section[key.strip().lower().replace(" ", "-")] = int(value.strip())
     return {
-        k: Limit(v, maxes[k], raw={"current": str(v), "max": str(maxes[k])}) for k, v in current.items() if k in maxes
+        k: Limit(v, maxes[k], raw_data(raw, {"current": str(v), "max": str(maxes[k])}))
+        for k, v in current.items()
+        if k in maxes
     }
 
 
@@ -478,8 +491,9 @@ class NetNS:
             WaitTimeout: the command does not end in time."""
         return parse_iptables_save(self.run(["iptables-save", "-t", _values.table(table)], sudo=True).stdout)
 
-    def interfaces(self) -> list[Interface]:
+    def interfaces(self, raw: bool = False) -> list[Interface]:
         """The interfaces of the namespace (ip -j -d addr). In the host namespace, ip runs as the SSH user.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The interfaces. The list is empty if ip shows none.
@@ -494,12 +508,13 @@ class NetNS:
             WaitTimeout: the command does not end in time."""
         links = self.run(["ip", "-j", "-d", "addr", "show"], timeout=30).json_list()
         try:
-            return [_interface(link, self) for link in links]
+            return [_interface(link, self, raw) for link in links]
         except (KeyError, TypeError, ValueError) as e:
             raise JSONError(f"{self.label}: ip -j addr: unexpected output: {e!r}") from e
 
-    def interface(self, name: str) -> Interface | None:
+    def interface(self, name: str, raw: bool = False) -> Interface | None:
         """One interface of the namespace, from ip -j -d addr.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The Interface, or None if the namespace has no interface with this name.
@@ -512,7 +527,7 @@ class NetNS:
                 of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        return next((i for i in self.interfaces() if i.name == name), None)
+        return next((i for i in self.interfaces(raw) if i.name == name), None)
 
     def address_of(self, ifname: str | None = None) -> str | None:
         """The first IPv4 address of interface `ifname`, or by default of the first interface that has one
@@ -560,8 +575,9 @@ class NetNS:
             Nothing."""
         return Probe(self, _target(destination))
 
-    def tc(self, dev: str) -> "TcState | None":
+    def tc(self, dev: str, raw: bool = False) -> "TcState | None":
         """The tc qdiscs and filters on one device in this namespace (tc -j -s -d), under sudo.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The TcState, or None if the device does not exist: the stderr of tc qdisc show has "Cannot
@@ -585,8 +601,8 @@ class NetNS:
         for direction in TC_DIRECTIONS:
             out = self.run(["tc", "-j", "-s", "-d", "filter", "show", "dev", dev, direction], timeout=30, sudo=True)
             # tc shows a line for each pref with no options; the filter itself is the line with options.
-            filters[direction] = [parse_filter(e, direction) for e in out.json_list() if "options" in e]
-        return TcState(self, dev, [parse_qdisc(q) for q in qdiscs.json_list()], filters)
+            filters[direction] = [parse_filter(e, direction, raw) for e in out.json_list() if "options" in e]
+        return TcState(self, dev, [parse_qdisc(q, raw) for q in qdiscs.json_list()], filters)
 
 
 @dataclass(frozen=True)
@@ -951,10 +967,10 @@ def _matches(actual: Any, wanted: Any) -> bool:
     return bool(actual == plain(wanted))
 
 
-def _interface(link: dict[str, Any], netns: NetNS) -> "Interface":
-    """Returns the Interface of one object of ip -j -d addr. Raises JSONError if the object has no name,
-    and ValueError or TypeError if the mtu is not a number (NetNS.interfaces turns them into
-    JSONError)."""
+def _interface(link: dict[str, Any], netns: NetNS, raw: bool = False) -> "Interface":
+    """Returns the Interface of one object of ip -j -d addr (.raw: the object with raw=True). Raises
+    JSONError if the object has no name, and ValueError or TypeError if the mtu is not a number
+    (NetNS.interfaces turns them into JSONError)."""
     kind = str(dig(link, "linkinfo", "info_kind", default=""))
     vlan_id = dig(link, "linkinfo", "info_data", "id") if kind == "vlan" else None
     name = link.get("ifname")
@@ -969,7 +985,7 @@ def _interface(link: dict[str, Any], netns: NetNS) -> "Interface":
         addresses=[
             str(a.get("local")) for a in items(link, "addr_info") if a.get("scope") != "host" and a.get("local")
         ],
-        raw=link,
+        raw=raw_data(raw, link),
         netns=netns,
     )
 
@@ -988,8 +1004,9 @@ def _int(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-def parse_qdisc(raw: dict[str, Any]) -> "Qdisc":
+def parse_qdisc(obj: dict[str, Any], raw: bool = False) -> "Qdisc":
     """Read one qdisc of tc -j -s -d qdisc show.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The Qdisc. A field that tc does not show has its empty value.
@@ -997,35 +1014,36 @@ def parse_qdisc(raw: dict[str, Any]) -> "Qdisc":
     Raises:
         Nothing."""
     return Qdisc(
-        kind=str(raw.get("kind") or ""),
-        handle=str(raw.get("handle") or ""),
-        parent="root" if raw.get("root") else str(raw.get("parent") or ""),
-        options=dict(raw.get("options") or {}),
-        bytes=_int(raw.get("bytes")),
-        packets=_int(raw.get("packets")),
-        drops=_int(raw.get("drops")),
-        overlimits=_int(raw.get("overlimits")),
-        backlog=_int(raw.get("backlog")),
-        raw=raw,
+        kind=str(obj.get("kind") or ""),
+        handle=str(obj.get("handle") or ""),
+        parent="root" if obj.get("root") else str(obj.get("parent") or ""),
+        options=dict(obj.get("options") or {}),
+        bytes=_int(obj.get("bytes")),
+        packets=_int(obj.get("packets")),
+        drops=_int(obj.get("drops")),
+        overlimits=_int(obj.get("overlimits")),
+        backlog=_int(obj.get("backlog")),
+        raw=raw_data(raw, obj),
     )
 
 
-def parse_filter(raw: dict[str, Any], direction: str) -> "TcFilter":
+def parse_filter(obj: dict[str, Any], direction: str, raw: bool = False) -> "TcFilter":
     """Read one filter of tc -j -s -d filter show. Its actions are in options.actions.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The TcFilter. A field that tc does not show has its empty value.
 
     Raises:
         Nothing."""
-    options = dict(raw.get("options") or {})
+    options = dict(obj.get("options") or {})
     handle = options.get("handle")
     return TcFilter(
         direction=direction,
-        kind=str(raw.get("kind") or ""),
-        protocol=str(raw.get("protocol") or ""),
-        pref=_int(raw.get("pref")),
-        chain=_int(raw.get("chain")),
+        kind=str(obj.get("kind") or ""),
+        protocol=str(obj.get("protocol") or ""),
+        pref=_int(obj.get("pref")),
+        chain=_int(obj.get("chain")),
         handle=handle if isinstance(handle, int) else None,
         in_hw=_offloaded(options),
         options=options,
@@ -1035,11 +1053,11 @@ def parse_filter(raw: dict[str, Any], direction: str) -> "TcFilter":
                 bytes=_int(dig(a, "stats", "bytes")),
                 packets=_int(dig(a, "stats", "packets")),
                 drops=_int(dig(a, "stats", "drops")),
-                raw=a,
+                raw=raw_data(raw, a),
             )
             for a in items(options, "actions")
         ],
-        raw=raw,
+        raw=raw_data(raw, obj),
     )
 
 
@@ -1057,7 +1075,7 @@ class Qdisc:
     drops: int
     overlimits: int
     backlog: int
-    raw: dict[str, Any] = field(compare=False, repr=False)  # the JSON object of tc
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the JSON object of tc
 
 
 @dataclass
@@ -1068,7 +1086,7 @@ class TcAction:
     bytes: int
     packets: int
     drops: int
-    raw: dict[str, Any] = field(compare=False, repr=False)  # the JSON object of tc
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the JSON object of tc
 
 
 @dataclass
@@ -1085,10 +1103,24 @@ class TcFilter:
     in_hw: bool  # in hardware: in_hw is set, and in_hw_count is above 0 where the kernel shows it
     options: dict[str, Any]  # the options of the kind, for example {"keys": {"ip_proto": "icmp"}}
     actions: list[TcAction]
-    raw: dict[str, Any] = field(compare=False, repr=False)  # the JSON object of tc
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the JSON object of tc
 
 
 TC_DIRECTIONS = ("ingress", "egress")
+
+
+def _filter_fields(f: TcFilter) -> dict[str, Any]:
+    """Returns the fields of a filter for the evidence of a check: the options hold the actions. Raises
+    nothing."""
+    return {
+        "kind": f.kind,
+        "protocol": f.protocol,
+        "pref": f.pref,
+        "chain": f.chain,
+        "handle": f.handle,
+        "in_hw": f.in_hw,
+        "options": f.options,
+    }
 
 
 @dataclass
@@ -1154,7 +1186,8 @@ class TcState:
             name += ", in hardware"
         if offloaded is False:
             name += ", in software"
-        return _expect(name, found, self.netns.node.name, {"filters": [f.raw for f in self.filters.get(direction, [])]})
+        filters = [_filter_fields(f) for f in self.filters.get(direction, [])]
+        return _expect(name, found, self.netns.node.name, {"filters": filters})
 
     def packets(self, direction: str, kind: str | None = None, match: Mapping[str, Any] | None = None) -> int:
         """The packets that the actions of the matching filters have seen. Read tc again for a newer count.

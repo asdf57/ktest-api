@@ -22,8 +22,8 @@ def main() -> None:
     with ktest_api.Platform() as api:
         for node in api.nodes:
             role = next((g for g in GROUPS if g in node.inventory.groups), None)
-            status = api.k8s.node(node)
-            current = status.raw.get("metadata", {}).get("labels", {}).get("role") if status else None
+            status = api.k8s.node(node, raw=True)
+            current = (status.raw or {}).get("metadata", {}).get("labels", {}).get("role") if status else None
             if role is None or role == current:
                 log.info("%s: role %s, no change", node.name, current)
                 continue

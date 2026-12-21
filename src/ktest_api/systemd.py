@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from . import _values
 from .errors import CommandFailed, JSONError
+from ._util import raw_data
 
 if TYPE_CHECKING:
     from .node import Node
@@ -27,9 +28,9 @@ class Unit:
     active: float | None
     deactivating: float | None  # the start of the stop
     inactive: float | None
-    raw: dict[str, str] = field(
-        default_factory=dict, compare=False, repr=False
-    )  # the properties of systemctl show: all of them with raw=True
+    raw: dict[str, str] | None = field(
+        default=None, compare=False, repr=False
+    )  # all the properties of systemctl show: only with raw=True
 
 
 @dataclass
@@ -76,9 +77,10 @@ _UNIT_PROPS = (
 )
 
 
-def _units(out: str) -> dict[str, Unit | None]:
+def _units(out: str, raw: bool) -> dict[str, Unit | None]:
     """Returns the units in the output of `systemctl show -p _UNIT_PROPS`, by their Id. A unit that is not
-    found has None. A block with no Id is left out. Raises JSONError for a number of a wrong form."""
+    found has None. A block with no Id is left out. .raw holds the properties with raw=True. Raises
+    JSONError for a number of a wrong form."""
     found: dict[str, Unit | None] = {}
     for block in out.split("\n\n"):
         p = _props(block)
@@ -89,13 +91,13 @@ def _units(out: str) -> dict[str, Unit | None]:
             found[name] = None
             continue
         try:
-            found[name] = _unit(name, p)
+            found[name] = _unit(name, p, raw)
         except ValueError as e:
             raise JSONError(f"systemctl show {name}: a number of a wrong form: {e}") from e
     return found
 
 
-def _unit(name: str, p: dict[str, str]) -> Unit:
+def _unit(name: str, p: dict[str, str], raw: bool) -> Unit:
     """Returns the Unit of the properties p. Raises ValueError for a number of a wrong form: _units turns
     it into JSONError."""
     return Unit(
@@ -109,7 +111,7 @@ def _unit(name: str, p: dict[str, str]) -> Unit:
         active=_usec(p.get("ActiveEnterTimestampMonotonic")),
         deactivating=_usec(p.get("ActiveExitTimestampMonotonic")),
         inactive=_usec(p.get("InactiveEnterTimestampMonotonic")),
-        raw=p,
+        raw=raw_data(raw, p),
     )
 
 
@@ -190,7 +192,7 @@ class Systemd:
         )
         if names:
             out = self._node.run(["systemctl", "show", *_props_args(raw), "--", *names], check=True, sudo=True).stdout
-            timeline.units = _units(out)
+            timeline.units = _units(out, raw)
         failed = self._node.run(
             ["systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager"], sudo=True
         ).stdout
@@ -247,8 +249,8 @@ class Systemd:
         after the boot finished (the plot stops there). Also the units that ran and stopped. The times are
         seconds since the boot. A unit that started more than one time shows its last start. systemd
         forgets a stopped unit that nothing needs, so that unit is not in the list. It needs no root.
-        Each unit has .raw: the properties that the class reads, or all properties with raw=True (about 10 KB
-        for each unit).
+        raw=True: systemctl sends all properties, and .raw of each unit holds them (about 10 KB for each
+        unit). Else .raw is None.
 
         Returns:
             The units that started, sorted by their start, then by name. Units that are not found are
@@ -262,6 +264,6 @@ class Systemd:
         listed = self._node.run(["systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager"]).lines()
         names = [line.split()[0] for line in listed if line.strip()]
         out = self._node.run(["systemctl", "show", *_props_args(raw), "--", *names]).stdout
-        found = [u for u in _units(out).values() if u is not None]
+        found = [u for u in _units(out, raw).values() if u is not None]
         started = [u for u in found if u.activating is not None or u.active is not None]
         return sorted(started, key=lambda u: (_first(u.activating, u.active), u.name))

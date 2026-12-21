@@ -82,12 +82,12 @@ class TestRecordedVersions(unittest.TestCase):
     def test_status(self) -> None:
         for runtime, version, _ in RECORDED:
             with self.subTest(runtime=runtime, crictl=version):
-                st = parse_status(_read(runtime, version, "inspect"), boot=0.0)
+                st = parse_status(_read(runtime, version, "inspect"), boot=0.0, raw=True)
                 self.assertEqual((st.state, st.exit_code, st.finished), ("running", 0, None))
                 assert st.created is not None and st.started is not None
                 self.assertGreater(st.started, st.created)
                 self.assertGreater(st.created, 1.5e9)
-                self.assertIn("info", st.raw)
+                self.assertIn("info", st.raw or {})
 
     def test_inspect(self) -> None:
         for runtime, version, _ in RECORDED:
@@ -108,12 +108,12 @@ class TestRecordedVersions(unittest.TestCase):
     def test_stats(self) -> None:
         for runtime, version, _ in RECORDED:
             with self.subTest(runtime=runtime, crictl=version):
-                found = parse_stats(_read(runtime, version, "stats"))
+                found = parse_stats(_read(runtime, version, "stats"), raw=True)
                 self.assertTrue(found and all(s.container_id for s in found))
                 self.assertTrue(all(s.writable_layer_bytes is not None for s in found))
                 # A null CPU value of the runtime gives None, not 0; a value gives the number.
                 for st in found:
-                    cpu = st.raw.get("cpu")
+                    cpu = (st.raw or {}).get("cpu")
                     self.assertEqual(st.cpu_ns is None, not isinstance(cpu, dict))
                 self.assertTrue(any(st.cpu_ns for st in found))
 

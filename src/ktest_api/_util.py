@@ -73,3 +73,12 @@ def progress_line(what: str, elapsed: float, timeout: float, status: object = No
     """Returns the "still waiting" line of a long wait, with the status if it is not None. Raises nothing."""
     line = f"still waiting: {what} ({elapsed:.0f}s of {timeout:.0f}s)"
     return f"{line}: {status}" if status is not None else line
+
+
+def raw_data[T](raw: bool, data: T) -> T | None:
+    """The value of the .raw field of a typed class: the data that the source sent with raw=True, None
+    without. Each parse function and each from_raw() uses it.
+
+    Returns:
+        data if raw is True, else None. Raises nothing."""
+    return data if raw else None

@@ -39,8 +39,8 @@ def main() -> None:
 
         # The node as the API has it (a typed K8sNode, .raw for the whole object), and as the
         # inventory has it.
-        status = api.k8s.node(node)
-        taints = status.raw.get("spec", {}).get("taints", []) if status else []
+        status = api.k8s.node(node, raw=True)
+        taints = (status.raw or {}).get("spec", {}).get("taints", []) if status else []
         log.info(
             "kubelet %s | taints %s | groups %s | ansible_host %s",
             status.kubelet_version if status else "?",

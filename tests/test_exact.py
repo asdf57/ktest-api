@@ -85,7 +85,7 @@ class ExactCommandTest(unittest.TestCase):
 
     def test_the_kernel_cmdline_as_the_kernel_reads_it(self) -> None:
         line = 'BOOT_IMAGE=/vmlinuz root=UUID=1 ro a="b c" "d=e f" x=1 x=2 empty= y="" "q" intel_iommu=on\n'
-        found = parse_cmdline(line)
+        found = parse_cmdline(line, raw=True)
         self.assertEqual(found.raw, line.rstrip("\n"))
         self.assertEqual(
             found.params,
@@ -218,7 +218,9 @@ class NodeReadTest(SDKTestCase):
     def test_kernel_problems_is_a_journal_query(self) -> None:
         with mock.patch.object(ktest_api.NodeJournal, "entries") as journal:
             self.node_named("w1").journal.kernel_problems(boot=-1)
-        journal.assert_called_once_with(grep=ktest_api.KERNEL_PROBLEMS, boot=-1, kernel=True, keep=None, sudo=True)
+        journal.assert_called_once_with(
+            grep=ktest_api.KERNEL_PROBLEMS, boot=-1, kernel=True, keep=None, sudo=True, raw=False
+        )
 
     def test_a_package_pattern_is_not_an_option(self) -> None:
         self.answer("exec", Result(1, "", "", 0.0))

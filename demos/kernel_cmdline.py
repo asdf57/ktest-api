@@ -15,7 +15,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     with ktest_api.Nodes() as nodes:
         for node in nodes:
-            cmdline = node.kernel_cmdline()
+            cmdline = node.kernel_cmdline(raw=True)
             log.info("%s: %s", node.name, cmdline.raw)
             for name, values in cmdline.params_all.items():
                 log.info("  %s = %s", name, values[0] if len(values) == 1 else values)

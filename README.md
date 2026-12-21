@@ -80,6 +80,10 @@ Each public method is a question or an action.
 
 [Results, not found and errors](docs/errors.md) gives all the rules and the exceptions.
 
+A result is a typed class (`Pod`, `Interface`, `Unit`, ...).
+`.raw` is None unless you pass raw=True; then it holds what the source sent.
+For example: `k8s.pods("n", raw=True)[0].raw`.
+
 ## Limits
 
 ktest-api has no guards unless the caller turns them on with `ktest_api.Limits`.

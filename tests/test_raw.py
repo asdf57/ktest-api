@@ -1,6 +1,7 @@
 """The rule for raw data: each class that ktest-api builds from the output of a command or an API
-has .raw, the source as it came. A raw field never takes part in ==, hash() or repr(), so frozen
-classes stay hashable and a repr stays short."""
+has .raw: None unless the call has raw=True, then the source as it came. A raw field never takes part
+in ==, hash() or repr(), so frozen classes stay hashable and a repr stays short. test_raw_flag.py
+tests the flag of each method."""
 
 import dataclasses
 import inspect

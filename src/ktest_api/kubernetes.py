@@ -19,9 +19,9 @@ from ._kube import Client as KubeClient
 from ._kube import ListOptions, Ref, applyable, decode, is_not_found
 from .limits import Limits, refuse_write
 from ._proc import Deadline
-from ._json import api_object, dig, field_dict, field_int, field_list, field_values, plain
+from ._json import api_object, field_dict, field_int, field_list, field_values, plain
 from .result import Handle, Items
-from ._util import Duration, abs_path, name_of, seconds, setting
+from ._util import Duration, abs_path, name_of, raw_data, seconds, setting
 from ._values import RestartKind, ScaleKind
 
 if TYPE_CHECKING:
@@ -71,7 +71,7 @@ class Taint:
 class K8sNode:
     """A Node object of the Kubernetes API, as `kubectl get node <name> -o yaml` shows it. It has only
     fields that each Kubernetes version since 1.23 has. A field that the kubelet has not reported yet
-    has its empty value. .raw is the whole object."""
+    has its empty value. With raw=True, .raw is the whole object."""
 
     name: str  # metadata
     labels: dict[str, str]
@@ -89,11 +89,12 @@ class K8sNode:
     kubelet_version: str
     kernel_version: str
     container_runtime: str  # for example "containerd://2.3.4"
-    raw: dict[str, Any] = field(compare=False, repr=False)  # the whole API object
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the whole API object
 
     @classmethod
-    def from_raw(cls, raw: dict[str, Any]) -> "K8sNode":
+    def from_raw(cls, obj: dict[str, Any], raw: bool = False) -> "K8sNode":
         """The node of an API object. A missing field gets its empty value.
+        raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
             The K8sNode.
@@ -101,37 +102,37 @@ class K8sNode:
         Raises:
             JSONError: a field has a wrong type, for example a condition that is not an object. The
                 message names the node and the field."""
-        raw, what = api_object(raw, "Node")
-        meta, spec = field_dict(raw, what, "metadata"), field_dict(raw, what, "spec")
-        info = field_dict(raw, what, "status", "nodeInfo")
+        obj, what = api_object(obj, "Node")
+        meta, spec = field_dict(obj, what, "metadata"), field_dict(obj, what, "spec")
+        info = field_dict(obj, what, "status", "nodeInfo")
         conditions = {
             str(c.get("type")): str(c.get("status"))
-            for c in field_list(raw, what, "status", "conditions")
+            for c in field_list(obj, what, "status", "conditions")
             if c.get("type")
         }
-        addresses = [a for a in field_list(raw, what, "status", "addresses") if a.get("address")]
-        cidrs = field_values(raw, what, "spec", "podCIDRs") or ([spec["podCIDR"]] if spec.get("podCIDR") else [])
+        addresses = [a for a in field_list(obj, what, "status", "addresses") if a.get("address")]
+        cidrs = field_values(obj, what, "spec", "podCIDRs") or ([spec["podCIDR"]] if spec.get("podCIDR") else [])
         return cls(
             name=str(meta.get("name") or ""),
-            labels={str(k): str(v) for k, v in field_dict(raw, what, "metadata", "labels").items()},
-            annotations={str(k): str(v) for k, v in field_dict(raw, what, "metadata", "annotations").items()},
+            labels={str(k): str(v) for k, v in field_dict(obj, what, "metadata", "labels").items()},
+            annotations={str(k): str(v) for k, v in field_dict(obj, what, "metadata", "annotations").items()},
             unschedulable=bool(spec.get("unschedulable")),
             taints=[
                 Taint(str(t.get("key") or ""), str(t.get("value") or ""), str(t.get("effect") or ""))
-                for t in field_list(raw, what, "spec", "taints")
+                for t in field_list(obj, what, "spec", "taints")
             ],
             pod_cidrs=[str(c) for c in cidrs],
             ready=conditions.get("Ready") == "True",
             conditions=conditions,
             internal_ip=next((str(a.get("address")) for a in addresses if a.get("type") == "InternalIP"), ""),
             addresses=[str(a.get("address")) for a in addresses],
-            capacity={str(k): str(v) for k, v in field_dict(raw, what, "status", "capacity").items()},
-            allocatable={str(k): str(v) for k, v in field_dict(raw, what, "status", "allocatable").items()},
+            capacity={str(k): str(v) for k, v in field_dict(obj, what, "status", "capacity").items()},
+            allocatable={str(k): str(v) for k, v in field_dict(obj, what, "status", "allocatable").items()},
             boot_id=str(info.get("bootID") or ""),
             kubelet_version=str(info.get("kubeletVersion") or ""),
             kernel_version=str(info.get("kernelVersion") or ""),
             container_runtime=str(info.get("containerRuntimeVersion") or ""),
-            raw=raw,
+            raw=raw_data(raw, obj),
         )
 
     def to_json(self) -> dict[str, Any]:
@@ -159,7 +160,7 @@ class Workload:
     available: int
     generation: int  # metadata.generation: the version of the spec
     observed_generation: int  # status.observedGeneration: the spec version that the controller has seen
-    raw: dict[str, Any] = field(compare=False, repr=False)  # the API object
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the API object
 
     @property
     def rolled_out(self) -> bool:
@@ -174,8 +175,9 @@ class Workload:
         return self.observed_generation >= self.generation and all(c == self.desired for c in counts)
 
     @classmethod
-    def from_raw(cls, raw: dict[str, Any]) -> "Workload":
+    def from_raw(cls, obj: dict[str, Any], raw: bool = False) -> "Workload":
         """The workload of an API object. A missing field gets its empty value.
+        raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
             The Workload.
@@ -183,10 +185,10 @@ class Workload:
         Raises:
             JSONError: a field has a wrong type, for example a count that is not a number. The message
                 names the workload and the field."""
-        raw, what = api_object(raw, "workload")
-        meta, spec = field_dict(raw, what, "metadata"), field_dict(raw, what, "spec")
-        status = field_dict(raw, what, "status")
-        kind = str(raw.get("kind") or "")
+        obj, what = api_object(obj, "workload")
+        meta, spec = field_dict(obj, what, "metadata"), field_dict(obj, what, "spec")
+        status = field_dict(obj, what, "status")
+        kind = str(obj.get("kind") or "")
         if kind == "DaemonSet":
             keys = ("desiredNumberScheduled", "numberReady", "updatedNumberScheduled", "numberAvailable")
             desired = field_int(status.get(keys[0]), what, f"status.{keys[0]}")
@@ -203,7 +205,7 @@ class Workload:
             available=field_int(status.get(keys[3]), what, f"status.{keys[3]}"),
             generation=field_int(meta.get("generation"), what, "metadata.generation"),
             observed_generation=field_int(status.get("observedGeneration"), what, "status.observedGeneration"),
-            raw=raw,
+            raw=raw_data(raw, obj),
         )
 
 
@@ -219,11 +221,12 @@ class Event:
     name: str  # the name of the object of the event
     message: str
     count: int
-    raw: dict[str, Any] = field(compare=False, repr=False)  # the API object
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the API object
 
     @classmethod
-    def from_raw(cls, raw: dict[str, Any]) -> "Event":
+    def from_raw(cls, obj: dict[str, Any], raw: bool = False) -> "Event":
         """The event of an API object. A missing field gets its empty value.
+        raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
             The Event.
@@ -231,21 +234,25 @@ class Event:
         Raises:
             JSONError: a field has a wrong type, for example a count that is not a number. The message
                 names the event and the field."""
-        raw, what = api_object(raw, "Event")
-        obj = field_dict(raw, what, "involvedObject")
-        created = field_dict(raw, what, "metadata").get("creationTimestamp")
-        when = raw.get("lastTimestamp") or raw.get("eventTime") or created
+        obj, what = api_object(obj, "Event")
+        involved = field_dict(obj, what, "involvedObject")
+        created = field_dict(obj, what, "metadata").get("creationTimestamp")
+        when = obj.get("lastTimestamp") or obj.get("eventTime") or created
         return cls(
             time=str(when or ""),
-            type=str(raw.get("type") or ""),
-            reason=str(raw.get("reason") or ""),
-            kind=str(obj.get("kind") or ""),
-            namespace=str(obj.get("namespace") or ""),
-            name=str(obj.get("name") or ""),
-            message=str(raw.get("message") or ""),
-            count=field_int(raw.get("count") or 1, what, "count"),
-            raw=raw,
+            type=str(obj.get("type") or ""),
+            reason=str(obj.get("reason") or ""),
+            kind=str(involved.get("kind") or ""),
+            namespace=str(involved.get("namespace") or ""),
+            name=str(involved.get("name") or ""),
+            message=str(obj.get("message") or ""),
+            count=field_int(obj.get("count") or 1, what, "count"),
+            raw=raw_data(raw, obj),
         )
+
+
+# The annotation of a mirror pod that holds the UID of the static pod in the container runtime.
+MIRROR = "kubernetes.io/config.mirror"
 
 
 @dataclass
@@ -262,11 +269,15 @@ class Pod:
     restarts: int
     deleting: bool
     ips: list[str]  # status.podIPs: the IP addresses of the pod (IPv4 and IPv6); empty before it has one
-    raw: dict[str, Any] = field(compare=False, repr=False)  # the API object
+    # The UID of the pod in the container runtime (node.cri). For a static pod, the API shows a mirror pod with
+    # a different UID: the runtime UID is in its annotation kubernetes.io/config.mirror. Else it is the uid.
+    runtime_uid: str
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the API object
 
     @classmethod
-    def from_raw(cls, raw: dict[str, Any]) -> "Pod":
+    def from_raw(cls, obj: dict[str, Any], raw: bool = False) -> "Pod":
         """The pod of an API object. A missing field gets its empty value.
+        raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
             The Pod.
@@ -274,12 +285,12 @@ class Pod:
         Raises:
             JSONError: a field has a wrong type, for example a container status that is not an object or
                 a restart count that is not a number. The message names the pod and the field."""
-        raw, what = api_object(raw, "Pod")
-        meta = field_dict(raw, what, "metadata")
-        main = field_list(raw, what, "status", "containerStatuses")
-        statuses = field_list(raw, what, "status", "initContainerStatuses") + main
+        obj, what = api_object(obj, "Pod")
+        meta = field_dict(obj, what, "metadata")
+        main = field_list(obj, what, "status", "containerStatuses")
+        statuses = field_list(obj, what, "status", "initContainerStatuses") + main
         deleting = bool(meta.get("deletionTimestamp"))
-        phase = str(field_dict(raw, what, "status").get("phase") or "Unknown")
+        phase = str(field_dict(obj, what, "status").get("phase") or "Unknown")
         state = "Terminating" if deleting else phase
         if not deleting:
             for s in statuses:
@@ -287,7 +298,7 @@ class Pod:
                 if reason:
                     state = reason
                     break
-        node = field_dict(raw, what, "spec").get("nodeName")
+        node = field_dict(obj, what, "spec").get("nodeName")
         return cls(
             namespace=str(meta.get("namespace") or ""),
             name=str(meta.get("name") or ""),
@@ -298,8 +309,9 @@ class Pod:
             ready=bool(main) and all(s.get("ready") is True for s in main),
             restarts=sum(field_int(s.get("restartCount"), what, "restartCount") for s in statuses),
             deleting=deleting,
-            ips=[str(p.get("ip")) for p in field_list(raw, what, "status", "podIPs") if p.get("ip")],
-            raw=raw,
+            ips=[str(p.get("ip")) for p in field_list(obj, what, "status", "podIPs") if p.get("ip")],
+            runtime_uid=str(field_dict(obj, what, "metadata", "annotations").get(MIRROR) or meta.get("uid") or ""),
+            raw=raw_data(raw, obj),
         )
 
     @property
@@ -312,19 +324,6 @@ class Pod:
         Raises:
             Nothing."""
         return f"{self.namespace}/{self.name}"
-
-    @property
-    def runtime_uid(self) -> str:
-        """The UID of the pod in the container runtime (node.cri). For a static pod, the API shows a mirror
-        pod with a different UID. The runtime UID is in the annotation kubernetes.io/config.mirror of the
-        mirror pod. For other pods, the two UIDs are equal.
-
-        Returns:
-            The runtime UID.
-
-        Raises:
-            Nothing."""
-        return str(dig(self.raw, "metadata", "annotations", "kubernetes.io/config.mirror", default=self.uid))
 
     @property
     def running(self) -> bool:
@@ -558,10 +557,12 @@ class Kubernetes:
         node: "Node | str | None" = None,
         name: str | None = None,
         limit: int | None = None,
+        raw: bool = False,
     ) -> Items[Pod]:
         """The pods by namespace (None: all namespaces), label selector, node, and name regexp. With limit,
         the API sends at most limit pods: the first page of the list. The name regexp then selects from
         this page. Limits.max_items applies as in list().
+        raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
             The pods, as Items. The list is empty if no pod matches. .truncated is True if the limit cut
@@ -591,7 +592,7 @@ class Kubernetes:
             field_selector=fields,
             limit=limit,
         )
-        pods = [Pod.from_raw(i) for i in objs]
+        pods = [Pod.from_raw(i, raw) for i in objs]
         if pattern is not None:
             pods = [p for p in pods if pattern.search(p.name)]
         return Items(pods, objs.truncated)
@@ -602,9 +603,11 @@ class Kubernetes:
         selector: str | None = None,
         node: "Node | str | None" = None,
         name: str | None = None,
+        raw: bool = False,
     ) -> Items[Pod]:
         """The pods() that run: the phase is Running, each container is ready, and the pod is not being
         deleted. Limits.max_items applies as in list().
+        raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
             The running pods, as Items. The list is empty if no pod matches. .truncated is as in pods().
@@ -616,7 +619,7 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
-        pods = self.pods(namespace, selector, node, name)
+        pods = self.pods(namespace, selector, node, name, raw=raw)
         return Items((p for p in pods if p.running), pods.truncated)
 
     def namespace(self, name: str, labels: Mapping[str, str] | None = None) -> Handle:
@@ -818,8 +821,9 @@ class Kubernetes:
             "apps/v1", kind, name, patch, namespace=namespace, type="strategic", ignore_not_found=ignore_not_found
         )
 
-    def node(self, node: "Node | str") -> K8sNode | None:
+    def node(self, node: "Node | str", raw: bool = False) -> K8sNode | None:
         """The Node object of a node in the API.
+        raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
             The K8sNode, or None if the node is not in the API.
@@ -831,12 +835,13 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
-        raw = self.get("v1", "Node", name_of(node))
-        return K8sNode.from_raw(raw) if raw is not None else None
+        obj = self.get("v1", "Node", name_of(node))
+        return K8sNode.from_raw(obj, raw) if obj is not None else None
 
-    def nodes(self, limit: int | None = None) -> Items[K8sNode]:
+    def nodes(self, limit: int | None = None, raw: bool = False) -> Items[K8sNode]:
         """The Node objects of each node in the API. With limit, the API sends at most limit nodes: the
         first page of the list. Limits.max_items applies as in list().
+        raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
             The K8sNode of each node, as Items. The list is empty if the API has no node. .truncated is
@@ -850,7 +855,7 @@ class Kubernetes:
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
         objs = self.list("v1", "Node", limit=limit)
-        return Items((K8sNode.from_raw(raw) for raw in objs), objs.truncated)
+        return Items((K8sNode.from_raw(o, raw) for o in objs), objs.truncated)
 
     def cordon(self, node: "Node | str", ignore_not_found: bool = False) -> Handle:
         """Stop new pods on the node (spec.unschedulable).
@@ -893,8 +898,9 @@ class Kubernetes:
         patch = {"spec": {"unschedulable": False}}
         return self.patch("v1", "Node", name_of(node), patch, ignore_not_found=ignore_not_found)
 
-    def workload(self, kind: RestartKind, name: str, namespace: str) -> Workload | None:
+    def workload(self, kind: RestartKind, name: str, namespace: str, raw: bool = False) -> Workload | None:
         """A Deployment, StatefulSet or DaemonSet (apps/v1).
+        raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
             The Workload, or None if it does not exist.
@@ -907,14 +913,15 @@ class Kubernetes:
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
         _values.one_of(kind, get_args(RestartKind), "kind of workload")
-        raw = self.get("apps/v1", kind, name, namespace=namespace)
-        return Workload.from_raw(raw) if raw is not None else None
+        obj = self.get("apps/v1", kind, name, namespace=namespace)
+        return Workload.from_raw(obj, raw) if obj is not None else None
 
     def workloads(
-        self, kind: RestartKind, namespace: str | None = None, selector: str | None = None
+        self, kind: RestartKind, namespace: str | None = None, selector: str | None = None, raw: bool = False
     ) -> Items[Workload]:
         """The Deployments, StatefulSets or DaemonSets (apps/v1) by namespace (None: all namespaces) and label
         selector. Limits.max_items applies as in list().
+        raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
             The workloads, as Items. The list is empty if none matches. .truncated is as in list().
@@ -930,7 +937,7 @@ class Kubernetes:
         objs = self.list(
             "apps/v1", kind, namespace=namespace, all_namespaces=namespace is None, label_selector=selector
         )
-        return Items((Workload.from_raw(raw) for raw in objs), objs.truncated)
+        return Items((Workload.from_raw(o, raw) for o in objs), objs.truncated)
 
     def events(
         self,
@@ -938,11 +945,13 @@ class Kubernetes:
         object_name: str | None = None,
         warnings_only: bool = False,
         limit: int | None = None,
+        raw: bool = False,
     ) -> Items[Event]:
         """The events, oldest first. namespace None: all namespaces. object_name: only the events of that
         object. warnings_only: only the events of type Warning. With limit, the API sends at most limit
         events: the first page of the list, in the order of the API, not the oldest. The method then sorts
         this page. Limits.max_items applies as in list().
+        raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
             The events, as Items. The list is empty if none matches. .truncated is as in list().
@@ -967,4 +976,4 @@ class Kubernetes:
             field_selector=",".join(selectors) or None,
             limit=limit,
         )
-        return Items(sorted((Event.from_raw(raw) for raw in objs), key=lambda e: e.time), objs.truncated)
+        return Items(sorted((Event.from_raw(o, raw) for o in objs), key=lambda e: e.time), objs.truncated)

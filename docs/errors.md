@@ -33,7 +33,7 @@ Thus `None` always means "not there".
 It never means "unknown".
 
 A returned object is a typed class.
-Its `.raw` field has the source data (the API object, the output).
+`.raw` is None unless you pass raw=True; then it holds what the source sent.
 
 ## Actions
 

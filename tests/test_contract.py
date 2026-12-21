@@ -204,7 +204,8 @@ RELEASE = f"SHA256:\n {hashlib.sha256(PACKAGES.encode()).hexdigest()} {len(PACKA
 
 class Answers(http.server.BaseHTTPRequestHandler):
     """The answers by path: a Concourse token, 404 under /missing, 403 under /denied, text that is not
-    JSON under /corrupt, and a Release file and a Packages index under /repo."""
+    JSON under /corrupt, an OSB entry under /found/nodes/, and a Release file and a Packages index under
+    /repo."""
 
     def do_GET(self) -> None:  # pylint: disable=invalid-name  # the name that http.server calls
         self.answer()
@@ -220,6 +221,8 @@ class Answers(http.server.BaseHTTPRequestHandler):
             self.send(200, PACKAGES)
         elif path == "/repo/Release":
             self.send(200, RELEASE)
+        elif path.startswith("/found/nodes/"):
+            self.send(200, json.dumps({"lom": "10.0.40.12", "path": path}))
         elif path.startswith("/denied"):
             self.send(403, "denied")
         elif path.startswith("/corrupt"):
@@ -288,7 +291,6 @@ CONTRACT: dict[str, Entry] = {
     "K8sNode.to_json": OTHER,
     "Pod.from_raw": Entry("other", corrupt=Case(lambda e: Pod.from_raw({"status": {"podIPs": [1]}}), expect=JSONError)),
     "Pod.label": OTHER,
-    "Pod.runtime_uid": OTHER,
     "Pod.running": OTHER,
     "Workload.rolled_out": OTHER,
     "Workload.from_raw": Entry(

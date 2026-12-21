@@ -141,6 +141,7 @@ consumer (ktest, ktest-mcp, a script)
 - An object that ktest-api understands is a typed class (`Pod`, `Sandbox`, `Interface`, `Unit`, ...).
 - Raw data is a plain `dict`: Kubernetes objects, `.json()`, inventory vars, the `.raw` field of a
   class.
+- `.raw` is None unless you pass raw=True; then it holds what the source sent.
 - Code reads raw data with `.get()`, not with `[]` chains, and checks the result.
 - A parser raises `JSONError` if a value that it needs is missing (the private helpers in
   `_json.py`).

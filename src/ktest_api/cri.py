@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from .errors import CommandFailed, JSONError, NotFound
 from .limits import refuse_write
 from ._json import dig, loads_dict
+from ._util import raw_data
 
 if TYPE_CHECKING:
     from .kubernetes import Pod
@@ -47,7 +48,7 @@ class RuntimeVersion:
     runtime_name: str  # for example "containerd"
     runtime_version: str
     cri_api_version: str  # "v1alpha2" or "v1"
-    raw: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+    raw: dict[str, str] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass
@@ -64,7 +65,7 @@ class Sandbox:
     labels: dict[str, str]
     annotations: dict[str, str]
     runtime_handler: str | None  # None: this crictl version does not show it
-    raw: dict[str, Any] = field(compare=False, repr=False)
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass
@@ -82,7 +83,7 @@ class Container:
     attempt: int  # the restart count of this container in its pod
     labels: dict[str, str]
     annotations: dict[str, str]
-    raw: dict[str, Any] = field(compare=False, repr=False)
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass
@@ -93,7 +94,9 @@ class Inspect:
     id: str
     state: str  # a container: "created", "running", "exited"; a sandbox: "ready", "notready"
     pid: int | None  # the main process on the node (info.pid), or None if the runtime shows none
-    raw: dict[str, Any] = field(compare=False, repr=False)  # all the output, with the "info" of the runtime
+    raw: dict[str, Any] | None = field(
+        default=None, compare=False, repr=False
+    )  # all the output, with the "info" of the runtime
 
 
 @dataclass
@@ -108,8 +111,8 @@ class ContainerStatus:
     created: float | None
     started: float | None
     finished: float | None
-    raw: dict[str, Any] = field(
-        compare=False, repr=False
+    raw: dict[str, Any] | None = field(
+        default=None, compare=False, repr=False
     )  # all the output of crictl inspect, with the "info" of the runtime
 
 
@@ -120,7 +123,7 @@ class Image:
     digests: list[str]
     size: int  # bytes
     pinned: bool | None  # None: this crictl version does not show it
-    raw: dict[str, Any] = field(compare=False, repr=False)
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass
@@ -131,7 +134,7 @@ class ContainerStats:
     cpu_ns: int | None  # the CPU time of the container, in nanoseconds
     memory_bytes: int | None  # the working set
     writable_layer_bytes: int | None
-    raw: dict[str, Any] = field(compare=False, repr=False)
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)
 
 
 class Cri:
@@ -141,8 +144,9 @@ class Cri:
         """Keep the node. The constructor runs no command. Raises nothing."""
         self.node = node
 
-    def version(self) -> RuntimeVersion:
+    def version(self, raw: bool = False) -> RuntimeVersion:
         """The versions of crictl, of the runtime and of the CRI API. crictl runs under sudo.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The RuntimeVersion. A field that crictl does not print is "".
@@ -153,11 +157,12 @@ class Cri:
             WaitTimeout: the command does not end in time."""
         client = self.node.run(["crictl", "--version"], check=True, sudo=True).stdout
         runtime = self.node.run(["crictl", "version"], check=True, sudo=True).stdout
-        return parse_version(client + runtime)
+        return parse_version(client + runtime, raw)
 
-    def sandboxes(self, namespace: str | None = None, state: str | None = None) -> list[Sandbox]:
+    def sandboxes(self, namespace: str | None = None, state: str | None = None, raw: bool = False) -> list[Sandbox]:
         """The pod sandboxes on the node, oldest first. namespace and state ("ready", "notready") select the
         sandboxes. crictl runs under sudo.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The sandboxes. The list is empty if none matches.
@@ -170,12 +175,13 @@ class Cri:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         boot, out = self._crictl(["pods", "-o", "json"])
-        found = parse_sandboxes(out or "{}", boot)
+        found = parse_sandboxes(out or "{}", boot, raw)
         return [s for s in found if namespace in (None, s.namespace) and state in (None, s.state)]
 
-    def sandbox(self, pod: "Pod") -> Sandbox | None:
+    def sandbox(self, pod: "Pod", raw: bool = False) -> Sandbox | None:
         """The sandbox of the Kubernetes pod. The method finds the sandbox by pod.runtime_uid. Thus it also
         finds the sandbox of a static pod. crictl runs under sudo.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The ready sandbox. If no sandbox is ready, the newest one. None if the runtime has no sandbox
@@ -188,13 +194,14 @@ class Cri:
                 node gives no time and uptime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        mine = [s for s in self.sandboxes() if s.pod_uid == pod.runtime_uid]
+        mine = [s for s in self.sandboxes(raw=raw) if s.pod_uid == pod.runtime_uid]
         ready = [s for s in mine if s.state == "ready"]
         return (ready or mine)[-1] if mine else None
 
-    def containers(self, pod: "Pod | None" = None, state: str | None = None) -> list[Container]:
+    def containers(self, pod: "Pod | None" = None, state: str | None = None, raw: bool = False) -> list[Container]:
         """The containers on the node, oldest first. The list includes the exited containers. pod and state
         ("created", "running", "exited", "unknown") select the containers. crictl runs under sudo.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The containers. The list is empty if none matches.
@@ -207,12 +214,13 @@ class Cri:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         boot, out = self._crictl(["ps", "-a", "-o", "json"])
-        found = parse_containers(out or "{}", boot)
+        found = parse_containers(out or "{}", boot, raw)
         return [c for c in found if (pod is None or c.pod_uid == pod.runtime_uid) and state in (None, c.state)]
 
-    def status(self, container: "Container | str") -> ContainerStatus | None:
+    def status(self, container: "Container | str", raw: bool = False) -> ContainerStatus | None:
         """The status of a container: the exit code, the reason and the times. The method runs crictl one time
         for each container. crictl runs under sudo.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The ContainerStatus, or None if the runtime has no container with that ID (crictl reports
@@ -227,12 +235,13 @@ class Cri:
             WaitTimeout: the command does not end in time."""
         cid = _cid(container)
         boot, out = self._crictl(["inspect", "-o", "json", cid], missing_ok=True)
-        return parse_status(out, boot) if out is not None else None
+        return parse_status(out, boot, raw) if out is not None else None
 
-    def inspect(self, item: "Container | Sandbox | str", sandbox: bool = False) -> Inspect | None:
+    def inspect(self, item: "Container | Sandbox | str", sandbox: bool = False, raw: bool = False) -> Inspect | None:
         """crictl inspect of a container. The method uses crictl inspectp for a Sandbox, or when
-        sandbox=True. .raw has all the output, with the "info" of the runtime (the cgroup, the mounts,
+        sandbox=True. With raw=True, .raw has all the output, with the "info" of the runtime (the cgroup, the mounts,
         ...). crictl runs under sudo.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The Inspect, or None if the runtime has no container or sandbox with that ID (crictl reports
@@ -247,7 +256,7 @@ class Cri:
             WaitTimeout: the command does not end in time."""
         command = "inspectp" if sandbox or isinstance(item, Sandbox) else "inspect"
         _, out = self._crictl([command, "-o", "json", _cid(item)], missing_ok=True)
-        return parse_inspect(out, command == "inspectp") if out is not None else None
+        return parse_inspect(out, command == "inspectp", raw) if out is not None else None
 
     def logs(self, container: "Container | str", tail: int | None = None) -> str | None:
         """The log of a container. The method also works for an exited container and when the API server is
@@ -274,8 +283,9 @@ class Cri:
             return None
         raise CommandFailed(self.node.name, shlex.join(argv), res)
 
-    def images(self) -> list[Image]:
+    def images(self, raw: bool = False) -> list[Image]:
         """The images on the node. crictl runs under sudo.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The images. The list is empty if the node has none.
@@ -288,11 +298,12 @@ class Cri:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         _, out = self._crictl(["images", "-o", "json"])
-        return parse_images(out or "{}")
+        return parse_images(out or "{}", raw)
 
-    def stats(self) -> list[ContainerStats]:
+    def stats(self, raw: bool = False) -> list[ContainerStats]:
         """The resource use of the running containers. A value is None when the runtime does not give it. For
         example, containerd 2 gives no CPU and memory values for some containers. crictl runs under sudo.
+        raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             One ContainerStats for each running container. The list is empty if no container runs. A
@@ -306,7 +317,7 @@ class Cri:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         _, out = self._crictl(["stats", "-o", "json"])
-        return parse_stats(out or "{}")
+        return parse_stats(out or "{}", raw)
 
     def stop(self, container: "Container | str", timeout: int = 10, ignore_not_found: bool = False) -> None:
         """Stop a container. The runtime sends the stop signal. After `timeout` seconds, the runtime kills the
@@ -505,8 +516,9 @@ def _log_time(stamp: str) -> int | None:
     return int(second.timestamp()) * 1_000_000_000 + int((match.group(2) or "").ljust(9, "0"))
 
 
-def parse_version(out: str) -> RuntimeVersion:
+def parse_version(out: str, raw: bool = False) -> RuntimeVersion:
     """Read the output of `crictl --version`, then the output of `crictl version`.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The RuntimeVersion. A missing field is "".
@@ -522,12 +534,13 @@ def parse_version(out: str) -> RuntimeVersion:
         runtime_name=fields.get("RuntimeName", ""),
         runtime_version=fields.get("RuntimeVersion", ""),
         cri_api_version=fields.get("RuntimeApiVersion", ""),
-        raw={"crictl --version": lines[0] if lines else "", **fields},
+        raw=raw_data(raw, {"crictl --version": lines[0] if lines else "", **fields}),
     )
 
 
-def parse_sandboxes(out: str, boot: float) -> list[Sandbox]:
+def parse_sandboxes(out: str, boot: float, raw: bool = False) -> list[Sandbox]:
     """Read the output of `crictl pods -o json`. boot is the boot time of the node, in seconds since 1970.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The sandboxes, oldest first. The list is empty if the output has no items.
@@ -535,28 +548,29 @@ def parse_sandboxes(out: str, boot: float) -> list[Sandbox]:
     Raises:
         JSONError: the output is not a JSON object, or an item has no id."""
     found = []
-    for raw in _items(out, "items", "pods"):
-        meta = raw.get("metadata") or {}
+    for item in _items(out, "items", "pods"):
+        meta = item.get("metadata") or {}
         found.append(
             Sandbox(
-                id=_id(raw, "pods"),
+                id=_id(item, "pods"),
                 name=_str(meta, "name"),
                 namespace=_str(meta, "namespace"),
                 pod_uid=_str(meta, "uid"),
-                state=_state(raw.get("state"), "SANDBOX_", _SANDBOX_STATES),
-                created=_since(raw.get("createdAt"), boot),
+                state=_state(item.get("state"), "SANDBOX_", _SANDBOX_STATES),
+                created=_since(item.get("createdAt"), boot),
                 attempt=_int(meta.get("attempt")),
-                labels=_strings(raw.get("labels")),
-                annotations=_strings(raw.get("annotations")),
-                runtime_handler=handler if isinstance(handler := raw.get("runtimeHandler"), str) else None,
-                raw=raw,
+                labels=_strings(item.get("labels")),
+                annotations=_strings(item.get("annotations")),
+                runtime_handler=handler if isinstance(handler := item.get("runtimeHandler"), str) else None,
+                raw=raw_data(raw, item),
             )
         )
     return sorted(found, key=lambda s: s.created)
 
 
-def parse_containers(out: str, boot: float) -> list[Container]:
+def parse_containers(out: str, boot: float, raw: bool = False) -> list[Container]:
     """Read the output of `crictl ps -a -o json`. boot is the boot time of the node, in seconds since 1970.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The containers, oldest first. The list is empty if the output has no items.
@@ -564,40 +578,41 @@ def parse_containers(out: str, boot: float) -> list[Container]:
     Raises:
         JSONError: the output is not a JSON object, or an item has no id."""
     found = []
-    for raw in _items(out, "containers", "ps"):
-        labels = _strings(raw.get("labels"))
+    for item in _items(out, "containers", "ps"):
+        labels = _strings(item.get("labels"))
         found.append(
             Container(
-                id=_id(raw, "ps"),
-                name=_str(raw, "metadata", "name"),
-                sandbox_id=_str(raw, "podSandboxId"),
+                id=_id(item, "ps"),
+                name=_str(item, "metadata", "name"),
+                sandbox_id=_str(item, "podSandboxId"),
                 pod_name=labels.get("io.kubernetes.pod.name", ""),
                 pod_namespace=labels.get("io.kubernetes.pod.namespace", ""),
                 pod_uid=labels.get("io.kubernetes.pod.uid", ""),
-                image=_str(raw, "image", "image"),
-                image_ref=_str(raw, "imageRef"),
-                state=_state(raw.get("state"), "CONTAINER_", _CONTAINER_STATES),
-                created=_since(raw.get("createdAt"), boot),
-                attempt=_int(dig(raw, "metadata", "attempt")),
+                image=_str(item, "image", "image"),
+                image_ref=_str(item, "imageRef"),
+                state=_state(item.get("state"), "CONTAINER_", _CONTAINER_STATES),
+                created=_since(item.get("createdAt"), boot),
+                attempt=_int(dig(item, "metadata", "attempt")),
                 labels=labels,
-                annotations=_strings(raw.get("annotations")),
-                raw=raw,
+                annotations=_strings(item.get("annotations")),
+                raw=raw_data(raw, item),
             )
         )
     return sorted(found, key=lambda c: c.created)
 
 
-def parse_inspect(out: str, sandbox: bool) -> Inspect:
+def parse_inspect(out: str, sandbox: bool, raw: bool = False) -> Inspect:
     """Read the output of `crictl inspect -o json <id>`, or of inspectp for a sandbox.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The Inspect. .pid is None if info.pid is not a positive number.
 
     Raises:
         JSONError: the output is not a JSON object, or the status has no id."""
-    raw = loads_dict(out, "crictl inspect")
-    st = raw.get("status") or {}
-    pid = dig(raw, "info", "pid")
+    data = loads_dict(out, "crictl inspect")
+    st = data.get("status") or {}
+    pid = dig(data, "info", "pid")
     if sandbox:
         state = _state(st.get("state"), "SANDBOX_", _SANDBOX_STATES)
     else:
@@ -606,20 +621,21 @@ def parse_inspect(out: str, sandbox: bool) -> Inspect:
         id=_id(st, "inspect"),
         state=state,
         pid=pid if isinstance(pid, int) and pid > 0 else None,
-        raw=raw,
+        raw=raw_data(raw, data),
     )
 
 
-def parse_status(out: str, boot: float) -> ContainerStatus:
+def parse_status(out: str, boot: float, raw: bool = False) -> ContainerStatus:
     """Read the output of `crictl inspect -o json <id>`. boot is the boot time of the node, in seconds since 1970.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The ContainerStatus. A time that is not set is None.
 
     Raises:
         JSONError: the output is not a JSON object, or the status has no id."""
-    raw = loads_dict(out, "crictl inspect")
-    st = raw.get("status") or {}
+    data = loads_dict(out, "crictl inspect")
+    st = data.get("status") or {}
     return ContainerStatus(
         id=_id(st, "inspect"),
         state=_state(st.get("state"), "CONTAINER_", _CONTAINER_STATES),
@@ -629,12 +645,13 @@ def parse_status(out: str, boot: float) -> ContainerStatus:
         created=_since_or_none(st.get("createdAt"), boot),
         started=_since_or_none(st.get("startedAt"), boot),
         finished=_since_or_none(st.get("finishedAt"), boot),
-        raw=raw,
+        raw=raw_data(raw, data),
     )
 
 
-def parse_images(out: str) -> list[Image]:
+def parse_images(out: str, raw: bool = False) -> list[Image]:
     """Read the output of `crictl images -o json`.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         The images. The list is empty if the output has no items.
@@ -643,19 +660,20 @@ def parse_images(out: str) -> list[Image]:
         JSONError: the output is not a JSON object, or an item has no id."""
     return [
         Image(
-            id=_id(raw, "images"),
-            tags=[str(t) for t in raw.get("repoTags") or []],
-            digests=[str(d) for d in raw.get("repoDigests") or []],
-            size=_int(raw.get("size")),
-            pinned=_bool_or_none(raw.get("pinned")),
-            raw=raw,
+            id=_id(item, "images"),
+            tags=[str(t) for t in item.get("repoTags") or []],
+            digests=[str(d) for d in item.get("repoDigests") or []],
+            size=_int(item.get("size")),
+            pinned=_bool_or_none(item.get("pinned")),
+            raw=raw_data(raw, item),
         )
-        for raw in _items(out, "images", "images")
+        for item in _items(out, "images", "images")
     ]
 
 
-def parse_stats(out: str) -> list[ContainerStats]:
+def parse_stats(out: str, raw: bool = False) -> list[ContainerStats]:
     """Read the output of `crictl stats -o json`.
+    raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         One ContainerStats for each item. The list is empty if the output has no items.
@@ -664,13 +682,13 @@ def parse_stats(out: str) -> list[ContainerStats]:
         JSONError: the output is not a JSON object, or an item has no attributes.id."""
     return [
         ContainerStats(
-            container_id=_id(raw.get("attributes") or {}, "stats"),
-            cpu_ns=_value(raw.get("cpu"), "usageCoreNanoSeconds"),
-            memory_bytes=_value(raw.get("memory"), "workingSetBytes"),
-            writable_layer_bytes=_value(raw.get("writableLayer"), "usedBytes"),
-            raw=raw,
+            container_id=_id(item.get("attributes") or {}, "stats"),
+            cpu_ns=_value(item.get("cpu"), "usageCoreNanoSeconds"),
+            memory_bytes=_value(item.get("memory"), "workingSetBytes"),
+            writable_layer_bytes=_value(item.get("writableLayer"), "usedBytes"),
+            raw=raw_data(raw, item),
         )
-        for raw in _items(out, "stats", "stats")
+        for item in _items(out, "stats", "stats")
     ]
 
 

@@ -42,10 +42,13 @@ class OsbTest(SDKTestCase):
         self.osb = Osb(f"http://127.0.0.1:{server.server_address[1]}/")
 
     def test_entry_is_parsed(self) -> None:
-        entry = self.osb.entry(self.node_named("w1"))
-        assert entry is not None
+        entry = self.osb.entry(self.node_named("w1"), raw=True)
+        assert entry is not None and entry.raw is not None
         self.assertEqual(entry.lom, "10.0.40.12")
         self.assertEqual(entry.raw["path"], "/nodes/w1")
+        plain = self.osb.entry(self.node_named("w1"))
+        assert plain is not None
+        self.assertIsNone(plain.raw)
 
     def test_an_unreachable_api_raises_a_ktest_error(self) -> None:
         with self.assertRaisesRegex(Error, "OSB entry of w1: GET http://127.0.0.1:1/nodes/w1"):

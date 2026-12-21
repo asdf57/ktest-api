@@ -21,8 +21,8 @@ log = logging.getLogger("k8s_objects")
 
 def node_values(api: ktest_api.Platform, node: str) -> tuple[str | None, str | None]:
     """The values of the demo label and annotation on the node. None: the key is not there."""
-    status = api.k8s.node(node)
-    metadata = status.raw.get("metadata", {}) if status else {}
+    status = api.k8s.node(node, raw=True)
+    metadata = (status.raw or {}).get("metadata", {}) if status else {}
     label, note = metadata.get("labels", {}).get(LABEL), metadata.get("annotations", {}).get(NOTE)
     return (None if label is None else str(label)), (None if note is None else str(note))
 
