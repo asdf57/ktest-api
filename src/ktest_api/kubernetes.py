@@ -1163,7 +1163,7 @@ class Kubernetes:
     def pods(
         self,
         namespace: str | None = None,
-        selector: str | None = None,
+        label_selector: str | None = None,
         node: "Node | str | None" = None,
         name: str | None = None,
         limit: int | None = None,
@@ -1198,7 +1198,7 @@ class Kubernetes:
             "Pod",
             namespace=namespace,
             all_namespaces=namespace is None,
-            label_selector=selector,
+            label_selector=label_selector,
             field_selector=fields,
             limit=limit,
         )
@@ -1210,7 +1210,7 @@ class Kubernetes:
     def running_pods(
         self,
         namespace: str | None = None,
-        selector: str | None = None,
+        label_selector: str | None = None,
         node: "Node | str | None" = None,
         name: str | None = None,
         limit: int | None = None,
@@ -1232,7 +1232,7 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
-        pods = self.pods(namespace, selector, node, name, limit=limit, raw=raw)
+        pods = self.pods(namespace, label_selector, node, name, limit=limit, raw=raw)
         return Items((p for p in pods if p.running), pods.truncated)
 
     def create_namespace(self, name: str, labels: Mapping[str, str] | None = None) -> Handle:
@@ -1623,7 +1623,7 @@ class Kubernetes:
         self,
         kind: RestartKind,
         namespace: str | None = None,
-        selector: str | None = None,
+        label_selector: str | None = None,
         limit: int | None = None,
         raw: bool = False,
     ) -> Items[Workload]:
@@ -1643,7 +1643,12 @@ class Kubernetes:
             WaitTimeout: the API does not answer in 60 s."""
         _values.one_of(kind, get_args(RestartKind), "kind of workload")
         objs = self.list(
-            "apps/v1", kind, namespace=namespace, all_namespaces=namespace is None, label_selector=selector, limit=limit
+            "apps/v1",
+            kind,
+            namespace=namespace,
+            all_namespaces=namespace is None,
+            label_selector=label_selector,
+            limit=limit,
         )
         return Items((Workload.from_raw(o, raw) for o in objs), objs.truncated)
 

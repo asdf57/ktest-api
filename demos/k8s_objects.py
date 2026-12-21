@@ -51,16 +51,18 @@ def main() -> None:
             }
         )
         api.wait.until(
-            lambda: len(api.k8s.running_pods(NAMESPACE, selector="app=web")) == 2,
+            lambda: len(api.k8s.running_pods(NAMESPACE, label_selector="app=web")) == 2,
             timeout="3m",
             what="2 web pods run",
-            status=lambda: f"{len(api.k8s.running_pods(NAMESPACE, selector='app=web'))} run",
+            status=lambda: f"{len(api.k8s.running_pods(NAMESPACE, label_selector='app=web'))} run",
         )
         log.info("2 web pods run")
 
         # Scale to 0 and wait until the pods are gone.
         api.k8s.scale("Deployment", "web", NAMESPACE, 0)
-        api.wait.until(lambda: not api.k8s.pods(NAMESPACE, selector="app=web"), timeout="3m", what="the web pods stop")
+        api.wait.until(
+            lambda: not api.k8s.pods(NAMESPACE, label_selector="app=web"), timeout="3m", what="the web pods stop"
+        )
         log.info("the web pods are gone")
 
         # Labels and annotations on the node. None removes a label. undo() sets the old values again.

@@ -23,7 +23,7 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     since = datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=MINUTES)
     with ktest_api.Platform() as api:
-        for pod in api.k8s.pods(NAMESPACE, selector=SELECTOR):
+        for pod in api.k8s.pods(NAMESPACE, label_selector=SELECTOR):
             # From the API: the request has timestamps=true and sinceTime.
             lines = api.k8s.log_lines(NAMESPACE, pod.name, since=since, tail=TAIL, max_bytes=MAX_BYTES)
             if lines is None:

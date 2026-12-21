@@ -130,7 +130,7 @@ class Shields:
             Unreachable: the API does not answer.
             JSONError: the answer of the API is not JSON.
             WaitTimeout: the API does not answer in time."""
-        return self.k8s.pods(namespace=NAMESPACE, selector=POD_SELECTOR, limit=limit, raw=raw)
+        return self.k8s.pods(namespace=NAMESPACE, label_selector=POD_SELECTOR, limit=limit, raw=raw)
 
     def installed(self) -> bool:
         """Tells if the Shield CRD exists.

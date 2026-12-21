@@ -42,11 +42,11 @@ def main() -> None:
         pods = api.k8s.apply([pod("probe-a", a.name), pod("probe-b", b.name)])
         try:
             api.wait.until(
-                lambda: len(api.k8s.running_pods(NAMESPACE, selector="app=latency-check")) == 2,
+                lambda: len(api.k8s.running_pods(NAMESPACE, label_selector="app=latency-check")) == 2,
                 timeout="2m",
                 what="both pods run",
             )
-            src, dst = sorted(api.k8s.pods(NAMESPACE, selector="app=latency-check"), key=lambda p: p.name)
+            src, dst = sorted(api.k8s.pods(NAMESPACE, label_selector="app=latency-check"), key=lambda p: p.name)
             result = (
                 api.pod_netns(src).probe(api.pod_netns(dst)).count(20).run()
             )  # a measurement: it returns data, also for a failure
