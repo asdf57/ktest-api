@@ -92,6 +92,7 @@ These questions give the state that a diagnosis reads first:
   The kubelet measures them. No metrics-server is necessary.
 - `api.k8s.kubelet_config(node)`: the configuration that the kubelet of a node uses now.
 - `api.k8s.health()`: the readyz and livez checks of the API server, and each check that fails.
+- `Concourse.builds(pipeline, job)`: the newest builds of a CI job, with their status and times.
 - `node.systemd.unit(name)`: the state of one systemd unit: active or not, the result, the restarts and the exit of
   the main process.
 - `node.conntrack()`: the connection tracking table: the count, the most entries and the drop counters.

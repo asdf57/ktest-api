@@ -4,6 +4,7 @@ import http.server
 import json
 import threading
 import unittest
+from pathlib import Path
 from typing import override
 
 from _fake import SDKTestCase
@@ -56,6 +57,7 @@ class OsbTest(SDKTestCase):
 
 
 TOKEN = "access-1"
+BUILDS = (Path(__file__).parent / "fixtures" / "concourse" / "builds-7.12.json").read_text()
 BUILD = "/api/v1/teams/main/pipelines/deploy/jobs/unit/builds/"
 EVENTS = [
     {"event": "status", "data": {"status": "started"}},
@@ -80,6 +82,8 @@ class _Concourse(http.server.BaseHTTPRequestHandler):
         _Concourse.paths.append(self.path)
         if self.headers["Authorization"] != "Bearer " + TOKEN:
             self.reply(401, b"not authorized")
+        elif self.path == BUILD.rstrip("/") + "?limit=2":
+            self.reply(200, BUILDS.encode())
         elif self.path in (BUILD + "12", BUILD + "12.2"):
             self.reply(200, json.dumps({"id": 40 if self.path.endswith("12") else 42}).encode())
         elif self.path == "/api/v1/builds/42/events":
@@ -125,6 +129,21 @@ class ConcourseTest(unittest.TestCase):
         ci = Concourse(self.url, username="ktest", password="good")
         self.assertIsNone(ci.build_log("deploy", "unit", build=99))
         self.assertIsNone(ci.build_log("deploy", "unit", build=12))  # build 12 has no events
+
+    def test_the_builds_of_a_job_newest_first(self) -> None:
+        ci = Concourse(self.url, username="ktest", password="good")
+        builds = ci.builds("deploy", "unit", limit=2)
+        assert builds is not None
+        self.assertEqual(_Concourse.paths, [BUILD.rstrip("/") + "?limit=2"])
+        self.assertEqual(
+            [(b.name, b.status) for b in builds],
+            [("13", "started"), ("12.1", "succeeded"), ("12", "failed"), ("11", "pending")],
+        )
+        rerun = builds[1]
+        self.assertEqual((rerun.id, rerun.team, rerun.pipeline, rerun.job), (4007, "main", "deploy", "unit"))
+        self.assertEqual((rerun.start_time, rerun.end_time), (1797796800, 1797797100))
+        self.assertEqual((builds[0].end_time, builds[3].start_time), (None, None))
+        self.assertIsNone(ci.builds("deploy", "nosuch"))
 
     def test_a_wrong_password_raises_a_ktest_error(self) -> None:
         with self.assertRaisesRegex(Error, "login as ktest: 401"):

@@ -9,9 +9,9 @@ import unittest
 from typing import Any
 
 import ktest_api
-from ktest_api import cri, deb, device, journal, kernel, kubernetes, net, node, osb, systemd
+from ktest_api import concourse, cri, deb, device, journal, kernel, kubernetes, net, node, osb, systemd
 
-MODULES = (ktest_api, cri, deb, device, journal, kernel, kubernetes, net, node, osb, systemd)
+MODULES = (ktest_api, concourse, cri, deb, device, journal, kernel, kubernetes, net, node, osb, systemd)
 
 # Classes that ktest-api computes itself, that hold a live object, or that are a part of a class with
 # raw (Taint of K8sNode), or whose data is the raw data (InventoryEntry.hostvars): no source of their own to keep.

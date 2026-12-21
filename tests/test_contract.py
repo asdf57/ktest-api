@@ -48,7 +48,7 @@ from ktest_api import (
 )
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.ansible import Ansible, InventoryEntry
-from ktest_api.concourse import Concourse, LogLines
+from ktest_api.concourse import Build, Concourse, LogLines
 from ktest_api.deb import Package, Repository
 from ktest_api.device import Device, Mlx
 from ktest_api.kubernetes import Event, Health, K8sNode, KubeletConfig, NodeUsage, ServiceEndpoints, Workload
@@ -223,6 +223,8 @@ class Answers(http.server.BaseHTTPRequestHandler):
             self.send(200, PACKAGES)
         elif path == "/repo/Release":
             self.send(200, RELEASE)
+        elif path.startswith("/found/api/v1/teams/"):
+            self.send(200, json.dumps([{"id": 1, "name": "1", "status": "succeeded"}]))
         elif path.startswith("/found/nodes/"):
             self.send(200, json.dumps({"lom": "10.0.40.12", "path": path}))
         elif path.startswith("/denied"):
@@ -1205,6 +1207,14 @@ CONTRACT: dict[str, Entry] = {
         )
         for q in ("build_log", "build_log_lines", "build_log_tail")
     },
+    "Concourse.builds": Entry(
+        "question",
+        missing=Case(lambda e: ci(e, "missing").builds("p", "j"), expect=None),
+        failure=Case(lambda e: ci(e, "denied").builds("p", "j"), expect=ConcourseError),
+        corrupt=Case(lambda e: ci(e, "corrupt").builds("p", "j"), expect=JSONError),
+        bad=Case(lambda e: ci(e, "found").builds("p", "j", limit=0), expect=InvalidValue),
+    ),
+    "Build.from_raw": Entry("other", corrupt=Case(lambda e: Build.from_raw({"name": "1"}), expect=JSONError)),
     "Image.digest": Entry(
         "question",
         gone=Case(lambda e: image(e, "missing").digest, expect=NotFound),

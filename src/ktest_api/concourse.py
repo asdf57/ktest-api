@@ -1,8 +1,9 @@
-"""Concourse: the logs of a build.
+"""Concourse: the builds of a job and the logs of a build.
 
     from ktest_api.concourse import Concourse
 
     ci = Concourse("https://ci.example", username="ktest", password="...")
+    ci.builds("deploy", "unit", limit=10)                   # the newest 10 builds of the job
     ci.build_log("deploy", "unit", build=12)                # all the log of build 12, as one string
     ci.build_log("deploy", "unit", build=12, attempt=2)     # the second rerun of build 12: 12.2
     ci.build_log_tail("deploy", "unit", build=12, tail=200)   # the last 200 lines
@@ -24,16 +25,60 @@ import contextlib
 import json
 import urllib.parse
 from collections.abc import Generator, Iterator
+from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
 
 import httpx
 
 from ktest_api import ConcourseError, InvalidValue, JSONError, _http
+from ktest_api._json import field_int
+from ktest_api._util import raw_data
 
 # The client ID and secret of fly. Concourse accepts them for the password grant. They are public.
 _FLY_CLIENT = ("fly", "Zmx5")
 _SCOPE = "openid profile email federated:id groups"
+
+
+@dataclass(frozen=True)
+class Build:
+    """A build of a Concourse job."""
+
+    id: int  # the ID of the build in Concourse
+    name: str  # the number of the build in the job, as in the UI: "12", or "12.1" for a rerun
+    status: str  # "pending", "started", "succeeded", "failed", "errored" or "aborted"
+    start_time: int | None  # Unix seconds; None if the build did not start
+    end_time: int | None  # Unix seconds; None if the build did not end
+    team: str
+    pipeline: str
+    job: str
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the object of Concourse
+
+    @classmethod
+    def from_raw(cls, obj: dict[str, Any], raw: bool = False) -> "Build":
+        """The build of an object of the Concourse API.
+        raw=True: .raw holds the object. Else .raw is None.
+
+        Returns:
+            The Build. A missing text is "". A missing time is None.
+
+        Raises:
+            JSONError: the object has no id, or a number has a wrong type."""
+        what = f"concourse: build {str(obj.get('name') or '?')[:50]}"
+        if obj.get("id") is None:
+            raise JSONError(f"{what}: the build has no id")
+        start, end = obj.get("start_time"), obj.get("end_time")
+        return cls(
+            id=field_int(obj.get("id"), what, "id"),
+            name=str(obj.get("name") or ""),
+            status=str(obj.get("status") or ""),
+            start_time=field_int(start, what, "start_time") if start is not None else None,
+            end_time=field_int(end, what, "end_time") if end is not None else None,
+            team=str(obj.get("team_name") or ""),
+            pipeline=str(obj.get("pipeline_name") or ""),
+            job=str(obj.get("job_name") or ""),
+            raw=raw_data(raw, obj),
+        )
 
 
 class Concourse:
@@ -48,6 +93,35 @@ class Concourse:
         self.team = team
         self.timeout = timeout
         self._token = ""
+
+    def builds(self, pipeline: str, job: str, limit: int | None = None, raw: bool = False) -> list[Build] | None:
+        """The builds of a job of the team, newest first: GET
+        /api/v1/teams/<team>/pipelines/<pipeline>/jobs/<job>/builds. With limit, Concourse sends at most
+        limit builds. Without limit, Concourse uses its default page size.
+        raw=True: .raw holds the object of Concourse. Else .raw is None.
+
+        Returns:
+            The builds, or None if the pipeline or the job does not exist (Concourse answers 404). A job
+            with no builds gives [].
+
+        Raises:
+            InvalidValue: limit is less than 1. Nothing is sent.
+            ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code).
+            JSONError: an answer is not JSON, the list has a wrong form, or the login answer has no token.
+            Unreachable: Concourse does not answer.
+            WaitTimeout: Concourse does not answer in time."""
+        if limit is not None and limit < 1:
+            raise InvalidValue(f"builds: limit must be 1 or more, not {limit}")
+        team, pipeline, job = (urllib.parse.quote(p, safe="") for p in (self.team, pipeline, job))
+        path = f"/api/v1/teams/{team}/pipelines/{pipeline}/jobs/{job}/builds"
+        res = self._get(path + (f"?limit={limit}" if limit is not None else ""))
+        if res is None:
+            return None
+        what = f"concourse {self.url}: GET {path}"
+        found = _json(res.text, what)
+        if not isinstance(found, list) or not all(isinstance(b, dict) for b in found):
+            raise JSONError(f"{what}: the answer is not a list of builds: {res.text[:200]!r}")
+        return [Build.from_raw(b, raw) for b in found]
 
     def build_log(self, pipeline: str, job: str, build: int, attempt: int = 0) -> str | None:
         """All the log text of a build of a job. attempt 0 is the build itself. attempt N is its Nth rerun
@@ -246,7 +320,7 @@ class LogLines:
                 yield rest
 
 
-__all__ = ["Concourse", "LogLines"]
+__all__ = ["Build", "Concourse", "LogLines"]
 
 
 def _json(text: str, what: str) -> Any:

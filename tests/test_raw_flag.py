@@ -21,6 +21,7 @@ from test_docs import public_functions
 
 from ktest_api import (
     Pod,
+    concourse,
     cri,
     deb,
     journal,
@@ -33,11 +34,12 @@ from ktest_api import (
 )
 from ktest_api import device as device_module
 from ktest_api import osb as osb_module
+from ktest_api.concourse import Build, Concourse
 from ktest_api.device import Mlx
 from ktest_api.kubernetes import Event, Health, K8sNode, KubeletConfig, NodeUsage, ServiceEndpoints, Workload
 from ktest_api.shields import Shield, Shields
 
-MODULES = (cri, deb, device_module, journal, kernel, kubernetes, net, node, osb_module, shields, systemd)
+MODULES = (concourse, cri, deb, device_module, journal, kernel, kubernetes, net, node, osb_module, shields, systemd)
 FIXTURES = Path(__file__).parent / "fixtures" / "crictl"
 BEELINK = Path(__file__).parent / "fixtures" / "beelink"
 
@@ -307,6 +309,10 @@ CASES: dict[str, RawCase] = {
         run({"ip -j neigh": ok(beelink("neigh.json"))}),
         beelink_first("neigh.json"),
     ),
+    "Concourse.builds": RawCase(
+        lambda e, raw: Concourse(f"http://{e.url}/found", "u", "p", timeout=5).builds("p", "j", raw=raw)
+    ),
+    "Build.from_raw": RawCase(lambda e, raw: Build.from_raw({"id": 1}, raw), {}, {"id": 1}),
     "NetNS.nftables": RawCase(lambda e, raw: w1(e).netns.nftables(raw=raw), run({"nft -j": ok(json.dumps(NFT))}), NFT),
     "NftRuleset.from_raw": RawCase(lambda e, raw: net.NftRuleset.from_raw(NFT, raw), {}, NFT),
     "NetNS.tc": RawCase(

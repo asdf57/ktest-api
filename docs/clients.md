@@ -78,7 +78,7 @@ In ktest, `make kind` installs it (`hack/shields.yaml`).
 
 ## Concourse build logs
 
-`ktest_api.concourse` reads the log of a build.
+`ktest_api.concourse` reads the builds of a job and the log of a build.
 
 - It needs no platform.
 - It logs in as a local Concourse user.
@@ -88,6 +88,7 @@ In ktest, `make kind` installs it (`hack/shields.yaml`).
 from ktest_api.concourse import Concourse
 
 ci = Concourse("https://ci.example", username="ktest", password=password, team="main")
+ci.builds("deploy", "unit", limit=10)                 # the newest 10 builds of the job, or None
 ci.build_log("deploy", "unit", build=12)              # the log text of build 12, or None
 ci.build_log("deploy", "unit", build=12, attempt=2)   # its second rerun: build 12.2
 ci.build_log_tail("deploy", "unit", build=12, tail=200)        # the last 200 lines, or None
@@ -95,6 +96,16 @@ lines = ci.build_log_lines("deploy", "unit", build=12)         # a LogLines, or 
 first = list(itertools.islice(lines, 100))                     # the first 100 lines
 lines.close()                                                  # stop the download
 ```
+
+`builds()` gives each `Build` of a job, newest first.
+
+- A `Build` has `id`, `name` (`12`, or `12.1` for a rerun), `status`, `start_time`, `end_time`, `team`,
+  `pipeline` and `job`.
+- `status` is `pending`, `started`, `succeeded`, `failed`, `errored` or `aborted`.
+- The times are Unix seconds. A build that did not start or did not end has `None`.
+- With `limit`, Concourse sends at most `limit` builds.
+  Without `limit`, Concourse uses its default page size.
+- It returns `None` if the pipeline or the job does not exist.
 
 Concourse sends a log as one stream from its start.
 It cannot send only a part.

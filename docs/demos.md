@@ -31,7 +31,8 @@ Set these environment variables:
   If it is not set, the demo uses the operator script of the lab.
   If that script does not exist, the demo uses `systemctl reboot` over SSH.
 - `CONCOURSE_URL`, `CONCOURSE_USER`, `CONCOURSE_PASSWORD`, `CONCOURSE_TEAM`, `CONCOURSE_PIPELINE`,
-  `CONCOURSE_JOB`, `CONCOURSE_BUILD`, `CONCOURSE_ATTEMPT`: the build for `concourse_log.py`.
+  `CONCOURSE_JOB`, `CONCOURSE_BUILD`, `CONCOURSE_ATTEMPT`: the build for `concourse_log.py`, and the job for
+  `ci_builds.py`.
 
 ## The demos
 
@@ -66,6 +67,7 @@ These demos change nothing:
 | `reboot_methods.py` | the start of a reboot (`via=`), and a start that fails (no reboot) |
 | `image_file.py` | a file from a container image (no platform) |
 | `deb_file.py` | a file from a Debian package in an apt repository (no platform) |
+| `ci_builds.py` | the newest builds of a Concourse job, with their status and time (`Concourse.builds()`, no platform) |
 | `concourse_log.py` | the log of a Concourse build or of one of its reruns (no platform) |
 
 These demos make a change and remove it again:
