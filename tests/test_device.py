@@ -322,7 +322,7 @@ class NicTest(SDKTestCase):
         self.assertEqual(vf.pf(), pf)  # the same address; the node is not compared
         self.assertIsNone(virtio.mlx())
         self.assertIsNone(vf.mlx())  # the firmware belongs to the PF
-        self.assertEqual(vf.vfs(), [])  # not a PF
+        self.assertIsNone(vf.vfs())  # R1: not a PF, as vf_count()
         self.assertIsNone(vf.vf_count())
         self.assertIsNone(virtio.devlink_info())  # not on the PCI bus
         self.assertEqual(virtio.devlink_params(), [])
@@ -337,6 +337,7 @@ class NicTest(SDKTestCase):
         pf = self.node.devices()[0]
         self.assertEqual(pf.vf_count(), VfCount(enabled=8, total=64))
         vfs = pf.vfs()
+        assert vfs is not None
         self.assertEqual(
             [(v.index, v.address, v.vlan, v.spoof_check, v.trust) for v in vfs],
             [(0, "0000:3b:00.2", 100, True, False), (1, "0000:3b:00.3", 0, False, True)],

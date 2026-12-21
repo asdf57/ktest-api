@@ -32,6 +32,17 @@ Examples:
 Thus `None` always means "not there".
 It never means "unknown".
 
+A question about the items of a thing has two answers for "nothing":
+
+- `None`: the thing does not exist. Examples: `device.vfs()` and `vf_count()` of a device that is not a
+  PF, `dpkg.files()` of a package that is not installed, `netns.fdb()` of an interface that is not there,
+  `nodes.group()` of a group that is not in the inventory, `nodes.others()` of a node that is not there.
+- `[]` (or an empty group): the thing exists and has no items. Examples: a PF with no VF, a group with
+  no node of the site.
+
+`Repository.versions(name)` gives `[]` for a package that the index does not have: the thing that you
+ask about is the repository, and it exists.
+
 ### Not there, not supported and a missing tool
 
 A node command tells "not there" or "not supported" only in the text of its error.
@@ -177,7 +188,7 @@ Its `state` is always the last state that the call saw:
 | `wait.node_ready()`, `wait.new_boot()` | `ready`, `boot_id` and `unschedulable` of the node, or the text of the last API error |
 | `wait.pods_settled()`, `wait.pods_ready()` | the counts and the pods of the last list, or `{"error": ...}` with the last API error |
 | `wait.until()` | the last value of `status()` if the call gives `status`, else the last value of `fn()` |
-| `node.reboot()` | `boot_id` (the old boot ID) and `down_seen` (the node was down at one time) |
+| `node.reboot()` | the last read: `{"boot_id": ...}` or `{"error": ...}` (the failure of the read), and `down_seen` (a read failed at one time) |
 | a node command, `Osb.cold_boot()`, `ansible-inventory` | `{"stdout": ..., "stderr": ...}`: the last 500 characters of each stream |
 | a request of the Kubernetes client or of an HTTP client | the text of the cause, or `None` if the deadline ended before the request |
 | `k8s.delete(wait=...)` | `"present"`: the object is still there |

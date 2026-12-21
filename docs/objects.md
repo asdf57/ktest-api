@@ -55,8 +55,10 @@ With raw=True, they send all of them (more data).
 `api.nodes` is a `Nodes`.
 
 - `nodes.get(name)` gives one node, or `None`.
-- `nodes.group(name)` gives the nodes of an inventory group as a `NodeGroup`, sorted by name.
-- `nodes.others(node)` gives all the nodes except one, as a `NodeGroup`.
+- `nodes.group(name)` gives the nodes of an inventory group as a `NodeGroup`, sorted by name. It gives
+  `None` if the inventory has no group with that name.
+- `nodes.others(node)` gives all the nodes except one, as a `NodeGroup`. It gives `None` if no node has
+  the name.
 - `nodes.run(fn)` and `group.run(fn)` call `fn(node)` for each node at the same time.
   Each node has its own thread.
   The call returns the results of `fn` in a list, in the order of the nodes.
@@ -64,7 +66,9 @@ With raw=True, they send all of them (more data).
 
 ```python
 api.nodes.run(lambda n: n.run("uname -r").stdout.strip())   # ["6.12.0", "6.12.0", ...]
-api.nodes.others(node).run(lambda n: n.reachable())          # the other nodes only
+others = api.nodes.others(node)                              # the other nodes; None if no such node
+if others is not None:
+    others.run(lambda n: n.reachable())
 ```
 
 ### The methods of a node

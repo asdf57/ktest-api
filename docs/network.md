@@ -87,7 +87,7 @@ dev.role                                  # "pf" (can have VFs), "vf", or "devic
 dev.numa_node                             # the NUMA node of the device, or None
 dev.interfaces()                          # ["enp59s0f0"]
 dev.vf_count()                            # VfCount(enabled=8, total=64)       (None if not a PF)
-dev.vfs()                                 # [Vf(index=0, address="0000:3b:00.2", mac=..., vlan=100, ...)]  ([] if not a PF)
+dev.vfs()                                 # [Vf(index=0, address="0000:3b:00.2", mac=..., vlan=100, ...)]  (None if not a PF)
 vf_dev.pf()                               # the PF of a Device with role "vf"; None for another device
 dev.devlink_info()                        # DevlinkInfo (devlink -j dev info)
 dev.devlink_params()                      # [DevlinkParam, ...] (devlink -j dev param show)

@@ -42,7 +42,13 @@ INVENTORY = {
         InventoryEntry("pat-2", ["infra"], {"ansible_host": "10.1.1.124"}),
     ]
 }
-GROUP_VARS = {"all": {"site_name": "lab"}, "k8s": {"k8s_version": "1.31"}, "k8s_coordinators": {"api_port": 6443}}
+GROUP_VARS = {
+    "all": {"site_name": "lab"},
+    "k8s": {"k8s_version": "1.31"},
+    "k8s_coordinators": {"api_port": 6443},
+    "infra": {},
+    "spare": {},  # a group with no node of the site
+}
 
 
 class NodesTest(SDKTestCase):
@@ -56,15 +62,17 @@ class NodesTest(SDKTestCase):
     def test_nodes_in_site_order(self) -> None:
         self.assertEqual([n.name for n in self.t.nodes], ["cp1", "w1", "cp2", "extra", "pat-i01", "pat-i02"])
         self.assertEqual(self.node_named("w1").address, "10.0.0.3")
-        self.assertEqual([n.name for n in self.t.nodes.others("w1")], ["cp1", "cp2", "extra", "pat-i01", "pat-i02"])
+        self.assertEqual(
+            [n.name for n in self.t.nodes.others("w1") or []], ["cp1", "cp2", "extra", "pat-i01", "pat-i02"]
+        )
 
     def test_an_unknown_node_is_none(self) -> None:
         self.assertIsNone(self.t.node("w2"))
         self.assertIsNone(self.t.nodes.get("w2"))
 
-    def test_others_of_an_unknown_node_names_the_known_ones(self) -> None:
-        with self.assertRaisesRegex(InvalidValue, "w2.*cp1"):
-            self.t.nodes.others("w2")
+    def test_others_of_an_unknown_node_is_none(self) -> None:
+        # R1: a node that is not there is None, as get().
+        self.assertIsNone(self.t.nodes.others("w2"))
 
     def test_groups_and_vars_from_the_inventory(self) -> None:
         cp2 = self.node_named("cp2")
@@ -91,10 +99,14 @@ class NodesTest(SDKTestCase):
         self.assertEqual(self.node_named("pat-i01").inventory.groups, ["infra"])
         self.assertEqual(self.node_named("pat-i01").inventory.hostvars["kube_host_name"], "pat-i01")
         self.assertEqual(self.node_named("pat-i02").inventory.host, "pat-2")  # through ansible_host
-        self.assertEqual([n.name for n in self.t.nodes.group("infra")], ["pat-i01", "pat-i02"])
+        self.assertEqual([n.name for n in self.t.nodes.group("infra") or []], ["pat-i01", "pat-i02"])
 
-    def test_a_group_with_no_node_is_empty(self) -> None:
-        self.assertEqual(list(self.t.nodes.group("no_such_group")), [])
+    def test_a_group_that_is_not_there_is_none(self) -> None:
+        # R1: the group does not exist: None, as group_vars(). A group with no node of the site is empty.
+        self.assertIsNone(self.t.nodes.group("no_such_group"))
+        spare = self.t.nodes.group("spare")
+        assert spare is not None
+        self.assertEqual(list(spare), [])
 
     def test_an_exact_command_with_cwd_is_an_invalid_value(self) -> None:
         with self.assertRaises(InvalidValue):

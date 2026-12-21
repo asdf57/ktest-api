@@ -49,7 +49,7 @@ def main() -> None:
                 dev.interfaces(),
             )
             if dev.role == "pf":
-                log.info("  VFs %d: %s", dev.vf_count(), [(vf.index, vf.mac, vf.vlan) for vf in dev.vfs()])
+                log.info("  VFs %d: %s", dev.vf_count(), [(vf.index, vf.mac, vf.vlan) for vf in dev.vfs() or []])
             if dev.role != "vf" and (mlx := dev.mlx()):
                 log.info("  firmware %s", mlx.firmware().version)
                 pending = {k: p for k, p in mlx.config().items() if p.current != p.next_boot}

@@ -1518,19 +1518,17 @@ class Nodes:
         _values.text(name, "name")
         return next((n for n in self._nodes if name in (n.name, n.inventory_name, n.address)), None)
 
-    def others(self, node: "Node | str") -> NodeGroup:
+    def others(self, node: "Node | str") -> NodeGroup | None:
         """All nodes, except this one.
 
         Returns:
-            The other nodes, as a NodeGroup.
+            The other nodes, as a NodeGroup, or None if no node has the name or the address (as get()).
 
         Raises:
-            InvalidValue: no node has the name or the address. The name is a value of the caller.
             TypeError: the node is not a Node or a str."""
-        name = name_of(node)
-        this = self.get(name)
+        this = self.get(name_of(node))
         if this is None:
-            raise InvalidValue(f"no node {name!r}; nodes: {[n.name for n in self._nodes]}")
+            return None
         return NodeGroup(n for n in self._nodes if n is not this)
 
     def group_vars(self, name: str) -> dict[str, Any] | None:
@@ -1553,16 +1551,18 @@ class Nodes:
             found = self._group_vars
         return copy.deepcopy(found[name]) if name in found else None
 
-    def group(self, name: str) -> NodeGroup:
+    def group(self, name: str) -> NodeGroup | None:
         """The nodes in an inventory group, sorted by name. nodes.group("workers")[0] selects one node.
 
         Returns:
-            The nodes, as a NodeGroup. It is empty if the group has no node or does not exist.
+            The nodes, as a NodeGroup, or None if the inventory has no group with that name (as group_vars()).
+            The NodeGroup is empty if the group has no node.
 
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
             JSONError: the output of ansible-inventory has a wrong form.
             WaitTimeout: ansible-inventory does not end in 300 s.
             TypeError: the name is not a str. Nothing runs."""
-        _values.text(name, "name")
+        if self.group_vars(name) is None:
+            return None
         return NodeGroup(sorted((n for n in self._nodes if name in n.inventory.groups), key=lambda n: n.name))

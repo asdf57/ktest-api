@@ -82,7 +82,7 @@ def check(api: ktest_api.Platform) -> None:
     # Full-size packets across the overlay (to flannel.1 of a different node), with Don't Fragment set.
     # The MTU of the pod must fit, and one byte more must not fit. If not, the overlay fragments or
     # drops the packets.
-    for remote in api.nodes.others(NODE):
+    for remote in api.nodes.others(NODE) or []:
         if remote.has_file("/sys/class/net/flannel.1"):
             fits = netns.probe(remote.netns.at("flannel.1")).run().expect_mtu(eth0.mtu)
             log.info("  path MTU %d over VXLAN to %s: %s", eth0.mtu, remote.name, verdict(fits))

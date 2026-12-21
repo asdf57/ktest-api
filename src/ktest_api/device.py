@@ -3,7 +3,7 @@
     eth = node.netns.interface("enp59s0f0")
     dev = eth.device()                  # None for veth, bridge, vxlan, lo
     if dev and dev.role == "pf":
-        print(dev.vf_count(), [vf.mac for vf in dev.vfs()])
+        print(dev.vf_count(), [vf.mac for vf in dev.vfs() or []])
     if dev and (mlx := dev.mlx()):      # None if the card is not Mellanox
         print(mlx.firmware().version)
 
@@ -227,13 +227,13 @@ class Device:
         except (IndexError, ValueError) as e:
             raise JSONError(f"{self.node.name}: {self.address}: sriov_numvfs and sriov_totalvfs: {lines}") from e
 
-    def vfs(self, raw: bool = False) -> list[Vf]:
+    def vfs(self, raw: bool = False) -> list[Vf] | None:
         """The VFs of a PF, with their settings from ip -j -d link.
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
-            The VFs. The list is empty if the device is not a PF (nothing runs), if no VF is enabled, or
-            if the PF has no interface.
+            The VFs, or None if the device is not a PF (nothing runs), as vf_count(). The list is empty if no
+            VF is enabled, or if the PF has no interface.
 
         Raises:
             NotFound: the device does not exist any more: its sysfs path is not there.
@@ -247,7 +247,7 @@ class Device:
             TypeError: raw is not a bool. Nothing runs."""
         _values.boolean(raw, "raw")
         if self.role != "pf":
-            return []
+            return None
         names = self.interfaces()
         if not names:
             return []

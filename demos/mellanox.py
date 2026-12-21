@@ -31,7 +31,7 @@ def show_device(node: Node, dev: Device) -> tuple[str, int]:
     count = dev.vf_count()
     if count is not None:
         log.info("  VFs: %d enabled of %d", count.enabled, count.total)
-    vfs = dev.vfs()
+    vfs = dev.vfs() or []  # None if the device is not a PF
     for vf in vfs:
         log.info(
             "  VF %d: %s, MAC %s, VLAN %d, spoof check %s, trust %s, link state %s",

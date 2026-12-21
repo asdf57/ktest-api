@@ -388,7 +388,7 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Device.vfs": Entry(
         "question",
-        missing=Case(lambda e: device(e, "vf").vfs(), expect=[]),
+        missing=Case(lambda e: device(e, "vf").vfs(), expect=None),
         failure=Case(lambda e: device(e, "pf").vfs(), run({"ls -1": DENIED}), CommandFailed),
     ),
     "Device.devlink_info": Entry(
@@ -546,7 +546,7 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Nodes.group": Entry(
         "question",
-        missing=Case(lambda e: e.p.nodes.group("nosuch"), inventory({}), []),
+        missing=Case(lambda e: e.p.nodes.group("nosuch"), inventory({}), None),
         failure=Case(
             lambda e: e.p.nodes.group("a"), inventory(raising(ktest_api.AnsibleError("x"))), ktest_api.AnsibleError
         ),
@@ -554,8 +554,7 @@ CONTRACT: dict[str, Entry] = {
     "Nodes.get": Entry("question", missing=Case(lambda e: e.p.nodes.get("nosuch"), expect=None)),
     "Nodes.others": Entry(
         "question",
-        bad=Case(lambda e: e.p.nodes.others("nosuch"), expect=InvalidValue),
-        static="the name of the node is a value of the caller: an unknown name is InvalidValue",
+        missing=Case(lambda e: e.p.nodes.others("nosuch"), expect=None),
     ),
     "Platform.node": Entry("question", missing=Case(lambda e: e.p.node("nosuch"), expect=None)),
     "Limits.path_patterns": Entry(

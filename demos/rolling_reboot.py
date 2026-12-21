@@ -31,8 +31,13 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     with ktest_api.Platform() as api:
-        for node in api.nodes.group(GROUP):
-            down = not_ready(api, api.nodes.others(node))
+        group = api.nodes.group(GROUP)
+        if group is None:
+            raise SystemExit(f"the inventory has no group {GROUP}")
+        for node in group:
+            others = api.nodes.others(node)
+            assert others is not None  # the node is from the inventory
+            down = not_ready(api, others)
             if down:
                 raise SystemExit(f"not rebooting {node.name}: these nodes are not Ready: {', '.join(down)}")
             # One action: read the boot ID, start the reboot, and wait for a new boot ID. No prompt, no guard.
