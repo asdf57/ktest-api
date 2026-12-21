@@ -184,7 +184,7 @@ class NodeJournal:
         priority: str | None = None,
         identifiers: list[str] | None = None,
         fields: dict[str, str] | None = None,
-        max_entries: int | None = 500,
+        keep: int | None = None,
         sudo: bool = True,
         raw: bool = False,
         limit: int | None = None,
@@ -204,12 +204,15 @@ class NodeJournal:
         - A datetime. The cut is exact. A datetime without a time zone is the local time of this machine.
         - A journalctl time string ("-5m", "2026-12-08 10:00:00"). It is the local time of the node,
           unless it ends in UTC.
-        `group` counts the matches by the first capture group. `matched` counts all matches. `entries`
-        holds the first max_entries (None: each entry). Each entry has .raw: the JSON entry of journalctl.
+        Two values limit the entries:
+        - limit: the entries that journalctl sends (-n). journalctl sends only the newest `limit` entries
+          that match. Use it to limit the data that comes over SSH.
+        - keep: the entries that the result holds. `entries` holds the first `keep` (None: each entry).
+          `matched` and `groups` count each match, also a match that keep drops.
+        Limits.max_entries of the node is the ceiling of -n: -n is the smaller of limit and
+        Limits.max_entries (Limits.max_entries if limit is None).
+        `group` counts the matches by the first capture group. Each entry has .raw: the JSON entry of journalctl.
         It holds only the fields that the class reads, unless raw=True: then journalctl sends all fields (more data).
-        limit: journalctl sends only the newest `limit` entries that match (-n). Then `matched` counts
-        only these entries. Use it to limit the data that comes over SSH. With Limits.max_entries of the
-        node, -n is the smaller of limit and max_entries (max_entries if limit is None).
 
         Returns:
             The Journal. It is empty if nothing matches or the boot is not in the journal. journalctl
@@ -305,7 +308,7 @@ class NodeJournal:
                     if m.groups():
                         key = m.group(1)
                     out.groups[key] = out.groups.get(key, 0) + 1
-            if max_entries is None or len(out.entries) < max_entries:
+            if keep is None or len(out.entries) < keep:
                 out.entries.append(
                     JournalEntry(
                         t=round(t, 3),
@@ -333,10 +336,10 @@ class NodeJournal:
         cmd = ["env", "TZ=UTC", "journalctl", "--list-boots", "--no-pager"]
         return parse_journal_boots(self._node.run(cmd, sudo=sudo).stdout)
 
-    def kernel_problems(self, boot: int | None = 0, max_entries: int | None = 500, sudo: bool = True) -> "Journal":
+    def kernel_problems(self, boot: int | None = 0, keep: int | None = None, sudo: bool = True) -> "Journal":
         """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
-        entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, ...). Limits.max_entries applies as in
-        entries(). Use entries() for other messages or for a time range around a problem. journalctl runs
+        entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, keep=keep). keep and Limits.max_entries
+        apply as in entries(). Use entries() for other messages or for a time range around a problem. journalctl runs
         under sudo, as in entries().
 
         Returns:
@@ -347,7 +350,7 @@ class NodeJournal:
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        return self.entries(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, max_entries=max_entries, sudo=sudo)
+        return self.entries(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, keep=keep, sudo=sudo)
 
     def _boot_wall(self, boot: int, sudo: bool) -> float | None:
         """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries, or

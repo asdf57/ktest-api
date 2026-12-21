@@ -218,9 +218,7 @@ class NodeReadTest(SDKTestCase):
     def test_kernel_problems_is_a_journal_query(self) -> None:
         with mock.patch.object(ktest_api.NodeJournal, "entries") as journal:
             self.node_named("w1").journal.kernel_problems(boot=-1)
-        journal.assert_called_once_with(
-            grep=ktest_api.KERNEL_PROBLEMS, boot=-1, kernel=True, max_entries=500, sudo=True
-        )
+        journal.assert_called_once_with(grep=ktest_api.KERNEL_PROBLEMS, boot=-1, kernel=True, keep=None, sudo=True)
 
     def test_a_package_pattern_is_not_an_option(self) -> None:
         self.answer("exec", Result(1, "", "", 0.0))

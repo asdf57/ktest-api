@@ -78,11 +78,15 @@ These are the methods of a node:
 ## The journal and systemd
 
 - `node.journal.entries()`: the journal entries, with filters.
-  `limit=n` makes journalctl send only the newest `n` entries that match.
+  `limit=n` makes journalctl send only the newest `n` entries that match (`-n`).
   Thus less data comes over SSH.
+  `keep=n` makes the result hold only the first `n` entries.
+  `matched` and `groups` still count each match.
+  The default of `keep` is `None`: the result holds each entry.
+  `Limits.max_entries` is the ceiling of `-n` (see [limits.md](limits.md)).
 - `node.journal.boots()`: the boots in the journal, for `entries(boot=...)`.
 - `node.journal.kernel_problems(boot)`: a short form of `entries()` for common kernel problems
-  (hung tasks, OOM kills, Oops).
+  (hung tasks, OOM kills, Oops). It takes `keep` as `entries()` does.
 - `node.systemd.boot_timeline()`: the milestones of a boot.
 - `node.systemd.unit_timeline()`: each unit that started in this boot, in order, as
   `systemd-analyze plot`.

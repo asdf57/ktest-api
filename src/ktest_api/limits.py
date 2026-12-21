@@ -34,7 +34,8 @@ class Limits:
         patterns are as in allowed_file_paths. None: no certificate limit. (): no certificate.
     max_file_bytes: node.file() reads at most this many bytes. It tells if the file is longer.
     max_items: each Kubernetes list gets at most this many objects (the API limit).
-    max_entries: journalctl sends at most this many entries (-n).
+    max_entries: journalctl sends at most this many entries (-n). It is the ceiling of the limit of
+        node.journal.entries(). It does not change keep of entries().
     max_log_bytes: the API sends at most this many bytes of a pod log (limitBytes).
     max_seconds: each node command and each Kubernetes request ends in at most this many seconds. The
         timeout of a call is the smaller of its own timeout and max_seconds.

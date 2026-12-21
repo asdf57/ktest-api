@@ -36,7 +36,7 @@ api = ktest_api.Platform(limits=limits)
 | `allowed_certificate_paths` | `node.certificate()` | Reads only a path that matches a pattern (see below). |
 | `max_file_bytes` | `node.file()` | Reads at most this many bytes. `.truncated` tells if the file is longer. |
 | `max_items` | each Kubernetes list (`list`, `pods`, `nodes`, `events`, ...) | The API limit is the smaller of the `limit` of the call and `max_items`. |
-| `max_entries` | `node.journal.entries()`, `kernel_problems()` | `journalctl -n` is the smaller of the `limit` of `entries()` and `max_entries`. |
+| `max_entries` | `node.journal.entries()`, `kernel_problems()` | `journalctl -n` is the smaller of the `limit` of `entries()` and `max_entries`. It does not change `keep`. |
 | `max_log_bytes` | `k8s.logs()` | `limitBytes` is the smaller of `limit_bytes` and `max_log_bytes`. |
 | `max_seconds` | each node command (also `node.run()`), each Kubernetes request | The timeout is the smaller of the timeout of the call and `max_seconds`. |
 

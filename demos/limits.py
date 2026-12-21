@@ -35,7 +35,7 @@ def main() -> None:
             raise SystemExit(f"no node {NODE} in the inventory")
         hostname = node.file("/etc/hostname")
         log.info("hostname: %s", hostname.text.strip() if hostname else "missing")
-        log.info("journal: %d entries (at most 100)", node.journal.entries(max_entries=None).matched)
+        log.info("journal: %d entries (at most 100)", node.journal.entries().matched)
         ca = node.certificate("/etc/kubernetes/pki/ca.crt")
         log.info("ca.crt: %s", f"ends {ca.not_after:.0f}" if ca else "missing")
         refused = [

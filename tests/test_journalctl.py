@@ -93,6 +93,15 @@ class JournalLimitsTest(SDKTestCase):
         node.journal.kernel_problems()
         self.assertEqual([c[c.index("-n") + 1] for c in self.commands()], ["10", "5", "10", "10"])
 
+    def test_keep_limits_the_entries_but_not_the_counts(self) -> None:
+        lines = "".join(f'{{"MESSAGE": "port {i} up", "__MONOTONIC_TIMESTAMP": "{i}"}}\n' for i in range(5))
+        self.answer("exec", Result(0, lines, "", 0.0))
+        node = self.node_named("w1")
+        kept = node.journal.entries(group=r"port \d+ (up)", keep=2)
+        self.assertEqual((kept.matched, kept.groups, len(kept.entries)), (5, {"up": 5}, 2))
+        self.assertEqual(len(node.journal.entries().entries), 5)
+        self.assertNotIn("-n", self.commands()[0])
+
     def test_without_pattern_support_the_command_has_no_grep_option(self) -> None:
         # A unit name can be the same text as the pattern: only the -g option goes away.
         self.answer("exec", lambda cmd, **_: _no_pcre(cmd))
