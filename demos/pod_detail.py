@@ -1,5 +1,6 @@
 """Show where each pod can run and why a container fails: the owner, the node selector, the tolerations of
-the pod, and the state, the last exit and the limits of each container. The demo changes nothing.
+the pod, and the state, the last exit and the limits of each container. Then show the rollout and the node
+selector of each Deployment. The demo changes nothing.
 
     python demos/pod_detail.py
 """
@@ -42,6 +43,17 @@ def main() -> None:
                         c.last_exit_code,
                         c.memory_limit,
                     )
+        # The rollout of each Deployment, and the nodes of its pods.
+        for w in api.k8s.workloads("Deployment", NAMESPACE):
+            log.info(
+                "%s %s/%s: %d of %d ready, nodes %s",
+                w.kind,
+                w.namespace,
+                w.name,
+                w.ready,
+                w.desired,
+                w.node_selector or "any",
+            )
 
 
 if __name__ == "__main__":

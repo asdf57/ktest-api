@@ -10,10 +10,11 @@ class WorkloadTest(unittest.TestCase):
         raw = {
             "kind": "Deployment",
             "metadata": {"name": "web", "namespace": "ns", "generation": 3},
-            "spec": {"replicas": 2},
+            "spec": {"replicas": 2, "template": {"spec": {"nodeSelector": {"kubernetes.io/hostname": "beelink"}}}},
             "status": {"observedGeneration": 3, "readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2},
         }
         w = Workload.from_raw(raw, raw=True)
+        self.assertEqual(w.node_selector, {"kubernetes.io/hostname": "beelink"})
         self.assertEqual((w.kind, w.namespace, w.name, w.desired, w.ready), ("Deployment", "ns", "web", 2, 2))
         self.assertTrue(w.rolled_out)
         self.assertIs(w.raw, raw)
@@ -32,7 +33,7 @@ class WorkloadTest(unittest.TestCase):
             },
         }
         w = Workload.from_raw(raw)
-        self.assertEqual((w.desired, w.updated), (3, 2))
+        self.assertEqual((w.desired, w.updated, w.node_selector), (3, 2, {}))
         self.assertFalse(w.rolled_out)
 
     def test_a_new_spec_that_the_controller_has_not_seen(self) -> None:

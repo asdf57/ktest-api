@@ -245,6 +245,7 @@ The other typed questions of `api.k8s`:
 
 - `workload(kind, name, ns)` and `workloads(kind, ns, selector)` give a `Workload` (a Deployment,
   StatefulSet or DaemonSet): `desired`, `ready`, `updated`, `available` and `rolled_out`.
+  `node_selector` is the node selector of its pod template (`{}` if none).
 - `events(ns, object_name, warnings_only)` gives the `Event`s, oldest first.
 
 ## Pods

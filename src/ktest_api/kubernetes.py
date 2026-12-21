@@ -389,6 +389,7 @@ class Workload:
     available: int
     generation: int  # metadata.generation: the version of the spec
     observed_generation: int  # status.observedGeneration: the spec version that the controller has seen
+    node_selector: dict[str, str]  # spec.template.spec.nodeSelector: the nodes of its pods; {} if none
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the API object
 
     @property
@@ -434,6 +435,9 @@ class Workload:
             available=field_int(status.get(keys[3]), what, f"status.{keys[3]}"),
             generation=field_int(meta.get("generation"), what, "metadata.generation"),
             observed_generation=field_int(status.get("observedGeneration"), what, "status.observedGeneration"),
+            node_selector={
+                str(k): str(v) for k, v in field_dict(spec, what, "template", "spec", "nodeSelector").items()
+            },
             raw=raw_data(raw, obj),
         )
 
