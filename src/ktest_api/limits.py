@@ -35,11 +35,15 @@ class Limits:
         node.pull() copies only a directory that matches, and only the files in it that match.
     allowed_certificate_paths: node.certificate() reads only a path that matches one of these patterns. The
         patterns are as in allowed_file_paths. None: no certificate limit. (): no certificate.
-    max_file_bytes: node.file() reads at most this many bytes. It tells if the file is longer.
-    max_items: each Kubernetes list gets at most this many objects (the API limit).
-    max_entries: journalctl sends at most this many entries (-n). It is the ceiling of the limit of
-        node.journal.entries(). It does not change keep of entries().
-    max_log_bytes: the API sends at most this many bytes of a pod log (limitBytes).
+    max_file_bytes: node.file() reads at most this many bytes. FileContent.truncated tells if the file
+        is longer.
+    max_items: each Kubernetes list holds at most this many objects (the API limit). Items.truncated
+        tells if the API has more.
+    max_entries: node.journal.entries() holds at most this many entries. It is the ceiling of the limit
+        of entries(). It does not change keep of entries(). Journal.truncated tells if the journal has
+        more.
+    max_log_bytes: k8s.logs() holds at most this many bytes of a pod log. LogText.truncated tells if the
+        log is longer.
     max_seconds: each node command and each Kubernetes request ends in at most this many seconds. The
         timeout of a call is the smaller of its own timeout and max_seconds.
 
@@ -102,7 +106,7 @@ class Limits:
         if patterns is None:
             return None
         if not normalized(path):
-            return "give an absolute path without '.', '..' or '//'"
+            return f"give an absolute path without '.', '..' or '//' ({field})"
         if not any(fnmatch.fnmatchcase(path, p) for p in patterns):
             return f"the limits allow no such path ({field})"
         return None

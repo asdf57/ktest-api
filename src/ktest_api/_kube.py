@@ -259,7 +259,8 @@ class Client:
         InvalidValue if api_version has more than one "/". Raises KubeError if the API does not have the
         kind. Raises the errors of _resources()."""
         if self.limits.kinds is not None and kind not in self.limits.kinds:
-            raise Refused(f"kind {kind}: the limits allow only the kinds {', '.join(sorted(self.limits.kinds))}")
+            allowed = ", ".join(sorted(self.limits.kinds))
+            raise Refused(f"kind {kind}: the limits allow only the kinds {allowed} (kinds)")
         if api_version.count("/") > 1:
             raise InvalidValue(f"unexpected GroupVersion string: {api_version}")
         found = self._resources(deadline, api_version).get(kind)

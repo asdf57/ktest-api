@@ -111,7 +111,7 @@ It gives an agent read tools on a site.
 - It is a consumer of ktest-api, as ktest is.
 - It uses only the public API of ktest-api.
 - It selects the `Limits` of its profile. ktest-api enforces them.
-- It decides which methods an agent can reach. `node.run()` is never one of them.
+- It decides which methods an agent can reach. `node.run()` and `netns.run()` are never among them.
 
 ## Reference
 

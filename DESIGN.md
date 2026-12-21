@@ -71,7 +71,7 @@ Example: a consumer that must not have two nodes down checks the other nodes bef
 - ktest-api enforces them at its choke points: the Kubernetes request, the kind mapping, the list,
   the pod log, `node.file()`, the journal, the SSH command, and each named write action.
 - ktest-api never adds a guard by itself.
-- Limits does not make `node.run()` safe: an arbitrary command cannot be judged.
+- Limits does not make `node.run()` or `netns.run()` safe: an arbitrary command cannot be judged.
 
 **No callbacks.**
 ktest-api calls no code of the consumer at its own events.
