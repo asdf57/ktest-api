@@ -2085,17 +2085,40 @@ def test_a_question_that_reads_as_the_ssh_user_uses_no_sudo(name: str) -> None:
 # --- C9: each WaitTimeout and each failed WaitResult tells the last state ------------------------------------
 
 
-def wait_results(tree: ast.AST) -> Iterator[ast.Call]:
-    """The calls WaitResult(...) of a module whose ok is not True and whose state is None or missing. Raises
+def is_none(node: ast.AST | None, nones: set[str]) -> bool:
+    """Tells if an expression is missing, the constant None, or a name that its function sets to None. Raises
     nothing."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "WaitResult":
-            given = {k.arg: k.value for k in node.keywords} | dict(zip(("ok", "elapsed", "state"), node.args))
-            done, state = given.get("ok"), given.get("state")
-            if isinstance(done, ast.Constant) and done.value is True:
-                continue
-            if state is None or (isinstance(state, ast.Constant) and state.value is None):
-                yield node
+    if node is None or (isinstance(node, ast.Constant) and node.value is None):
+        return True
+    return isinstance(node, ast.Name) and node.id in nones
+
+
+def none_names(fn: ast.AST) -> set[str]:
+    """The names that a function sets to the constant None. Raises nothing."""
+    return {
+        t.id
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant) and n.value.value is None
+        for t in n.targets
+        if isinstance(t, ast.Name)
+    }
+
+
+def wait_results(tree: ast.AST) -> Iterator[ast.Call]:
+    """The calls WaitResult(...) of a module whose ok is not True and whose state can be None: missing, the
+    constant None, or a name that the function sets to None. Raises nothing."""
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        nones = none_names(fn)
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "WaitResult":
+                given = {k.arg: k.value for k in node.keywords} | dict(zip(("ok", "elapsed", "state"), node.args))
+                done = given.get("ok")
+                if isinstance(done, ast.Constant) and done.value is True:
+                    continue
+                if is_none(given.get("state"), nones):
+                    yield node
 
 
 def test_each_failed_wait_result_has_a_state() -> None:
