@@ -249,9 +249,9 @@ class NodeJournal:
         data), and .raw of each entry holds the JSON entry. Else .raw is None.
 
         Returns:
-            The Journal. It is empty if nothing matches or the boot is not in the journal. journalctl
-            then exits with an error, and each line of its stderr has a note of JOURNAL_NOTES (a text
-            match, case ignored).
+            The Journal. It is empty if nothing matches or the boot is not in the journal. With match,
+            journalctl exits 1 with no output and no stderr if nothing matches. Else each line of its
+            stderr has a note of JOURNAL_NOTES (a text match, case ignored).
 
         Raises:
             InvalidValue: since/until is in seconds and boot is None; match or group is "" or not a valid
@@ -260,8 +260,8 @@ class NodeJournal:
             TypeError: kernel, sudo or raw is not a bool; boot is not an int or None; units or identifiers
                 is not a list of str; fields is not a dict of str; match, group or priority is not a str; tail
                 is not an int; or since or until is not a str, a number, a datetime or None. Nothing runs.
-            CommandFailed: journalctl fails, and its stderr is empty or has a line with no note of
-                JOURNAL_NOTES. Also the exit code 127 (no journalctl).
+            CommandFailed: journalctl fails, and its stderr is empty (except exit 1 with no output for a
+                match) or has a line with no note of JOURNAL_NOTES. Also the exit code 127 (no journalctl).
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -325,9 +325,11 @@ class NodeJournal:
                 tail=tail,
             )
             res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
-        # journalctl --grep exits 1 if nothing matches. A boot that is not in the journal is also not a
-        # failure. journalctl then writes only the notes of JOURNAL_NOTES, and the answer is an empty Journal.
-        if res.rc != 0 and not only(res.rc, res.stderr, JOURNAL_NOTES):
+        # journalctl --grep exits 1 with no output and no stderr if nothing matches (systemd 257): an empty
+        # Journal. A boot that is not in the journal is also not a failure: journalctl then writes only the
+        # notes of JOURNAL_NOTES, and the answer is an empty Journal.
+        no_match = pattern is not None and res.rc == 1 and not res.stdout.strip() and not res.stderr.strip()
+        if res.rc != 0 and not no_match and not only(res.rc, res.stderr, JOURNAL_NOTES):
             raise CommandFailed(self._node.name, " ".join(cmd), res)
         lo = since if isinstance(since, (int, float)) else None
         hi = until if isinstance(until, (int, float)) else None

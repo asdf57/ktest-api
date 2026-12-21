@@ -1846,6 +1846,10 @@ GREP_EXIT = "grep -H ^ exits with 1 when no file has a line (grep(1)): each file
 DOCUMENTED_EXIT: dict[str, str] = {
     **{f"Dpkg.{q}:rc1": DPKG_EXIT for q in ("files", "package", "package_of", "packages")},
     "Node.sysctl:rc1": GREP_EXIT,
+    "NodeJournal.kernel_problems:rc1": (
+        "kernel_problems searches with journalctl --grep, which exits 1 with no output and no stderr if nothing "
+        "matches (systemd 257): an empty Journal"
+    ),
     "Node.conntrack:rc1": GREP_EXIT + ", and an empty count raises JSONError",
     "Mlx.config:rc1": "mstconfig writes its errors to the stdout: the stdout of the case tells the unknown setting",
 }

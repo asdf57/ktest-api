@@ -186,6 +186,19 @@ class JournalFailureTest(SDKTestCase):
         with self.assertRaises(CommandFailed):
             journal.boots()
 
+    def test_a_search_with_no_match_is_an_empty_journal(self) -> None:
+        # journalctl --grep (systemd 257) exits 1 with no output and no stderr if nothing matches.
+        self.answer("exec", Result(1, "", "", 0.0))
+        journal = self.node_named("w1").journal
+        self.assertEqual(journal.entries(match="no-such-text").entries, [])
+        self.assertEqual(journal.kernel_problems().entries, [])  # kernel_problems searches with --grep too
+
+    def test_a_search_with_no_match_and_output_raises(self) -> None:
+        # Exit 1 is "no match" only with no output and no stderr: any text makes it a failure.
+        self.answer("exec", Result(1, "", "Failed to open journal\n", 0.0))
+        with self.assertRaises(CommandFailed):
+            self.node_named("w1").journal.entries(match="x")
+
     def test_no_journalctl_raises_also_with_a_note(self) -> None:
         self.answer("exec", Result(127, "", "-- No entries --\n", 0.0))
         with self.assertRaises(CommandFailed):
