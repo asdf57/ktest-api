@@ -87,7 +87,7 @@ class Limits:
     def path_refusal(self, path: str, field: PathField) -> str | None:
         """Tell why a path limit refuses the path. field is the limit: "allowed_file_paths" (node.file(),
         node.pull(), node.sysctl()) or "allowed_certificate_paths" (node.certificate()). It checks the text of
-        the path only. A path with a NUL character is refused.
+        the path only. A path with a NUL character or a lone surrogate is refused.
 
         Returns:
             The reason as text, or None if the limit allows the path. Without the limit (None), each
@@ -100,6 +100,10 @@ class Limits:
             return None
         if "\x00" in path:
             return f"the path has a NUL character ({field})"
+        try:
+            path.encode()
+        except UnicodeEncodeError:
+            return f"the path has a character that is not valid Unicode ({field})"
         if not normalized(path):
             return f"give an absolute path without '.', '..' or '//' ({field})"
         if not any(fnmatch.fnmatchcase(path, p) for p in patterns):

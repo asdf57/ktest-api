@@ -340,6 +340,10 @@ class FileLimitsTest(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "NUL"):
             self.node(self.limits()).file(f"{self.dir}/ok\x00x")
 
+    def test_a_lone_surrogate_is_refused(self) -> None:
+        with self.assertRaisesRegex(Refused, "not valid Unicode"):
+            self.node(self.limits()).file(f"{self.dir}/ok\ud800x")
+
     def test_without_limits_the_file_is_read_whole(self) -> None:
         node = self.node(Limits())
         found = node.file(f"{self.dir}/link")

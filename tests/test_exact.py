@@ -97,6 +97,11 @@ class ExactCommandTest(unittest.TestCase):
             ssh.Client().run(Deadline(), SiteNode("w1", address="10.0.0.1"), ["cat", "--", "a\x00b"], False)
         run.assert_not_called()
 
+    def test_a_lone_surrogate_runs_nothing(self) -> None:
+        with mock.patch.object(ssh, "run_command") as run, self.assertRaises(InvalidValue):
+            ssh.Client().run(Deadline(), SiteNode("w1", address="10.0.0.1"), ["cat", "--", "a\ud800b"], False)
+        run.assert_not_called()
+
     def test_the_path_has_the_sbin_directories(self) -> None:
         self.assertEqual(PATH_PREFIX, 'env -u LC_ALL LC_MESSAGES=C "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" ')
 

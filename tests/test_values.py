@@ -52,6 +52,8 @@ class CheckTest(unittest.TestCase):
             (_values.object_name, "a/b"),
             (_values.object_name, ".."),
             (_values.object_name, "a%2Fb"),
+            (_values.object_name, "a\ud800"),
+            (_values.selector_value, "a\ud800"),
             (_values.api_version, "apps/v1/../.."),
             (_values.api_version, "1"),
             (_values.kind, "pods"),
@@ -64,6 +66,11 @@ class CheckTest(unittest.TestCase):
         for check, value in bad:
             with self.assertRaises(InvalidValue, msg=f"{check.__name__}({value!r})"):
                 check(value)
+
+    def test_a_lone_surrogate_is_refused(self) -> None:
+        _values.no_surrogate("ok text", "a value")  # valid Unicode passes
+        with self.assertRaisesRegex(InvalidValue, "surrogate"):
+            _values.no_surrogate("a\ud800b", "a value")
 
 
 class MethodTest(SDKTestCase):

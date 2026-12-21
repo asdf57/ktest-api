@@ -1142,12 +1142,17 @@ class Kubernetes:
 
         Raises:
             Refused: Limits.kinds does not have the kind. Nothing is sent.
-            InvalidValue: an apiVersion, a kind or a namespace has a wrong form, or limit is less than 1.
+            InvalidValue: an apiVersion, a kind or a namespace has a wrong form, a selector has a lone
+                surrogate, or limit is less than 1.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
         _values.object_ref(api_version, kind, None, namespace)
+        if label_selector is not None:
+            _values.no_surrogate(label_selector, "a label selector")
+        if field_selector is not None:
+            _values.no_surrogate(field_selector, "a field selector")
         if limit is not None and limit < 1:
             raise InvalidValue(f"limit {limit}: give 1 or more")
         opts = ListOptions(

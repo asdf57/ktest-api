@@ -27,6 +27,12 @@ class BoundsTest(unittest.TestCase):
         calls = [path for _, path in self.cluster.api_calls() if "/pods" in path]
         self.assertEqual(calls, ["/api/v1/namespaces/n/pods?limit=5", "/api/v1/namespaces/n/pods"])
 
+    def test_a_selector_with_a_lone_surrogate_is_refused(self) -> None:
+        with self.assertRaisesRegex(InvalidValue, "surrogate"):
+            self.k8s.list("v1", "Pod", "n", label_selector="a=\ud800")
+        with self.assertRaisesRegex(InvalidValue, "surrogate"):
+            self.k8s.list("v1", "Pod", "n", field_selector="x=\ud800")
+
     def test_pods_nodes_and_events_send_the_limit(self) -> None:
         self.k8s.pods("n", limit=2)
         self.k8s.nodes(limit=3)

@@ -39,6 +39,17 @@ DNS_SUBDOMAIN = re.compile(r"(?=.{1,253}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-
 RUNTIME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")  # a container or sandbox ID of crictl, or its prefix
 
 
+def no_surrogate(value: str, what: str) -> None:
+    """Checks a free-text value that becomes a command argument or a request. Returns nothing. Raises
+    InvalidValue if the value has a lone surrogate code point (U+D800 to U+DFFF): a surrogate cannot
+    become UTF-8, so a command or a request with it fails with an encode error. `what` names the value in
+    the message. This check refuses it first, like the NUL check."""
+    try:
+        value.encode()
+    except UnicodeEncodeError as e:
+        raise InvalidValue(f"{what} has a character that is not valid Unicode (a surrogate)") from e
+
+
 def unit_name(name: str) -> str:
     """Returns the name if it is a systemd unit name or a glob of names. Raises InvalidValue if not."""
     if not UNIT.fullmatch(name) or name.startswith("-"):
@@ -124,6 +135,7 @@ def container(name: str) -> str:
 def object_name(name: str) -> str:
     """Returns the name if it can be the name of a Kubernetes object: 1 to 253 characters, no "/" or "%", and
     not "." or "..". The API checks the rules of each kind. Raises InvalidValue if not."""
+    no_surrogate(name, "a Kubernetes object name")
     if not 1 <= len(name) <= 253 or "/" in name or "%" in name or name in (".", ".."):
         raise InvalidValue(f"{name!r} is not a Kubernetes object name")
     return name
