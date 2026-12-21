@@ -1,5 +1,8 @@
-"""A client with limits. The questions work. An action, a kind that the limits do not have, and a file or a
-certificate outside the allowed paths raise Refused. Nothing is sent then. The demo changes nothing.
+"""A client with limits. The questions work. These calls raise Refused, and nothing is sent:
+- a Kubernetes action and a node action (reboot);
+- a kind that the limits do not have;
+- a file or a certificate outside the allowed paths.
+The demo changes nothing.
 
     python demos/limits.py
 """
@@ -40,6 +43,7 @@ def main() -> None:
         log.info("ca.crt: %s", f"ends {ca.not_after:.0f}" if ca else "missing")
         refused = [
             lambda: api.k8s.cordon(NODE),
+            node.reboot,  # read_only: refused before SSH
             lambda: api.k8s.list("v1", "Secret", "kube-system"),
             lambda: node.file("/etc/shadow"),
             lambda: node.file("/root/.bashrc"),

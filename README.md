@@ -87,13 +87,16 @@ The caller selects the values.
 ktest-api enforces them.
 A refused call raises `Refused`, and the refused request does not go out.
 
+`read_only` refuses each named write action: the Kubernetes actions, `node.reboot()`, `node.replace_file()`,
+`node.restore_file()` and the `node.cri` actions.
+
 `allowed_file_paths` limits `node.file()` and `node.pull()`.
 `allowed_certificate_paths` limits `node.certificate()`.
 The two fields are separate: `node.certificate()` gives no file content.
 
-Limits does not make `node.run()` safe.
+Limits does not make `node.run()` or `netns.run()` safe.
 ktest-api cannot judge an arbitrary command.
-A consumer that must be safe never gives `node.run()` to its users.
+A consumer that must be safe never gives `node.run()` or `netns.run()` to its users.
 
 [Limits](docs/limits.md) tells each field.
 

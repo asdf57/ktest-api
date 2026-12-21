@@ -32,11 +32,13 @@ from ktest_api import (
     InvalidValue,
     JSONError,
     KubeNotFound,
+    Limits,
     Node,
     NotFound,
     OsbError,
     Platform,
     Pod,
+    Refused,
     RegistryError,
     Result,
     StatusError,
@@ -88,11 +90,12 @@ class Entry:
     bad: Case | None = None  # a value of the caller has a wrong form
     ignored: Case | None = None  # ignore_not_found=True and no object: no exception
     unchecked: Case | None = None  # check=False: the result in place of an exception
+    refused: Case | None = None  # Limits(read_only=True): Refused, and nothing goes out
     static: str = ""  # why a case does not run against the fakes
 
 
 RETURNS = object()
-CASES = ("missing", "gone", "failure", "corrupt", "bad", "ignored", "unchecked")
+CASES = ("missing", "gone", "failure", "corrupt", "bad", "ignored", "unchecked", "refused")
 
 
 # --- the fake answers ----------------------------------------------------------------------------
@@ -603,11 +606,15 @@ CONTRACT: dict[str, Entry] = {
             StatusError,
         ),
         bad=Case(lambda e: e.p.k8s.apply("{"), expect=InvalidValue),
+        refused=Case(
+            lambda e: e.p.k8s.apply({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "x"}}), expect=Refused
+        ),
         static="an apply makes the object: no object to miss",
     ),
     "Kubernetes.namespace": Entry(
         "action",
         failure=Case(lambda e: e.p.k8s.namespace("n"), {"k8s_apply": refused()}, StatusError),
+        refused=Case(lambda e: e.p.k8s.namespace("n"), expect=Refused),
         static="it makes the namespace: no object to miss",
     ),
     **{
@@ -616,6 +623,7 @@ CONTRACT: dict[str, Entry] = {
             missing=Case(call, K8S_GONE, KubeNotFound),
             ignored=Case(call_ignored, K8S_GONE, RETURNS),
             failure=Case(call, K8S_REFUSES_PATCH, StatusError),
+            refused=Case(call, expect=Refused),
         )
         for name, call, call_ignored in (
             (
@@ -661,6 +669,7 @@ CONTRACT: dict[str, Entry] = {
         ),
         failure=Case(lambda e: e.p.k8s.delete("v1", "Pod", "x", "n"), {"k8s_delete": refused()}, StatusError),
         bad=Case(lambda e: e.p.k8s.delete("v1", "pods", "x"), expect=InvalidValue),
+        refused=Case(lambda e: e.p.k8s.delete("v1", "Pod", "x", "n"), expect=Refused),
         static="the WaitTimeout of wait= is in the client below the fakes: tests/test_kube.py",
     ),
     # Waits
@@ -751,6 +760,7 @@ CONTRACT: dict[str, Entry] = {
     "Node.reboot": Entry(
         "action",
         failure=Case(lambda e: w1(e).reboot(via=lambda: None, timeout=0.01), expect=WaitTimeout),
+        refused=Case(lambda e: w1(e).reboot(via=lambda: throw(AssertionError("via() is called"))), expect=Refused),
         static="the node is the object that is called: there is nothing to miss",
     ),
     "Node.pull": Entry(
@@ -770,6 +780,7 @@ CONTRACT: dict[str, Entry] = {
         ),
         failure=Case(lambda e: w1(e).replace_file("/x", b"new"), run({"mountinfo": fails("denied", 2)}), CommandFailed),
         bad=Case(lambda e: w1(e).replace_file("/x", b"new", mode="rw-r--r--"), expect=InvalidValue),
+        refused=Case(lambda e: w1(e).replace_file("/x", b"new"), expect=Refused),
     ),
     "Node.restore_file": Entry(
         "action",
@@ -780,6 +791,7 @@ CONTRACT: dict[str, Entry] = {
             None,
         ),
         failure=Case(lambda e: w1(e).restore_file("/x"), run({"mv -f": DENIED}), CommandFailed),
+        refused=Case(lambda e: w1(e).restore_file("/x", ignore_not_found=True), expect=Refused),
     ),
     "Node.file": Entry(
         "question",
@@ -952,6 +964,7 @@ CONTRACT: dict[str, Entry] = {
                 lambda e, a=a: getattr(w1(e).cri, a)("c1", ignore_not_found=True), run({"crictl": CRI_NOT_FOUND}), None
             ),
             failure=Case(lambda e, a=a: getattr(w1(e).cri, a)("c1"), run({"crictl": DENIED}), CommandFailed),
+            refused=Case(lambda e, a=a: getattr(w1(e).cri, a)("c1", ignore_not_found=True), expect=Refused),
         )
         for a in ("stop", "remove", "stop_sandbox", "remove_sandbox")
     },
@@ -968,11 +981,13 @@ CONTRACT: dict[str, Entry] = {
             run({"crictl": fails("command terminated with exit code 1")}),
             1,
         ),
+        refused=Case(lambda e: w1(e).cri.exec("c1", ["true"], check=False), expect=Refused),
     ),
     "Cri.pull": Entry(
         "action",
         failure=Case(lambda e: w1(e).cri.pull("x"), run({"crictl": DENIED}), CommandFailed),
         corrupt=Case(lambda e: w1(e).cri.pull("x"), run({"crictl": ok("")}), JSONError),
+        refused=Case(lambda e: w1(e).cri.pull("x"), expect=Refused),
         static="a pull of an image that the registry does not have fails in crictl: CommandFailed",
     ),
     # Clients of other systems, against the local HTTP server
@@ -986,6 +1001,7 @@ CONTRACT: dict[str, Entry] = {
         "action",
         missing=Case(lambda e: osb(e, "missing").cold_boot(w1(e)), expect=NotFound),
         failure=Case(lambda e: osb(e, "denied").cold_boot(w1(e)), expect=OsbError),
+        refused=Case(lambda e: osb(e, "denied").cold_boot(w1(e)), expect=Refused),
     ),
     **{
         f"Concourse.{q}": Entry(
@@ -1047,6 +1063,23 @@ CONTRACT: dict[str, Entry] = {
 }
 
 
+# The actions that Limits.read_only does not refuse, and why. Each other action has a refused case.
+NOT_WRITE_ACTIONS = {
+    "Ansible.play": "Limits has no effect on Ansible",
+    "Handle.undo": "it undoes a change that the client made: a read-only client makes no change",
+    "Node.run": "it runs any command: Limits cannot judge it",
+    "NetNS.run": "it runs any command: Limits cannot judge it",
+    "Node.pull": "it reads the node and writes local files only",
+    "Probe.run": "a measurement: it sends test packets and changes no state",
+    "Wait.node_ready": "a wait: it only reads",
+    "Wait.pods_settled": "a wait: it only reads",
+    "Wait.new_boot": "a wait: it only reads",
+    "Wait.until": "a wait: it calls only the function of the caller",
+    "Image.extract": "it reads a registry and writes local files only",
+    "Package.extract": "it reads a package and writes local files only",
+}
+
+
 # --- the tests -------------------------------------------------------------------------------------
 
 
@@ -1082,6 +1115,10 @@ def test_each_entry_follows_the_rules() -> None:
                 wrong.append(f"{name}: a value of a wrong form raises InvalidValue")
             if what in ("ignored", "unchecked") and raises:
                 wrong.append(f"{name}: {what} returns in place of raising")
+            if what == "refused" and case.expect is not Refused:
+                wrong.append(f"{name}: read_only raises Refused")
+        if entry.kind == "action" and entry.refused is None and name not in NOT_WRITE_ACTIONS:
+            wrong.append(f"{name}: an action needs a refused case (read_only), or an entry in NOT_WRITE_ACTIONS")
     assert not wrong, wrong
 
 
@@ -1099,12 +1136,15 @@ def test_the_case(name: str, what: str, case: Case, url: str) -> None:
     fake.answers["node_list"] = lambda **_: NODES
     for method, value in case.answers.items():
         fake.answers[method] = value if callable(value) else (lambda v=value, **_: v)
-    env = Env(fake_platform(fake), url)
+    env = Env(fake_platform(fake, Limits(read_only=True) if what == "refused" else None), url)
     if inspect.isclass(case.expect) and issubclass(case.expect, BaseException):
         with pytest.raises(Error) as caught:
             consume(case.call(env))
         assert isinstance(caught.value, case.expect), f"{name}: {caught.value!r}"
         assert documented(name, type(caught.value)), f"{name}: its Raises: does not name {type(caught.value).__name__}"
+        if what == "refused":
+            assert [m for m, _ in fake.calls if m != "node_list"] == [], f"{name}: a refused call sends {fake.calls}"
+            assert str(caught.value).endswith(": the limits refuse it (read_only)"), str(caught.value)
         return
     result = consume(case.call(env))
     if case.expect is not RETURNS:

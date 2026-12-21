@@ -34,7 +34,7 @@ from ._proc import Deadline, timestamp
 from ._ssh import Client as SSHClient
 from .deb import Dpkg
 from .journal import NodeJournal
-from .limits import Limits, PathField, at_most
+from .limits import Limits, PathField, at_most, refuse_write
 from .net import NetNS
 from .systemd import Systemd
 from .result import Boot, Handle, Result, WaitResult
@@ -505,8 +505,10 @@ class Node:
             CommandFailed: the boot ID cannot be read before the reboot, or the default start
                 (systemctl reboot) fails.
             JSONError: the boot ID before the reboot is empty.
+            Refused: Limits.read_only is True. Nothing runs, and via() is not called.
             An exception of via() goes to the caller as it is. While ktest-api waits for the new boot
             ID, it ignores each failure of the read: the node is down."""
+        refuse_write(self.limits, self.name, "reboot()")
         name = _start_name(via) if via else "ssh"
         old = self.boot_id()
         requested = time.time()
@@ -613,7 +615,9 @@ class Node:
                 there (call restore_file first), or a write, check, link or rename fails. The new file is
                 removed in each case.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: a command does not end in time (60 seconds; 300 seconds for the write)."""
+            WaitTimeout: a command does not end in time (60 seconds; 300 seconds for the write).
+            Refused: Limits.read_only is True. Nothing runs."""
+        refuse_write(self.limits, self.name, "replace_file()")
         _values.file_mode(mode)
         new, orig = _replace_paths(path)
         self._expect_file(path)
@@ -650,7 +654,9 @@ class Node:
             NotFound: there is no original of an earlier replace_file (not with ignore_not_found=True).
             CommandFailed: the check or the move fails, also with ignore_not_found=True.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: a command does not end in time."""
+            WaitTimeout: a command does not end in time.
+            Refused: Limits.read_only is True. Nothing runs."""
+        refuse_write(self.limits, self.name, "restore_file()")
         new, orig = _replace_paths(path)
         self.run(["rm", "-f", "--", new], sudo=True, check=False)
         found = self.run(["test", "-e", orig], sudo=True, check=False)
@@ -913,11 +919,12 @@ class Nodes:
     k8s_nodes: the nodes of a cluster (Kubernetes.nodes()). Then a host that matches a Kubernetes node
         by name or address gets its Kubernetes name. The inventory name stays in node.inventory_name.
         Nodes keeps no link to the cluster: the Kubernetes calls are on Kubernetes.
-    limits: the guards that the nodes enforce (ktest_api.Limits): allowed_file_paths and
+    limits: the guards that the nodes enforce (ktest_api.Limits): read_only in the write actions
+        (node.reboot(), node.replace_file(), node.restore_file(), node.cri actions), allowed_file_paths and
         max_file_bytes in node.file(), allowed_file_paths in node.pull(), allowed_certificate_paths in
         node.certificate(), max_entries in node.journal, and max_seconds for each node command
-        (also node.run()). Default: no limits. The limits do not make node.run() safe: ktest-api cannot
-        judge an arbitrary command.
+        (also node.run()). Default: no limits. The limits do not make node.run() or netns.run() safe:
+        ktest-api cannot judge an arbitrary command.
 
     A node command runs as the SSH user. With sudo=True, it runs under sudo (not for the user root).
 

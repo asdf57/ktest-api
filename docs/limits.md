@@ -30,7 +30,7 @@ api = ktest_api.Platform(limits=limits)
 
 | Field | Where | Effect |
 |-------|-------|--------|
-| `read_only` | each Kubernetes request | Refuses each method other than GET. Refuses a GET of `exec`, `attach`, `portforward` and `proxy`. |
+| `read_only` | each named write action; each Kubernetes request | Refuses each write action of Kubernetes and of a node (see [Read-only](#read-only)). Refuses each Kubernetes request other than GET, and a GET of `exec`, `attach`, `portforward` and `proxy`. |
 | `kinds` | each Kubernetes request for an object | Refuses each other kind. A pod log is of the kind `Pod`. |
 | `allowed_file_paths` | `node.file()`, `node.pull()` | Reads only a path that matches a pattern (see below). |
 | `allowed_certificate_paths` | `node.certificate()` | Reads only a path that matches a pattern (see below). |
@@ -50,7 +50,7 @@ The constructor checks the values:
 
 `Kubernetes(limits=...)` enforces `read_only`, `kinds`, `max_items`, `max_log_bytes` and `max_seconds`.
 
-`Nodes(limits=...)` enforces `allowed_file_paths`, `allowed_certificate_paths`, `max_file_bytes`, `max_entries` and `max_seconds`.
+`Nodes(limits=...)` enforces `read_only`, `allowed_file_paths`, `allowed_certificate_paths`, `max_file_bytes`, `max_entries` and `max_seconds`.
 
 `Platform(limits=...)` gives the limits to both.
 
@@ -63,12 +63,39 @@ Without it, `Platform()` raises `Refused`.
 A refused call raises `Refused`.
 The refused request does not go out.
 
-An action can send a read before its change.
-Example: `k8s.cordon()` reads the node, then it sends the patch.
-With `read_only`, the read goes out, and the patch raises `Refused`.
-
 A value of the caller over a limit is not an error.
 ktest-api uses the limit.
+
+## Read-only
+
+With `read_only`, each named write action raises `Refused` as its first step.
+It reads nothing, runs nothing and sends nothing.
+
+The message has the form `<where>: <method>: the limits refuse it (read_only)`.
+`<where>` is the node or the object.
+Example: `beelink: reboot(): the limits refuse it (read_only)`.
+
+These actions are refused:
+
+| Object | Actions |
+|--------|---------|
+| `k8s` | `apply()`, `namespace()`, `label()`, `annotate()`, `patch()`, `delete()`, `scale()`, `rollout_restart()`, `cordon()`, `uncordon()` |
+| `node` | `reboot()`, `replace_file()`, `restore_file()` |
+| `node.cri` | `stop()`, `remove()`, `stop_sandbox()`, `remove_sandbox()`, `exec()`, `pull()` |
+| `Osb` | `cold_boot(node)`: the `read_only` of the node applies |
+
+The Kubernetes client also checks each request.
+It refuses each method other than GET.
+It refuses a GET of the subresources `exec`, `attach`, `portforward` and `proxy`.
+This message has the form `<method> <path>: the limits refuse it (read_only)`.
+
+These calls are not covered:
+
+- `node.run()` and `netns.run()` run any command.
+  `read_only` cannot make them safe.
+- `Ansible.play()`: Limits has no effect on Ansible.
+
+The questions and the waits work with `read_only`.
 
 ## File paths
 
@@ -141,9 +168,9 @@ The readers of the output stop at most 2 s later, also if the SSH master holds t
 
 ## What Limits does not do
 
-Limits does not make `node.run()` safe.
+Limits does not make `node.run()` or `netns.run()` safe.
 ktest-api cannot judge an arbitrary command.
-A consumer that must be safe never gives `node.run()` to its users.
+A consumer that must be safe never gives `node.run()` or `netns.run()` to its users.
 
 This is the line between ktest-api and a consumer such as ktest-mcp:
 

@@ -21,6 +21,7 @@ from typing import Any
 
 from ktest_api import Duration, JSONError, Node, NotFound, OsbError, WaitResult, WaitTimeout, seconds
 from ktest_api import _http
+from ktest_api.limits import refuse_write
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,9 @@ class Osb:
             OsbError: the API refuses the call, or the script cannot start or fails.
             JSONError: the answer is not a JSON object, or the entry has no lom.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in time, or the script does not end in `timeout`."""
+            WaitTimeout: the API does not answer in time, or the script does not end in `timeout`.
+            Refused: Limits.read_only of the node is True. No request goes out, and the script does not run."""
+        refuse_write(node.limits, node.name, "cold_boot()")
         entry = self.entry(node)
         if entry is None:
             raise NotFound(f"cold boot of {node.name}: OSB has no entry for the node")

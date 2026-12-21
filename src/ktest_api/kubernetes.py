@@ -17,7 +17,7 @@ from . import _values
 from .errors import InvalidValue, KubeNotFound, NotFound, StatusError
 from ._kube import Client as KubeClient
 from ._kube import ListOptions, Ref, applyable, decode, is_not_found
-from .limits import Limits
+from .limits import Limits, refuse_write
 from ._proc import Deadline
 from ._json import api_object, dig, field_dict, field_int, field_list, field_values, plain
 from .result import Handle
@@ -403,7 +403,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the apply (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
+            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
         if isinstance(manifest, Mapping):
             text = json.dumps(plain(manifest))
@@ -412,6 +412,8 @@ class Kubernetes:
         else:
             text = "\n---\n".join(json.dumps(plain(m)) for m in manifest)
         objs = decode(text)
+        names = ", ".join(f"{o.get('kind')}/{(o.get('metadata') or {}).get('name')}" for o in objs)
+        refuse_write(self._api.limits, names or "no object", "apply()")
         changes: builtins.list[tuple[Ref, dict[str, Any] | None]] = []
         for obj in objs:
             ref = self._api.ref_of(Deadline(), obj)
@@ -617,8 +619,9 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
+            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
+        refuse_write(self._api.limits, f"Namespace/{name}", "namespace()")
         metadata: dict[str, Any] = {"name": name}
         if labels:
             metadata["labels"] = dict(labels)
@@ -647,8 +650,9 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
+            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
+        refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "label()")
         patch = {"metadata": {"labels": dict(labels)}}
         return self.patch(api_version, kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
 
@@ -674,8 +678,9 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
+            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
+        refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "annotate()")
         patch = {"metadata": {"annotations": dict(annotations)}}
         return self.patch(api_version, kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
 
@@ -705,8 +710,9 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
+            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
+        refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "patch()")
         if type == "json":
             raise InvalidValue('a JSON patch cannot be undone; use type="merge" or "strategic"')
         _values.object_ref(api_version, kind, name, namespace)
@@ -743,8 +749,9 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the delete (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
+            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
             WaitTimeout: the API does not answer in 60 s, or the object is still there after `wait`."""
+        refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "delete()")
         _values.object_ref(api_version, kind, name, namespace)
         try:
             self._api.delete(Deadline(), Ref(api_version, kind, name, namespace or ""), seconds(wait), log.info)
@@ -768,8 +775,9 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
+            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
+        refuse_write(self._api.limits, str(Ref("apps/v1", kind, name, namespace)), "scale()")
         _values.one_of(kind, get_args(ScaleKind), "kind that scale() changes")
         if replicas < 0:
             raise InvalidValue(f"replicas {replicas}: give 0 or more")
@@ -787,8 +795,9 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
+            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
+        refuse_write(self._api.limits, str(Ref("apps/v1", kind, name, namespace)), "rollout_restart()")
         _values.one_of(kind, get_args(RestartKind), "kind that rollout_restart() restarts")
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         patch = {"spec": {"template": {"metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": stamp}}}}}
@@ -842,8 +851,9 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
+            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
+        refuse_write(self._api.limits, f"Node/{name_of(node)}", "cordon()")
         patch = {"spec": {"unschedulable": True}}
         return self.patch("v1", "Node", name_of(node), patch, ignore_not_found=ignore_not_found)
 
@@ -862,8 +872,9 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: the Limits of the client refuse the request (read_only, kinds). Nothing is sent.
+            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
+        refuse_write(self._api.limits, f"Node/{name_of(node)}", "uncordon()")
         patch = {"spec": {"unschedulable": False}}
         return self.patch("v1", "Node", name_of(node), patch, ignore_not_found=ignore_not_found)
 

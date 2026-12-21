@@ -54,8 +54,9 @@ class FakeKube:
 
     host = "https://fake"
 
-    def __init__(self, fake: Fake) -> None:
+    def __init__(self, fake: Fake, limits: Limits) -> None:
         self.fake = fake
+        self.limits = limits
 
     def ref_of(self, _deadline: Deadline, obj: dict[str, Any]) -> Ref:
         meta = obj.get("metadata") or {}
@@ -119,18 +120,19 @@ def _ref(ref: Ref) -> dict[str, Any]:
     return {"api_version": ref.api_version, "kind": ref.kind, "name": ref.name, "namespace": ref.namespace or None}
 
 
-def fake_platform(fake: Fake) -> Platform:
+def fake_platform(fake: Fake, limits: Limits | None = None) -> Platform:
     """A Platform whose clients are the fakes. Its nodes come from the answer of "node_list" (a list of
-    ktest_api._inventory.Node)."""
+    ktest_api._inventory.Node). The clients and the nodes get `limits` (default: no limits)."""
+    limits = limits or Limits()
     k8s = Kubernetes.__new__(Kubernetes)
-    k8s._api = FakeKube(fake)  # ty: ignore[invalid-assignment]
+    k8s._api = FakeKube(fake, limits)  # ty: ignore[invalid-assignment]
     k8s.host = FakeKube.host
     nodes = Nodes.__new__(Nodes)
     nodes._ssh = FakeSSH(fake)  # ty: ignore[invalid-assignment]
     nodes._ansible = FakeRunner(fake)  # ty: ignore[invalid-assignment]
     nodes._inventory_data = nodes._group_vars = None
     nodes._lock, nodes._sockets = threading.Lock(), ""
-    nodes.limits = Limits()
+    nodes.limits = limits
     nodes._nodes = [Node(spec, nodes, nodes._ssh) for spec in fake.handle("node_list", [])]
     p = Platform.__new__(Platform)
     p.k8s, p.nodes, p.wait = k8s, nodes, Wait(k8s)

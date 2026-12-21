@@ -179,7 +179,7 @@ class Client:
         Limits.max_seconds: each request comes here, so this is the one cap for the API."""
         deadline = deadline.capped(self.limits.max_seconds)
         if self.limits.read_only and refused_read_only(method, path):
-            raise Refused(f"{method} {path}: the client is read-only (Limits.read_only)")
+            raise Refused(f"{method} {path}: the limits refuse it (read_only)")
         start = time.monotonic()
         if deadline.expired():
             raise WaitTimeout(f'{method.title()} "{self.host}{path}": an answer', WaitResult(False, 0.0, None))

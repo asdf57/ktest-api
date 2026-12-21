@@ -26,6 +26,21 @@ For a pod, ktest-api finds the ready sandbox and its pid on each call.
 Then it runs `nsenter --net=/proc/<pid>/ns/net -- <argv>` under sudo.
 This also works for static pods.
 
+## Read-only nodes
+
+With `Limits(read_only=True)`, these write actions raise `Refused`:
+
+- `node.reboot()`
+- `node.replace_file()`, `node.restore_file()`
+- `node.cri.stop()`, `remove()`, `stop_sandbox()`, `remove_sandbox()`, `exec()`, `pull()`
+
+They raise before they run a command.
+See [Read-only](limits.md#read-only).
+
+`node.run()` and `netns.run()` are not covered.
+They run any command.
+`read_only` cannot make them safe.
+
 ## Which user
 
 ktest-api runs each node command over SSH, as the SSH user.

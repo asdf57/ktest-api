@@ -69,7 +69,7 @@ Example: a consumer that must not have two nodes down checks the other nodes bef
   sizes and the time.
 - The caller selects the values.
 - ktest-api enforces them at its choke points: the Kubernetes request, the kind mapping, the list,
-  the pod log, `node.file()`, the journal, and the SSH command.
+  the pod log, `node.file()`, the journal, the SSH command, and each named write action.
 - ktest-api never adds a guard by itself.
 - Limits does not make `node.run()` safe: an arbitrary command cannot be judged.
 

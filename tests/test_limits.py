@@ -14,8 +14,10 @@ from unittest import mock
 from fake.cluster import Cluster
 
 from ktest_api import Error, InvalidValue, Kubernetes, Limits, Node, NotFound, Platform, Refused, WaitTimeout
+from ktest_api._kube import Client as KubeClient
 from ktest_api._kube import refused_read_only
 from ktest_api._proc import Deadline
+from ktest_api._ssh import Client as SSHClient
 
 READ_ONLY = Limits(read_only=True)
 
@@ -50,15 +52,22 @@ class ReadOnlyTest(unittest.TestCase):
         self.assertEqual(k8s.list("v1", "Event", "n"), [])
         self.assertEqual({m for m, _ in self.cluster.api_calls()}, {"GET"})
 
-    def test_each_action_raises_and_sends_nothing_that_changes(self) -> None:
+    def test_each_action_raises_and_sends_nothing(self) -> None:
         k8s = self.k8s()
         for name, call in ACTIONS.items():
             with self.subTest(name=name):
                 with self.assertRaises(Refused) as caught:
                     call(k8s)
                 self.assertIsInstance(caught.exception, Error)
-                self.assertIn("the client is read-only (Limits.read_only)", str(caught.exception))
-        self.assertEqual({m for m, _ in self.cluster.api_calls()} - {"GET"}, set())
+                self.assertTrue(str(caught.exception).endswith(f": {name}(): the limits refuse it (read_only)"))
+        self.assertEqual(self.cluster.api_calls(), [])
+
+    def test_the_client_refuses_each_request_that_changes(self) -> None:
+        client = KubeClient(self.cluster.config()["kubeconfig"], limits=READ_ONLY)
+        with self.assertRaises(Refused) as caught:
+            client.request(Deadline(5), "POST", "/api/v1/namespaces")
+        self.assertEqual(str(caught.exception), "POST /api/v1/namespaces: the limits refuse it (read_only)")
+        self.assertEqual(self.cluster.api_calls(), [])
 
     def test_a_write_reaches_the_api_without_read_only(self) -> None:
         k8s = Kubernetes(self.cluster.config()["kubeconfig"])
@@ -73,6 +82,50 @@ class ReadOnlyTest(unittest.TestCase):
         self.assertEqual(
             [c for c in self.cluster.api_calls() if c[0] != "GET"], [("DELETE", "/api/v1/namespaces/n/pods/x")]
         )
+
+
+# Each write action of a node, with arguments.
+NODE_ACTIONS: dict[str, Callable[[Node], Any]] = {
+    "reboot()": lambda n: n.reboot(),
+    "replace_file()": lambda n: n.replace_file("/etc/hosts", b"x"),
+    "restore_file()": lambda n: n.restore_file("/etc/hosts"),
+    "cri.stop()": lambda n: n.cri.stop("c1"),
+    "cri.remove()": lambda n: n.cri.remove("c1"),
+    "cri.stop_sandbox()": lambda n: n.cri.stop_sandbox("s1"),
+    "cri.remove_sandbox()": lambda n: n.cri.remove_sandbox("s1"),
+    "cri.exec()": lambda n: n.cri.exec("c1", ["true"]),
+    "cri.pull()": lambda n: n.cri.pull("busybox"),
+}
+
+
+class ReadOnlyNodeTest(unittest.TestCase):
+    """A read-only Platform refuses each write action of a node before SSH."""
+
+    @override
+    def setUp(self) -> None:
+        self.cluster = Cluster(self.enterContext(tempfile.TemporaryDirectory()))
+        self.addCleanup(self.cluster.close)
+        self.enterContext(mock.patch.dict(os.environ, self.cluster.env()))
+
+    def test_each_write_action_raises_and_runs_nothing(self) -> None:
+        p = self.enterContext(Platform(**self.cluster.config(), limits=READ_ONLY))
+        node = p.node("a")
+        assert node is not None
+        ssh_run = self.enterContext(mock.patch.object(SSHClient, "run"))
+        boot_id = self.enterContext(mock.patch.object(SSHClient, "boot_id"))
+        for call_name, call in NODE_ACTIONS.items():
+            with self.subTest(call=call_name), self.assertRaises(Refused) as caught:
+                call(node)
+            self.assertEqual(str(caught.exception), f"a: {call_name}: the limits refuse it (read_only)")
+        ssh_run.assert_not_called()
+        boot_id.assert_not_called()
+
+    def test_questions_and_run_work(self) -> None:
+        p = self.enterContext(Platform(**self.cluster.config(), limits=READ_ONLY))
+        node = p.node("a")
+        assert node is not None
+        self.assertEqual(node.run(["echo", "x"]).stdout, "x\n")
+        self.assertIsInstance(node.boot_id(), str)
 
 
 class KubernetesLimitsTest(unittest.TestCase):

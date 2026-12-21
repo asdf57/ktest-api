@@ -6,15 +6,15 @@ The caller selects the values. The clients enforce them before they send a reque
 
 Limits() is no limit: each field is off.
 
-Limits does not make node.run() safe. ktest-api cannot judge an arbitrary command. A consumer that must
-be safe does not give node.run() to its users."""
+Limits does not make node.run() or netns.run() safe. ktest-api cannot judge an arbitrary command. A
+consumer that must be safe does not give node.run() or netns.run() to its users."""
 
 import fnmatch
 import posixpath
 from dataclasses import dataclass
 from typing import Literal, get_args
 
-from .errors import InvalidValue
+from .errors import InvalidValue, Refused
 
 # The fields of Limits that hold path patterns.
 PathField = Literal["allowed_file_paths", "allowed_certificate_paths"]
@@ -24,8 +24,11 @@ PathField = Literal["allowed_file_paths", "allowed_certificate_paths"]
 class Limits:
     """The guards of a client. None (or False, or ()) is no limit.
 
-    read_only: the Kubernetes client refuses each request other than GET, and a GET of the
-        subresources exec, attach, portforward and proxy.
+    read_only: each named write action raises Refused before it reads, runs or sends anything: the
+        actions of Kubernetes (apply, patch, delete, cordon, ...), node.reboot(), node.replace_file(),
+        node.restore_file(), the actions of node.cri, and Osb.cold_boot(). The Kubernetes client also
+        refuses each request other than GET, and a GET of the subresources exec, attach, portforward and
+        proxy. node.run() and netns.run() run any command: read_only does not cover them.
     kinds: the Kubernetes client sends a request only for an object of these kinds. Logs are of the kind Pod.
     allowed_file_paths: node.file() reads only a path that matches one of these patterns. Each pattern is
         an fnmatch glob: "*" also matches "/". The match is case-sensitive. None: no file limit. (): no file.
@@ -129,3 +132,14 @@ def at_most[N: (int, float)](value: N | None, limit: N | None) -> N | None:
     if limit is None:
         return value
     return min(value, limit)
+
+
+def refuse_write(limits: Limits, where: str, call: str) -> None:
+    """Enforce Limits.read_only for a named write action. The action calls it first: before it reads,
+    runs or sends anything. `where` is the node or the object, `call` is the method, for example
+    refuse_write(node.limits, "beelink", "reboot()").
+
+    Raises:
+        Refused: read_only is True. The message is "<where>: <call>: the limits refuse it (read_only)"."""
+    if limits.read_only:
+        raise Refused(f"{where}: {call}: the limits refuse it (read_only)")

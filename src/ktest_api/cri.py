@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .errors import CommandFailed, JSONError, NotFound
+from .limits import refuse_write
 from ._json import dig, loads_dict
 
 if TYPE_CHECKING:
@@ -316,7 +317,9 @@ class Cri:
                 only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            Refused: Limits.read_only of the node is True. Nothing runs."""
+        refuse_write(self.node.limits, self.node.name, "cri.stop()")
         self._act(["stop", "--timeout", str(int(timeout)), _cid(container)], ignore_not_found)
 
     def remove(self, container: "Container | str", timeout: int = 10, ignore_not_found: bool = False) -> None:
@@ -328,7 +331,9 @@ class Cri:
                 only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            Refused: Limits.read_only of the node is True. Nothing runs."""
+        refuse_write(self.node.limits, self.node.name, "cri.remove()")
         if self._act(["stop", "--timeout", str(int(timeout)), _cid(container)], ignore_not_found):
             self._act(["rm", _cid(container)], ignore_not_found)
 
@@ -340,7 +345,9 @@ class Cri:
                 only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            Refused: Limits.read_only of the node is True. Nothing runs."""
+        refuse_write(self.node.limits, self.node.name, "cri.stop_sandbox()")
         self._act(["stopp", _cid(sandbox)], ignore_not_found)
 
     def remove_sandbox(self, sandbox: "Sandbox | str", ignore_not_found: bool = False) -> None:
@@ -353,7 +360,9 @@ class Cri:
                 only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            Refused: Limits.read_only of the node is True. Nothing runs."""
+        refuse_write(self.node.limits, self.node.name, "cri.remove_sandbox()")
         if self._act(["stopp", _cid(sandbox)], ignore_not_found):
             self._act(["rmp", _cid(sandbox)], ignore_not_found)
 
@@ -376,7 +385,9 @@ class Cri:
             CommandFailed: crictl cannot run the command (also with check=False), or check=True and the
                 exit code is not 0.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            Refused: Limits.read_only of the node is True. Nothing runs."""
+        refuse_write(self.node.limits, self.node.name, "cri.exec()")
         full = ["crictl", "exec", _cid(container), *argv]
         cmd = shlex.join(full)
         res = self.node.run(full, check=False, sudo=True, timeout=timeout)
@@ -402,7 +413,9 @@ class Cri:
             CommandFailed: crictl fails, for example when it cannot reach the runtime or the registry.
             JSONError: crictl prints no image ID.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            Refused: Limits.read_only of the node is True. Nothing runs."""
+        refuse_write(self.node.limits, self.node.name, "cri.pull()")
         out = self.node.run(["crictl", "pull", image], check=True, sudo=True).stdout
         if not out.split():
             raise JSONError(f"{self.node.name}: crictl pull {image}: no image ID in the output")

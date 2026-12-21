@@ -27,8 +27,8 @@ class NotFound(Error):
 
 
 class Refused(Error):
-    """The Limits of a client refuse the call: a change in a read-only Kubernetes client, a kind that is
-    not in Limits.kinds, or a file that node.file() must not read. The client sends nothing."""
+    """The Limits of a client refuse the call: a write action with Limits.read_only, a kind that is not
+    in Limits.kinds, or a path that the path limits do not allow. The refused request does not go out."""
 
 
 class Unreachable(Error):
