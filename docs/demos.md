@@ -57,7 +57,7 @@ These demos change nothing:
 | `pod_dns.py` | a DNS query from a pod on each node, for a name that exists and a name that does not exist (`netns.dns()`; the nodes need dig) |
 | `link_stats.py` | the interfaces of each node that count a drop or an error, from the kernel and the driver (`Interface.stats()`) |
 | `nic.py` | the interfaces and devices of a node: ethtool, SR-IOV, devlink, Mellanox |
-| `mellanox.py` | each Mellanox device of each node: PCI, SR-IOV, devlink, firmware, mlxconfig, and the count of cards, PFs and VFs (`Nodes`; mlxconfig takes about 4 s for each card) |
+| `mellanox.py` | each Mellanox device of each node: PCI, SR-IOV, devlink, firmware, firmware settings (mstconfig), and the count of cards, PFs and VFs (`Nodes`; mstconfig takes about 4 s for each card) |
 | `kernel_state.py` | the connection tracking table, the loaded modules and some sysctls of each node (`node.conntrack()`, `node.kernel_modules()`, `node.sysctl()`) |
 | `nftables.py` | the nftables tables, the base chains and the busiest rules of each node (`netns.nftables()`) |
 | `kernel_cmdline.py` | the kernel command line, its iommu parameters and the cgroup version of each node (`Nodes`) |

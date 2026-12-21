@@ -93,7 +93,7 @@ node.devices()                            # the devices behind all the interface
 ```python
 if (mlx := dev.mlx()):                    # None if not mlx4 or mlx5, not PCI, or a VF
     mlx.firmware()                        # MlxFirmware(version="16.35.2000", psid="MT_0000000080", ...)  (mstflint query, under sudo)
-    mlx.config().get("NUM_OF_VFS")        # MlxParam(default="0", current="8", next_boot="16")  (mlxconfig -e query, under sudo)
+    mlx.config().get("NUM_OF_VFS")        # MlxParam(default="0", current="8", next_boot="16")  (mstconfig -e query, under sudo)
     mlx.config(["SRIOV_EN", "NUM_OF_VFS"]) # only these settings: quicker than the full query
 node.mlnx_ofed_version()                  # "MLNX_OFED_LINUX-5.8-1.1.2.1", or None if OFED is not installed
 ```
@@ -137,7 +137,7 @@ A missing tool raises `CommandFailed` with "command not found".
   not root does not have it.
 - `fdb()` needs `bridge`, and `sockets()` needs `ss`.
 - `vfs()` needs `ip`. `devlink_info()` and `devlink_params()` need `devlink`.
-- `Mlx.firmware()` needs `mstflint`. `Mlx.config()` needs `mlxconfig`.
+- `Mlx.firmware()` and `Mlx.config()` need the `mstflint` package: it has `mstflint` and `mstconfig`.
 
 `python demos/nic.py` shows the interfaces, the devices and the Mellanox data of a node.
 `python demos/vxlan.py` shows the VXLAN interfaces, the FDB and the neighbors of each node.

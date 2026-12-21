@@ -1,7 +1,8 @@
-"""The Mellanox devices of each node: the PCI data, SR-IOV, devlink, the firmware and mlxconfig. The
+"""The Mellanox devices of each node: the PCI data, SR-IOV, devlink, the firmware and the firmware settings. The
 demo changes nothing. It needs no Kubernetes, so it uses ktest_api.Nodes with the inventory of
-$KTEST_INVENTORY. mlxconfig takes about 4 seconds for each card. The demo reads the firmware and the
-configuration one time for each card: the ports of one card have the same serial number.
+$KTEST_INVENTORY. The node needs the mstflint package. mstconfig takes about 4 seconds for each card. The
+demo reads the firmware and the configuration one time for each card: the ports of one card have the same
+serial number.
 
     python demos/mellanox.py
 """
@@ -54,7 +55,7 @@ def show_device(node: Node, dev: Device) -> tuple[str, int]:
 
 
 def show_card(dev: Device) -> None:
-    """Log the firmware and the mlxconfig values of the card of a device."""
+    """Log the firmware and the firmware settings (mstconfig) of the card of a device."""
     mlx = dev.mlx()
     if mlx is None:
         return
@@ -64,7 +65,7 @@ def show_card(dev: Device) -> None:
         log.info("  %s: current %s, next boot %s", name, p.current, p.next_boot)
     for name, p in mlx.config().items():
         pending = "" if p.current == p.next_boot else f" (next boot: {p.next_boot})"
-        log.info("  mlxconfig %s = %s, default %s%s", name, p.current, p.default, pending)
+        log.info("  setting %s = %s, default %s%s", name, p.current, p.default, pending)
 
 
 def main() -> None:

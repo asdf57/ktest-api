@@ -24,7 +24,7 @@ KIND = re.compile(r"[A-Z][A-Za-z0-9]{0,62}")  # "Pod", "Deployment"
 PACKAGE_PATTERN = re.compile(r"[a-z0-9.+*?\[\]:-]{1,128}")  # a dpkg name with glob characters
 IFNAME = re.compile(r"[A-Za-z0-9_.@+-]{1,15}")  # a Linux interface name: "eth0", "eth0.100", "flannel.1"
 DEVICE_ADDRESS = re.compile(r"[A-Za-z0-9:._-]{1,64}")  # a sysfs device name: "0000:3b:00.0", "virtio0"
-# An mlxconfig setting: "SRIOV_EN", "NUM_OF_VFS", one item of an array "ESWITCH_HAIRPIN_DESCRIPTORS[1]" or a
+# A firmware setting of mstconfig: "SRIOV_EN", "NUM_OF_VFS", one item of an array "ESWITCH_HAIRPIN_DESCRIPTORS[1]" or a
 # range of items "ESWITCH_HAIRPIN_DESCRIPTORS[0..2]".
 MLX_SETTING = re.compile(r"[A-Z][A-Z0-9_]{0,127}(\[[0-9]{1,4}(\.\.[0-9]{1,4})?\])?")
 FILE_MODE = re.compile(r"[0-7]{3,4}")  # an octal file mode for chmod: "644", "0644", "4755"
@@ -233,10 +233,10 @@ def object_ref(api: str, kind_: str, name: str, ns: str | None) -> None:
 
 
 def mlx_setting(name: str) -> str:
-    """Returns the name if it is an mlxconfig setting, for example "SRIOV_EN" or "NUM_PF_MSIX[1]". Raises
+    """Returns the name if it is a firmware setting of mstconfig, for example "SRIOV_EN" or "NUM_PF_MSIX[1]". Raises
     InvalidValue if not."""
     if not MLX_SETTING.fullmatch(name):
-        raise InvalidValue(f"{name!r} is not an mlxconfig setting")
+        raise InvalidValue(f"{name!r} is not a firmware setting of mstconfig")
     return name
 
 

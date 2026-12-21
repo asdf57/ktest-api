@@ -9,7 +9,7 @@ from _fake import SDKTestCase
 
 from ktest_api import CommandFailed, NotFound, Result, VfCount
 from ktest_api._inventory import Node as SiteNode
-from ktest_api.device import Device, Mlx, parse_devlink_param, parse_mlxconfig
+from ktest_api.device import Device, Mlx, parse_devlink_param, parse_mstconfig
 
 IP_ADDR = json.dumps([{"ifname": "enp59s0f0", "mtu": 1500, "flags": ["UP"], "addr_info": []}])
 ETHTOOL_I = (
@@ -161,7 +161,7 @@ class NicTest(SDKTestCase):
                 "devlink -j dev show": ok(DEVLINK_SHOW),
                 "devlink -j dev info": ok(DEVLINK_INFO),
                 "mstflint": ok(MSTFLINT),
-                "mlxconfig": ok(MLXCONFIG),
+                "mstconfig": ok(MLXCONFIG),
                 "ofed_info": ok("MLNX_OFED_LINUX-5.8-1.1.2.1:\n"),
             }
         )
@@ -356,21 +356,21 @@ class NicTest(SDKTestCase):
         )
         self.assertEqual(self.node.mlnx_ofed_version(), "MLNX_OFED_LINUX-5.8-1.1.2.1")
 
-    def test_mlxconfig_leaves_out_a_name_that_the_card_does_not_have(self) -> None:
+    def test_mstconfig_leaves_out_a_name_that_the_card_does_not_have(self) -> None:
         unknown = Result(3, "-E- Failed to find Param / TLV with name 'NOSUCH' port 0 module -1\n", "", 0.0)
-        self.exec.table = {"query SRIOV_EN NOSUCH": unknown, "query NOSUCH": unknown, "mlxconfig": ok(MLXCONFIG)}
+        self.exec.table = {"query SRIOV_EN NOSUCH": unknown, "query NOSUCH": unknown, "mstconfig": ok(MLXCONFIG)}
         mlx = Mlx(self.node, "0000:3b:00.0")
         self.assertIn("SRIOV_EN", mlx.config(["SRIOV_EN", "NOSUCH"]))
         self.assertEqual(self.exec.commands[-1].split("query")[-1], " SRIOV_EN")
         self.assertEqual(mlx.config(["NOSUCH"]), {})
         self.assertTrue(self.exec.commands[-1].endswith("query NOSUCH"))  # no query of all settings
 
-    def test_mlxconfig_leaves_out_an_array_that_the_card_does_not_have(self) -> None:
-        # The output of mlxconfig 4.x on a ConnectX-5 for an item, and for a range, of an unknown array.
+    def test_mstconfig_leaves_out_an_array_that_the_card_does_not_have(self) -> None:
+        # The output of mstconfig 4.x on a ConnectX-5 for an item, and for a range, of an unknown array.
         item = Result(3, "-E- Failed to find Param / index out of range: NOPE_X[1]\n", "", 0.0)
         first = Result(3, "-E- Failed to find Param / index out of range: NOPE_X[0]\n", "", 0.0)
         self.exec.table = {"query SRIOV_EN 'NOPE_X[1]'": item, "query SRIOV_EN 'NOPE_X[0..2]'": first}
-        self.exec.table["mlxconfig"] = ok(MLXCONFIG)
+        self.exec.table["mstconfig"] = ok(MLXCONFIG)
         mlx = Mlx(self.node, "0000:3b:00.0")
         self.assertIn("SRIOV_EN", mlx.config(["SRIOV_EN", "NOPE_X[1]"]))
         self.assertEqual(self.exec.commands[-1].split("query")[-1], " SRIOV_EN")
@@ -394,7 +394,7 @@ class NicTest(SDKTestCase):
             "sriov_numvfs": no_file,
             "devlink": Result(1, "", "devlink answers: No such device", 0.0),
             "mstflint": Result(1, "", "mstflint: cannot open the device", 0.0),
-            "mlxconfig": Result(1, "", "mlxconfig: cannot open the device", 0.0),
+            "mstconfig": Result(1, "", "mstconfig: cannot open the device", 0.0),
         }
         pf = Device(node=self.node, address="0000:3b:00.0", bus="pci", driver="mlx5_core", role="pf", numa_node=0)
         vf = Device(node=self.node, address="0000:3b:00.2", bus="pci", driver="mlx5_core", role="vf", numa_node=0)
@@ -442,5 +442,5 @@ class NicTest(SDKTestCase):
         self.exec.table = {"ofed_info": Result(127, "", "sh: 1: ofed_info: not found", 0.0)}
         self.assertIsNone(self.node.mlnx_ofed_version())
 
-    def test_mlxconfig_skips_other_lines(self) -> None:
-        self.assertEqual(set(parse_mlxconfig(MLXCONFIG)), {"MEMIC_BAR_SIZE", "SRIOV_EN", "NUM_OF_VFS"})
+    def test_mstconfig_skips_other_lines(self) -> None:
+        self.assertEqual(set(parse_mstconfig(MLXCONFIG)), {"MEMIC_BAR_SIZE", "SRIOV_EN", "NUM_OF_VFS"})

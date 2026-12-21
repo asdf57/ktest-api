@@ -7,8 +7,8 @@
     if dev and (mlx := dev.mlx()):      # None if the card is not Mellanox
         print(mlx.firmware().version)
 
-Each method runs exact commands on the node, with no shell. The Mellanox methods need the mstflint and
-mlxconfig tools (from mstflint or MFT) on the node.
+Each method runs exact commands on the node, with no shell. The Mellanox methods need the mstflint package
+on the node: Mlx.firmware() runs mstflint, and Mlx.config() runs mstconfig.
 """
 
 import posixpath
@@ -353,13 +353,15 @@ class Device:
 @dataclass(frozen=True)
 class Mlx:
     """The Mellanox questions of a PF or a device. Get it from device.mlx(). The commands run under sudo,
-    because they read the card through its PCI configuration space."""
+    because they read the card through its PCI configuration space. The node needs the mstflint package:
+    it has the programs mstflint and mstconfig."""
 
     node: "Node" = field(compare=False, repr=False)
     address: str  # the PCI address of the card
 
     def firmware(self, raw: bool = False) -> MlxFirmware:
-        """The firmware of the card (mstflint -d <address> query, under sudo).
+        """The firmware of the card (mstflint -d <address> query, under sudo). mstflint is in the mstflint
+        package.
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
@@ -384,13 +386,14 @@ class Mlx:
         )
 
     def config(self, names: Sequence[str] | None = None) -> dict[str, MlxParam]:
-        """The firmware settings of the card (mlxconfig -d <address> -e query [names], under sudo), for
-        example {"SRIOV_EN": MlxParam("False(0)", "True(1)", "True(1)")}. The query of all settings takes
-        about 4 seconds for each card. names reads only these settings. A name can select one item of an
-        array ("ESWITCH_HAIRPIN_DESCRIPTORS[1]") or a range of items ("ESWITCH_HAIRPIN_DESCRIPTORS[0..2]").
-        mlxconfig stops at the first name that the card does not have ("Failed to find Param / TLV with
+        """The firmware settings of the card (mstconfig -d <address> -e query [names], under sudo). mstconfig
+        is in the mstflint package. Example: {"SRIOV_EN": MlxParam("False(0)", "True(1)", "True(1)")}. The
+        query of all settings takes about 4 seconds for each card. names reads only these settings. A name
+        can select one item of an array ("ESWITCH_HAIRPIN_DESCRIPTORS[1]") or a range of items
+        ("ESWITCH_HAIRPIN_DESCRIPTORS[0..2]").
+        mstconfig stops at the first name that the card does not have ("Failed to find Param / TLV with
         name 'X'", or "Failed to find Param / index out of range: X[1]" for an item of an array). Then the
-        method runs mlxconfig again without that name. For a range, mlxconfig names one item of it
+        method runs mstconfig again without that name. For a range, mstconfig names one item of it
         ("X[0]" for "X[0..2]"): the method then leaves out the range.
 
         Returns:
@@ -399,9 +402,9 @@ class Mlx:
             card has none of the names.
 
         Raises:
-            NotFound: the card does not exist any more: mlxconfig fails and the sysfs path is not there.
+            NotFound: the card does not exist any more: mstconfig fails and the sysfs path is not there.
             InvalidValue: the address or a name has a wrong form. Nothing runs.
-            CommandFailed: mlxconfig fails or is not installed, or `stat` fails.
+            CommandFailed: mstconfig fails or is not installed, or `stat` fails.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""
         address = _values.device_address(self.address)
@@ -409,10 +412,10 @@ class Mlx:
         while True:
             if wanted == []:
                 return {}  # the card has none of the names; an empty list must not query all settings
-            argv = ["mlxconfig", "-d", address, "-e", "query", *(wanted or [])]
+            argv = ["mstconfig", "-d", address, "-e", "query", *(wanted or [])]
             res = self.node.run(argv, sudo=True, timeout=120, check=False)
             if res.ok:
-                return parse_mlxconfig(res.stdout)
+                return parse_mstconfig(res.stdout)
             unknown = _UNKNOWN_SETTING.search(res.stdout + res.stderr)
             dropped = _unknown_names(wanted, unknown.group(1) or unknown.group(2)) if wanted and unknown else []
             if wanted is None or not dropped:
@@ -421,13 +424,13 @@ class Mlx:
             wanted = [w for w in wanted if w not in dropped]
 
 
-# The mlxconfig errors for a name that the card does not have: a setting, or an item of an array.
+# The mstconfig errors for a name that the card does not have: a setting, or an item of an array.
 _UNKNOWN_SETTING = re.compile(r"Failed to find Param / (?:TLV with name '([^']*)'|index out of range: (\S+))")
 
 
 def _unknown_names(wanted: list[str], name: str) -> list[str]:
-    """The names of a query that mlxconfig refuses with the error about `name`: the name itself, else each
-    range of wanted with the same base name (before "["), because mlxconfig names one item of a range.
+    """The names of a query that mstconfig refuses with the error about `name`: the name itself, else each
+    range of wanted with the same base name (before "["), because mstconfig names one item of a range.
 
     Returns:
         The names to leave out. The list is empty if no name of wanted fits. Raises nothing."""
@@ -568,8 +571,8 @@ def parse_devices(node: "Node", paths: list[str], links: str, numa: str) -> list
     return list(found.values())
 
 
-def parse_mlxconfig(text: str) -> dict[str, MlxParam]:
-    """Read the rows after "Configurations:" in mlxconfig -e query: an optional "*" (changed from the
+def parse_mstconfig(text: str) -> dict[str, MlxParam]:
+    """Read the rows after "Configurations:" in mstconfig -e query: an optional "*" (changed from the
     default), the name, and the default, current and next-boot values.
 
     Returns:

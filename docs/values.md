@@ -20,7 +20,7 @@ ktest-api checks these values:
 - interface names (the `Interface` questions, `netns.fdb()`) and device addresses (the `Device` and `Mlx`
   questions);
 - container and sandbox IDs (the `node.cri` methods): letters, digits, `_`, `.` and `-`, not `-` first;
-- mlxconfig setting names (`mlx.config(names)`).
+- firmware setting names of mstconfig (`mlx.config(names)`).
 
 A method of `k8s` checks the values that it puts in a URL or a selector:
 

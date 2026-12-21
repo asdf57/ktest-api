@@ -415,11 +415,11 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Mlx.config": Entry(
         "question",
-        gone=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").config(), run({"mlxconfig": fails("x"), **NO_PATH}), NotFound),
-        failure=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").config(), run({"mlxconfig": DENIED}), CommandFailed),
+        gone=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").config(), run({"mstconfig": fails("x"), **NO_PATH}), NotFound),
+        failure=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").config(), run({"mstconfig": DENIED}), CommandFailed),
         missing=Case(
             lambda e: Mlx(w1(e), "0000:3b:00.0").config(["NOSUCH"]),
-            run({"mlxconfig": fails("", 3, "-E- Failed to find Param / TLV with name 'NOSUCH' port 0 module -1\n")}),
+            run({"mstconfig": fails("", 3, "-E- Failed to find Param / TLV with name 'NOSUCH' port 0 module -1\n")}),
             {},
         ),
         bad=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").config(["--yes"]), expect=InvalidValue),

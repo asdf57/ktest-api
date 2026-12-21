@@ -53,7 +53,7 @@ def main() -> None:
             if dev.role != "vf" and (mlx := dev.mlx()):
                 log.info("  firmware %s", mlx.firmware().version)
                 pending = {k: p for k, p in mlx.config().items() if p.current != p.next_boot}
-                log.info("  mlxconfig changes that wait for a reboot: %s", pending or "none")
+                log.info("  firmware settings that wait for a reboot: %s", pending or "none")
 
         log.info("OFED: %s", node.mlnx_ofed_version() or "not installed")
 
