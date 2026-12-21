@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, override
 
 from . import _values
-from ._json import dig, field_int, field_list, items, plain
+from ._json import dig, field_dict, field_int, field_list, items, plain
 from ._util import raw_data
 from .device import Device, colon_pairs, device_at, raise_if_gone
 from .errors import CommandFailed, Error, InvalidValue, JSONError, NotFound
@@ -335,26 +335,44 @@ class Interface:
             return None
         return {k.lower(): v == "on" for k, v in colon_pairs(out).items() if v in ("on", "off")}
 
-    def stats(self) -> dict[str, int] | None:
-        """The driver counters (ethtool -S), for example {"rx_packets": 123}.
+    def stats(self, raw: bool = False) -> "InterfaceStats":
+        """The counters of the interface: the counters of the kernel (ip -j -s -s link show dev <name>) and
+        the counters of the driver (ethtool -S <name>). Both run as the SSH user: they read and need no
+        root. In a pod, they run under sudo (nsenter).
+        raw=True: .raw holds {"ip": the object of ip, "ethtool": the output of ethtool}. Else .raw is None.
 
         Returns:
-            The counters, or None if the driver does not support the question: the stderr of ethtool
-            has "not supported" (a text match, case ignored). An interface that is gone raises NotFound.
+            The InterfaceStats. .driver is None if the driver has no counters: the stderr of ethtool has
+            "not supported" or "no stats available" (a text match, case ignored), for example for a vxlan
+            interface.
 
         Raises:
-            NotFound: the interface does not exist any more (ethtool says "No such device"), or the
-                namespace is of a pod that has no ready sandbox now.
+            NotFound: the interface does not exist any more (ip says "does not exist", or ethtool says "No
+                such device"), or the namespace is of a pod that has no ready sandbox now.
             InvalidValue: the interface name has a wrong form. Nothing runs.
-            CommandFailed: ethtool fails for a cause other than "not supported", or (in a pod) crictl
-                fails.
-            JSONError: (in a pod) the output of crictl has a wrong form.
+            CommandFailed: ip or ethtool fails for another cause, or (in a pod) crictl fails.
+            JSONError: the output of ip is not JSON or has a wrong form, or (in a pod) the output of
+                crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        out = self._ethtool_optional("-S")
-        if out is None:
-            return None
-        return {k: int(v) for k, v in colon_pairs(out).items() if v.lstrip("-").isdigit()}
+        argv = ["ip", "-j", "-s", "-s", "link", "show", "dev", _values.ifname(self.name)]
+        res = self.netns.run(argv, timeout=30, check=False)
+        if not res.ok and "does not exist" in res.stderr:
+            raise NotFound(f"{self.netns.label}: the interface {self.name} does not exist any more")
+        if not res.ok:
+            raise CommandFailed(self.netns.label, shlex.join(argv), res)
+        link = next(iter(res.json_list()), {})
+        cmd, driver = self._ethtool_run("-S")
+        if not driver.ok and not any(e in driver.stderr.lower() for e in ("not supported", "no stats available")):
+            raise CommandFailed(self.netns.node.name, cmd, driver)
+        return InterfaceStats(
+            name=self.name,
+            kernel=_kernel_counters(link, f"{self.netns.label}: ip -s link {self.name}"),
+            driver={k: int(v) for k, v in colon_pairs(driver.stdout).items() if v.lstrip("-").isdigit()}
+            if driver.ok
+            else None,
+            raw=raw_data(raw, {"ip": link, "ethtool": driver.stdout}),
+        )
 
     def module(self) -> dict[str, str] | None:
         """The data of the plugged transceiver module (ethtool -m, under sudo).
@@ -400,6 +418,32 @@ class Interface:
         if found is None:
             raise_if_gone(self.netns.node, path, f"the interface {self.name}")
         return found
+
+
+@dataclass(frozen=True)
+class InterfaceStats:
+    """The counters of a network interface. The kernel counts for each interface. The driver counts more,
+    for example the drops of the hardware (rx_missed) and of each queue."""
+
+    name: str
+    # The counters of the kernel, from stats64 of ip -s -s: "rx_" or "tx_" and the name of ip, for example
+    # "rx_bytes", "rx_dropped", "rx_missed_errors", "tx_errors", "tx_carrier_changes".
+    kernel: dict[str, int]
+    driver: dict[str, int] | None  # the counters of ethtool -S; None if the driver has none
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # {"ip": ..., "ethtool": ...}
+
+
+def _kernel_counters(link: dict[str, Any], what: str) -> dict[str, int]:
+    """Returns the counters of stats64 of an object of ip -j -s link, as "rx_<name>" and "tx_<name>". Raises
+    JSONError if stats64 is missing or not an object, or a counter is not a whole number."""
+    stats = field_dict(link, what, "stats64")
+    if not stats:
+        raise JSONError(f"{what}: the output has no stats64: {json.dumps(link)[:200]}")
+    return {
+        f"{direction}_{name}": field_int(value, what, f"{direction}.{name}")
+        for direction in ("rx", "tx")
+        for name, value in field_dict(stats, what, direction).items()
+    }
 
 
 def _limits(text: str, raw: bool = False) -> dict[str, Limit]:

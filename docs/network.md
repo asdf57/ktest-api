@@ -22,9 +22,19 @@ eth.driver()                              # DriverInfo(driver="mlx5_core", versi
 eth.link()                                # LinkInfo(speed_mbps=25000, duplex="full", autoneg=True, up=True)
 eth.features().get("tcp-segmentation-offload")  # Feature(on=True, fixed=False)      (ethtool -k)
 eth.rings(), eth.channels()               # {"rx": Limit(current=1024, max=8192), ...}  (ethtool -g, -l)
-eth.coalesce(), eth.pause(), eth.stats()  # ethtool -c, -a, -S
+eth.coalesce(), eth.pause()               # ethtool -c, -a
+eth.stats()                               # InterfaceStats: the counters of the kernel and of the driver
 eth.module()                              # the transceiver data (ethtool -m, under sudo)
 ```
+
+`eth.stats()` gives an `InterfaceStats`.
+
+- `kernel` has the counters of the kernel, from `ip -j -s -s link show dev <name>`.
+  A name is `rx_` or `tx_` and the name of ip, for example `rx_dropped`, `rx_missed_errors` or `tx_carrier_changes`.
+- `driver` has the counters of the driver, from `ethtool -S <name>`.
+  It is `None` if the driver has no counters, for example for a vxlan or a bridge interface.
+- Both commands run as the SSH user. They need no root.
+- It raises `NotFound` if the interface does not exist any more.
 
 ## VXLAN
 

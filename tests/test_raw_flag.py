@@ -278,6 +278,10 @@ CASES: dict[str, RawCase] = {
         run({"ip -j": ok(IP_ADDR), "ethtool": ok("Features for eth0:\nrx-checksumming: on\n")}),
         {"rx-checksumming": "on"},
     ),
+    "Interface.stats": RawCase(
+        lambda e, raw: nic(e).stats(raw=raw),
+        run({"ip -j -d addr": ok(IP_ADDR), "ip -j -s": ok(beelink("link-stats-enp1s0.json")), "ethtool": ok("")}),
+    ),
     "Interface.rings": RawCase(
         lambda e, raw: nic(e).rings(raw=raw), run({"ip -j": ok(IP_ADDR), "ethtool": ok(RINGS)}), LIMITS_SOURCE
     ),

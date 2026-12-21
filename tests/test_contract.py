@@ -175,6 +175,10 @@ def eth_with(result: Result) -> dict[str, Any]:
     return run({"ip -j -d addr": ok(IP_ADDR), "ethtool": result})
 
 
+def stats_with(result: Result) -> dict[str, Any]:
+    return run({"ip -j -d addr": ok(IP_ADDR), "ip -j -s": result})
+
+
 def device(env: Env, role: Literal["pf", "vf", "device"], bus: str = "pci") -> Device:
     return Device(node=w1(env), address="0000:3b:00.0", bus=bus, driver="mlx5_core", role=role, numa_node=None)
 
@@ -473,8 +477,15 @@ CONTRACT: dict[str, Entry] = {
             gone=Case(lambda e, q=q: getattr(eth(e), q)(), eth_with(fails("No such device")), NotFound),
             failure=Case(lambda e, q=q: getattr(eth(e), q)(), eth_with(DENIED), CommandFailed),
         )
-        for q in ("rings", "channels", "coalesce", "pause", "stats", "module")
+        for q in ("rings", "channels", "coalesce", "pause", "module")
     },
+    "Interface.stats": Entry(
+        "question",
+        gone=Case(lambda e: eth(e).stats(), stats_with(fails('Device "eth0" does not exist.')), NotFound),
+        failure=Case(lambda e: eth(e).stats(), stats_with(DENIED), CommandFailed),
+        corrupt=Case(lambda e: eth(e).stats(), stats_with(ok("not json")), JSONError),
+        static="an interface that exists has the counters of the kernel: .driver is None if the driver has none",
+    ),
     "Interface.device": Entry(
         "question",
         missing=Case(lambda e: eth(e).device(), run({"ip -j -d addr": ok(IP_ADDR)}), None),

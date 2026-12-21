@@ -30,6 +30,7 @@ ETHTOOL_C = (
 )
 ETHTOOL_A = "Pause parameters for enp59s0f0:\nAutonegotiate:\toff\nRX:\t\ton\nTX:\t\ton\n"
 ETHTOOL_S = "NIC statistics:\n     rx_packets: 123\n     rx_discards_phy: 0\n     ch0_arm: -\n"
+LINK_STATS = '[{"ifname": "enp59s0f0", "stats64": {"rx": {"packets": 123}, "tx": {"packets": 7}}}]'
 # The sysfs device paths of the node: the target of the device link, the bus, the driver, the PF (a VF
 # only), sriov_totalvfs (a PF only) and numa_node. Two ports of one function share one device.
 SYSFS = {
@@ -146,6 +147,7 @@ class NicTest(SDKTestCase):
                 "ethtool -c ": ok(ETHTOOL_C),
                 "ethtool -a ": ok(ETHTOOL_A),
                 "ethtool -S ": ok(ETHTOOL_S),
+                "ip -j -s -s link": ok(LINK_STATS),
                 "ethtool -l ": Result(1, "", "netlink error: Operation not supported", 0.0),
                 "ethtool -m ": Result(1, "", "netlink error: Input/output error", 0.0),
                 "ethtool enp59s0f0": ok(ETHTOOL),
@@ -191,7 +193,11 @@ class NicTest(SDKTestCase):
             },
         )
         self.assertEqual(eth.pause(), {"autonegotiate": False, "rx": True, "tx": True})
-        self.assertEqual(eth.stats(), {"rx_packets": 123, "rx_discards_phy": 0})
+        stats = eth.stats()
+        self.assertEqual(
+            (stats.kernel, stats.driver),
+            ({"rx_packets": 123, "tx_packets": 7}, {"rx_packets": 123, "rx_discards_phy": 0}),
+        )
         self.assertIsNone(eth.channels())  # not supported
         self.assertIsNone(eth.module())  # no module
 

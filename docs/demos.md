@@ -53,6 +53,7 @@ These demos change nothing:
 | `kubelet_config.py` | the kubelet configuration of each node, and the fields that are not the same on all nodes (`k8s.kubelet_config()`) |
 | `service_endpoints.py` | the Services of a namespace and their endpoints that are not ready (`k8s.service_endpoints()`) |
 | `vxlan.py` | the VXLAN interfaces of each node, their FDB and their neighbor entries |
+| `link_stats.py` | the interfaces of each node that count a drop or an error, from the kernel and the driver (`Interface.stats()`) |
 | `nic.py` | the interfaces and devices of a node: ethtool, SR-IOV, devlink, Mellanox |
 | `mellanox.py` | each Mellanox device of each node: PCI, SR-IOV, devlink, firmware, mlxconfig, and the count of cards, PFs and VFs (`Nodes`; mlxconfig takes about 4 s for each card) |
 | `kernel_state.py` | the connection tracking table, the loaded modules and some sysctls of each node (`node.conntrack()`, `node.kernel_modules()`, `node.sysctl()`) |
