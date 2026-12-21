@@ -40,7 +40,7 @@ from debian import arfile, deb822
 
 from . import _http, _values
 from ._stderr import path_not_there
-from ._util import raw_data
+from ._util import Duration, raw_data, seconds
 from .errors import CommandFailed, DebError, Error, InvalidValue, JSONError, NotFound, Refused
 
 if TYPE_CHECKING:
@@ -55,13 +55,17 @@ class Package:
     """One .deb package: from a file, from a URL, or from Repository.package(). A method reads the
     data only when it needs it."""
 
-    def __init__(self, source: str, sha256: str = "", timeout: float = 120) -> None:
+    def __init__(self, source: str, sha256: str = "", timeout: Duration = 120) -> None:
         """source: a file path or an http(s) URL. sha256: if set, the data of the package must have this
-        sha256. timeout: the seconds for the download. The constructor reads nothing. A method that reads
-        the package raises NotFound if the file or the URL does not exist. Raises nothing."""
-        self.source = source
-        self.sha256 = sha256  # if set, the data of the package must have this sha256
-        self.timeout = timeout
+        sha256. timeout: the time for the download, a duration ("1m" or seconds). The constructor reads
+        nothing. A method that reads the package raises NotFound if the file or the URL does not exist.
+
+        Raises:
+            InvalidValue: timeout is not a duration.
+            TypeError: source or sha256 is not a str, or timeout is not a str or a number."""
+        self.source = _values.text(source, "source")
+        self.sha256 = _values.text(sha256, "sha256")  # if set, the data of the package must have this sha256
+        self.timeout = seconds(timeout)
 
     @cached_property
     def _data(self) -> bytes:
@@ -221,13 +225,17 @@ class Package:
 class Repository:
     """An apt repository. Flat: Repository(url). With a suite: Repository(url, "bookworm", "main")."""
 
-    def __init__(self, url: str, suite: str = "/", component: str = "main", timeout: float = 120) -> None:
-        """Keep the settings. timeout: the seconds for one download. The constructor reads nothing. Raises
-        nothing."""
-        self.url = url.rstrip("/") + "/"
-        self.suite = suite
-        self.component = component
-        self.timeout = timeout
+    def __init__(self, url: str, suite: str = "/", component: str = "main", timeout: Duration = 120) -> None:
+        """Keep the settings. timeout: the time for one download, a duration ("1m" or seconds). The
+        constructor reads nothing.
+
+        Raises:
+            InvalidValue: timeout is not a duration.
+            TypeError: url, suite or component is not a str, or timeout is not a str or a number."""
+        self.url = _values.text(url, "url").rstrip("/") + "/"
+        self.suite = _values.text(suite, "suite")
+        self.component = _values.text(component, "component")
+        self.timeout = seconds(timeout)
         self._index: dict[str, list[dict[str, str]]] = {}
 
     def _entries(self, arch: str) -> list[dict[str, str]]:

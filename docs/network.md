@@ -126,7 +126,7 @@ Examples:
 A question that does not apply to the device returns `None` or `[]`.
 Examples:
 
-- `vf_count()` and `vfs()` on a device that is not a PF.
+- `vf_count()` and `vfs()` on a device that is not a PF give `None`. `vfs()` of a PF with no VF gives `[]`.
 - `devlink_info()` and `devlink_params()` on a device that is not on the PCI bus. Then nothing runs.
 - `devlink_info()` and `devlink_params()` on a device that has no devlink instance of its driver.
 - `pf()` on a device that is not a VF.

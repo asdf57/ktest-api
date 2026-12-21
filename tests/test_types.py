@@ -12,6 +12,7 @@ from ktest_api import Ansible, InvalidValue, Kubernetes, Limits, Platform, Pod, 
 from ktest_api._inventory import Node as SiteNode
 from ktest_api._json import plain
 from ktest_api.concourse import Concourse
+from ktest_api.deb import Package, Repository
 from ktest_api.device import Device, Mlx
 from ktest_api.net import Interface, ProbeResult
 from ktest_api.osb import Osb
@@ -489,6 +490,22 @@ class ConstructorTest(unittest.TestCase):
     def test_the_timeout_of_a_constructor_is_a_duration(self) -> None:
         self.assertEqual(Concourse("http://ci", "u", "p", timeout="1m").timeout, 60.0)
         self.assertEqual(Image("tool:1", timeout="2s").timeout, 2.0)
+        self.assertEqual(Repository("http://repo", timeout="2m").timeout, 120.0)
+        self.assertEqual(Package("/x.deb", timeout="5s").timeout, 5.0)
+
+    def test_the_constructors_of_deb_check_their_values(self) -> None:
+        # 4k: the old constructors kept each value as it came, and a later call failed in another place.
+        rows: list[tuple[Callable[[], object], type[Exception], str]] = [
+            (lambda: untyped(Repository)(5), TypeError, "url must be a str"),
+            (lambda: untyped(Repository)("http://repo", suite=None), TypeError, "suite must be a str"),
+            (lambda: Repository("http://repo", timeout="x"), InvalidValue, "not a duration"),
+            (lambda: untyped(Package)(None), TypeError, "source must be a str"),
+            (lambda: untyped(Package)("/x.deb", sha256=None), TypeError, "sha256 must be a str"),
+            (lambda: Package("/x.deb", timeout=-1), InvalidValue, "give 0 or more"),
+        ]
+        for call, error, message in rows:
+            with self.subTest(message), self.assertRaisesRegex(error, message):
+                call()
 
     def test_a_build_and_an_attempt_are_counts(self) -> None:
         ci: Any = Concourse("http://127.0.0.1:1", "u", "p")
