@@ -52,8 +52,8 @@ T = TypeVar("T")
 
 def _replace_paths(path: str) -> tuple[str, str]:
     """Returns the paths of the new file and of the original that replace_file uses for `path`. Raises
-    nothing."""
-    d, base = os.path.split(path)
+    TypeError if the path is not a str."""
+    d, base = os.path.split(_values.text(path, "path"))
     return os.path.join(d, f".{base}.ktest-new"), os.path.join(d, f".{base}.ktest-orig")
 
 
@@ -650,8 +650,9 @@ class Node:
             CommandFailed: grep fails for a cause other than a missing file, for example "Permission denied"
                 or "Is a directory" (the name of a group of sysctls).
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
-        paths = {name: _values.sysctl_path(name) for name in names}
+            WaitTimeout: the command does not end in time.
+            TypeError: `names` is not a list of str. Nothing runs."""
+        paths = {name: _values.sysctl_path(name) for name in _values.texts(names, "names")}
         for name, path in paths.items():
             why = self.limits.path_refusal(path, "allowed_file_paths")
             if why:
@@ -810,8 +811,9 @@ class Node:
             The Boot, when the node answers with a new boot ID.
 
         Raises:
-            InvalidValue: `timeout` is not a duration. This comes after the first read of the boot ID,
-                and before the start of the reboot.
+            InvalidValue: `timeout` is not a duration, or it is negative. This comes after the first read of
+                the boot ID, and before the start of the reboot.
+            TypeError: `timeout` is not a str, an int or a float. This comes at the same time as InvalidValue.
             Unreachable: SSH does not reach the node before the reboot, or during the default start.
             WaitTimeout: the node does not come back with a new boot ID in `timeout`. .result.state
                 tells the old boot ID and if the node was seen down. Also: the read of the boot ID before
@@ -934,10 +936,12 @@ class Node:
                 the new file in each case.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time (60 s; 300 s for the write).
-            Refused: Limits.read_only is True. Nothing runs."""
+            Refused: Limits.read_only is True. Nothing runs.
+            TypeError: `path` or `mode` is not a str, or `content` is not bytes. Nothing runs."""
         refuse_write(self.limits, self.name, "replace_file()")
         _values.file_mode(mode)
         new, orig = _replace_paths(path)
+        _values.instance(content, bytes, "content")
         self._expect_file(path)
         mounted = self.run(["grep", "-qF", "--", f" {path} ", "/proc/self/mountinfo"], sudo=True, check=False)
         if mounted.rc != 1:  # 0: grep finds the path; 2: grep fails
@@ -971,7 +975,8 @@ class Node:
             CommandFailed: the check or the move fails, also with ignore_not_found=True.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time.
-            Refused: Limits.read_only is True. Nothing runs."""
+            Refused: Limits.read_only is True. Nothing runs.
+            TypeError: `path` is not a str. Nothing runs."""
         refuse_write(self.limits, self.name, "restore_file()")
         new, orig = _replace_paths(path)
         self.run(["rm", "-f", "--", new], sudo=True, check=False)
@@ -1137,12 +1142,13 @@ class Node:
 
         Raises:
             InvalidValue: `comm` is not a valid regexp. Nothing runs.
+            TypeError: `comm` is not a str. Nothing runs.
             CommandFailed: ps fails.
             JSONError: a line of ps has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         try:
-            pattern = re.compile(comm)
+            pattern = re.compile(_values.text(comm, "comm"))
         except re.error as e:
             raise InvalidValue(f"{self.name}: processes({comm!r}): not a valid regexp: {e}") from e
         found: builtins.list[Process] = []
@@ -1440,7 +1446,8 @@ class Nodes:
             The Node, or None if no node has the name or the address.
 
         Raises:
-            Nothing."""
+            TypeError: the name is not a str."""
+        _values.text(name, "name")
         return next((n for n in self._nodes if name in (n.name, n.inventory_name, n.address)), None)
 
     def others(self, node: "Node | str") -> NodeGroup:
@@ -1469,7 +1476,9 @@ class Nodes:
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
             JSONError: the output of ansible-inventory has a wrong form.
-            WaitTimeout: ansible-inventory does not end in 300 s."""
+            WaitTimeout: ansible-inventory does not end in 300 s.
+            TypeError: the name is not a str. Nothing runs."""
+        _values.text(name, "name")
         with self._lock:
             if self._group_vars is None:
                 self._group_vars = self._ansible.group_vars()
@@ -1485,5 +1494,7 @@ class Nodes:
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
             JSONError: the output of ansible-inventory has a wrong form.
-            WaitTimeout: ansible-inventory does not end in 300 s."""
+            WaitTimeout: ansible-inventory does not end in 300 s.
+            TypeError: the name is not a str. Nothing runs."""
+        _values.text(name, "name")
         return NodeGroup(sorted((n for n in self._nodes if name in n.inventory.groups), key=lambda n: n.name))

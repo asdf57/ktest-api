@@ -416,11 +416,12 @@ class Mlx:
         Raises:
             NotFound: the card does not exist any more: mstconfig fails and the sysfs path is not there.
             InvalidValue: the address or a name has a wrong form. Nothing runs.
+            TypeError: names is not a list of str. Nothing runs.
             CommandFailed: mstconfig fails or is not installed, or `stat` fails.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""
         address = _values.device_address(self.address)
-        wanted = [_values.mlx_setting(n) for n in names] if names is not None else None
+        wanted = [_values.mlx_setting(n) for n in _values.texts(names, "names")] if names is not None else None
         while True:
             if wanted == []:
                 return {}  # the card has none of the names; an empty list must not query all settings

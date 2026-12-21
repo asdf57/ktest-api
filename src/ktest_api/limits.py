@@ -63,17 +63,32 @@ class Limits:
     max_seconds: float | None = None
 
     def __post_init__(self) -> None:
-        """Check the values.
+        """Check the values. A list, a tuple, a set or a frozenset of str is a valid value of kinds and of the
+        path fields: Limits keeps kinds as a frozenset and the paths as a tuple. Returns nothing.
 
         Raises:
+            TypeError: read_only is not a bool; kinds, allowed_file_paths or allowed_certificate_paths is
+                not None or a collection of str (a str is not a collection here); or max_seconds is not None
+                or a number.
             InvalidValue: a pattern of allowed_file_paths or allowed_certificate_paths does not start with
                 "/", or max_seconds is 0 or less."""
+        if not isinstance(self.read_only, bool):
+            raise TypeError(f"read_only must be a bool, not {type(self.read_only).__name__}")
+        if self.kinds is not None:
+            object.__setattr__(self, "kinds", frozenset(_strings(self.kinds, "kinds")))
         for field in get_args(PathField):
+            patterns = self.path_patterns(field)
+            if patterns is None:
+                continue
+            object.__setattr__(self, field, tuple(_strings(patterns, field)))
             for pattern in self.path_patterns(field) or ():
                 if not pattern.startswith("/"):
                     raise InvalidValue(f"{field}: {pattern!r} is not an absolute path pattern")
-        if self.max_seconds is not None and self.max_seconds <= 0:
-            raise InvalidValue(f"max_seconds {self.max_seconds}: give more than 0, or None for no limit")
+        seconds = self.max_seconds
+        if seconds is not None and (not isinstance(seconds, (int, float)) or isinstance(seconds, bool)):
+            raise TypeError(f"max_seconds must be a number or None, not {type(seconds).__name__}")
+        if seconds is not None and not seconds > 0:
+            raise InvalidValue(f"max_seconds {seconds}: give more than 0, or None for no limit")
 
     def path_patterns(self, field: PathField) -> tuple[str, ...] | None:
         """The patterns of a path limit: allowed_file_paths or allowed_certificate_paths.
@@ -110,6 +125,18 @@ class Limits:
         if not any(fnmatch.fnmatchcase(path, p) for p in patterns):
             return f"the limits allow no such path ({field})"
         return None
+
+
+def _strings(value: object, field: str) -> list[str]:
+    """Returns the items of a list, a tuple, a set or a frozenset of str. A str is not a collection here:
+    "Pod" must not become a substring test. Raises TypeError if the value is not such a collection, or an
+    item is not a str."""
+    if not isinstance(value, (list, tuple, set, frozenset)):
+        raise TypeError(f"{field} must be a collection of str, not {type(value).__name__}")
+    for item in value:
+        if not isinstance(item, str):
+            raise TypeError(f"an item of {field} must be a str, not {type(item).__name__}")
+    return list(value)
 
 
 def normalized(path: str) -> bool:

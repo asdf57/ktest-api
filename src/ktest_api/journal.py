@@ -243,18 +243,20 @@ class NodeJournal:
             InvalidValue: since/until is in seconds and boot is None; match or group is not a valid regexp;
                 a unit name, a priority or a time string has a wrong form; or tail is less than 1. Nothing
                 runs.
-            TypeError: units or identifiers is not a list of str; fields is not a dict of str; priority is
-                not a str; or since or until is not a str, a number, a datetime or None. Nothing runs.
+            TypeError: units or identifiers is not a list of str; fields is not a dict of str; match, group
+                or priority is not a str; tail is not an int; or since or until is not a str, a number, a
+                datetime or None. Nothing runs.
             CommandFailed: journalctl fails, and its stderr has a line that is not in JOURNAL_NOTES.
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        match, group = _values.optional_text(match, "match"), _values.optional_text(group, "group")
         try:
             pattern = re.compile(match) if match else None
             grouping = re.compile(group) if group else None
         except re.error as e:
             raise InvalidValue(f"{self._node.name}: not a valid regexp: {e}") from e
-        if tail is not None and tail < 1:
+        if tail is not None and _values.integer(tail, "tail") < 1:
             raise InvalidValue(f"tail {tail}: give 1 or more")
         if units is not None:
             units = [_values.unit_name(u) for u in _values.texts(units, "units")]

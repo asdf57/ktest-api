@@ -179,7 +179,7 @@ class Systemd:
         Raises:
             InvalidValue: a unit name has a wrong form, or a process name is longer than 15 characters.
                 Nothing runs.
-            TypeError: units is not a list of str. Nothing runs.
+            TypeError: units, files or processes is not a list of str. Nothing runs.
             CommandFailed: systemctl, stat, pgrep or the read of /proc fails, for example "Permission
                 denied" for stat (use sudo=True). A file that does not exist and a process that is not there
                 are not failures.
@@ -187,7 +187,9 @@ class Systemd:
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""
         names = [_values.unit_name(u) for u in _values.texts(units, "units")] if units is not None else []
-        for name in processes or []:
+        files = _values.texts(files, "files") if files is not None else []
+        processes = _values.texts(processes, "processes") if processes is not None else []
+        for name in processes:
             if len(name) > COMM_MAX:
                 raise InvalidValue(f"process name {name!r}: the kernel comm has at most {COMM_MAX} characters")
         head = self._node.run(
@@ -221,9 +223,9 @@ class Systemd:
             ["systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager"]
         ).stdout
         timeline.failed = [line.split()[0] for line in failed.splitlines() if line.strip()]
-        for f in files or []:
+        for f in files:
             timeline.files[f] = self._file_time(f, btime, sudo)
-        for name in processes or []:
+        for name in processes:
             timeline.processes[name] = self._process_start(name)
         return timeline
 
@@ -280,6 +282,7 @@ class Systemd:
 
         Raises:
             InvalidValue: the name is not a unit name, or it is a glob. Nothing runs.
+            TypeError: the name is not a str. Nothing runs.
             CommandFailed: systemctl fails.
             JSONError: systemctl gives no Id, or a number of a wrong form.
             Unreachable: SSH does not reach the node.

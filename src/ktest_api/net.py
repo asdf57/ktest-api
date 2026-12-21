@@ -746,6 +746,7 @@ class NetNS:
 
         Raises:
             InvalidValue: table is not an iptables table. Nothing runs.
+            TypeError: table is not a str. Nothing runs.
             NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: iptables-save fails, or (in a pod) crictl fails.
@@ -808,7 +809,9 @@ class NetNS:
             JSONError: the output of ip is not JSON, or has a wrong form, or (in a pod) the output of
                 crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: name is not a str. Nothing runs."""
+        _values.text(name, "name")
         return next((i for i in self.interfaces(raw) if i.name == name), None)
 
     def address_of(self, ifname: str | None = None) -> str | None:
@@ -826,7 +829,9 @@ class NetNS:
             JSONError: the output of ip is not JSON, or has a wrong form, or (in a pod) the output of
                 crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: ifname is not a str or None. Nothing runs."""
+        _values.optional_text(ifname, "ifname")
         for interface in self.interfaces():
             if ifname is not None and interface.name != ifname:
                 continue
@@ -843,8 +848,8 @@ class NetNS:
             The Target.
 
         Raises:
-            Nothing."""
-        return Target(self, "", ifname)
+            TypeError: ifname is not a str."""
+        return Target(self, "", _values.text(ifname, "ifname"))
 
     def probe(self, destination: "NetNS | Target | str") -> "Probe":
         """Start building a probe from this namespace. Its run() sends it. The destination is a namespace (its
@@ -875,6 +880,7 @@ class NetNS:
         Raises:
             InvalidValue: name is not a DNS name, type is not A, AAAA, SRV or PTR, or server is not an IP
                 address: nothing runs. Also: kubelet gives the pod a DNS server that is not an IP address.
+            TypeError: name or type is not a str, or server is not a str or None. Nothing runs.
             NotFound: the namespace is of a pod that has no ready sandbox now, crictl inspectp gives no pid
                 for the sandbox, or (with server=None) kubelet gives the pod no DNS server.
             CommandFailed: dig is not installed on the node, dig fails for another cause (an exit code that
@@ -1201,7 +1207,10 @@ class Probe:
             The same Probe.
 
         Raises:
-            Nothing."""
+            InvalidValue: n is less than 1.
+            TypeError: n is not an int."""
+        if _values.integer(n, "n") < 1:
+            raise InvalidValue(f"count {n}: give 1 or more")
         self._count = n
         return self
 

@@ -18,9 +18,12 @@ A free-form target (the command of Node.run, the argv of a command) gets only th
 ktest-api sends these as the caller gives them (AGENTS.md section 1a).
 
 Each case has one of two safe outcomes. The runner tells which (outcome()):
-- The call raises InvalidValue or Refused (TypeError for a wrong type) before a command or a request.
+- The call raises InvalidValue or Refused before a command or a request.
 - The commands and the requests have the same form as for the valid value: the value is one literal
   argument, never a separate option, and never a path that escapes the checked path.
+
+A type case has one safe outcome: the call raises TypeError (or InvalidValue or Refused) before a command or
+a request. The message of the TypeError names the parameter and the type ("... must be ...").
 
 BUGS lists the known bugs. The runner expects their cases to fail (strict xfail)."""
 
@@ -709,8 +712,13 @@ def outcome(case: Case, error: BaseException | None, base: list[Any], calls: lis
     refusals: tuple[type[BaseException], ...] = (
         (InvalidValue, Refused, TypeError) if case.is_type else (InvalidValue, Refused)
     )
+    if case.is_type and isinstance(error, TypeError) and " must be " not in str(error):
+        return f"the TypeError does not name the parameter and its type: {error!s:.200}"
     if isinstance(error, refusals):
         return _late_refusal_problem(case, error, calls)
+    if case.is_type:
+        what = f"{type(error).__name__}: {error!s:.200}" if error else "the call succeeds"
+        return f"no TypeError for a value of a wrong type: {what}"
     if case.target.free_form:
         return _free_form_problem(case, error, calls)
     if error is not None and not isinstance(error, ktest_api.Error):

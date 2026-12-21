@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
+from . import _values
 from ._kube import count_states, format_counts, pod_states
 from ._util import PROGRESS_EVERY, Duration, name_of, progress_line, seconds
 from .errors import InvalidValue, JSONError, KubeError, Unreachable, WaitTimeout
@@ -60,9 +61,10 @@ class Wait:
         Raises:
             WaitTimeout: the time runs out (check=True).
             InvalidValue: `timeout` is not a duration, or the node name has a wrong form.
-            TypeError: the node is not a Node or a str.
+            TypeError: the node is not a Node or a str, or boot_id is not a str or None.
             Refused: Limits.kinds does not have the kind Node. The wait stops at once."""
         name, limit = name_of(node), seconds(timeout)
+        _values.optional_text(boot_id, "boot_id")
         start = reported = time.monotonic()
         while True:
             status = "the API does not answer"
@@ -171,7 +173,8 @@ class Wait:
             InvalidValue: min_count is less than 0, `timeout` or `interval` is not a duration, the namespace
                 or the node name has a wrong form, the label selector has a lone surrogate, or `name` is not
                 a valid regexp.
-            TypeError: the node is not a Node or a str, or the namespace or the label selector is not a str.
+            TypeError: the node is not a Node or a str, or the namespace, the label selector or `name` is not
+                a str.
             Refused: Limits.kinds does not have the kind Pod. The wait stops at once."""
         if min_count < 0:
             raise InvalidValue(f"min_count {min_count}: give 0 or more")
@@ -226,9 +229,10 @@ class Wait:
         Raises:
             WaitTimeout: the time runs out.
             InvalidValue: `timeout` or `interval` is not a duration, or the node name has a wrong form.
-            TypeError: the node is not a Node or a str.
+            TypeError: the node is not a Node or a str, or old_boot_id is not a str.
             Refused: Limits.kinds does not have the kind Node. The wait stops at once."""
         name = name_of(node)
+        _values.text(old_boot_id, "old_boot_id")
         return (
             self.until(
                 lambda: self._boot_changed(name, old_boot_id),
@@ -302,7 +306,8 @@ class Wait:
         Raises:
             WaitTimeout: the time runs out (check=True). Its result has ok False, the elapsed seconds and
                 the state None.
-            InvalidValue: `timeout`, `interval` or `report_every` is not a duration."""
+            InvalidValue: `timeout`, `interval` or `report_every` is not a duration, or it is negative.
+            TypeError: `timeout`, `interval` or `report_every` is not a str, an int or a float."""
         limit, step, every = seconds(timeout), seconds(interval), seconds(report_every)
         started = time.monotonic()
         reported = started

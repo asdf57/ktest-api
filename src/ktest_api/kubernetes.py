@@ -1222,11 +1222,13 @@ class Kubernetes:
             Refused: Limits.kinds does not have the kind Pod. Nothing is sent.
             InvalidValue: the namespace or the node name has a wrong form, the label selector has a lone
                 surrogate, `name` is not a valid regexp, or limit is less than 1.
-            TypeError: the node is not a Node or a str, or the namespace or the label selector is not a str.
+            TypeError: the node is not a Node or a str, or the namespace, the label selector or `name` is not
+                a str.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
+        name = _values.optional_text(name, "name")
         try:
             pattern = re.compile(name) if name else None
         except re.error as e:
@@ -1269,7 +1271,8 @@ class Kubernetes:
             Refused: Limits.kinds does not have the kind Pod. Nothing is sent.
             InvalidValue: the namespace or the node name has a wrong form, the label selector has a lone
                 surrogate, `name` is not a valid regexp, or limit is less than 1.
-            TypeError: the node is not a Node or a str, or the namespace or the label selector is not a str.
+            TypeError: the node is not a Node or a str, or the namespace, the label selector or `name` is not
+                a str.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
@@ -1646,7 +1649,7 @@ class Kubernetes:
             Refused: Limits.kinds does not have the kind Service (nothing is sent), or EndpointSlice (the
                 method sent only the read of the Service).
             InvalidValue: the namespace or the name has a wrong form. The name must be a DNS label.
-            TypeError: the namespace is not a str.
+            TypeError: the namespace or the name is not a str.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.

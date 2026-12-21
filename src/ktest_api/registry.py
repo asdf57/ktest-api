@@ -123,8 +123,9 @@ class Image:
                 - The data is not correct: a wrong digest, a manifest that is not a JSON object, or a layer
                   that is not a tar or is zstd.
             Unreachable: the registry does not answer, or the connection breaks.
-            WaitTimeout: the registry does not answer in time."""
-        found = self._find(path)
+            WaitTimeout: the registry does not answer in time.
+            TypeError: the path is not a str. Nothing is read."""
+        found = self._find(_values.text(path, "path"))
         return found[0] if found else None
 
     def extract(self, path: str, dest: str) -> None:
@@ -133,7 +134,7 @@ class Image:
 
         Raises:
             InvalidValue: dest has a NUL or a lone surrogate. Nothing is read or written.
-            TypeError: dest is not a str. Nothing is read or written.
+            TypeError: the path or dest is not a str. Nothing is read or written.
             NotFound: the registry has no image with this name and tag or digest (HTTP 404 for the
                 manifest), or the image has no regular file at the path (as file() gives None).
             RegistryError: one of these:
@@ -145,7 +146,7 @@ class Image:
             WaitTimeout: the registry does not answer in time.
             Error: Python cannot write dest."""
         _values.plain_text(dest, "dest")
-        found = self._find(path)
+        found = self._find(_values.text(path, "path"))
         if found is None:
             raise NotFound(f"{self.name} ({self.platform}): no file {path}")
         data, mode = found

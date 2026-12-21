@@ -18,7 +18,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
-from ktest_api import Duration, JSONError, Node, NotFound, OsbError, WaitResult, WaitTimeout, _http, seconds
+from ktest_api import Duration, JSONError, Node, NotFound, OsbError, WaitResult, WaitTimeout, _http, _values, seconds
 from ktest_api._util import raw_data
 from ktest_api.limits import refuse_write
 
@@ -63,7 +63,11 @@ class Osb:
                 certificate, the key or the CA.
             JSONError: the answer is not a JSON object, or the entry has no lom.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in `timeout`."""
+            WaitTimeout: the API does not answer in `timeout`.
+            InvalidValue: the timeout is not a duration, or it is negative. No request goes out.
+            TypeError: the node is not a Node, or the timeout is not a number. No request goes out."""
+        _values.instance(node, Node, "node")
+        limit = seconds(timeout)
         url = f"{self.url}/nodes/{urllib.parse.quote(node.name)}"
         what = f"OSB entry of {node.name}: GET {url}"
         try:
@@ -72,7 +76,7 @@ class Osb:
                 context.load_cert_chain(self.cert, self.key or None)
         except (OSError, ssl.SSLError) as e:
             raise OsbError(f"{what}: the certificate, the key or the CA: {e}") from e
-        with _http.errors(what, timeout, OsbError), _http.client(timeout, context) as client:
+        with _http.errors(what, limit, OsbError), _http.client(limit, context) as client:
             response = client.get(url)
             if response.status_code == 404:
                 return None
@@ -95,7 +99,10 @@ class Osb:
         node.reboot(via=lambda: o.cold_boot(node)) does.
 
         Raises:
-            InvalidValue: the timeout is not a duration. The script does not run.
+            InvalidValue: the timeout is not a duration, or it is negative. No request goes out, and the script
+                does not run.
+            TypeError: the node is not a Node, or the timeout is not a str or a number. No request goes out,
+                and the script does not run.
             NotFound: OSB has no entry for the node.
             OsbError: the API refuses the call (.code), Python cannot read the certificate, the key or the
                 CA, or the script cannot start or fails.
@@ -103,16 +110,17 @@ class Osb:
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 30 s, or the script does not end in `timeout`.
             Refused: Limits.read_only of the node is True. No request goes out, and the script does not run."""
-        refuse_write(node.limits, node.name, "cold_boot()")
+        refuse_write(_values.instance(node, Node, "node").limits, node.name, "cold_boot()")
+        limit = seconds(timeout)
         entry = self.entry(node)
         if entry is None:
             raise NotFound(f"cold boot of {node.name}: OSB has no entry for the node")
         cmd = [self.cold_boot_script, entry.lom]
         try:
-            done = subprocess.run(cmd, capture_output=True, text=True, timeout=seconds(timeout), check=False)
+            done = subprocess.run(cmd, capture_output=True, text=True, timeout=limit, check=False)
         except subprocess.TimeoutExpired as e:
             raise WaitTimeout(
-                f"cold boot of {node.name}: the end of {shlex.join(cmd)}", WaitResult(False, seconds(timeout), None)
+                f"cold boot of {node.name}: the end of {shlex.join(cmd)}", WaitResult(False, limit, None)
             ) from e
         except OSError as e:
             raise OsbError(f"cold boot of {node.name}: {shlex.join(cmd)}: {e}") from e

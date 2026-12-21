@@ -19,15 +19,26 @@ _UNIT_SECONDS = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
 
 
 def seconds(value: Duration) -> float:
-    """Convert a duration param to seconds. The param is "1h30m", "90s", "250ms" or a number of seconds.
+    """Convert a duration param to seconds. The param is "1h30m", "90s", "250ms" or a number of seconds. A
+    bool is not a duration: True is not 1 second.
 
     Returns:
-        The seconds.
+        The seconds: 0 or more.
 
     Raises:
-        InvalidValue: the text is not a duration."""
-    if isinstance(value, (int, float)):
-        return float(value)
+        InvalidValue: the text is not a duration, or the value is negative or NaN.
+        TypeError: the value is not a str, an int or a float."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise TypeError(f"a duration must be a str, an int or a float, not {type(value).__name__}")
+    found = float(value) if isinstance(value, (int, float)) else _text_seconds(value)
+    if not found >= 0:
+        raise InvalidValue(f"not a duration: {value!r}: give 0 or more")
+    return found
+
+
+def _text_seconds(value: str) -> float:
+    """Returns the seconds of a duration text: a number, or parts such as "1h30m". Raises InvalidValue if the
+    text is not a duration."""
     text = value.strip()
     try:
         return float(text)

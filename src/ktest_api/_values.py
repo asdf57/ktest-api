@@ -50,6 +50,28 @@ def text(value: object, what: str) -> str:
     return value
 
 
+def optional_text(value: object, what: str) -> str | None:
+    """Returns the value if it is a str or None. `what` names the value in the message. Raises TypeError if
+    the value is another type."""
+    return None if value is None else text(value, what)
+
+
+def integer(value: object, what: str) -> int:
+    """Returns the value if it is an int. A bool is not a number here. `what` names the value in the message.
+    Raises TypeError if not."""
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise TypeError(f"{what} must be an int, not {type(value).__name__}")
+    return value
+
+
+def instance[T](value: object, cls: type[T], what: str) -> T:
+    """Returns the value if it is an instance of cls. `what` names the value in the message. Raises TypeError
+    if not: the message tells its type."""
+    if not isinstance(value, cls):
+        raise TypeError(f"{what} must be a {cls.__name__}, not {type(value).__name__}")
+    return value
+
+
 def texts(value: object, what: str) -> list[str]:
     """Returns the items of a list or a tuple of str, as a list. A str is not a list: each character would
     become one item. Raises TypeError if the value is not a list or a tuple, or an item is not a str."""
@@ -88,16 +110,17 @@ def plain_text(value: str, what: str) -> str:
 
 
 def unit_name(name: str) -> str:
-    """Returns the name if it is a systemd unit name or a glob of names. Raises InvalidValue if not."""
-    if not UNIT.fullmatch(name) or name.startswith("-"):
+    """Returns the name if it is a systemd unit name or a glob of names. Raises InvalidValue if not,
+    and TypeError if it is not a str."""
+    if not UNIT.fullmatch(text(name, "the unit name")) or name.startswith("-"):
         raise InvalidValue(f"{name!r} is not a systemd unit name")
     return name
 
 
 def exact_unit_name(name: str) -> str:
     """Returns the name if it is one systemd unit name: unit_name() with no glob characters. Raises
-    InvalidValue if not."""
-    if any(c in name for c in "*?[]"):
+    InvalidValue if not, and TypeError if it is not a str."""
+    if any(c in text(name, "the unit name") for c in "*?[]"):
         raise InvalidValue(f"{name!r} is a glob: give one systemd unit name")
     return unit_name(name)
 
@@ -113,36 +136,41 @@ def priority(value: str) -> str:
 
 
 def journal_time(value: str) -> str:
-    """Returns the value if it has the form of a journalctl time. Raises InvalidValue if not."""
-    if not JOURNAL_TIME.fullmatch(value):
+    """Returns the value if it has the form of a journalctl time. Raises InvalidValue if not,
+    and TypeError if it is not a str."""
+    if not JOURNAL_TIME.fullmatch(text(value, "the journal time")):
         raise InvalidValue(f"{value!r} is not a journalctl time, for example -10m or 2026-12-15 10:00:00")
     return value
 
 
 def file_mode(mode: str) -> str:
-    """Returns the mode if it is an octal file mode ("0644", "755"). Raises InvalidValue if not."""
-    if not FILE_MODE.fullmatch(mode):
+    """Returns the mode if it is an octal file mode ("0644", "755"). Raises InvalidValue if not,
+    and TypeError if it is not a str."""
+    if not FILE_MODE.fullmatch(text(mode, "the file mode")):
         raise InvalidValue(f"{mode!r} is not an octal file mode, for example 0644")
     return mode
 
 
 def package_name(name: str) -> str:
-    """Returns the name if it is a dpkg package name (also name:arch). Raises InvalidValue if not."""
-    if not PACKAGE.fullmatch(name):
+    """Returns the name if it is a dpkg package name (also name:arch). Raises InvalidValue if not,
+    and TypeError if it is not a str."""
+    if not PACKAGE.fullmatch(text(name, "the package name")):
         raise InvalidValue(f"{name!r} is not a dpkg package name")
     return name
 
 
 def package_pattern(pattern: str) -> str:
-    """Returns the pattern if it is a dpkg name with glob characters (*, ?, [...]). Raises InvalidValue if not."""
-    if not PACKAGE_PATTERN.fullmatch(pattern) or pattern.startswith("-"):
+    """Returns the pattern if it is a dpkg name with glob characters (*, ?, [...]). Raises InvalidValue if not,
+    and TypeError if it is not a str."""
+    if not PACKAGE_PATTERN.fullmatch(text(pattern, "the package pattern")) or pattern.startswith("-"):
         raise InvalidValue(f"{pattern!r} is not a dpkg package name or glob")
     return pattern
 
 
 def table(name: str) -> Table:
-    """Returns the name if it is an iptables table. Raises InvalidValue if not."""
-    if name in TABLES:
+    """Returns the name if it is an iptables table. Raises InvalidValue if not,
+    and TypeError if it is not a str."""
+    if text(name, "the table") in TABLES:
         return cast(Table, name)
     raise InvalidValue(f"{name!r} is not an iptables table: give one of {', '.join(TABLES)}")
 
@@ -157,15 +185,17 @@ def namespace(name: str) -> str:
 
 def service_name(name: str) -> str:
     """Returns the name if it is a Service name (a DNS label). It is also a label value, so it cannot add a term
-    to a label selector. Raises InvalidValue if not."""
-    if not DNS_LABEL.fullmatch(name):
+    to a label selector. Raises InvalidValue if not,
+    and TypeError if it is not a str."""
+    if not DNS_LABEL.fullmatch(text(name, "the Service name")):
         raise InvalidValue(f"{name!r} is not a Kubernetes Service name")
     return name
 
 
 def container(name: str) -> str:
-    """Returns the name if it is a container name (a DNS label). Raises InvalidValue if not."""
-    if not DNS_LABEL.fullmatch(name):
+    """Returns the name if it is a container name (a DNS label). Raises InvalidValue if not,
+    and TypeError if it is not a str."""
+    if not DNS_LABEL.fullmatch(text(name, "the container name")):
         raise InvalidValue(f"{name!r} is not a container name")
     return name
 
@@ -182,8 +212,9 @@ def object_name(name: str) -> str:
 
 def node_name(name: str) -> str:
     """Returns the name if it is the name of a Kubernetes Node: a DNS subdomain (RFC 1123). Thus a name has
-    no ":", and a proxy request cannot go to another port of the node. Raises InvalidValue if not."""
-    if not DNS_SUBDOMAIN.fullmatch(name):
+    no ":", and a proxy request cannot go to another port of the node. Raises InvalidValue if not,
+    and TypeError if it is not a str."""
+    if not DNS_SUBDOMAIN.fullmatch(text(name, "the node name")):
         raise InvalidValue(f"{name!r} is not a node name (a DNS subdomain)")
     return name
 
@@ -191,28 +222,32 @@ def node_name(name: str) -> str:
 def selector_value(name: str) -> str:
     """Returns an object name as a value of a field selector: object_name() checks it, and a backslash,
     "," and "=" get a backslash before them (as fields.EscapeValue of Kubernetes). Thus a name cannot add
-    a term to the selector. Raises InvalidValue if the name is not an object name."""
+    a term to the selector. Raises InvalidValue if the name is not an object name, and TypeError if it is not
+    a str."""
     escaped = object_name(name).replace("\\", "\\\\")
     return escaped.replace(",", "\\,").replace("=", "\\=")
 
 
 def api_version(value: str) -> str:
-    """Returns the value if it has the form of an apiVersion ("v1", "apps/v1"). Raises InvalidValue if not."""
-    if not API_VERSION.fullmatch(value):
+    """Returns the value if it has the form of an apiVersion ("v1", "apps/v1"). Raises InvalidValue if not,
+    and TypeError if it is not a str."""
+    if not API_VERSION.fullmatch(text(value, "the apiVersion")):
         raise InvalidValue(f"{value!r} is not an apiVersion, for example v1 or apps/v1")
     return value
 
 
 def kind(name: str) -> str:
-    """Returns the name if it has the form of a Kubernetes kind ("Pod"). Raises InvalidValue if not."""
-    if not KIND.fullmatch(name):
+    """Returns the name if it has the form of a Kubernetes kind ("Pod"). Raises InvalidValue if not,
+    and TypeError if it is not a str."""
+    if not KIND.fullmatch(text(name, "the kind")):
         raise InvalidValue(f"{name!r} is not a Kubernetes kind, for example Pod")
     return name
 
 
 def one_of(value: str, allowed: tuple[str, ...], what: str) -> str:
-    """Returns the value if it is in allowed. Raises InvalidValue if not."""
-    if value not in allowed:
+    """Returns the value if it is in allowed. Raises InvalidValue if not,
+    and TypeError if it is not a str."""
+    if text(value, f"the {what}") not in allowed:
         raise InvalidValue(f"{value!r} is not a {what}: give one of {', '.join(allowed)}")
     return value
 
@@ -237,8 +272,8 @@ def object_ref(api: str, kind_: str, name: str, ns: str | None) -> None:
 
 def mlx_setting(name: str) -> str:
     """Returns the name if it is a firmware setting of mstconfig, for example "SRIOV_EN" or "NUM_PF_MSIX[1]". Raises
-    InvalidValue if not."""
-    if not MLX_SETTING.fullmatch(name):
+    InvalidValue if not, and TypeError if it is not a str."""
+    if not MLX_SETTING.fullmatch(text(name, "the firmware setting")):
         raise InvalidValue(f"{name!r} is not a firmware setting of mstconfig")
     return name
 
@@ -265,8 +300,10 @@ def ifname(name: str) -> str:
 
 
 def device_address(address: str) -> str:
-    """Returns the address if it is a sysfs device name ("0000:3b:00.0"). Raises InvalidValue if not."""
-    if not DEVICE_ADDRESS.fullmatch(address) or address.startswith("-") or address in (".", ".."):
+    """Returns the address if it is a sysfs device name ("0000:3b:00.0"). Raises InvalidValue if not,
+    and TypeError if it is not a str."""
+    bad = not DEVICE_ADDRESS.fullmatch(text(address, "the device address"))
+    if bad or address.startswith("-") or address in (".", ".."):
         raise InvalidValue(f"{address!r} is not a device address")
     return address
 
@@ -282,8 +319,8 @@ def image_ref(value: str) -> str:
 
 def runtime_id(value: str) -> str:
     """Returns the value if it is a container or sandbox ID of crictl, or a prefix of one. Raises InvalidValue
-    if not."""
-    if not RUNTIME_ID.fullmatch(value):
+    if not, and TypeError if it is not a str."""
+    if not RUNTIME_ID.fullmatch(text(value, "the container or sandbox ID")):
         raise InvalidValue(f"{value!r} is not a container or sandbox ID")
     return value
 
@@ -292,8 +329,9 @@ def sysctl_path(name: str) -> str:
     """Returns the file under /proc/sys of a sysctl name, as sysctl(8) reads the name:
     - "net.ipv4.ip_forward": each "." is a "/".
     - "net/ipv4/conf/eth0.100/rp_filter": the name has a "/", so a "." stays a "." (an interface name with a dot).
-    Raises InvalidValue if the name has another form, or a part of a slashed name is "." or ".."."""
-    if SYSCTL_DOTTED.fullmatch(name):
+    Raises InvalidValue if the name has another form, or a part of a slashed name is "." or "..". Raises
+    TypeError if the name is not a str."""
+    if SYSCTL_DOTTED.fullmatch(text(name, "the sysctl name")):
         return "/proc/sys/" + name.replace(".", "/")
     if SYSCTL_SLASHED.fullmatch(name) and "/" in name and not any(p in (".", "..") for p in name.split("/")):
         return "/proc/sys/" + name
@@ -302,20 +340,22 @@ def sysctl_path(name: str) -> str:
 
 def dns_name(name: str) -> str:
     """Returns the name if it is a DNS name, for example "kubernetes.default.svc.cluster.local". Raises
-    InvalidValue if not."""
-    if not DNS_NAME.fullmatch(name):
+    InvalidValue if not, and TypeError if it is not a str."""
+    if not DNS_NAME.fullmatch(text(name, "the DNS name")):
         raise InvalidValue(f"{name!r} is not a DNS name")
     return name
 
 
 def dns_type(value: str) -> DnsType:
-    """Returns the value if it is a record type of NetNS.dns(). Raises InvalidValue if not."""
+    """Returns the value if it is a record type of NetNS.dns(). Raises InvalidValue if not,
+    and TypeError if it is not a str."""
     return cast(DnsType, one_of(value, DNS_TYPES, "DNS record type"))
 
 
 def ip_address(value: str) -> str:
-    """Returns the value if it is an IPv4 or an IPv6 address, in its normal form. Raises InvalidValue if not."""
+    """Returns the value if it is an IPv4 or an IPv6 address, in its normal form. Raises InvalidValue if not,
+    and TypeError if it is not a str."""
     try:
-        return str(ipaddress.ip_address(value))
+        return str(ipaddress.ip_address(text(value, "the IP address")))
     except ValueError as e:
         raise InvalidValue(f"{value!r} is not an IP address") from e

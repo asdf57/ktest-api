@@ -30,11 +30,11 @@ from . import _values
 from ._json import dig, loads_dict
 from ._util import raw_data
 from .errors import CommandFailed, InvalidValue, JSONError, NotFound
+from .kubernetes import Pod
 from .limits import refuse_write
 from .result import Items, LogLine, LogText, log_lines, log_since, timed_lines
 
 if TYPE_CHECKING:
-    from .kubernetes import Pod
     from .node import Node
     from .result import Result
 
@@ -179,12 +179,15 @@ class Cri:
             JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
                 node gives no time and uptime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: a command does not end in time."""
+            WaitTimeout: a command does not end in time.
+            TypeError: namespace or state is not a str or None. Nothing runs."""
+        _values.optional_text(namespace, "namespace")
+        _values.optional_text(state, "state")
         boot, out = self._crictl(["pods", "-o", "json"])
         found = parse_sandboxes(out or "{}", boot, raw)
         return [s for s in found if namespace in (None, s.namespace) and state in (None, s.state)]
 
-    def sandbox(self, pod: "Pod", raw: bool = False) -> Sandbox | None:
+    def sandbox(self, pod: Pod, raw: bool = False) -> Sandbox | None:
         """The sandbox of the Kubernetes pod. The method finds the sandbox by pod.runtime_uid. Thus it also
         finds the sandbox of a static pod. crictl runs under sudo.
         raw=True: .raw holds what the source sent. Else .raw is None.
@@ -199,12 +202,14 @@ class Cri:
             JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
                 node gives no time and uptime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: a command does not end in time."""
-        mine = [s for s in self.sandboxes(raw=raw) if s.pod_uid == pod.runtime_uid]
+            WaitTimeout: a command does not end in time.
+            TypeError: pod is not a Pod. Nothing runs."""
+        uid = _values.instance(pod, Pod, "pod").runtime_uid
+        mine = [s for s in self.sandboxes(raw=raw) if s.pod_uid == uid]
         ready = [s for s in mine if s.state == "ready"]
         return (ready or mine)[-1] if mine else None
 
-    def containers(self, pod: "Pod | None" = None, state: str | None = None, raw: bool = False) -> list[Container]:
+    def containers(self, pod: Pod | None = None, state: str | None = None, raw: bool = False) -> list[Container]:
         """The containers on the node, oldest first. The list includes the exited containers. pod and state
         ("created", "running", "exited", "unknown") select the containers. crictl runs under sudo.
         raw=True: .raw holds what the source sent. Else .raw is None.
@@ -218,10 +223,13 @@ class Cri:
             JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
                 node gives no time and uptime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: a command does not end in time."""
+            WaitTimeout: a command does not end in time.
+            TypeError: pod is not a Pod or None, or state is not a str or None. Nothing runs."""
+        uid = None if pod is None else _values.instance(pod, Pod, "pod").runtime_uid
+        _values.optional_text(state, "state")
         boot, out = self._crictl(["ps", "-a", "-o", "json"])
         found = parse_containers(out or "{}", boot, raw)
-        return [c for c in found if (pod is None or c.pod_uid == pod.runtime_uid) and state in (None, c.state)]
+        return [c for c in found if uid in (None, c.pod_uid) and state in (None, c.state)]
 
     def status(self, container: "Container | str", raw: bool = False) -> ContainerStatus | None:
         """The status of a container: the exit code, the reason and the times. The method runs crictl one time
@@ -480,7 +488,7 @@ class Cri:
 
         Raises:
             InvalidValue: the ID has a wrong form. Nothing runs.
-            TypeError: the container is not a Container or a str. Nothing runs.
+            TypeError: the container is not a Container or a str, or argv is not a list of str. Nothing runs.
             NotFound: the runtime has no container with that ID (crictl reports "code = NotFound"). Also
                 with check=False.
             CommandFailed: crictl cannot run the command (also with check=False), or check=True and the
@@ -490,7 +498,7 @@ class Cri:
             Refused: Limits.read_only of the node is True. Nothing runs."""
         refuse_write(self.node.limits, self.node.name, "cri.exec()")
         cid = _cid(container, "container")
-        full = ["crictl", "exec", cid, *argv]
+        full = ["crictl", "exec", cid, *_values.texts(argv, "argv")]
         cmd = shlex.join(full)
         res = self.node.run(full, check=False, sudo=True, timeout=timeout)
         if res.rc == 0:

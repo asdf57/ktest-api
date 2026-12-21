@@ -37,11 +37,16 @@ def loads_list(text: str, what: str) -> list[dict[str, Any]]:
 def plain(value: Any) -> Any:
     """Returns JSON-shaped input of the caller as plain JSON: mappings as dicts, sequences (not strings) as
     lists, bytes as str. Raises InvalidValue if a value is not a mapping, a sequence, a str, bytes, a
-    number, a bool or None."""
+    number, a bool or None, or if bytes are not UTF-8."""
     if isinstance(value, Mapping):
         return {str(k): plain(v) for k, v in value.items()}
-    if value is None or isinstance(value, (str, bytes, bool, int, float)):
-        return value if not isinstance(value, bytes) else value.decode()
+    if isinstance(value, bytes):
+        try:
+            return value.decode()
+        except UnicodeDecodeError as e:
+            raise InvalidValue(f"bytes that are not UTF-8: {value[:100]!r}") from e
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
     if not isinstance(value, Iterable):
         raise InvalidValue(f"not a JSON value: {value!r}")
     return [plain(v) for v in value]

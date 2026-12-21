@@ -152,7 +152,8 @@ It does not enforce them.
 
 `Limits()` is no limit: each field is off.
 
-`None` (or `False`, or `()`) is no limit for one field.
+`None` (or `False` for `read_only`) is no limit for one field.
+An empty value is a limit: `()` allows no path, and an empty set of kinds allows no kind.
 
 ```python
 limits = ktest_api.Limits(
@@ -175,9 +176,15 @@ api = ktest_api.Platform(limits=limits)
 
 The constructor checks the values:
 
+- `read_only` must be a bool.
+- `kinds`, `allowed_file_paths` and `allowed_certificate_paths` must be `None`, or a list, a tuple, a set or a
+  frozenset of str.
+  A str is not a collection here: `kinds="Pod"` raises `TypeError`.
+- Limits keeps `kinds` as a frozenset and each path field as a tuple.
 - Each pattern of `allowed_file_paths` and `allowed_certificate_paths` must start with `/`.
-- `max_seconds` must be more than 0.
-- A wrong value raises `InvalidValue`.
+- `max_seconds` must be `None` or a number, and more than 0.
+- A wrong type raises `TypeError`.
+  A wrong value raises `InvalidValue`.
 
 ## Which client
 

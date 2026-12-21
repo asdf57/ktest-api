@@ -257,7 +257,10 @@ class Repository:
                 - The sha256 of the index is wrong, or Python cannot decompress the index.
                 - A version in the index has a wrong form.
             Unreachable: the server does not answer, or the connection breaks.
-            WaitTimeout: the server does not answer in time."""
+            WaitTimeout: the server does not answer in time.
+            TypeError: name or arch is not a str. Nothing goes out."""
+        _values.text(name, "name")
+        _values.text(arch, "arch")
         found = {e.get("Version", "") for e in self._entries(arch) if _matches(e, name, arch)} - {""}
         try:
             return sorted(found, key=Version, reverse=True)
@@ -283,7 +286,11 @@ class Repository:
                 - The sha256 of the index is wrong, or Python cannot decompress the index.
                 - A version in the index has a wrong form.
             Unreachable: the server does not answer, or the connection breaks.
-            WaitTimeout: the server does not answer in time."""
+            WaitTimeout: the server does not answer in time.
+            TypeError: name, version or arch is not a str. Nothing goes out."""
+        _values.text(name, "name")
+        _values.text(version, "version")
+        _values.text(arch, "arch")
         versions = [version] if version else self.versions(name, arch)
         for e in self._entries(arch):
             if versions and _matches(e, name, arch) and e.get("Version") == versions[0]:
@@ -594,7 +601,8 @@ class Dpkg:
             The installed packages. The list is empty if none match (dpkg-query exits 1).
 
         Raises:
-            InvalidValue: the pattern is not a package name or glob.
+            InvalidValue: the pattern is not a package name or glob. Nothing runs.
+            TypeError: the pattern is not a str. Nothing runs.
             CommandFailed: dpkg-query exits with a code other than 0 and 1, for example if the node has no
                 dpkg.
             Unreachable: SSH does not reach the node.
@@ -614,7 +622,8 @@ class Dpkg:
             config files (rc) is not installed.
 
         Raises:
-            InvalidValue: name is not a package name.
+            InvalidValue: name is not a package name. Nothing runs.
+            TypeError: name is not a str. Nothing runs.
             CommandFailed: dpkg-query exits with a code other than 0 and 1, for example if the node has no
                 dpkg.
             Unreachable: SSH does not reach the node.
@@ -655,7 +664,8 @@ class Dpkg:
             The paths, or None if the package is not installed (dpkg-query exits 1).
 
         Raises:
-            InvalidValue: name is not a package name.
+            InvalidValue: name is not a package name. Nothing runs.
+            TypeError: name is not a str. Nothing runs.
             CommandFailed: dpkg-query exits with a code other than 0 and 1 ("not installed").
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -684,7 +694,8 @@ class Dpkg:
             matches.
 
         Raises:
-            InvalidValue: package is not a package name; since has a time zone.
+            InvalidValue: package is not a package name; since has a time zone. Nothing runs.
+            TypeError: package is not a str or None. Nothing runs.
             CommandFailed: find fails for a cause other than a missing /var/log/apt, or zcat fails.
             JSONError: a date of the log has a wrong form.
             Unreachable: SSH does not reach the node.

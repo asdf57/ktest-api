@@ -103,7 +103,7 @@ class Platform:
             The Node, or None if no node has the name or the address.
 
         Raises:
-            Nothing."""
+            TypeError: the name is not a str."""
         return self.nodes.get(name)
 
     def pod_netns(self, pod: Pod) -> NetNS:
