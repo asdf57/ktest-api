@@ -65,10 +65,10 @@ def timed_lines(stream: str) -> list[tuple[int, str]]:
 
 def log_lines(streams: Iterable[str], max_bytes: int | None = None) -> tuple[list[LogLine], bool]:
     """Put the lines of logs with times in the order of their times, as LogLine objects. A line with no time
-    keeps its place after the line before it in its stream. A line with no time before the first time of
-    its stream is left out: it is not a line of the container (for example a warning of crictl).
+    keeps its place after the line before it in its stream. The function skips a line with no time before
+    the first time of its stream: it is not a line of the container (for example a warning of crictl).
     max_bytes: keep the oldest lines while the bytes of the source lines (with their times) are at most
-    max_bytes. The line that goes over the limit and the lines after it are left out.
+    max_bytes. The function skips the line that goes over the limit and the lines after it.
 
     Returns:
         The lines, and True if max_bytes cut the source.
@@ -119,12 +119,13 @@ class LogText:
 
 
 class Items[T](builtins.list[T]):
-    """A list that tells if the source had more items than the list holds. A Kubernetes list returns it:
-    k8s.list(), pods(), running_pods(), nodes(), workloads(), events().
+    """A list that tells if the source had more items than the list holds. These calls return it:
+    k8s.list(), pods(), running_pods(), nodes(), workloads(), events(), k8s.log_lines(),
+    node.cri.log_lines(), Shields.shields(), Shields.pods() and Concourse.builds().
 
-    truncated is True if `limit` cut the list. The API then sends metadata.continue (or
-    metadata.remainingItemCount above 0). Without a limit, it is False. The rule of ktest-api: limit and
-    max_bytes set truncated; tail selects data and never sets it.
+    truncated is True if `limit` or `max_bytes` cut the list. For a Kubernetes list, the API then sends
+    metadata.continue (or metadata.remainingItemCount above 0). Without a limit, it is False. The rule of
+    ktest-api: limit and max_bytes set truncated; tail selects data and never sets it.
 
     Items is a list: len(), iteration, == and the index work. A slice, a copy or sorted() of it is a
     plain list without truncated."""
@@ -136,10 +137,10 @@ class Items[T](builtins.list[T]):
 
     @property
     def truncated(self) -> bool:
-        """Tells if the source had more items than the list holds.
+        """The flag that tells if the source had more items than the list holds.
 
         Returns:
-            True if a limit cut the list, else False.
+            True if `limit` or `max_bytes` cut the list, else False.
 
         Raises:
             Nothing."""
@@ -185,14 +186,16 @@ class Handle:
 
 @dataclass
 class Result:
-    rc: int
+    """The result of a node command. stderr has no noise lines of ssh and sudo."""
+
+    rc: int  # the exit code; -1 if a signal stopped the ssh client
     stdout: str
     stderr: str
-    duration: float
+    duration: float  # the seconds that the command took
 
     @property
     def ok(self) -> bool:
-        """Tells if the command succeeds.
+        """The success of the command.
 
         Returns:
             True if the exit code is 0.
@@ -248,9 +251,11 @@ class Boot:
 
 @dataclass
 class WaitResult:
-    ok: bool
-    elapsed: float
-    state: Any
+    """The result of a wait."""
+
+    ok: bool  # True if the wait reached its condition
+    elapsed: float  # the seconds of the wait
+    state: Any  # the last state that the wait saw, or None
 
     def __bool__(self) -> bool:
         """Returns ok: a WaitResult is true if the wait reached its condition. Raises nothing."""

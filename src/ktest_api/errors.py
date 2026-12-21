@@ -1,8 +1,8 @@
 """The exceptions of ktest-api. Each one is a subclass of Error, so `except ktest_api.Error` catches each
 failure of ktest-api and nothing else.
 
-Ctrl-C raises KeyboardInterrupt, as in any Python program. A running call stops at once: its child
-processes are killed, and its `with` and `finally` blocks run."""
+Ctrl-C raises KeyboardInterrupt, as in any Python program. A running call stops at once: ktest-api
+kills its child processes, and its `with` and `finally` blocks run."""
 
 import json
 from typing import TYPE_CHECKING
@@ -22,8 +22,9 @@ class InvalidValue(Error, ValueError):
 class NotFound(Error):
     """An action cannot do its work because its object does not exist: for example k8s.delete() of an
     object that is not there, or cri.stop() of a container that the runtime does not have. Give
-    ignore_not_found=True to the action to skip this case. A question never raises NotFound: it returns
-    None, [] or False."""
+    ignore_not_found=True to the action to skip this case. A question returns None, [] or False for a
+    thing that it asks about. It raises NotFound only when the object that you call is gone, for example
+    eth.rings() after a delete of the interface."""
 
 
 class Refused(Error):
@@ -33,7 +34,7 @@ class Refused(Error):
 
 class Unreachable(Error):
     """A node or a service does not answer: SSH cannot connect to a node, or the Kubernetes API, a
-    registry, an apt repository, OSB or Concourse cannot be reached (connection, DNS or TLS)."""
+    registry, an apt repository, OSB or Concourse does not answer (connection, DNS or TLS)."""
 
 
 class CommandFailed(Error):
@@ -48,8 +49,8 @@ class CommandFailed(Error):
 
 
 class WaitTimeout(Error, TimeoutError):
-    """A call runs out of time: a wait, a reboot, a delete with wait, a command on a node, or a request
-    to an API. .result is a WaitResult: .result.elapsed holds the seconds, and .result.state the last
+    """A call runs out of time. The call is a wait, a reboot, a delete with wait, a node command or an
+    API request. .result is a WaitResult. .result.elapsed holds the seconds. .result.state holds the last
     state that the call saw."""
 
     def __init__(self, what: str, result: "WaitResult") -> None:
@@ -66,11 +67,12 @@ class JSONError(Error, LookupError):
 
 
 class KubeError(Error):
-    """A Kubernetes API call failed."""
+    """The kubeconfig is not valid, the Kubernetes API does not know the kind, or the API refuses the
+    call (StatusError)."""
 
 
 class StatusError(KubeError):
-    """An error response of the API. str() is the Status message."""
+    """An error answer of the API. str() is the Status message."""
 
     def __init__(self, code: int, reason: str, message: str) -> None:
         """Keep the HTTP code and the reason of the API. The message is the Status message. Raises
@@ -81,7 +83,7 @@ class StatusError(KubeError):
 
 
 class KubeNotFound(StatusError, NotFound):
-    """An error response of the API with the code 404: the object does not exist. It is a StatusError
+    """An error answer of the API with the code 404: the object does not exist. It is a StatusError
     (.code 404, .reason "NotFound") and a NotFound."""
 
 

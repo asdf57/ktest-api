@@ -47,9 +47,10 @@ class Wait:
     def node_ready(
         self, node: "Node | str", boot_id: str | None = None, timeout: Duration = "10m", check: bool = True
     ) -> WaitResult:
-        """Wait until the node is Ready in the API, and reports boot_id if it is given. It asks each 2 s. An
-        API error (KubeError, JSONError, Unreachable, WaitTimeout) does not stop the wait: it goes into
-        the state. A node that is not in the API is not Ready: the wait continues.
+        """Wait until the node is Ready in the API. If boot_id is given, wait also until the API reports
+        this boot ID. The wait asks each 2 s. An API error (KubeError, JSONError, Unreachable,
+        WaitTimeout) does not stop the wait: it goes into the state. A node that is not in the API is not
+        Ready: the wait continues.
 
         Returns:
             A true WaitResult when the node is Ready; its state has ready, boot_id and unschedulable. With
@@ -59,7 +60,8 @@ class Wait:
         Raises:
             WaitTimeout: the time runs out (check=True).
             InvalidValue: `timeout` is not a duration, or the node name has a wrong form.
-            TypeError: the node is not a Node or a str."""
+            TypeError: the node is not a Node or a str.
+            Refused: Limits.kinds does not have the kind Node. The wait stops at once."""
         name, limit = name_of(node), seconds(timeout)
         start = reported = time.monotonic()
         while True:
@@ -97,13 +99,14 @@ class Wait:
 
         Returns:
             A true WaitResult when the pods are settled. Its state has counts, summary, unsettled (at most
-            20) and pods. With check=False, a false WaitResult if the time runs out; its state is the last
-            state, or {"error": ...} with the last API error.
+            20) and pods (the count of pods). With check=False, a false WaitResult if the time runs out;
+            its state is the last state, or {"error": ...} with the last API error.
 
         Raises:
             WaitTimeout: the time runs out (check=True).
             InvalidValue: `timeout` or `interval` is not a duration, or the namespace has a wrong form.
-            TypeError: the node is not a Node or a str."""
+            TypeError: the node is not a Node or a str.
+            Refused: Limits.kinds does not have the kind Pod. The wait stops at once."""
         name, limit, step = name_of(node), seconds(timeout), seconds(interval)
         start = reported = time.monotonic()
         while True:
@@ -160,14 +163,16 @@ class Wait:
 
         Returns:
             A true WaitResult when the pods are ready. Its state has counts, summary, ready, not_ready (at
-            most 20) and pods. With check=False, a false WaitResult if the time runs out; its state is the
-            last state, or {"error": ...} with the last API error.
+            most 20) and pods (the count of pods). With check=False, a false WaitResult if the time runs
+            out; its state is the last state, or {"error": ...} with the last API error.
 
         Raises:
             WaitTimeout: the time runs out (check=True).
             InvalidValue: min_count is less than 0, `timeout` or `interval` is not a duration, the namespace
-                has a wrong form, or `name` is not a valid regexp.
-            TypeError: the node is not a Node or a str, or the namespace or the label selector is not a str."""
+                or the node name has a wrong form, the label selector has a lone surrogate, or `name` is not
+                a valid regexp.
+            TypeError: the node is not a Node or a str, or the namespace or the label selector is not a str.
+            Refused: Limits.kinds does not have the kind Pod. The wait stops at once."""
         if min_count < 0:
             raise InvalidValue(f"min_count {min_count}: give 0 or more")
         limit, step = seconds(timeout), seconds(interval)
@@ -221,7 +226,8 @@ class Wait:
         Raises:
             WaitTimeout: the time runs out.
             InvalidValue: `timeout` or `interval` is not a duration, or the node name has a wrong form.
-            TypeError: the node is not a Node or a str."""
+            TypeError: the node is not a Node or a str.
+            Refused: Limits.kinds does not have the kind Node. The wait stops at once."""
         name = name_of(node)
         return (
             self.until(
@@ -285,7 +291,9 @@ class Wait:
         """Call fn() each `interval` until it returns a true value. Each `report_every` seconds (default 60),
         the log shows that the wait continues, with status() if it is given (for example "40 of 99 pods
         run"). The wait checks this after each call of fn(), so the lines come at most once in each
-        `interval`. A wait with `stopping` runs in a background task and does not write these lines.
+        `interval`. With `stopping`, the wait writes no such lines: the caller runs such a wait in a
+        background task.
+        An exception of fn() or status() stops the wait and goes to the caller as it is.
 
         Returns:
             The first true value of fn(). None if `stopping` is set first, or if the time runs out with
@@ -294,8 +302,7 @@ class Wait:
         Raises:
             WaitTimeout: the time runs out (check=True). Its result has ok False, the elapsed seconds and
                 the state None.
-            InvalidValue: a duration param is not a duration.
-            An exception of fn() or status() stops the wait and goes to the caller as it is."""
+            InvalidValue: `timeout`, `interval` or `report_every` is not a duration."""
         limit, step, every = seconds(timeout), seconds(interval), seconds(report_every)
         started = time.monotonic()
         reported = started

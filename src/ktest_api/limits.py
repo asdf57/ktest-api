@@ -26,7 +26,8 @@ PathField = Literal["allowed_file_paths", "allowed_certificate_paths"]
 
 @dataclass(frozen=True)
 class Limits:
-    """The guards of a client. None (or False, or ()) is no limit.
+    """The guards of a client. None, or False for read_only, is no limit. An empty value is a limit: ()
+    allows no path, and an empty set of kinds allows no kind.
 
     read_only: each named write action raises Refused before it reads, runs or sends anything: the
         actions of Kubernetes (apply, patch, delete, cordon, ...), node.reboot(), node.replace_file(),
@@ -85,7 +86,7 @@ class Limits:
         return self.allowed_file_paths if field == "allowed_file_paths" else self.allowed_certificate_paths
 
     def path_refusal(self, path: str, field: PathField) -> str | None:
-        """Tell why a path limit refuses the path. field is the limit: "allowed_file_paths" (node.file(),
+        """The reason why a path limit refuses the path. field is the limit: "allowed_file_paths" (node.file(),
         node.pull(), node.sysctl()) or "allowed_certificate_paths" (node.certificate()). It checks the text of
         the path only. A path with a NUL character or a lone surrogate is refused.
 
@@ -112,7 +113,7 @@ class Limits:
 
 
 def normalized(path: str) -> bool:
-    """Tell if a path is absolute and normalized: no ".", "..", "//" or "/" at the end.
+    """The check that a path is absolute and normalized: no ".", "..", "//" or "/" at the end.
 
     Returns:
         True if posixpath.normpath() gives the same path and the path starts with one "/".

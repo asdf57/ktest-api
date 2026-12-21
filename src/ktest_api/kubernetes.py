@@ -64,6 +64,8 @@ def inverse_merge(old: Any, patch: Any) -> Any:
 
 @dataclass(frozen=True)
 class Taint:
+    """A taint of a node (spec.taints)."""
+
     key: str
     value: str
     effect: str  # "NoSchedule", "PreferNoSchedule" or "NoExecute"
@@ -71,6 +73,8 @@ class Taint:
 
 @dataclass(frozen=True)
 class NodeCondition:
+    """A condition of a node (status.conditions)."""
+
     status: str  # "True", "False" or "Unknown"
     reason: str  # for example "KubeletReady", or ""
     last_transition_time: str  # the time of the last change of status (RFC 3339), or ""
@@ -80,7 +84,7 @@ class NodeCondition:
 class K8sNode:
     """A Node object of the Kubernetes API, as `kubectl get node <name> -o yaml` shows it. It has only
     fields that each Kubernetes version since 1.23 has. A field that the kubelet has not reported yet
-    has its empty value. With raw=True, .raw is the whole object."""
+    has its empty value. raw=True: .raw holds the whole API object. Else .raw is None."""
 
     name: str  # metadata
     labels: dict[str, str]
@@ -282,7 +286,7 @@ class Health:
     @classmethod
     def from_raw(cls, ready: bool, readyz: str, live: bool, livez: str, raw: bool = False) -> "Health":
         """The health of the answers of readyz and livez. ready and live tell if the endpoint answered 200.
-        A line of a check has the form "[+]name ok" or "[-]name failed: reason". Other lines are left out.
+        A line of a check has the form "[+]name ok" or "[-]name failed: reason". The method skips other lines.
         raw=True: .raw holds the two texts. Else .raw is None.
 
         Returns:
@@ -313,7 +317,7 @@ def _health_checks(endpoint: str, text: str) -> list[HealthCheck]:
 class KubeletConfig:
     """The configuration that the kubelet of a node uses now (GET /api/v1/nodes/<node>/proxy/configz). It
     has the fields that a diagnosis reads first. A field that the kubelet does not send has its empty value:
-    "", None, [] or {}. .raw has all the fields of the kubelet."""
+    "", None, [] or {}. raw=True: .raw holds all the fields of the kubelet. Else .raw is None."""
 
     node: str
     cgroup_driver: str  # "systemd" or "cgroupfs"
@@ -574,7 +578,8 @@ class Workload:
 
     @classmethod
     def from_raw(cls, obj: dict[str, Any], raw: bool = False) -> "Workload":
-        """The workload of an API object. A missing field gets its empty value.
+        """The workload of an API object. A missing field gets its empty value. A Deployment or a
+        StatefulSet without spec.replicas has desired 1, as in Kubernetes.
         raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
@@ -614,22 +619,24 @@ class Workload:
 class Event:
     """A Kubernetes event: why a pod does not start, is killed or restarts."""
 
-    time: str  # the last time, as the API gives it (RFC 3339, UTC); "" if the event has none
+    time: str  # the last time, as the API gives it (RFC 3339, UTC); "" only if the event has no time
     type: str  # "Normal" or "Warning"
     reason: str  # for example "BackOff", "FailedScheduling", "Killing"
     kind: str  # the kind of the object of the event, for example "Pod"
     namespace: str
     name: str  # the name of the object of the event
     message: str
-    count: int
+    count: int  # 1 if the API gives no count
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the API object
 
     @classmethod
     def from_raw(cls, obj: dict[str, Any], raw: bool = False) -> "Event":
         """The event of an API object. A missing field gets its empty value. An event of the
         events.k8s.io/v1 API (for example of the scheduler) has no lastTimestamp and no count. If it
-        repeats, it has them in series: the time is series.lastObservedTime, else eventTime, and the count
-        is series.count.
+        repeats, it has them in series.
+        - The time is lastTimestamp, else series.lastObservedTime, else eventTime, else
+          metadata.creationTimestamp.
+        - The count is count, else series.count, else 1.
         raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
@@ -784,7 +791,8 @@ class Pod:
     node: str | None
     phase: str
     state: str  # as the STATUS column of kubectl
-    ready: bool  # True if each container is ready
+    # True if each container (not init) is ready; False before the pod has container statuses
+    ready: bool
     restarts: int
     deleting: bool
     ips: list[str]  # status.podIPs: the IP addresses of the pod (IPv4 and IPv6); empty before it has one
@@ -803,7 +811,8 @@ class Pod:
 
     @classmethod
     def from_raw(cls, obj: dict[str, Any], raw: bool = False) -> "Pod":
-        """The pod of an API object. A missing field gets its empty value.
+        """The pod of an API object. A missing field gets its empty value. A missing phase is
+        "Unknown".
         raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
@@ -866,7 +875,7 @@ class Pod:
         """Tells if the pod runs.
 
         Returns:
-            True if the phase is Running, each container is ready, and the pod is not being deleted.
+            True if the phase is Running, each container is ready, and the pod has no deletionTimestamp.
 
         Raises:
             Nothing."""
@@ -915,7 +924,7 @@ class Kubernetes:
             KubeError: the API refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 30 s."""
+            WaitTimeout: the API does not answer in 30 s (at most Limits.max_seconds)."""
         return self._api.server_version(Deadline(30))
 
     def health(self, raw: bool = False) -> Health:
@@ -932,7 +941,7 @@ class Kubernetes:
                 example 403.
             JSONError: a check line has a wrong form.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 30 s."""
+            WaitTimeout: the API does not answer in 30 s (at most Limits.max_seconds)."""
         deadline = Deadline(30)
         ready, readyz = self._api.health(deadline, "readyz")
         live, livez = self._api.health(deadline, "livez")
@@ -941,12 +950,12 @@ class Kubernetes:
     def apply(self, manifest: str | Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> Handle:
         """Server-side apply YAML or JSON text, a dict, or a list of dicts, as it is.
 
-        The objects are applied in order. If one fails, the objects before it stay applied, and no Handle
-        comes back.
+        apply() applies the objects in order. If one fails, the objects before it stay applied, and no
+        Handle comes back.
 
         Returns:
-            A Handle. Its undo() restores each object, newest first: it applies the old object again, or
-            deletes an object that did not exist before and waits up to 600 s until it is gone. An object
+            A Handle. Its undo() restores each object, newest first. It applies the old object again. It
+            deletes an object that did not exist before, and waits up to 600 s until it is gone. An object
             that is gone already is not an error. The undo() raises the errors of Handle.undo().
 
         Raises:
@@ -957,8 +966,9 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the apply (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
-            WaitTimeout: the API does not answer in 60 s."""
+            Refused: Limits.read_only is True (nothing is sent), or Limits.kinds does not have the kind of
+                an object (the objects before it stay applied).
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         if isinstance(manifest, Mapping):
             text = json.dumps(plain(manifest))
         elif isinstance(manifest, str):
@@ -978,10 +988,12 @@ class Kubernetes:
 
     def _restore(self, changes: builtins.list[tuple[Ref, dict[str, Any] | None]]) -> None:
         """Restore the objects of one apply, the last one first: apply the old object again, or delete
-        an object that did not exist (and wait until it is gone). Returns nothing. A KubeNotFound of the
-        delete is skipped. Raises KubeNotFound if the namespace of an object to apply again is gone,
-        KubeError if the API refuses a call, JSONError, Unreachable and WaitTimeout (no answer in 60 s,
-        or a deleted object still there after RESTORE_DELETE_WAIT)."""
+        an object that did not exist (and wait until it is gone). Returns nothing. The method skips a
+        KubeNotFound of the delete.
+        Raises KubeNotFound if the namespace of an object to apply again is gone.
+        Raises KubeError if the API refuses a call. Raises JSONError and Unreachable.
+        Raises WaitTimeout if the API does not answer in 60 s, or a deleted object is still there after
+        RESTORE_DELETE_WAIT."""
         for ref, old in reversed(changes):
             if old is None:
                 try:
@@ -1005,7 +1017,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.object_ref(api_version, kind, name, namespace)
         return self._api.get(Deadline(), Ref(api_version, kind, name, namespace or ""))
 
@@ -1018,12 +1030,13 @@ class Kubernetes:
         previous: bool = False,
         max_bytes: int | None = None,
     ) -> LogText | None:
-        """The log of a container of a pod, from the API: the stdout and the stderr in order. container is
-        needed for a pod with more than one container. tail gives only the last lines. previous=True gives
-        the log of the last container that ended, for example before a restart. max_bytes: the text has
-        at most this many bytes of the log, from the start of the lines that tail selects. The API sends
-        one byte more (limitBytes = max_bytes + 1), so that .truncated tells if the log is longer.
-        .truncated tells only the byte cut: tail is a selection of lines, not a cut.
+        """The log of a container of a pod, from the API: the stdout and the stderr in order.
+        container: the container. A pod with more than one container needs it.
+        tail: only the last lines.
+        previous: True gives the log of the last container that ended, for example before a restart.
+        max_bytes: the text has at most this many bytes of the log, from the start of the lines that tail
+        selects. The API sends one byte more (limitBytes = max_bytes + 1). Thus .truncated tells if the log
+        is longer. .truncated tells only the byte cut: tail is a selection of lines, not a cut.
 
         Returns:
             The LogText (text "" if the container wrote nothing), or None in these cases:
@@ -1034,7 +1047,7 @@ class Kubernetes:
               a match of the message text: a 400 with another message raises StatusError.
 
         Raises:
-            Refused: Limits.kinds does not have the kind. Nothing is sent.
+            Refused: Limits.kinds does not have the kind Pod. Nothing is sent.
             InvalidValue: a namespace, a pod or a container name has a wrong form, or tail or max_bytes
                 is less than 1.
             TypeError: the namespace, the pod or the container is not a str.
@@ -1042,7 +1055,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.object_ref("v1", "Pod", pod, _values.namespace(namespace))
         if container is not None:
             _values.container(container)
@@ -1085,14 +1098,14 @@ class Kubernetes:
         machine.
         tail: only the last lines (after since).
         max_bytes: the API sends at most this many bytes, from the start of the lines that tail selects, with
-        the time of each line. The line that the limit cuts is left out. .truncated of the Items tells only
+        the time of each line. The method skips the line that the limit cuts. .truncated of the Items tells only
         the byte cut: tail is a selection of lines, not a cut.
 
         Returns:
             The lines as Items (empty if the container wrote nothing), or None in the cases of logs().
 
         Raises:
-            Refused: Limits.kinds does not have the kind. Nothing is sent.
+            Refused: Limits.kinds does not have the kind Pod. Nothing is sent.
             InvalidValue: a namespace, a pod or a container name has a wrong form, or tail or max_bytes
                 is less than 1.
             TypeError: the namespace, the pod or the container is not a str.
@@ -1100,7 +1113,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.object_ref("v1", "Pod", pod, _values.namespace(namespace))
         if container is not None:
             _values.container(container)
@@ -1155,7 +1168,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.collection_ref(api_version, kind, namespace)
         if label_selector is not None:
             _values.no_surrogate(label_selector, "a label selector")
@@ -1182,7 +1195,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.namespace(namespace)
         obj = self.get("v1", "Pod", name, namespace=namespace)
         return Pod.from_raw(obj, raw) if obj is not None else None
@@ -1206,14 +1219,14 @@ class Kubernetes:
             the list of the API, as in list().
 
         Raises:
-            Refused: Limits.kinds does not have the kind. Nothing is sent.
-            InvalidValue: the namespace has a wrong form, `name` is not a valid regexp, or limit is less
-                than 1.
+            Refused: Limits.kinds does not have the kind Pod. Nothing is sent.
+            InvalidValue: the namespace or the node name has a wrong form, the label selector has a lone
+                surrogate, `name` is not a valid regexp, or limit is less than 1.
             TypeError: the node is not a Node or a str, or the namespace or the label selector is not a str.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         try:
             pattern = re.compile(name) if name else None
         except re.error as e:
@@ -1244,8 +1257,8 @@ class Kubernetes:
         limit: int | None = None,
         raw: bool = False,
     ) -> Items[Pod]:
-        """The pods() that run: the phase is Running, each container is ready, and the pod is not being
-        deleted. With limit: the first `limit` pods that the API sends, then the running ones of these. Thus
+        """The pods() that run: the phase is Running, each container is ready, and the pod has no
+        deletionTimestamp. With limit: the first `limit` pods that the API sends, then the running ones of these. Thus
         the result can have fewer running pods than the cluster has, and .truncated tells it.
         raw=True: .raw holds the API object. Else .raw is None.
 
@@ -1253,14 +1266,14 @@ class Kubernetes:
             The running pods, as Items. The list is empty if no pod matches. .truncated is as in pods().
 
         Raises:
-            Refused: Limits.kinds does not have the kind. Nothing is sent.
-            InvalidValue: the namespace has a wrong form, `name` is not a valid regexp, or limit is less
-                than 1.
+            Refused: Limits.kinds does not have the kind Pod. Nothing is sent.
+            InvalidValue: the namespace or the node name has a wrong form, the label selector has a lone
+                surrogate, `name` is not a valid regexp, or limit is less than 1.
             TypeError: the node is not a Node or a str, or the namespace or the label selector is not a str.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
-            JSONError: the answer of the API is not a JSON object.
+            JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         pods = self.pods(namespace, label_selector, node, name, limit=limit, raw=raw)
         return Items((p for p in pods if p.running), pods.truncated)
 
@@ -1279,7 +1292,7 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.namespace(name)
         refuse_write(self._api.limits, f"Namespace/{name}", "create_namespace()")
         metadata: dict[str, Any] = {"name": name}
@@ -1312,7 +1325,7 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "set_labels()")
         patch = {"metadata": {"labels": dict(labels)}}
         return self.patch(api_version, kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
@@ -1341,7 +1354,7 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "set_annotations()")
         patch = {"metadata": {"annotations": dict(annotations)}}
         return self.patch(api_version, kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
@@ -1374,7 +1387,7 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "patch()")
         if type == "json":
             raise InvalidValue('a JSON patch cannot be undone; use type="merge" or "strategic"')
@@ -1414,7 +1427,8 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
-            WaitTimeout: the API does not answer in 60 s, or the object is still there after `wait`."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds), or the object is
+                still there after `wait`."""
         refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "delete()")
         _values.object_ref(api_version, kind, name, namespace)
         try:
@@ -1441,7 +1455,7 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, str(Ref("apps/v1", kind, name, namespace)), "scale()")
         _values.one_of(kind, get_args(ScaleKind), "kind that scale() changes")
         _values.namespace(namespace)
@@ -1463,7 +1477,7 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, str(Ref("apps/v1", kind, name, namespace)), "rollout_restart()")
         _values.one_of(kind, get_args(RestartKind), "kind that rollout_restart() restarts")
         _values.namespace(namespace)
@@ -1487,7 +1501,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         obj = self.get("v1", "Node", name_of(node))
         return K8sNode.from_raw(obj, raw) if obj is not None else None
 
@@ -1513,7 +1527,7 @@ class Kubernetes:
                 example 503 when the kubelet does not answer.
             JSONError: the answer is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         found = self._node_proxy(_values.node_name(name_of(node)), NODE_STATS)
         return NodeUsage.from_raw(found, raw) if found is not None else None
 
@@ -1540,7 +1554,7 @@ class Kubernetes:
                 example 503 when the kubelet does not answer.
             JSONError: the answer is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         name = _values.node_name(name_of(node))
         found = self._node_proxy(name, NODE_CONFIGZ)
         return KubeletConfig.from_raw(name, found, raw) if found is not None else None
@@ -1570,7 +1584,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         objs = self.list("v1", "Node", limit=limit)
         return Items((K8sNode.from_raw(o, raw) for o in objs), objs.truncated)
 
@@ -1590,7 +1604,7 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, f"Node/{name_of(node)}", "cordon()")
         patch = {"spec": {"unschedulable": True}}
         return self.patch("v1", "Node", name_of(node), patch, ignore_not_found=ignore_not_found)
@@ -1612,7 +1626,7 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, f"Node/{name_of(node)}", "uncordon()")
         patch = {"spec": {"unschedulable": False}}
         return self.patch("v1", "Node", name_of(node), patch, ignore_not_found=ignore_not_found)
@@ -1629,12 +1643,14 @@ class Kubernetes:
             Service has no endpoints.
 
         Raises:
-            Refused: Limits.kinds does not have the kind Service or EndpointSlice. Nothing is sent then.
+            Refused: Limits.kinds does not have the kind Service (nothing is sent), or EndpointSlice (the
+                method sent only the read of the Service).
             InvalidValue: the namespace or the name has a wrong form. The name must be a DNS label.
+            TypeError: the namespace is not a str.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.namespace(namespace)
         _values.service_name(name)
         service = self.get("v1", "Service", name, namespace=namespace)
@@ -1659,7 +1675,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.one_of(kind, get_args(RestartKind), "kind of workload")
         _values.namespace(namespace)
         obj = self.get("apps/v1", kind, name, namespace=namespace)
@@ -1687,7 +1703,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.one_of(kind, get_args(RestartKind), "kind of workload")
         objs = self.list(
             "apps/v1",
@@ -1723,7 +1739,7 @@ class Kubernetes:
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         selectors = []
         if object_name:
             selectors.append(f"involvedObject.name={_values.selector_value(object_name)}")

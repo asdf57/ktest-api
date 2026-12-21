@@ -4,8 +4,8 @@
 
     with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519", kubeconfig="~/.kube/lab") as p:
         p.node("worker-1").run("uname -r").stdout
-        pod = p.k8s.apply({...})            # a Handle with the old state
-        pod.undo()                          # only if you want the old state back
+        handle = p.k8s.apply({...})         # a Handle with the old state
+        handle.undo()                       # only if you want the old state back
 
 For only the cluster, use ktest_api.Kubernetes. For only the hosts, use ktest_api.Nodes.
 
@@ -48,8 +48,7 @@ class Platform:
     The inventory, the SSH key and the kubeconfig come from the keywords, else from $KTEST_INVENTORY,
     $KTEST_SSH_KEY and $KTEST_KUBECONFIG. The constructors read no other environment variable.
 
-    Raises InvalidValue if there is no inventory or no kubeconfig, NotFound if one does not exist,
-    KubeError or AnsibleError if one is not valid, and Unreachable or WaitTimeout if the cluster does not answer."""
+    __init__ lists the exceptions of the constructor."""
 
     def __init__(
         self,
@@ -76,7 +75,10 @@ class Platform:
             AnsibleError: ansible-inventory is not found or cannot read the inventory.
             Refused: Limits.kinds does not have the kind Node.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 60 s, or ansible-inventory does not end in 300 s."""
+            WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds), or ansible-inventory
+                does not end in 300 s.
+            TypeError: share_connections is not a SharedConnectionConfig or None.
+            Error: share_connections cannot make its local directory, or the system has no /proc."""
         given = setting(inventory, "KTEST_INVENTORY")
         if given is None:
             raise InvalidValue("no inventory: pass inventory= or set KTEST_INVENTORY")

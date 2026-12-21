@@ -116,8 +116,8 @@ HEALTH_ENDPOINTS = ("readyz", "livez")
 
 
 def refused_read_only(method: str, path: str) -> bool:
-    """Tell if a read-only client refuses the request: a method other than GET, or a GET of a
-    subresource in STREAM_SUBRESOURCES. The GET of a path of NODE_PROXY_PATHS of a node is allowed. path has
+    """The refusal of a read-only client: it refuses a method other than GET, and a GET of a subresource
+    in STREAM_SUBRESOURCES. The GET of a path of NODE_PROXY_PATHS of a node is allowed. path has
     no query.
 
     Returns:
@@ -165,9 +165,9 @@ class Client:
         """Do one API call, with JSON in and out. Returns the JSON object of the answer, or None if the
         answer has no body.
 
-        Raises StatusError if the API returns an error, KubeNotFound for the code 404. Raises Unreachable
-        if the API does not answer, WaitTimeout if the deadline ends, and JSONError if the answer is not
-        a JSON object."""
+        Raises Refused before it sends anything if the limits refuse the request. Raises StatusError if the
+        API returns an error, KubeNotFound for the code 404. Raises Unreachable if the API does not answer,
+        WaitTimeout if the deadline ends, and JSONError if the answer is not a JSON object."""
         data = self.request_bytes(deadline, method, path, query, body, content_type)
         return loads_dict(data.decode(errors="replace"), f"{method} {path}") if data else None
 
@@ -312,7 +312,7 @@ class Client:
 
     def ref_of(self, deadline: Deadline, obj: JSON) -> Ref:
         """Returns the Ref of an object. A namespaced kind with no namespace gets "default". Raises
-        InvalidValue, KubeError and the errors of request() as _mapping() does."""
+        Refused, InvalidValue, KubeError and the errors of request() as _mapping() does."""
         api_version, kind, meta = (
             str(obj.get("apiVersion") or ""),
             str(obj.get("kind") or ""),
@@ -325,8 +325,8 @@ class Client:
         return Ref(api_version, kind, str(meta.get("name") or ""), namespace)
 
     def apply(self, deadline: Deadline, obj: JSON) -> Ref:
-        """Server-side apply one object, as it is. Returns its Ref. Raises InvalidValue or KubeError (an
-        unknown kind) as _mapping() does. Raises StatusError if the API refuses the apply, KubeNotFound
+        """Server-side apply one object, as it is. Returns its Ref. Raises Refused, InvalidValue or KubeError
+        (an unknown kind) as _mapping() does. Raises StatusError if the API refuses the apply, KubeNotFound
         (404) for example if its namespace does not exist. Raises Unreachable, WaitTimeout and
         JSONError as request() does."""
         ref = self.ref_of(deadline, obj)
@@ -351,7 +351,7 @@ class Client:
 
     def get(self, deadline: Deadline, ref: Ref) -> JSON | None:
         """Returns the object, or None if the API answers 404 (no object, or no namespace). Raises
-        InvalidValue or KubeError (an unknown kind) as _mapping() does. Raises StatusError for each other
+        Refused, InvalidValue or KubeError (an unknown kind) as _mapping() does. Raises StatusError for each other
         error answer, and Unreachable, WaitTimeout and JSONError as request() does."""
         m = self._mapping(deadline, ref.api_version, ref.kind)
         try:
@@ -396,7 +396,7 @@ class Client:
 
     def patch(self, deadline: Deadline, ref: Ref, patch_type: str, patch: Any) -> None:
         """Patch an object with a merge, strategic or json patch. Raises InvalidValue for another patch
-        type. Raises InvalidValue or KubeError (an unknown kind) as _mapping() does. Raises KubeNotFound if
+        type. Raises Refused, InvalidValue or KubeError (an unknown kind) as _mapping() does. Raises KubeNotFound if
         the object does not exist, StatusError if the API refuses the patch, and Unreachable,
         WaitTimeout and JSONError as request() does."""
         content = {
@@ -424,7 +424,7 @@ class Client:
         An API error during the wait does not stop the wait. `progress` gets a "still waiting" line each
         PROGRESS_EVERY seconds. Returns nothing.
 
-        Raises InvalidValue or KubeError (an unknown kind) as _mapping() does. Raises KubeNotFound if the
+        Raises Refused, InvalidValue or KubeError (an unknown kind) as _mapping() does. Raises KubeNotFound if the
         object does not exist, StatusError if the API refuses the delete, and Unreachable, WaitTimeout
         and JSONError as request() does. Raises WaitTimeout if the object is still present after `wait`
         seconds."""
@@ -531,7 +531,7 @@ def pod_states(items: Iterable[JSON]) -> list[PodState]:
 
 def pod_state(p: JSON) -> tuple[str, bool]:
     """Returns a short state as in the STATUS column of kubectl, and True if the pod is settled. A
-    settled pod is running and ready, or finished, and is not being deleted. Raises nothing for an
+    settled pod is running and ready, or finished, and has no deletionTimestamp. Raises nothing for an
     object of the API (a field of another type raises AttributeError)."""
     meta, status = p.get("metadata") or {}, p.get("status") or {}
     if meta.get("deletionTimestamp"):
@@ -590,8 +590,8 @@ _ManifestLoader.add_constructor("tag:yaml.org,2002:timestamp", lambda loader, no
 
 
 def decode(manifest: str) -> list[JSON]:
-    """Returns the objects of a YAML (or JSON) manifest with one or more documents. Empty documents are
-    left out: a manifest with no objects gives [].
+    """Returns the objects of a YAML (or JSON) manifest with one or more documents. decode() skips empty
+    documents: a manifest with no objects gives [].
 
     Raises InvalidValue if the manifest is not valid, or an object has no apiVersion, kind or metadata.name."""
     try:
