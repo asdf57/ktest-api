@@ -171,7 +171,9 @@ class NicTest(SDKTestCase):
     def test_ethtool_questions(self) -> None:
         eth = self.node.netns.interface("enp59s0f0")
         assert eth is not None
-        self.assertEqual((eth.driver().driver, eth.driver().bus), ("mlx5_core", "0000:3b:00.0"))
+        driver = eth.driver()
+        assert driver is not None
+        self.assertEqual((driver.driver, driver.bus), ("mlx5_core", "0000:3b:00.0"))
         link = eth.link()
         self.assertEqual((link.speed_mbps, link.duplex, link.autoneg, link.up), (25000, "full", True, True))
         features = eth.features()

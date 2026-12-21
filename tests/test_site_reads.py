@@ -223,12 +223,22 @@ class SiteReadTest(SDKTestCase):
         self.assertEqual((vxlan.id, vxlan.port, vxlan.local, vxlan.device), (1, 8472, "10.1.1.243", "enp1s0"))
         self.assertEqual((vxlan.remote, vxlan.learning, vxlan.udp_csum), ("", False, True))
 
+    def test_an_interface_with_no_driver_information(self) -> None:
+        # lo: ethtool -i exits 71 with "Cannot get driver information: Operation not supported".
+        link = [{"ifname": "lo", "mtu": 65536, "flags": ["UP", "LOOPBACK"], "address": "00:00:00:00:00:00"}]
+        no_info = Result(71, "", "Cannot get driver information: Operation not supported", 0.0)
+        self.answer("exec", Table({"ip -j": ok(json.dumps(link)), "ethtool": no_info}))
+        found = self.node_named("w1").netns.interface("lo")
+        assert found is not None
+        self.assertIsNone(found.driver())
+
     def test_the_driver_of_a_nic(self) -> None:
         link = [{"ifname": "enp1s0", "mtu": 1500, "flags": ["UP"], "address": "e8:ff:1e:d4:03:fa"}]
         self.answer("exec", Table({"ip -j": ok(json.dumps(link)), "ethtool": ok(text("ethtool-i.txt"))}))
         found = self.node_named("w1").netns.interface("enp1s0")
         assert found is not None
         driver = found.driver()
+        assert driver is not None
         self.assertEqual((driver.driver, driver.version, driver.firmware, driver.bus), ("r8169", "6.1.0-45-amd64", "",
             "0000:01:00.0"))  # fmt: skip
         self.assertEqual(self.sent()[-1], (["ethtool", "-i", "enp1s0"], False))

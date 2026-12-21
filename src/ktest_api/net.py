@@ -170,22 +170,26 @@ class Interface:
             return None
         raise CommandFailed(self.netns.node.name, cmd, res)
 
-    def driver(self, raw: bool = False) -> DriverInfo:
+    def driver(self, raw: bool = False) -> DriverInfo | None:
         """The driver of the interface (ethtool -i).
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
-            The DriverInfo.
+            The DriverInfo, or None if the interface has no driver information: the stderr of ethtool
+            has "not supported" (a text match, case ignored), for example for lo.
 
         Raises:
             NotFound: the interface does not exist any more (ethtool says "No such device"), or the
                 namespace is of a pod that has no ready sandbox now.
             InvalidValue: the interface name has a wrong form. Nothing runs.
-            CommandFailed: ethtool fails for another cause, or (in a pod) crictl fails.
+            CommandFailed: ethtool fails for a cause other than "not supported", or (in a pod) crictl fails.
             JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        fields = colon_pairs(self._ethtool("-i"))
+        out = self._ethtool_optional("-i")
+        if out is None:
+            return None
+        fields = colon_pairs(out)
         return DriverInfo(
             fields.get("driver", ""),
             fields.get("version", ""),

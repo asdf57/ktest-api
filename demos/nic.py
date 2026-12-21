@@ -32,7 +32,7 @@ def main() -> None:
             log.info(
                 "%s: driver %s, speed %s Mb/s, link up %s, %d features on",
                 eth.name,
-                info.driver,
+                info.driver if info else "none",
                 link.speed_mbps,
                 link.up,
                 len(on),
