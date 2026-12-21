@@ -17,7 +17,8 @@ is one consumer: the `t` of a scenario gives the objects of a Platform.
 The objects that ktest-api understands are typed classes (Pod, Sandbox, Interface, Unit, ...).
 Raw data (Kubernetes objects, command output from .json(), inventory vars, the .raw field of a
 class) is a plain dict. .raw is None unless you pass raw=True; then it holds what the source sent. Read
-raw data with .get(), for example pod.raw.get("spec", {}).get("nodeName"), and check the result.
+raw data with .get(), for example k8s.pods(raw=True)[0].raw.get("spec", {}).get("nodeName"), and check
+the result.
 Output of a command that is not JSON, or that does not have the expected form, raises JSONError.
 
 The log goes to the loggers "ktest_api" and "ktest_api.*" of the logging module. To see it:
