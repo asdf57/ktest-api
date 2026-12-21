@@ -23,10 +23,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, override
 
 from . import _values
-from .errors import CommandFailed, Error, InvalidValue, JSONError, NotFound
-from .device import Device, colon_pairs, device_at, raise_if_gone
 from ._json import dig, items, plain
 from ._util import raw_data
+from .device import Device, colon_pairs, device_at, raise_if_gone
+from .errors import CommandFailed, Error, InvalidValue, JSONError, NotFound
 
 if TYPE_CHECKING:
     from ._util import Duration

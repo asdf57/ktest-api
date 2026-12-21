@@ -9,7 +9,6 @@ nothing.
 
 import logging
 import os
-
 from collections import Counter
 
 import ktest_api

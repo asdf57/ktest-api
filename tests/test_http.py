@@ -6,8 +6,7 @@ from collections.abc import Callable
 
 import httpx
 
-from ktest_api import DebError, Unreachable, WaitTimeout
-from ktest_api import _http
+from ktest_api import DebError, Unreachable, WaitTimeout, _http
 
 
 def get(answer: Callable[[httpx.Request], httpx.Response]) -> None:

@@ -12,7 +12,6 @@ The product must be installed. make kind in ktest installs it on the kind cluste
 """
 
 import logging
-
 from typing import Any
 
 import ktest_api

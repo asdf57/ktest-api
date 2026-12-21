@@ -9,8 +9,8 @@ from typing import Any, override
 from _fake import SDKTestCase
 
 from ktest_api import CommandFailed, InvalidValue, JSONError, LogText, Result
-from ktest_api.deb import AptChange, parse_apt_history
 from ktest_api._inventory import Node as SiteNode
+from ktest_api.deb import AptChange, parse_apt_history
 
 NODES = [SiteNode("w1", "10.0.0.1", in_cluster=True)]
 BEELINK = Path(__file__).parent / "fixtures" / "beelink"

@@ -19,7 +19,6 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, override
 
 import pytest
-
 from _fake import Fake, fake_platform
 from test_docs import public_functions
 
@@ -44,16 +43,17 @@ from ktest_api import (
     StatusError,
     Unreachable,
     WaitTimeout,
+    errors,
+    shields,
 )
-from ktest_api import errors, shields
-from ktest_api.node import parse_cmdline
-from ktest_api.kubernetes import Event, K8sNode, NodeUsage, ServiceEndpoints, Workload
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.ansible import Ansible, InventoryEntry
 from ktest_api.concourse import Concourse, LogLines
 from ktest_api.deb import Package, Repository
 from ktest_api.device import Device, Mlx
+from ktest_api.kubernetes import Event, K8sNode, NodeUsage, ServiceEndpoints, Workload
 from ktest_api.net import NetNS, TcState
+from ktest_api.node import parse_cmdline
 from ktest_api.osb import Osb
 from ktest_api.registry import Image
 from ktest_api.result import Handle

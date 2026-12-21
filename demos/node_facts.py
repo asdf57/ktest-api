@@ -6,11 +6,9 @@ The demo changes nothing.
 """
 
 import logging
-
 from collections import Counter
 
 import ktest_api
-
 
 log = logging.getLogger("node_facts")
 

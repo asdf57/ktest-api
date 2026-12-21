@@ -6,7 +6,6 @@ the listening sockets, the iptables state of kube-proxy and Flannel, and tc. The
 
 import logging
 import os
-
 from collections import Counter
 
 import ktest_api

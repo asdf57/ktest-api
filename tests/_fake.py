@@ -11,9 +11,9 @@ from typing import Any, TypeAlias, override
 
 from ktest_api import Ansible, Items, Kubernetes, Limits, Node, Nodes, Platform, Result, Wait
 from ktest_api._kube import ListOptions, Ref
-from ktest_api.errors import KubeNotFound
 from ktest_api._proc import Deadline
 from ktest_api._ssh import Result as SSHResult
+from ktest_api.errors import KubeNotFound
 
 Handler: TypeAlias = Callable[..., Any]
 

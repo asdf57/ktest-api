@@ -15,15 +15,15 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, get_args
 
 from . import _values
-from .errors import InvalidValue, KubeNotFound, NotFound, StatusError
+from ._json import api_object, field_dict, field_int, field_list, field_values, plain
 from ._kube import Client as KubeClient
 from ._kube import ListOptions, Ref, applyable, decode, is_not_found
-from .limits import Limits, refuse_write
 from ._proc import Deadline
-from ._json import api_object, field_dict, field_int, field_list, field_values, plain
-from .result import Handle, Items, LogLine, LogText, log_lines, log_since
 from ._util import Duration, abs_path, name_of, raw_data, seconds, setting
 from ._values import RestartKind, ScaleKind
+from .errors import InvalidValue, KubeNotFound, NotFound, StatusError
+from .limits import Limits, refuse_write
+from .result import Handle, Items, LogLine, LogText, log_lines, log_since
 
 if TYPE_CHECKING:
     from .node import Node

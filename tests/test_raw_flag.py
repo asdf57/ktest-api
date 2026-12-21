@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from _fake import Fake
 from test_contract import CLOCK, HEAD, IP_ADDR, NODES, Env, device, fake_platform, fixture_url, ok, osb, run, w1
 from test_docs import public_functions
@@ -24,18 +23,18 @@ from ktest_api import (
     Pod,
     cri,
     deb,
-    device as device_module,
     journal,
     kernel,
     kubernetes,
     net,
     node,
-    osb as osb_module,
     shields,
     systemd,
 )
-from ktest_api.kubernetes import Event, K8sNode, NodeUsage, ServiceEndpoints, Workload
+from ktest_api import device as device_module
+from ktest_api import osb as osb_module
 from ktest_api.device import Mlx
+from ktest_api.kubernetes import Event, K8sNode, NodeUsage, ServiceEndpoints, Workload
 from ktest_api.shields import Shield, Shields
 
 MODULES = (cri, deb, device_module, journal, kernel, kubernetes, net, node, osb_module, shields, systemd)

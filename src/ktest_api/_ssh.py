@@ -8,11 +8,11 @@ import subprocess
 import threading
 from dataclasses import dataclass
 
+from ._inventory import Node
+from ._proc import Deadline, run_command
 from .errors import CommandFailed, JSONError, Unreachable, WaitTimeout
 from .result import Result as CommandResult
 from .result import WaitResult
-from ._proc import Deadline, run_command
-from ._inventory import Node
 
 # The line that ssh logs for each new host key when it does not record the keys (UserKnownHostsFile=/dev/null).
 _KNOWN_HOSTS_LINE = re.compile(r"^Warning: Permanently added .* to the list of known hosts\.\r?\n", re.MULTILINE)

@@ -9,7 +9,6 @@ import logging
 
 import ktest_api
 
-
 log = logging.getLogger("pod_detail")
 
 NAMESPACE = None  # None: the pods of all namespaces

@@ -19,8 +19,8 @@ later compresses its own packages with zstd).
 """
 
 import datetime
-import gzip
 import functools
+import gzip
 import hashlib
 import importlib
 import io
@@ -39,8 +39,8 @@ from typing import TYPE_CHECKING, override
 from debian import arfile, deb822
 
 from . import _http, _values
-from .errors import CommandFailed, DebError, Error, InvalidValue, JSONError, NotFound
 from ._util import raw_data
+from .errors import CommandFailed, DebError, Error, InvalidValue, JSONError, NotFound
 
 if TYPE_CHECKING:
     from .node import Node

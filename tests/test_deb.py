@@ -14,8 +14,8 @@ import tempfile
 import threading
 import types
 import unittest
-from unittest import mock
 from typing import Literal, override
+from unittest import mock
 
 from ktest_api.deb import Package, Repository, Version, parse_installed
 from ktest_api.errors import DebError, NotFound

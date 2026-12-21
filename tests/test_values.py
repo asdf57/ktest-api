@@ -6,8 +6,7 @@ from typing import Any, override
 
 from _fake import SDKTestCase
 
-from ktest_api import InvalidValue, Result
-from ktest_api import _values
+from ktest_api import InvalidValue, Result, _values
 from ktest_api._inventory import Node as SiteNode
 
 

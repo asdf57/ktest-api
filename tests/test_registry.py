@@ -13,8 +13,8 @@ import unittest
 from typing import override
 
 from ktest_api import NotFound
-from ktest_api.registry import Image, Reference
 from ktest_api.errors import RegistryError
+from ktest_api.registry import Image, Reference
 
 TOKEN = "anonymous-token"
 

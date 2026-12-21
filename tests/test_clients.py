@@ -8,8 +8,8 @@ from typing import override
 
 from _fake import SDKTestCase
 
-from ktest_api._inventory import Node as SiteNode
 from ktest_api import Error, JSONError
+from ktest_api._inventory import Node as SiteNode
 from ktest_api.concourse import Concourse
 from ktest_api.osb import Osb
 from ktest_api.shields import API_VERSION, KIND, NAMESPACE, POD_SELECTOR, Shield, Shields

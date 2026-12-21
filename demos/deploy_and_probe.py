@@ -7,7 +7,6 @@ The demo uses the first two nodes of the inventory.
 """
 
 import logging
-
 from typing import Any
 
 import ktest_api

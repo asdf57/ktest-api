@@ -18,6 +18,8 @@ from kubernetes import config as kube_config
 from kubernetes.client.exceptions import ApiException
 from kubernetes.config.config_exception import ConfigException
 
+from ._json import loads_dict
+from ._proc import Deadline
 from ._util import PROGRESS_EVERY, progress_line
 from .errors import (
     Error,
@@ -30,10 +32,8 @@ from .errors import (
     Unreachable,
     WaitTimeout,
 )
-from ._json import loads_dict
 from .limits import Limits
 from .result import Items, WaitResult
-from ._proc import Deadline
 
 JSON = dict[str, Any]
 

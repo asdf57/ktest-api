@@ -18,7 +18,6 @@ KTEST_BOOT_ID in its environment.
 import logging
 import os
 import subprocess
-
 from collections.abc import Callable
 
 import ktest_api

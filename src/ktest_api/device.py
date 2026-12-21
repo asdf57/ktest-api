@@ -14,8 +14,8 @@ mlxconfig tools (from mstflint or MFT) on the node.
 import posixpath
 import re
 import shlex
-from dataclasses import dataclass, field
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from . import _values

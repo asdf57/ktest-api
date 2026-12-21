@@ -6,15 +6,13 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from typing import Any, Literal, TYPE_CHECKING, overload, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from ._kube import count_states, format_counts, pod_states
+from ._util import PROGRESS_EVERY, Duration, name_of, progress_line, seconds
 from .errors import JSONError, KubeError, Unreachable, WaitTimeout
-from ._util import PROGRESS_EVERY, progress_line
-from .result import WaitResult
-from ._util import Duration, name_of, seconds
-
 from .kubernetes import K8sNode
+from .result import WaitResult
 
 if TYPE_CHECKING:
     from .kubernetes import Kubernetes

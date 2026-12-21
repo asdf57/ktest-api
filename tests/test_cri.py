@@ -5,8 +5,8 @@ import unittest
 
 from ktest_api import Error, Pod
 from ktest_api.cri import (
-    merge_logs,
     exec_status,
+    merge_logs,
     parse_containers,
     parse_images,
     parse_inspect,

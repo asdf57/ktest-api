@@ -9,7 +9,6 @@ import logging
 
 import ktest_api
 
-
 log = logging.getLogger("apt_history")
 
 DAYS = 30  # the events of the last DAYS days

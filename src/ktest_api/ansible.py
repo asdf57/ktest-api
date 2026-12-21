@@ -11,12 +11,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from .errors import AnsibleError, NotFound
 from ._inventory import ansible_command, group_hosts, list_inventory
-from .limits import Limits, refuse_write
-from ._proc import Deadline, run_command
 from ._json import plain
+from ._proc import Deadline, run_command
 from ._util import abs_path, name_of
+from .errors import AnsibleError, NotFound
+from .limits import Limits, refuse_write
 
 if TYPE_CHECKING:
     from .node import Node

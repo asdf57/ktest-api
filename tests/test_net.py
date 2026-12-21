@@ -3,9 +3,8 @@ probe reads its capture."""
 
 import json
 import unittest
-from typing import override
-
 from types import SimpleNamespace
+from typing import override
 
 from ktest_api import CommandFailed, Error, NotFound, Result, Unreachable
 from ktest_api.cri import Inspect, Sandbox

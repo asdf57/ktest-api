@@ -3,10 +3,10 @@ import pathlib
 import tempfile
 import unittest
 
-from ktest_api.ansible import parse_group_vars, parse_inventory
-from ktest_api._kube import Client
-from ktest_api.errors import KubeError
 from ktest_api._inventory import Discovered, NodeSpec, inventory_nodes, list_inventory, node, ssh_options
+from ktest_api._kube import Client
+from ktest_api.ansible import parse_group_vars, parse_inventory
+from ktest_api.errors import KubeError
 
 
 class KubeconfigTest(unittest.TestCase):

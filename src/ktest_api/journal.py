@@ -7,12 +7,12 @@ import datetime
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, TypeAlias, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 from . import _values
-from .errors import CommandFailed, InvalidValue, JSONError
 from ._json import loads_dict
 from ._util import raw_data, utc_seconds
+from .errors import CommandFailed, InvalidValue, JSONError
 
 if TYPE_CHECKING:
     from .node import Node

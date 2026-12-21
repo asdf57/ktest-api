@@ -16,13 +16,11 @@ import ssl
 import subprocess
 import urllib.parse
 from dataclasses import dataclass, field
-
 from typing import Any
 
-from ktest_api import Duration, JSONError, Node, NotFound, OsbError, WaitResult, WaitTimeout, seconds
-from ktest_api import _http
-from ktest_api.limits import refuse_write
+from ktest_api import Duration, JSONError, Node, NotFound, OsbError, WaitResult, WaitTimeout, _http, seconds
 from ktest_api._util import raw_data
+from ktest_api.limits import refuse_write
 
 
 @dataclass(frozen=True)

@@ -8,7 +8,6 @@ import logging
 
 import ktest_api
 
-
 log = logging.getLogger("node_usage")
 
 TOP_PODS = 3  # the busiest pods to show for each node

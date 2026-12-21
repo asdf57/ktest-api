@@ -5,8 +5,8 @@ from __future__ import annotations
 import atexit
 import builtins
 import concurrent.futures
-import dataclasses
 import copy
+import dataclasses
 import hashlib
 import io
 import logging
@@ -23,24 +23,24 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, override, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, override
 
-from .cri import Cri
-from .errors import CommandFailed, Error, InvalidValue, JSONError, NotFound, Refused, Unreachable, WaitTimeout
-from .device import Device, read_devices
 from . import _inventory as inv
 from . import _values
-from .ansible import Ansible, InventoryEntry
 from ._proc import Deadline, timestamp
 from ._ssh import Client as SSHClient
+from ._util import Duration, abs_path, name_of, raw_data, seconds, setting, utc_seconds
+from .ansible import Ansible, InventoryEntry
+from .cri import Cri
 from .deb import Dpkg
+from .device import Device, read_devices
+from .errors import CommandFailed, Error, InvalidValue, JSONError, NotFound, Refused, Unreachable, WaitTimeout
 from .journal import NodeJournal
 from .kernel import CONNTRACK_FILES, Conntrack, KernelModule, grep_files, parse_conntrack, parse_modules
 from .limits import Limits, PathField, at_most, refuse_write
 from .net import NetNS
-from .systemd import Systemd
 from .result import Boot, Handle, Result, WaitResult
-from ._util import Duration, abs_path, name_of, raw_data, seconds, setting, utc_seconds
+from .systemd import Systemd
 
 if TYPE_CHECKING:
     from .kubernetes import K8sNode

@@ -8,7 +8,6 @@ start (the rest of an earlier run) and at the end, in a finally block.
 
 import logging
 import os
-
 from typing import Any
 
 import ktest_api

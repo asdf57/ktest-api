@@ -6,8 +6,8 @@ import glob
 import io
 import os
 import tempfile
-import time
 import threading
+import time
 import unittest
 from typing import override
 from unittest import mock

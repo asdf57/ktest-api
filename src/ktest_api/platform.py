@@ -15,6 +15,7 @@ the local SSH master processes. It changes nothing on the site."""
 from collections.abc import Sequence
 from types import TracebackType
 
+from ._util import setting
 from .ansible import Ansible
 from .errors import InvalidValue, NotFound
 from .kubernetes import Kubernetes, Pod
@@ -22,7 +23,6 @@ from .limits import Limits
 from .net import NetNS
 from .node import Node, Nodes
 from .wait import Wait
-from ._util import setting
 
 
 class Platform:

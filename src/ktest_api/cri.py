@@ -27,11 +27,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from . import _values
+from ._json import dig, loads_dict
+from ._util import raw_data
 from .errors import CommandFailed, InvalidValue, JSONError, NotFound
 from .limits import refuse_write
 from .result import Items, LogLine, LogText, log_lines, log_since, timed_lines
-from ._json import dig, loads_dict
-from ._util import raw_data
 
 if TYPE_CHECKING:
     from .kubernetes import Pod

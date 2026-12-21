@@ -23,15 +23,13 @@ import collections
 import contextlib
 import json
 import urllib.parse
-
 from collections.abc import Generator, Iterator
 from functools import cached_property
 from typing import Any
 
 import httpx
 
-from ktest_api import ConcourseError, InvalidValue, JSONError
-from ktest_api import _http
+from ktest_api import ConcourseError, InvalidValue, JSONError, _http
 
 # The client ID and secret of fly. Concourse accepts them for the password grant. They are public.
 _FLY_CLIENT = ("fly", "Zmx5")

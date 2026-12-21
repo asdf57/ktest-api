@@ -23,16 +23,16 @@ import os
 import posixpath
 import tarfile
 import zlib
-from dataclasses import dataclass
 from collections.abc import Buffer, Iterator
+from dataclasses import dataclass
 from functools import cached_property
 from typing import Any, override
 
 import httpx
 
 from . import _http
-from .errors import Error, NotFound, RegistryError
 from ._json import dig, items
+from .errors import Error, NotFound, RegistryError
 
 DOCKER_HUB = "docker.io"
 _DOCKER_HUB_API = "registry-1.docker.io"

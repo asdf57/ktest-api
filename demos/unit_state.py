@@ -8,7 +8,6 @@ import logging
 
 import ktest_api
 
-
 log = logging.getLogger("unit_state")
 
 UNITS = ("kubelet", "containerd", "nosuch-ktest-demo")  # the last one is not on the nodes: unit() gives None

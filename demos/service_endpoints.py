@@ -8,7 +8,6 @@ import logging
 
 import ktest_api
 
-
 log = logging.getLogger("service_endpoints")
 
 NAMESPACE = "kube-system"  # the namespace of the Services

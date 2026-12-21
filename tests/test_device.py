@@ -8,8 +8,8 @@ from typing import Any, override
 from _fake import SDKTestCase
 
 from ktest_api import CommandFailed, NotFound, Result, VfCount
-from ktest_api.device import Device, Mlx, parse_devlink_param, parse_mlxconfig
 from ktest_api._inventory import Node as SiteNode
+from ktest_api.device import Device, Mlx, parse_devlink_param, parse_mlxconfig
 
 IP_ADDR = json.dumps([{"ifname": "enp59s0f0", "mtu": 1500, "flags": ["UP"], "addr_info": []}])
 ETHTOOL_I = (

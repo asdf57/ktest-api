@@ -7,7 +7,6 @@ stall information and the failed units. The demo changes nothing.
 
 import logging
 import os
-
 from collections import Counter
 
 import ktest_api

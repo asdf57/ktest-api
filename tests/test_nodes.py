@@ -9,7 +9,7 @@ from unittest import mock
 
 from _fake import SDKTestCase
 
-from ktest_api import InvalidValue, CommandFailed, Error, FileContent, Node, Result, Unreachable, WaitTimeout
+from ktest_api import CommandFailed, Error, FileContent, InvalidValue, Node, Result, Unreachable, WaitTimeout
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.ansible import InventoryEntry
 

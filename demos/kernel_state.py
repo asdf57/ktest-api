@@ -8,7 +8,6 @@ import logging
 
 import ktest_api
 
-
 log = logging.getLogger("kernel_state")
 
 # The modules that a container network often needs.

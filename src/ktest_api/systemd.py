@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from . import _values
-from .errors import CommandFailed, JSONError
 from ._util import raw_data
+from .errors import CommandFailed, JSONError
 
 if TYPE_CHECKING:
     from .node import Node
