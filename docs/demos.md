@@ -51,6 +51,7 @@ These demos change nothing:
 | `node_usage.py` | the CPU and the memory of each node and its busiest pods (`k8s.usage()`), with the allocatable values of the API |
 | `api_health.py` | the health of the API server: readyz, livez and each check that fails (`k8s.health()`) |
 | `kubelet_config.py` | the kubelet configuration of each node, and the fields that are not the same on all nodes (`k8s.kubelet_config()`) |
+| `pods_ready.py` | a wait until the DNS pods are ready (`wait.pods_ready()`), and one pod by its name (`k8s.pod()`) |
 | `service_endpoints.py` | the Services of a namespace and their endpoints that are not ready (`k8s.service_endpoints()`) |
 | `vxlan.py` | the VXLAN interfaces of each node, their FDB and their neighbor entries |
 | `pod_dns.py` | a DNS query from a pod on each node, for a name that exists and a name that does not exist (`netns.dns()`; the nodes need dig) |

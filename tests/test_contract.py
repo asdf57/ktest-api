@@ -586,6 +586,13 @@ CONTRACT: dict[str, Entry] = {
         failure=Case(lambda e: e.p.k8s.list("v1", "Pod", "n"), {"k8s_list": refused()}, StatusError),
         bad=Case(lambda e: e.p.k8s.list("v1", "pods", "n"), expect=InvalidValue),
     ),
+    "Kubernetes.pod": Entry(
+        "question",
+        missing=Case(lambda e: e.p.k8s.pod("n", "nosuch"), expect=None),
+        failure=Case(lambda e: e.p.k8s.pod("n", "a"), {"k8s_get": refused()}, StatusError),
+        corrupt=Case(lambda e: e.p.k8s.pod("n", "a"), {"k8s_get": {"status": {"containerStatuses": "x"}}}, JSONError),
+        bad=Case(lambda e: e.p.k8s.pod("n", "a/b"), expect=InvalidValue),
+    ),
     "Kubernetes.pods": Entry(
         "question",
         missing=Case(lambda e: e.p.k8s.pods("n"), expect=[]),
@@ -770,6 +777,19 @@ CONTRACT: dict[str, Entry] = {
             {"k8s_list": [PENDING]},
             False,
         ),
+    ),
+    "Wait.pods_ready": Entry(
+        "action",
+        static="a wait has no object to miss: it waits until the state comes",
+        failure=Case(
+            lambda e: e.p.wait.pods_ready("n", timeout=0.05, interval=0.01), {"k8s_list": [PENDING]}, WaitTimeout
+        ),
+        unchecked=Case(
+            lambda e: e.p.wait.pods_ready("n", timeout=0.05, interval=0.01, check=False).ok,
+            {"k8s_list": [PENDING]},
+            False,
+        ),
+        bad=Case(lambda e: e.p.wait.pods_ready("n", min_count=-1), expect=InvalidValue),
     ),
     "Wait.new_boot": Entry(
         "action",
@@ -1294,6 +1314,7 @@ NOT_WRITE_ACTIONS = {
     "Probe.run": "a measurement: it sends test packets and changes no state",
     "Wait.node_ready": "a wait: it only reads",
     "Wait.pods_settled": "a wait: it only reads",
+    "Wait.pods_ready": "a wait: it only reads",
     "Wait.new_boot": "a wait: it only reads",
     "Wait.until": "a wait: it calls only the function of the caller",
     "Image.extract": "it reads a registry and writes local files only",

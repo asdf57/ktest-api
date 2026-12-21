@@ -424,6 +424,8 @@ TABLE: tuple[Target, ...] = (
     Target(Kubernetes, "log_lines", "namespace", "ns", lambda e, v: list(e.platform.k8s.log_lines(v, "p"))),
     Target(Kubernetes, "log_lines", "pod", "web", lambda e, v: list(e.platform.k8s.log_lines("ns", v))),
     Target(Kubernetes, "log_lines", "container", "app", lambda e, v: list(e.platform.k8s.log_lines("ns", "p", v))),
+    Target(Kubernetes, "pod", "namespace", "ns", lambda e, v: e.platform.k8s.pod(v, "web")),
+    Target(Kubernetes, "pod", "name", "web", lambda e, v: e.platform.k8s.pod("ns", v)),
     Target(Kubernetes, "pods", "namespace", "ns", lambda e, v: e.platform.k8s.pods(v)),
     Target(Kubernetes, "pods", "label_selector", "app=web", lambda e, v: e.platform.k8s.pods(label_selector=v)),
     Target(Kubernetes, "pods", "node", "w1", lambda e, v: e.platform.k8s.pods(node=v)),
@@ -541,6 +543,18 @@ TABLE: tuple[Target, ...] = (
         "namespace",
         "ns",
         lambda e, v: e.platform.wait.pods_settled("w1", v, timeout=0, interval=0.01, check=False),
+    ),
+    Target(Wait, "pods_ready", "namespace", "ns", lambda e, v: e.platform.wait.pods_ready(v, timeout=0, interval=0.01)),
+    Target(
+        Wait,
+        "pods_ready",
+        "label_selector",
+        "app=web",
+        lambda e, v: e.platform.wait.pods_ready(label_selector=v, timeout=0, interval=0.01),
+    ),
+    Target(Wait, "pods_ready", "node", "w1", lambda e, v: e.platform.wait.pods_ready(node=v, timeout=0, interval=0.01)),
+    Target(
+        Wait, "pods_ready", "name", "web", lambda e, v: e.platform.wait.pods_ready(name=v, timeout=0, interval=0.01)
     ),
     Target(
         Wait, "new_boot", "node", "w1", lambda e, v: e.platform.wait.new_boot(v, "boot-1", timeout=0, interval=0.01)

@@ -1164,6 +1164,25 @@ class Kubernetes:
         )
         return self._api.list(Deadline(), opts)
 
+    def pod(self, namespace: str, name: str, raw: bool = False) -> Pod | None:
+        """One pod, by its namespace and its name.
+        raw=True: .raw holds the API object. Else .raw is None.
+
+        Returns:
+            The Pod, or None if it does not exist or its namespace does not exist.
+
+        Raises:
+            Refused: Limits.kinds does not have the kind. Nothing is sent.
+            InvalidValue: the namespace or the name has a wrong form.
+            TypeError: the namespace or the name is not a str.
+            KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
+            Unreachable: the API does not answer.
+            WaitTimeout: the API does not answer in 60 s."""
+        _values.namespace(namespace)
+        obj = self.get("v1", "Pod", name, namespace=namespace)
+        return Pod.from_raw(obj, raw) if obj is not None else None
+
     def pods(
         self,
         namespace: str | None = None,

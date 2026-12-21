@@ -185,7 +185,7 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 
 ## Kubernetes
 
-`api.k8s` has these calls: `version`, `apply`, `get`, `list`, `pods`, `running_pods`, `logs`,
+`api.k8s` has these calls: `version`, `apply`, `get`, `list`, `pod`, `pods`, `running_pods`, `logs`,
 `log_lines`, `namespace`, `label`, `annotate`, `patch`, `delete`, `scale`, `rollout_restart`, `cordon`,
 `uncordon`, `node`, `nodes`, `usage`, `kubelet_config`, `health`, `service_endpoints`, `workload`, `workloads`, `events`.
 
@@ -254,6 +254,12 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 
 `api.k8s.pods(node=node)` gives the pods on a node.
 
+`api.k8s.pod(namespace, name)` gives one pod as a `Pod`.
+
+- It returns `None` if the pod or its namespace does not exist.
+- With `raw=True`, `.raw` has the API object.
+- `api.k8s.get("v1", "Pod", name, namespace)` stays: it gives the object as a dict.
+
 `api.k8s.cordon(node)` and `uncordon(node)` return a `Handle`.
 
 `api.k8s.logs(namespace, pod, container=None, tail=None, previous=False, max_bytes=None)` gives the
@@ -292,7 +298,7 @@ The other typed questions of `api.k8s`:
 
 ## Pods
 
-A `Pod` comes from `api.k8s.pods(...)` or `running_pods(...)`.
+A `Pod` comes from `api.k8s.pod(...)`, `pods(...)` or `running_pods(...)`.
 Its fields: `name`, `namespace`, `uid`, `node`, `phase`, `state`, `ready`, `restarts`, `deleting`,
 `ips` (the IP addresses from `status.podIPs`, IPv4 and IPv6) and `raw` (the full object).
 
@@ -329,9 +335,24 @@ A `Pod` is data: it has no link to the nodes.
 
 ## Waits
 
-`api.wait` has `node_ready`, `pods_settled`, `new_boot` and `until`.
+`api.wait` has `node_ready`, `pods_settled`, `pods_ready`, `new_boot` and `until`.
 
 - A long wait writes a "still waiting" line each 60 seconds.
+
+`api.wait.pods_ready(namespace, label_selector, node, name, min_count=0, timeout="10m", interval="5s")` waits
+until the pods are ready.
+
+- The filters are those of `api.k8s.pods()`. `namespace=None` selects all namespaces.
+- Each `interval`, the wait reads a new list of the pods.
+- The wait ends when at least `min_count` pods match and each pod that matches is ready.
+  A pod is ready when each of its containers is ready (`Pod.ready`).
+- With `min_count=0`, no match is a success.
+- An API error does not stop the wait. It goes into the state as `{"error": ...}`.
+- The state has `counts` (the pods in each state), `summary`, `ready`, `not_ready` and `pods` (the count).
+- `not_ready` has at most 20 pods: `namespace`, `name`, `state`, and `not_ready` (the containers that are not ready).
+- The "still waiting" line shows the summary, for example `1 of 2 ready (min_count 2) Running=2`.
+- `min_count` less than 0 raises `InvalidValue`.
+- `api.k8s.pods()` and `api.wait.until()` stay: use them for another condition.
 - `until(..., status=fn)` adds the return value of `fn()` to the line.
 - `until(..., report_every="5s")` writes the line more frequently.
 

@@ -229,6 +229,7 @@ CASES: dict[str, RawCase] = {
     "Workload.from_raw": RawCase(lambda e, raw: Workload.from_raw(DEPLOY, raw), {}, DEPLOY),
     "Event.from_raw": RawCase(lambda e, raw: Event.from_raw(EVENT, raw), {}, EVENT),
     "Pod.from_raw": RawCase(lambda e, raw: Pod.from_raw(POD_OBJ, raw), {}, POD_OBJ),
+    "Kubernetes.pod": RawCase(lambda e, raw: e.p.k8s.pod("n", "a", raw=raw), k8s(get=POD_OBJ), POD_OBJ),
     "Kubernetes.pods": RawCase(lambda e, raw: e.p.k8s.pods("n", raw=raw), k8s([POD_OBJ]), POD_OBJ),
     "Kubernetes.running_pods": RawCase(
         lambda e, raw: e.p.k8s.running_pods("n", raw=raw),

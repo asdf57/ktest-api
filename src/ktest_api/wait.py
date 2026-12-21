@@ -5,13 +5,14 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from ._kube import count_states, format_counts, pod_states
 from ._util import PROGRESS_EVERY, Duration, name_of, progress_line, seconds
-from .errors import JSONError, KubeError, Unreachable, WaitTimeout
-from .kubernetes import K8sNode
+from .errors import InvalidValue, JSONError, KubeError, Unreachable, WaitTimeout
+from .kubernetes import K8sNode, Pod
 from .result import WaitResult
 
 if TYPE_CHECKING:
@@ -141,6 +142,67 @@ class Wait:
             time.sleep(step)
         return self._finish(f"pods settled on {name}", result, check)
 
+    def pods_ready(
+        self,
+        namespace: str | None = None,
+        label_selector: str | None = None,
+        node: "Node | str | None" = None,
+        name: str | None = None,
+        min_count: int = 0,
+        timeout: Duration = "10m",
+        interval: Duration = "5s",
+        check: bool = True,
+    ) -> WaitResult:
+        """Wait until at least min_count pods match and each pod that matches is ready (Pod.ready: each
+        container is ready). The filters are those of k8s.pods(). Each `interval`, the wait reads a new list
+        of the pods. An API error (KubeError, JSONError, Unreachable, WaitTimeout) does not stop the wait: it
+        goes into the state. With min_count 0, no match is a success.
+
+        Returns:
+            A true WaitResult when the pods are ready. Its state has counts, summary, ready, not_ready (at
+            most 20) and pods. With check=False, a false WaitResult if the time runs out; its state is the
+            last state, or {"error": ...} with the last API error.
+
+        Raises:
+            WaitTimeout: the time runs out (check=True).
+            InvalidValue: min_count is less than 0, `timeout` or `interval` is not a duration, the namespace
+                has a wrong form, or `name` is not a valid regexp.
+            TypeError: the node is not a Node or a str, or the namespace or the label selector is not a str."""
+        if min_count < 0:
+            raise InvalidValue(f"min_count {min_count}: give 0 or more")
+        limit, step = seconds(timeout), seconds(interval)
+        what = _pods_ready_what(namespace, label_selector, node, name)
+        start = reported = time.monotonic()
+        while True:
+            state: dict[str, Any] = {}
+            try:
+                pods = self._k8s.pods(namespace, label_selector, node, name)
+            except API_DOWN as e:
+                state["error"] = str(e)
+            else:
+                not_ready = [p for p in pods if not p.ready]
+                counts = dict(Counter(p.state for p in pods))
+                ready = len(pods) - len(not_ready)
+                state.update(
+                    counts=counts,
+                    summary=f"{ready} of {len(pods)} ready (min_count {min_count}) {format_counts(counts)}".strip(),
+                    ready=ready,
+                    not_ready=[_not_ready_row(p) for p in not_ready[:20]],
+                    pods=len(pods),
+                )
+                if len(pods) >= min_count and not not_ready:
+                    result = WaitResult(True, time.monotonic() - start, state)
+                    break
+            if time.monotonic() - reported >= PROGRESS_EVERY:
+                reported = time.monotonic()
+                status = state.get("summary") or state.get("error")
+                log.info(progress_line(what, reported - start, limit, status))
+            if time.monotonic() - start > limit:
+                result = WaitResult(False, time.monotonic() - start, state)
+                break
+            time.sleep(step)
+        return self._finish(what, result, check)
+
     def new_boot(
         self,
         node: "Node | str",
@@ -252,3 +314,21 @@ class Wait:
                 return None
             stop.wait(step)
         return None
+
+
+def _pods_ready_what(
+    namespace: str | None, label_selector: str | None, node: "Node | str | None", name: str | None
+) -> str:
+    """Returns the name of a pods_ready() wait for the log and for WaitTimeout, with the filters that the
+    caller gives, for example "pods ready (namespace=web, label_selector=app=web)". Raises TypeError if the
+    node is not a Node or a str."""
+    filters = {"namespace": namespace, "label_selector": label_selector, "node": node, "name": name}
+    given = [f"{k}={name_of(v) if k == 'node' else v}" for k, v in filters.items() if v]
+    return f"pods ready ({', '.join(given)})" if given else "pods ready"
+
+
+def _not_ready_row(pod: Pod) -> dict[str, Any]:
+    """Returns a pod that is not ready, for the state of a wait: its namespace, its name, its state and the
+    names of its containers that are not ready. Raises nothing."""
+    containers = [c.name for c in pod.containers if not c.init and not c.ready]
+    return {"namespace": pod.namespace, "name": pod.name, "state": pod.state, "not_ready": containers}

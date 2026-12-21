@@ -55,7 +55,7 @@ An object that does not exist gives `NotFound`.
 
 - It is the one form that returns the result in place of an exception.
 - These calls have it: `node.run()`, `netns.run()`, `cri.exec()`, `wait.node_ready()`,
-  `wait.pods_settled()` and `wait.until()`.
+  `wait.pods_settled()`, `wait.pods_ready()` and `wait.until()`.
 
 ## None or NotFound
 
