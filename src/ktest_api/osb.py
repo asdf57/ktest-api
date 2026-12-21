@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ktest_api import Duration, JSONError, Node, NotFound, OsbError, WaitResult, WaitTimeout, _http, _values, seconds
-from ktest_api._util import raw_data
+from ktest_api._util import output_state, raw_data
 from ktest_api.limits import refuse_write
 
 
@@ -110,7 +110,8 @@ class Osb:
                 CA, or the script cannot start or fails.
             JSONError: the answer is not a JSON object, or the entry has no lom.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 30 s, or the script does not end in `timeout`.
+            WaitTimeout: the API does not answer in 30 s, or the script does not end in `timeout`. The state of
+                the script timeout is the end of its output, as output_state() gives it.
             Refused: Limits.read_only of the node is True (the first check after the type of the node: the
                 limits are on the node). No request goes out, and the script does not run."""
         refuse_write(_values.instance(node, Node, "node").limits, node.name, "cold_boot()")
@@ -122,8 +123,9 @@ class Osb:
         try:
             done = subprocess.run(cmd, capture_output=True, text=True, timeout=limit, check=False)
         except subprocess.TimeoutExpired as e:
+            state = output_state(e.stdout, e.stderr)
             raise WaitTimeout(
-                f"cold boot of {node.name}: the end of {shlex.join(cmd)}", WaitResult(False, limit, None)
+                f"cold boot of {node.name}: the end of {shlex.join(cmd)}", WaitResult(False, limit, state)
             ) from e
         except OSError as e:
             raise OsbError(f"cold boot of {node.name}: {shlex.join(cmd)}: {e}") from e

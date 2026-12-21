@@ -39,7 +39,8 @@ def errors(what: str, timeout: float, refused: Callable[[str, int], Error]) -> G
             and at most 300 characters of the body.
         The error of refused() with the code 0: the answer has a wrong form, for example a bad content
             encoding or too many redirects.
-        WaitTimeout: an answer or a part of it does not come in `timeout`.
+        WaitTimeout: an answer or a part of it does not come in `timeout`. Its result has the elapsed
+            seconds `timeout` and the state: the text of the cause, as the Kubernetes client gives it.
         Unreachable: the connection fails or breaks (connection, DNS, TLS, protocol)."""
     try:
         yield

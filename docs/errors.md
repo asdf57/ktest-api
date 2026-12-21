@@ -167,6 +167,21 @@ The list is `ktest_api._ssh.NOISE_PATTERNS`.
 
 `except ktest_api.Error` catches each failure of ktest-api and nothing else.
 
+### The state of a WaitTimeout
+
+`WaitTimeout.result` is a `WaitResult`.
+Its `state` is always the last state that the call saw:
+
+| The call | The state |
+|---|---|
+| `wait.node_ready()`, `wait.new_boot()` | `ready`, `boot_id` and `unschedulable` of the node, or the text of the last API error |
+| `wait.pods_settled()`, `wait.pods_ready()` | the counts and the pods of the last list, or `{"error": ...}` with the last API error |
+| `wait.until()` | the last value of `status()` if the call gives `status`, else the last value of `fn()` |
+| `node.reboot()` | `boot_id` (the old boot ID) and `down_seen` (the node was down at one time) |
+| a node command, `Osb.cold_boot()`, `ansible-inventory` | `{"stdout": ..., "stderr": ...}`: the last 500 characters of each stream |
+| a request of the Kubernetes client or of an HTTP client | the text of the cause, or `None` if the deadline ended before the request |
+| `k8s.delete(wait=...)` | `"present"`: the object is still there |
+
 `Error` is also raised for a local file or directory that ktest-api cannot write.
 Examples: `node.pull()`, `extract()` and the directory of `share_connections`.
 

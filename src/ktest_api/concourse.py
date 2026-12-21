@@ -32,7 +32,7 @@ from typing import Any
 import httpx
 
 from ktest_api import ConcourseError, InvalidValue, Items, JSONError, _http, _values
-from ktest_api._json import field_int
+from ktest_api._json import field_dict, field_int
 from ktest_api._util import Duration, raw_data, seconds
 
 # The client ID and secret of fly. Concourse accepts them for the password grant. They are public.
@@ -277,8 +277,9 @@ def _log_payloads(events: httpx.Response, timeout: float) -> Generator[str, None
     """Yields the payloads of the log events of a server-sent event stream, up to the end event or the
     end of the stream. A payload is a part of the log: it can have many lines, or a part of one line.
     It closes the stream at the end, or when the caller stops the loop. Returns nothing at the end.
-    Raises JSONError if the data of an event is not JSON; WaitTimeout if a read runs out of time;
-    Unreachable if the connection breaks; ConcourseError if the stream has a wrong form."""
+    Raises JSONError if the data of an event is not a JSON object, or a log event has no payload; WaitTimeout
+    if a read runs out of time; Unreachable if the connection breaks; ConcourseError if the stream has a wrong
+    form."""
     event = ""
     with contextlib.closing(events), _http.errors("concourse: the log stream", timeout, ConcourseError):
         for line in events.iter_lines():
@@ -287,9 +288,22 @@ def _log_payloads(events: httpx.Response, timeout: float) -> Generator[str, None
                 if event == "end":
                     return
             elif line.startswith("data:") and event == "event":
-                data = _json(line[5:], "concourse: an event of the log stream")
-                if isinstance(data, dict) and data.get("event") == "log":
-                    yield str((data.get("data") or {}).get("payload") or "")
+                yield from _log_payload(_json(line[5:], "concourse: an event of the log stream"))
+
+
+def _log_payload(data: Any) -> list[str]:
+    """Returns the payload of one event of the log stream as a list: [payload] for a log event, [] for another
+    event. Raises JSONError if the event is not an object, or a log event has no data object with a str
+    payload."""
+    what = "concourse: an event of the log stream"
+    if not isinstance(data, dict):
+        raise JSONError(f"{what}: not a JSON object: {str(data)[:200]!r}")
+    if data.get("event") != "log":
+        return []
+    payload = field_dict(data, what, "data").get("payload")
+    if not isinstance(payload, str):
+        raise JSONError(f"{what}: a log event has no payload: {str(data)[:200]!r}")
+    return [payload]
 
 
 class LogLines:

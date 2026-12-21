@@ -194,6 +194,17 @@ class RegistryTest(unittest.TestCase):
         with self.assertRaisesRegex(RegistryError, "the layer has the digest"):
             Image(f"{self.host}/demo/bad:v1").file("/f")
 
+    def test_a_manifest_without_layers_is_a_registry_error(self) -> None:
+        for layers in (None, "x", ["x"]):
+            manifest = json.dumps({"mediaType": "application/vnd.oci.image.manifest.v1+json", "layers": layers})
+            if layers is None:
+                manifest = json.dumps({"mediaType": "application/vnd.oci.image.manifest.v1+json"})
+            body = manifest.encode()
+            self.registry.paths["/v2/demo/bare/manifests/v1"] = ("application/vnd.oci.image.manifest.v1+json", body)
+            image = Image(f"{self.host}/demo/bare:v1")
+            with self.subTest(layers=layers), self.assertRaisesRegex(RegistryError, "no list of layers"):
+                image.file("/bin/tool")  # the old code returned None: "no such file"
+
 
 class ReferenceTest(unittest.TestCase):
     def test_names(self) -> None:

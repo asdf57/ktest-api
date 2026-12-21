@@ -75,6 +75,19 @@ def node_selector(node: "Node | str") -> str:
     return f"spec.nodeName={_values.node_name(name_of(node))}"
 
 
+def output_state(stdout: str | bytes | None, stderr: str | bytes | None) -> dict[str, str]:
+    """The state of a WaitTimeout of a command that runs out of time: the end of what it wrote, in the form of
+    the SSH client.
+
+    Returns:
+        {"stdout": ..., "stderr": ...}: the last 500 characters of each stream ("" for no output).
+
+    Raises:
+        Nothing."""
+    texts = [s.decode(errors="replace") if isinstance(s, bytes) else s or "" for s in (stdout, stderr)]
+    return {"stdout": texts[0][-500:], "stderr": texts[1][-500:]}
+
+
 def setting(value: str | None, env: str) -> str | None:
     """Returns the value of a constructor keyword, else the environment variable env, else None. An empty
     value counts as no value. Raises nothing."""

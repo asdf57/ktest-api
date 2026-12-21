@@ -7,6 +7,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._util import output_state
 from .errors import AnsibleError, JSONError, WaitTimeout
 from .result import WaitResult
 
@@ -135,7 +136,8 @@ def list_inventory(inventory: str, binary: str = "", cwd: str | None = None, exp
     except OSError as e:
         raise AnsibleError(f"{binary}: {e}") from e
     except subprocess.TimeoutExpired as e:
-        raise WaitTimeout(f"the end of {binary} -i {inventory}", WaitResult(False, 300.0, None)) from e
+        state = output_state(e.stdout, e.stderr)
+        raise WaitTimeout(f"the end of {binary} -i {inventory}", WaitResult(False, 300.0, state)) from e
     if proc.returncode != 0:
         cause = proc.stderr.decode(errors="replace").strip() or f"exit code {proc.returncode}"
         raise AnsibleError(f"ansible-inventory -i {inventory}: {cause}")

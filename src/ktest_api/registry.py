@@ -105,8 +105,8 @@ class Image:
             RegistryError: one of these:
                 - The registry refuses the image, the manifest, a layer or the token (.code).
                 - The image has no manifest for the platform.
-                - The data is not correct: a wrong digest, a manifest that is not a JSON object, or a layer
-                  that is not a tar or is zstd.
+                - The data is not correct: a wrong digest, a manifest that is not a JSON object or has no
+                  list of layers, or a layer that is not a tar or is zstd.
             Unreachable: the registry does not answer, or the connection breaks.
             WaitTimeout: the registry does not answer in time."""
         return self._manifest[0]
@@ -125,8 +125,8 @@ class Image:
             RegistryError: one of these:
                 - The registry refuses the image, the manifest, a layer or the token (.code).
                 - The image has no manifest for the platform.
-                - The data is not correct: a wrong digest, a manifest that is not a JSON object, or a layer
-                  that is not a tar or is zstd.
+                - The data is not correct: a wrong digest, a manifest that is not a JSON object or has no
+                  list of layers, or a layer that is not a tar or is zstd.
             Unreachable: the registry does not answer, or the connection breaks.
             WaitTimeout: the registry does not answer in time.
             TypeError: the path is not a str. Nothing is read."""
@@ -145,8 +145,8 @@ class Image:
             RegistryError: one of these:
                 - The registry refuses the image, the manifest, a layer or the token (.code).
                 - The image has no manifest for the platform.
-                - The data is not correct: a wrong digest, a manifest that is not a JSON object, or a layer
-                  that is not a tar or is zstd.
+                - The data is not correct: a wrong digest, a manifest that is not a JSON object or has no
+                  list of layers, or a layer that is not a tar or is zstd.
             Unreachable: the registry does not answer, or the connection breaks.
             WaitTimeout: the registry does not answer in time.
             Error: Python cannot write dest."""
@@ -168,10 +168,14 @@ class Image:
     def _manifest(self) -> tuple[str, dict[str, Any]]:
         """Returns the digest and the manifest for the platform. For an index, it reads the manifest of the
         platform. The value is kept after the first success. Raises NotFound, RegistryError, Unreachable
-        and WaitTimeout as _get_manifest and _select do."""
+        and WaitTimeout as _get_manifest and _select do, and RegistryError if the manifest has no list of
+        layers."""
         digest, manifest = self._get_manifest(self.ref.reference)
         if manifest.get("mediaType") in _INDEXES or "manifests" in manifest:
             digest, manifest = self._get_manifest(self._select(manifest))
+        layers = manifest.get("layers")
+        if not isinstance(layers, list) or not all(isinstance(layer, dict) for layer in layers):
+            raise RegistryError(f"{self.name}: the manifest has no list of layers: {str(layers)[:100]!r}", self.name)
         return digest, manifest
 
     def _get_manifest(self, reference: str) -> tuple[str, dict[str, Any]]:
@@ -225,7 +229,7 @@ class Image:
 
         Raises NotFound, RegistryError, Unreachable or WaitTimeout as _manifest and _search do."""
         path = posixpath.normpath("/" + path).lstrip("/")
-        layers = items(self._manifest[1], "layers")
+        layers = self._manifest[1].get("layers", [])
         for _ in range(_MAX_LINKS):
             found, target = None, None
             for layer in reversed(layers):

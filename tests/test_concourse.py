@@ -7,7 +7,7 @@ from typing import override
 
 import httpx
 
-from ktest_api import Unreachable
+from ktest_api import JSONError, Unreachable
 from ktest_api.concourse import LogLines
 
 
@@ -78,3 +78,15 @@ class ConcourseTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EventFormTest(unittest.TestCase):
+    def test_an_event_of_a_wrong_form_is_json_error(self) -> None:
+        for data in ('{"event": "log", "data": "x"}', '"x"', '{"event": "log", "data": {"payload": 5}}'):
+            body = f"event: event\ndata: {data}\n\nevent: end\ndata: \n\n"
+            with self.subTest(data=data), self.assertRaises(JSONError):
+                list(LogLines(stream(body), 5))
+
+    def test_another_event_has_no_payload(self) -> None:
+        body = 'event: event\ndata: {"event": "status", "data": {}}\n\n' + event("a\n") + "event: end\ndata: \n\n"
+        self.assertEqual(list(LogLines(stream(body), 5)), ["a"])

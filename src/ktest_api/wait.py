@@ -236,33 +236,38 @@ class Wait:
             True when the boot ID changes. False if `stopping` is set first.
 
         Raises:
-            WaitTimeout: the time runs out.
+            WaitTimeout: the time runs out. Its state is the last state, as in node_ready(): ready, boot_id
+                and unschedulable of the node, or the text of the last API error.
             InvalidValue: `timeout` or `interval` is not a duration, or the node name is not a DNS subdomain.
             TypeError: the node is not a Node or a str, or old_boot_id is not a str.
             Refused: Limits.kinds does not have the kind Node. The wait stops at once."""
         name = _values.node_name(name_of(node))
         _values.text(old_boot_id, "old_boot_id")
+        seen: dict[str, Any] = {"state": None}
         return (
             self.until(
-                lambda: self._boot_changed(name, old_boot_id),
+                lambda: self._boot_changed(name, old_boot_id, seen),
                 timeout=timeout,
                 interval=interval,
                 what=f"{name} new boot in the API",
                 stopping=stopping,
+                status=lambda: seen["state"],
             )
             is not None
         )
 
-    def _boot_changed(self, node: "Node | str", old_boot_id: str) -> bool:
+    def _boot_changed(self, name: str, old_boot_id: str, seen: dict[str, Any]) -> bool:
         """Returns True if the API reports a boot ID that is not empty and not old_boot_id. An API error
-        (KubeError, JSONError, Unreachable, WaitTimeout) or no node in the API returns False. Raises
-        InvalidValue if the node name has a wrong form."""
+        (KubeError, JSONError, Unreachable, WaitTimeout) or no node in the API returns False. It puts the state
+        that it saw in seen["state"]: the fields of K8sNode.to_json(), or the text of the API error. Raises
+        Refused if Limits.kinds does not have the kind Node."""
         try:
-            status = self._k8s.node(node)
-            current = status.boot_id if status is not None else ""
-        except API_DOWN:
+            st = self._k8s.node(name) or K8sNode.from_raw({})
+        except API_DOWN as e:
+            seen["state"] = str(e)
             return False  # the API can be unreachable while the node reboots
-        return bool(current) and current != old_boot_id
+        seen["state"] = st.to_json()
+        return bool(st.boot_id) and st.boot_id != old_boot_id
 
     @overload
     def until(
@@ -314,7 +319,8 @@ class Wait:
 
         Raises:
             WaitTimeout: the time runs out (check=True). Its result has ok False, the elapsed seconds and
-                the state None.
+                the last state: the value of status() if status is given, else the last value of fn() (a
+                false value, for example None).
             InvalidValue: `timeout`, `interval` or `report_every` is not a duration, or it is negative.
             TypeError: `timeout`, `interval` or `report_every` is not a str, an int or a float, fn is not a
                 function, status is not a function or None, `what` is not a str, check is not a bool, or
@@ -340,7 +346,8 @@ class Wait:
                 log.info(progress_line(what, elapsed, limit, status() if status else None))
             if elapsed > limit:
                 if check:
-                    raise WaitTimeout(what, WaitResult(ok=False, elapsed=elapsed, state=None))
+                    state = status() if status else value
+                    raise WaitTimeout(what, WaitResult(ok=False, elapsed=elapsed, state=state))
                 return None
             stop.wait(step)
         return None
