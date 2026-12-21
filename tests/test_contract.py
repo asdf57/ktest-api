@@ -1096,6 +1096,22 @@ CONTRACT: dict[str, Entry] = {
         ),
         bad=Case(lambda e: w1(e).systemd.unit("kube*"), expect=InvalidValue),
     ),
+    "Systemd.restart": Entry(
+        "action",
+        missing=Case(
+            lambda e: w1(e).systemd.restart("nosuch"),
+            run({"systemctl restart": fails("Failed to restart nosuch.service: Unit nosuch.service not found.", 5)}),
+            NotFound,
+        ),
+        failure=Case(
+            lambda e: w1(e).systemd.restart("kubelet"),
+            run({"systemctl restart": fails("Job for kubelet.service failed because the control process exited.")}),
+            CommandFailed,
+        ),
+        bad=Case(lambda e: w1(e).systemd.restart("kube*"), expect=InvalidValue),
+        refused=Case(lambda e: w1(e).systemd.restart("kubelet"), expect=Refused),
+        static="systemctl restart gives no output to read: there is no wrong form",
+    ),
     "Systemd.unit_timeline": Entry(
         "question",
         missing=Case(

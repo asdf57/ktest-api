@@ -122,6 +122,7 @@ It refuses these actions:
 
 - the Kubernetes actions;
 - `node.reboot()`, `node.replace_file()`, `node.restore_file()` and `node.set_sysctl()`;
+- `node.systemd.restart()`;
 - the `node.cri` actions;
 - `Osb.cold_boot()` and `Ansible.play()`.
 

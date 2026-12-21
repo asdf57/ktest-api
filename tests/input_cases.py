@@ -388,6 +388,7 @@ TABLE: tuple[Target, ...] = (
         Systemd, "boot_timeline", "processes", "kubelet", lambda e, v: e.node.systemd.boot_timeline(processes=v), "list"
     ),
     Target(Systemd, "unit", "name", "kubelet.service", lambda e, v: e.node.systemd.unit(v)),
+    Target(Systemd, "restart", "name", "kubelet.service", lambda e, v: e.node.systemd.restart(v)),
     # Dpkg.
     Target(Dpkg, "packages", "pattern", "kube*", lambda e, v: e.node.dpkg.packages(v)),
     Target(Dpkg, "package", "name", "kubelet", lambda e, v: e.node.dpkg.package(v)),

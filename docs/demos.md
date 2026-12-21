@@ -90,6 +90,7 @@ These demos make a change that stays, or reboot a node:
 
 | Demo | Shows |
 |---|---|
+| `restart_unit.py` | a restart of the kubelet (`node.systemd.restart()`), then a wait until the node is Ready, and the error of a missing unit |
 | `label_nodes.py` | a change that stays: ktest-api does not undo it (`DRY_RUN` is `True` by default) |
 | `reboot.py` | one reboot, step by step |
 | `reboot_timeline.py` | a reboot and the recovery times |

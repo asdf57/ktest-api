@@ -173,6 +173,10 @@ A normal user can read these files. Some sysctls are the exception.
   - `systemctl show` sends only a fixed list of properties, also with raw=True.
     `Environment` is never among them, because it can hold a secret.
   - It reads as the SSH user.
+- `node.systemd.restart(name)`: an action. It runs `systemctl restart -- <name>` under sudo, and returns `None`.
+  - systemctl waits for the restart job: the stop and the start of the unit.
+  - `restart()` does not wait for more. A caller waits with `wait.node_ready()`, `wait.until()` or `unit()`.
+  - A unit that systemd does not have raises `NotFound`. A unit that does not start again raises `CommandFailed`.
 - `node.systemd.boot_timeline()`: the milestones of a boot.
 - `node.systemd.unit_timeline()`: each unit that started in this boot, in order, as
   `systemd-analyze plot`.

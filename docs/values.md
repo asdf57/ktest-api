@@ -8,7 +8,7 @@ It does this check before it runs a command.
 ktest-api checks these values:
 
 - systemd unit names, also globs (`journal.entries(units=...)`, `boot_timeline(units=...)`), and one unit name with no
-  glob (`systemd.unit(name)`);
+  glob (`systemd.unit(name)`, `systemd.restart(name)`);
 - sysctl names (`node.sysctl(names)`): `net.ipv4.ip_forward`, or `net/ipv4/conf/eth0.100/rp_filter` with `/`.
   A part is letters, digits, `_` and `-` (with `/`, also `.`), and never `.` or `..`.
   The file is always under `/proc/sys`;

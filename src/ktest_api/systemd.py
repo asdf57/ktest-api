@@ -1,4 +1,4 @@
-"""systemd on a node (node.systemd): the boot milestones and the start of each unit."""
+"""systemd on a node (node.systemd): the boot milestones, the start of each unit, and the restart of a unit."""
 
 from __future__ import annotations
 
@@ -7,14 +7,16 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from . import _values
-from ._stderr import path_not_there
+from ._stderr import NO_UNIT, path_not_there, says
 from ._util import raw_data
-from .errors import CommandFailed, InvalidValue, JSONError, Refused
+from .errors import CommandFailed, InvalidValue, JSONError, NotFound, Refused
+from .limits import refuse_write
 
 if TYPE_CHECKING:
     from .node import Node
 
 
+RESTART_SECONDS = 300  # systemd gives a stop and a start 90 s each by default; the restart job waits for both
 COMM_MAX = 15  # the kernel keeps at most 15 characters of a process name (comm); pgrep -x matches it
 
 
@@ -156,7 +158,7 @@ def _usec(value: str | None) -> float | None:
 
 
 class Systemd:
-    """systemd on a node (node.systemd): the boot milestones and the start of each unit."""
+    """systemd on a node (node.systemd): the boot milestones, the start of each unit, and the restart of a unit."""
 
     def __init__(self, node: Node) -> None:
         """Keep the node. It runs nothing. Raises nothing."""
@@ -317,6 +319,33 @@ class Systemd:
         if len(found) != 1:
             raise JSONError(f"{self._node.name}: systemctl show {name}: not one unit: {out[:200]!r}")
         return next(iter(found.values()))
+
+    def restart(self, name: str) -> None:
+        """Restart one systemd unit. It needs root: it runs the exact command `systemctl restart -- <name>`
+        under sudo. systemctl waits for the restart job of systemd: the stop and the start of the unit. It does
+        not wait for more, for example for the kubelet to be Ready. A caller that needs more waits with
+        `wait.until()`, `wait.node_ready()` or `unit()`. "kubelet" gives the unit "kubelet.service".
+
+        Returns:
+            None, when the restart job is done.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: the name is not a unit name, or it is a glob. Nothing runs.
+            TypeError: the name is not a str. Nothing runs.
+            NotFound: systemd has no such unit ("Unit ... not found").
+            CommandFailed: systemctl fails for another cause, for example the unit does not start again
+                ("Job for ... failed").
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: systemctl does not end in RESTART_SECONDS (300 s, at most Limits.max_seconds)."""
+        refuse_write(self._node.limits, self._node.name, "systemd.restart()")
+        _values.exact_unit_name(name)
+        cmd = ["systemctl", "restart", "--", name]
+        res = self._node.run(cmd, sudo=True, timeout=RESTART_SECONDS, check=False)
+        if not res.ok and says(res.rc, res.stderr, NO_UNIT):
+            raise NotFound(f"{self._node.name}: no systemd unit {name}: {res.stderr.strip()}")
+        if not res.ok:
+            raise CommandFailed(self._node.name, shlex.join(cmd), res)
 
     def unit_timeline(self, raw: bool = False) -> list[Unit]:
         """Every unit that started in the current boot, from the start of the boot to now, in the order of the
