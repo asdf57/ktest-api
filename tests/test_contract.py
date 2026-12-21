@@ -662,10 +662,10 @@ CONTRACT: dict[str, Entry] = {
         missing=Case(lambda e: e.p.k8s.events("n"), expect=[]),
         failure=Case(lambda e: e.p.k8s.events("n"), {"k8s_list": refused()}, StatusError),
     ),
-    "Shields.objects": Entry(
+    "Shields.shields": Entry(
         "question",
-        missing=Case(lambda e: Shields(e.p.k8s).objects(), expect=[]),
-        failure=Case(lambda e: Shields(e.p.k8s).objects(), {"k8s_list": refused()}, StatusError),
+        missing=Case(lambda e: Shields(e.p.k8s).shields(), expect=[]),
+        failure=Case(lambda e: Shields(e.p.k8s).shields(), {"k8s_list": refused()}, StatusError),
     ),
     "Shields.pods": Entry(
         "question",

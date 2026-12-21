@@ -259,7 +259,7 @@ CASES: dict[str, RawCase] = {
     "Kubernetes.workloads": RawCase(lambda e, raw: e.p.k8s.workloads("Deployment", raw=raw), k8s([DEPLOY]), DEPLOY),
     "Kubernetes.events": RawCase(lambda e, raw: e.p.k8s.events(raw=raw), k8s([EVENT]), EVENT),
     "Shield.from_raw": RawCase(lambda e, raw: Shield.from_raw(SHIELD, raw), {}, SHIELD),
-    "Shields.objects": RawCase(lambda e, raw: Shields(e.p.k8s).objects(raw=raw), k8s([SHIELD]), SHIELD),
+    "Shields.shields": RawCase(lambda e, raw: Shields(e.p.k8s).shields(raw=raw), k8s([SHIELD]), SHIELD),
     "Shields.pods": RawCase(lambda e, raw: Shields(e.p.k8s).pods(raw=raw), k8s([POD_OBJ]), POD_OBJ),
     # Network
     "NetNS.interfaces": RawCase(lambda e, raw: w1(e).netns.interfaces(raw=raw), run({"ip -j": ok(IP_ADDR)}), LINK),

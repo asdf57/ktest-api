@@ -5,7 +5,7 @@ status.protected to the same value.
     from ktest_api import shields
 
     s = shields.Shields(api.k8s)                   # api: a Platform; t.k8s in a ktest test
-    s.objects(namespace="a")                       # the Shield objects (Shield)
+    s.shields(namespace="a")                       # the Shield objects (Shield)
     s.pods()                                       # the controller pods (Pod)
     t.check(s.expect_all_protected(namespace="a"))
     t.wait.until(lambda: s.expect_all_protected(namespace="a"), timeout="1m")
@@ -99,7 +99,7 @@ class Shields:
         """Keep the Kubernetes client. The constructor sends no request. Raises nothing."""
         self.k8s = k8s
 
-    def objects(self, namespace: str | None = None, limit: int | None = None, raw: bool = False) -> Items[Shield]:
+    def shields(self, namespace: str | None = None, limit: int | None = None, raw: bool = False) -> Items[Shield]:
         """The Shield objects of the namespace (None: all namespaces). limit is as in k8s.list(): the API
         sends at most limit objects.
         raw=True: .raw holds the API object. Else .raw is None.
@@ -175,7 +175,7 @@ class Shields:
             Unreachable: the API does not answer.
             JSONError: the answer of the API is not JSON.
             WaitTimeout: the API does not answer in time."""
-        objs = self.objects(namespace)
+        objs = self.shields(namespace)
         bad = [o.name for o in objs if o.protected is not True]
         return Expectation(
             "all shields protected", bool(objs) and not bad, evidence={"shields": len(objs), "unprotected": bad}

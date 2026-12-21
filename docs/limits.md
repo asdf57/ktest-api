@@ -31,7 +31,7 @@ Each name has one meaning.
 
 | Name | Meaning | Calls |
 |------|---------|-------|
-| `limit` | the first N items that the source sends | `k8s.list()`, `pods()`, `running_pods()`, `nodes()`, `events()`, `workloads()`, `Shields.objects()`, `Shields.pods()` |
+| `limit` | the first N items that the source sends | `k8s.list()`, `pods()`, `running_pods()`, `nodes()`, `events()`, `workloads()`, `Shields.shields()`, `Shields.pods()` |
 | `tail` | the last (newest) N lines or entries | `k8s.logs()`, `node.cri.logs()`, `k8s.log_lines()`, `node.cri.log_lines()`, `node.journal.entries()`, `kernel_problems()`, `Concourse.build_log_tail()` |
 | `max_bytes` | at most N bytes | `k8s.logs()`, `node.cri.logs()`, `k8s.log_lines()`, `node.cri.log_lines()`, `node.file()`, `Concourse.build_log_lines()` |
 
