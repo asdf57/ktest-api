@@ -54,9 +54,17 @@ The effect on the argv:
 | `node.run(["bridge", "fdb"], sudo=True)` | `env -u LC_ALL LC_MESSAGES=C "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" sudo -n -- bridge fdb` |
 | `node.run("ps -e \| wc -l")` | `env -u LC_ALL LC_MESSAGES=C "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" sh -c 'ps -e \| wc -l'` |
 
+With `Limits(max_seconds=...)`, `timeout -k 2 <seconds>` comes after `env` and before `sudo`:
+
+| Call | The command that ssh sends |
+|------|----------------------------|
+| `node.run(["bridge", "fdb"], sudo=True)`, `max_seconds=30` | `env -u LC_ALL LC_MESSAGES=C "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" timeout -k 2 30.000 sudo -n -- bridge fdb` |
+
+See [Time](limits.md#time).
+
 A sudoers rule and the PATH:
 
-- `env` comes before `sudo`, not after it.
+- `env` and `timeout` come before `sudo`, not after it.
 - Thus the argv of sudo stays exact: `sudo -n -- <program> <arguments>`.
 - A sudoers rule for that exact command still matches.
 - sudo finds the program on this `PATH`, or on its `secure_path` if sudoers sets one.

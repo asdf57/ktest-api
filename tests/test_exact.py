@@ -33,13 +33,21 @@ COMMIT
 """
 
 
-def remote_command(cmd: str | list[str], sudo: bool) -> str:
+def remote_command(cmd: str | list[str], sudo: bool, max_seconds: float | None = None) -> str:
     """The command that ssh sends to the node for cmd."""
-    client = ssh.Client()
+    client = ssh.Client(max_seconds=max_seconds)
     done = Completed(0, b"", b"", 0.0, False)
     with mock.patch.object(client, "_ensure_master"), mock.patch.object(ssh, "run_command", return_value=done) as run:
         client.run(Deadline(), SiteNode("w1", address="10.0.0.1", user="ktest-ro"), cmd, sudo)
     return str(run.call_args.args[1][-1])
+
+
+def ended_on_node(rc: int, duration: float) -> ssh.Result:
+    """The result of `true` under max_seconds 1, when the node gives rc after duration seconds."""
+    client = ssh.Client(max_seconds=1)
+    done = Completed(rc, b"", b"", duration, False)
+    with mock.patch.object(client, "_ensure_master"), mock.patch.object(ssh, "run_command", return_value=done):
+        return client.run(Deadline(), SiteNode("w1", address="10.0.0.1", user="ktest-ro"), ["true"], True)
 
 
 # The stat file of a process whose name has a space: the start time (field 22) is 1234 clock ticks.
@@ -63,6 +71,31 @@ class ExactCommandTest(unittest.TestCase):
 
     def test_a_str_runs_in_sh(self) -> None:
         self.assertEqual(remote_command("ps -e | wc -l", sudo=True), PATH_PREFIX + "sudo -n sh -c 'ps -e | wc -l'")
+
+    def test_max_seconds_ends_the_command_on_the_node_before_sudo(self) -> None:
+        self.assertEqual(
+            remote_command(["iptables-save", "-t", "nat"], sudo=True, max_seconds=30),
+            PATH_PREFIX + "timeout -k 2 30.000 sudo -n -- iptables-save -t nat",
+        )
+        self.assertEqual(
+            remote_command("ps -e", sudo=False, max_seconds=2.5), PATH_PREFIX + "timeout -k 2 2.500 sh -c 'ps -e'"
+        )
+
+    def test_the_end_on_the_node_is_a_timeout(self) -> None:
+        with self.assertRaises(ktest_api.WaitTimeout):
+            ended_on_node(124, 1.0)
+        with self.assertRaises(ktest_api.WaitTimeout):
+            ended_on_node(137, 3.0)
+        with self.assertRaises(ktest_api.WaitTimeout):  # SIGKILL also stopped timeout: ssh gives 255
+            ended_on_node(255, 3.0)
+        with self.assertRaises(ktest_api.Unreachable):
+            ended_on_node(255, 0.5)
+        self.assertEqual(ended_on_node(124, 0.2).rc, 124)  # the command itself exits with 124
+
+    def test_a_nul_character_runs_nothing(self) -> None:
+        with mock.patch.object(ssh, "run_command") as run, self.assertRaises(InvalidValue):
+            ssh.Client().run(Deadline(), SiteNode("w1", address="10.0.0.1"), ["cat", "--", "a\x00b"], False)
+        run.assert_not_called()
 
     def test_the_path_has_the_sbin_directories(self) -> None:
         self.assertEqual(PATH_PREFIX, 'env -u LC_ALL LC_MESSAGES=C "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" ')

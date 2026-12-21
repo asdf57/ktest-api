@@ -558,17 +558,26 @@ class Node:
         SSH user. A file that only root can read (for example net.ipv4.tcp_fastopen_key) raises
         CommandFailed.
 
+        The Limits of Nodes apply:
+        - With allowed_file_paths, the file of each name must match a pattern, as in node.file(). The
+          check uses the text of the path only: /proc/sys has no symlinks.
+
         Returns:
             The value of each name, as the name was given. A value of more than one line has a newline between the
             lines. The value is None if the kernel has no such sysctl. No names give {}, and nothing runs.
 
         Raises:
             InvalidValue: a name has a wrong form. Nothing runs then.
+            Refused: the limits refuse the file of a name. Nothing runs then.
             CommandFailed: grep fails for another cause than a missing file, for example "Permission denied"
                 or "Is a directory" (the name of a group of sysctls).
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         paths = {name: _values.sysctl_path(name) for name in names}
+        for name, path in paths.items():
+            why = self.limits.path_refusal(path, "allowed_file_paths")
+            if why:
+                raise Refused(f"{self.name}: sysctl {name} ({path}): {why}")
         if not paths:
             return {}
         files = self._grep_files(sorted(set(paths.values())))
@@ -941,18 +950,19 @@ class Node:
         under sudo.
 
         The read is one of these exact commands (with sudo=True, after `sudo -n --`):
-        - Without max_bytes: `timeout -k 2 <timeout> cat -- <path>`.
-        - With max_bytes: `timeout -k 2 <timeout> head -c <max_bytes + 1> -- <path>`. The content has at
-          most max_bytes bytes. .truncated tells if the file is longer.
-        <timeout> has three decimals, for example 60.000. An exact sudoers rule for sudo=True matches only
-        one timeout value (and one max_bytes value).
-        timeout: the time for the read, at most Limits.max_seconds. `timeout` on the node ends a read that
-        blocks (a FIFO). `-k 2` is the time between SIGTERM and SIGKILL on the node.
+        - Without max_bytes: `cat -- <path>`.
+        - With max_bytes: `head -c <max_bytes + 1> -- <path>`. The content has at most max_bytes bytes.
+          .truncated tells if the file is longer.
+        `timeout -k 2 <timeout>` comes before the read, and before sudo. Thus the node ends a read that
+        blocks (a FIFO). <timeout> has three decimals, for example 60.000.
+        timeout: the time for the read, at most Limits.max_seconds.
 
         The Limits of Nodes apply:
         - With allowed_file_paths, the path must be absolute and normalized, and match a pattern. Then
           `realpath -e -- <path>` resolves the path on the node, and the real path must also match a
           pattern. Thus a symlink cannot lead to a path that the limits refuse.
+        - With allowed_file_paths, the read uses the real path. Thus a change of a symlink after the
+          check has no effect. FileContent.path is the given path.
 
         Returns:
             The FileContent, or None if the file does not exist: the stderr of the read (or of realpath)
@@ -969,14 +979,12 @@ class Node:
         assert limit_s is not None  # seconds() gives a float
         if max_bytes is not None and max_bytes < 1:
             raise InvalidValue(f"max_bytes {max_bytes}: give 1 or more")
-        if self._checked_path(path, "allowed_file_paths", sudo) is None:
+        target = self._checked_path(path, "allowed_file_paths", sudo)
+        if target is None:
             return None
         read = ["cat"] if max_bytes is None else ["head", "-c", str(max_bytes + 1)]
-        cmd = ["timeout", "-k", "2", f"{limit_s:.3f}", *read, "--", path]
-        # The node ends the read at limit_s. The local deadline is 5 s later, also over max_seconds.
-        res = self._ssh.run(Deadline(limit_s + 5), self._spec, cmd, sudo, grace=5)
-        if res.rc in (124, 137):  # timeout ended the read: 124 for TERM, 137 for KILL
-            raise WaitTimeout(f"{self.name}: the end of the read of {path}", WaitResult(False, res.duration, "blocked"))
+        cmd = [*read, "--", target]
+        res = self._ssh.run(Deadline(limit_s), self._spec, cmd, sudo, end_on_node=True)
         if res.rc == 0:
             data = res.raw_stdout
             size = max_bytes if max_bytes is not None else len(data)

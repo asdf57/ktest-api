@@ -38,9 +38,15 @@ class FakeSSH:
         self.fake = fake
 
     def run(
-        self, _deadline: Deadline, n: Any, cmd: str | list[str], sudo: bool, stdin: str | bytes = "", grace: float = 0
+        self,
+        _deadline: Deadline,
+        n: Any,
+        cmd: str | list[str],
+        sudo: bool,
+        stdin: str | bytes = "",
+        end_on_node: bool = False,
     ) -> SSHResult:
-        del grace  # the fake has no deadline
+        del end_on_node  # the fake has no deadline
         r = self.fake.handle("exec", Result(0, "", "", 0.0), node=n.name, cmd=cmd, sudo=sudo, stdin=stdin or None)
         return SSHResult(r.rc, r.stdout, r.stderr, r.duration, r.stdout.encode())
 

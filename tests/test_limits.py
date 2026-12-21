@@ -250,6 +250,7 @@ class FileLimitsTest(unittest.TestCase):
         (self.dir / "secret.txt").write_text("s")
         (self.outside / "x").write_text("outside")
         (self.dir / "link").symlink_to(self.outside / "x")
+        (self.dir / "inside-link").symlink_to(self.dir / "ok")
         os.mkfifo(self.dir / "fifo")
 
     def node(self, limits: Limits) -> Node:
@@ -313,17 +314,31 @@ class FileLimitsTest(unittest.TestCase):
 
     def test_the_node_ends_the_read_at_max_seconds(self) -> None:
         limits = Limits(allowed_file_paths=(f"{self.dir}/fifo",), max_seconds=1)
-        with self.assertRaisesRegex(WaitTimeout, "the end of the read of"):
+        started = time.monotonic()
+        with self.assertRaisesRegex(WaitTimeout, "timeout -k 2 1.000 cat --"):
             self.node(limits).file(f"{self.dir}/fifo", timeout=60)
+        self.assertLess(time.monotonic() - started, 5)  # the node ends it, not the local deadline (1 s + 5 s)
 
     def test_the_read_always_runs_in_timeout(self) -> None:
         node = self.node(Limits())
         with mock.patch.object(node._ssh, "run", wraps=node._ssh.run) as run:  # noqa: SLF001  # the test counts the SSH calls
             node.file(f"{self.dir}/ok")
             node.file(f"{self.dir}/ok", max_bytes=3)
-        sent = [c.args[2] for c in run.call_args_list]
-        self.assertEqual(sent[0], ["timeout", "-k", "2", "60.000", "cat", "--", f"{self.dir}/ok"])
-        self.assertEqual(sent[1], ["timeout", "-k", "2", "60.000", "head", "-c", "4", "--", f"{self.dir}/ok"])
+        sent = [(c.args[2], c.kwargs["end_on_node"]) for c in run.call_args_list]
+        self.assertEqual(sent[0], (["cat", "--", f"{self.dir}/ok"], True))
+        self.assertEqual(sent[1], (["head", "-c", "4", "--", f"{self.dir}/ok"], True))
+
+    def test_the_read_uses_the_checked_real_path(self) -> None:
+        node = self.node(Limits(allowed_file_paths=(f"{self.dir}/*",)))
+        with mock.patch.object(node._ssh, "run", wraps=node._ssh.run) as run:  # noqa: SLF001  # the test reads the argv
+            found = node.file(f"{self.dir}/inside-link")
+        assert found is not None
+        self.assertEqual(found.path, f"{self.dir}/inside-link")
+        self.assertEqual(run.call_args_list[-1].args[2], ["cat", "--", f"{self.dir}/ok"])
+
+    def test_a_nul_character_is_refused(self) -> None:
+        with self.assertRaisesRegex(Refused, "NUL"):
+            self.node(self.limits()).file(f"{self.dir}/ok\x00x")
 
     def test_without_limits_the_file_is_read_whole(self) -> None:
         node = self.node(Limits())
@@ -461,9 +476,9 @@ class MaxSecondsTest(unittest.TestCase):
         node = p.node("a")
         assert node is not None
         started = time.monotonic()
-        with self.assertRaises(WaitTimeout):
+        with self.assertRaisesRegex(WaitTimeout, "timeout -k 2 1.000 sleep 10"):
             node.run(["sleep", "10"], timeout=60)
-        self.assertLess(time.monotonic() - started, 5)
+        self.assertLess(time.monotonic() - started, 5)  # the node ends it, not the local deadline (1 s + 5 s)
 
     def test_the_deadline_of_a_request_is_capped(self) -> None:
         self.assertIsNone(Deadline().capped(None).remaining())

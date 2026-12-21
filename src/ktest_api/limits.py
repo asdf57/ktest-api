@@ -39,10 +39,12 @@ class Limits:
     allowed_file_paths: node.file() reads only a path that matches one of these patterns. Each pattern is
         an fnmatch glob: "*" also matches "/". The match is case-sensitive. None: no file limit. (): no file.
         node.pull() copies only a directory that matches, and only the files in it that match.
+        node.sysctl() reads only a sysctl whose file under /proc/sys matches.
     allowed_certificate_paths: node.certificate() reads only a path that matches one of these patterns. The
         patterns are as in allowed_file_paths. None: no certificate limit. (): no certificate.
     max_seconds: each node command and each Kubernetes request ends in at most this many seconds. The
-        timeout of a call is the smaller of its own timeout and max_seconds. It covers only the node
+        timeout of a call is the smaller of its own timeout and max_seconds. The node also ends each node
+        command: `timeout -k 2 <seconds>` comes before the command and before sudo. It covers only the node
         commands and the Kubernetes requests: not Concourse, Osb, Registry, Deb or Ansible.
 
     With a path limit, ktest-api also resolves the path on the node (realpath). The given path and the real
@@ -84,7 +86,8 @@ class Limits:
 
     def path_refusal(self, path: str, field: PathField) -> str | None:
         """Tell why a path limit refuses the path. field is the limit: "allowed_file_paths" (node.file(),
-        node.pull()) or "allowed_certificate_paths" (node.certificate()). It checks the text of the path only.
+        node.pull(), node.sysctl()) or "allowed_certificate_paths" (node.certificate()). It checks the text of
+        the path only. A path with a NUL character is refused.
 
         Returns:
             The reason as text, or None if the limit allows the path. Without the limit (None), each
@@ -95,6 +98,8 @@ class Limits:
         patterns = self.path_patterns(field)
         if patterns is None:
             return None
+        if "\x00" in path:
+            return f"the path has a NUL character ({field})"
         if not normalized(path):
             return f"give an absolute path without '.', '..' or '//' ({field})"
         if not any(fnmatch.fnmatchcase(path, p) for p in patterns):

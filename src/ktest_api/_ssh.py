@@ -10,7 +10,8 @@ from dataclasses import dataclass
 
 from ._inventory import Node
 from ._proc import Deadline, run_command
-from .errors import CommandFailed, JSONError, Unreachable, WaitTimeout
+from .errors import CommandFailed, InvalidValue, JSONError, Unreachable, WaitTimeout
+from .limits import at_most
 from .result import Result as CommandResult
 from .result import WaitResult
 
@@ -26,6 +27,10 @@ _KNOWN_HOSTS_LINE = re.compile(r"^Warning: Permanently added .* to the list of k
 # on its secure_path if sudoers sets one.
 PATH_PREFIX = 'env -u LC_ALL LC_MESSAGES=C "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" '
 
+# The seconds between the end of a command on the node (`timeout`) and the local deadline: the 2 seconds of
+# `timeout -k 2`, and time for ssh.
+NODE_GRACE = 5.0
+
 
 @dataclass
 class Result:
@@ -37,6 +42,22 @@ class Result:
     stderr: str
     duration: float
     raw_stdout: bytes = b""
+
+
+def node_end(deadline: Deadline, max_seconds: float | None, end_on_node: bool) -> float | None:
+    """The seconds after which the node ends a command (`timeout`): the time left of the deadline, at most
+    max_seconds. It is at least 0.001, because `timeout 0` does not end the command.
+
+    Returns:
+        The seconds, or None if the node does not end the command: max_seconds is None and end_on_node is
+        false, or there is no deadline and no max_seconds.
+
+    Raises:
+        Nothing."""
+    if max_seconds is None and not end_on_node:
+        return None
+    end = at_most(deadline.remaining(), max_seconds)
+    return None if end is None else max(end, 0.001)
 
 
 def quote(s: str) -> str:
@@ -69,25 +90,45 @@ class Client:
         self.control_dir = directory
 
     def run(
-        self, deadline: Deadline, n: Node, cmd: str | list[str], sudo: bool, stdin: str | bytes = "", grace: float = 0
+        self,
+        deadline: Deadline,
+        n: Node,
+        cmd: str | list[str],
+        sudo: bool,
+        stdin: str | bytes = "",
+        end_on_node: bool = False,
     ) -> Result:
         """Run cmd on the node, under sudo if sudo is true. A node with the user root needs no sudo.
         A str runs with sh -c. A list is an exact command: the program and its arguments, with no
         shell, so that a sudoers rule can allow exactly that command. PATH_PREFIX comes before each
         command: the PATH has the sbin directories.
 
+        The node also ends the command when max_seconds is set, or when end_on_node is true. Then
+        `timeout -k 2 <seconds>` comes before the command, and before `sudo`: thus the argv of sudo stays
+        exact. <seconds> is the time left of the deadline, at most max_seconds, with three decimals.
+        timeout sends SIGTERM, and sudo sends it on to its command. After 2 more seconds, timeout sends
+        SIGKILL. sudo cannot send SIGKILL on: a command under sudo that ignores SIGTERM continues. The local
+        deadline is NODE_GRACE seconds after the end on the node, so the node ends the command first.
+
         Returns the Result with the exit code of the command, also when it is not 0. The rc is -1 if a
         signal stopped the ssh client. Raises Unreachable if ssh does not reach the node, if the ssh
         program cannot start, or if the exit code is 255: ssh gives 255 for its own failure, and a
-        remote command with the exit code 255 looks the same. Raises WaitTimeout if the deadline ends
-        before the command: the command is killed. The deadline is at most max_seconds + grace: each
-        node command comes here, so this is the one cap of Limits.max_seconds for the nodes. grace is for
-        a command that ends itself on the node at max_seconds (`timeout`): the local end comes later."""
-        deadline = deadline.capped(None if self.max_seconds is None else self.max_seconds + grace)
+        remote command with the exit code 255 looks the same. Raises InvalidValue if cmd has a NUL
+        character: no program can get it. Nothing runs then. Raises WaitTimeout if the deadline ends
+        before the command: the command is killed. Raises WaitTimeout also if the node ended the command:
+        the exit code is 124, 137 or 255 and the command ran for the full time. Each node command comes here,
+        so this is the one cap of Limits.max_seconds for the nodes."""
+        if any("\x00" in part for part in ([cmd] if isinstance(cmd, str) else cmd)):
+            raise InvalidValue(f"{n.name}: the command has a NUL character")
+        end = node_end(deadline, self.max_seconds, end_on_node)
+        if end is not None:
+            deadline = Deadline(end + NODE_GRACE)
         exact = isinstance(cmd, list)
         remote = shlex.join(cmd) if isinstance(cmd, list) else "sh -c " + quote(cmd)
         if sudo and n.user != "root":
             remote = ("sudo -n -- " if exact else "sudo -n ") + remote
+        if end is not None:
+            remote = f"timeout -k 2 {end:.3f} " + remote
         remote = PATH_PREFIX + remote
         self._ensure_master(deadline, n)
         args = ["ssh", *self._args(n), "--", remote]
@@ -98,7 +139,10 @@ class Client:
             raise Unreachable(f"ssh {n.name}: {e}") from e
         stderr = _KNOWN_HOSTS_LINE.sub("", done.stderr.decode(errors="replace"))
         res = Result(done.rc, done.stdout.decode(errors="replace"), stderr, done.duration, done.stdout)
-        if done.killed:
+        # timeout exits with 124 after SIGTERM. After SIGKILL, it exits with 137, or SIGKILL also stops
+        # timeout itself: then ssh gives 255 (the remote command ended by a signal).
+        ended = end is not None and done.rc in (124, 137, 255) and done.duration >= end
+        if done.killed or ended:
             state = {"stdout": res.stdout[-500:], "stderr": res.stderr[-500:]}
             raise WaitTimeout(f"{n.name}: the end of `{remote[:200]}`", WaitResult(False, done.duration, state))
         if done.rc == 255:  # ssh did not reach the node. A remote command with exit code 255 gives the same error.

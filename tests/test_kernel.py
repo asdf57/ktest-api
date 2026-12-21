@@ -3,9 +3,9 @@
 from pathlib import Path
 from typing import Any, override
 
-from _fake import SDKTestCase
+from _fake import SDKTestCase, fake_platform
 
-from ktest_api import CommandFailed, InvalidValue, KernelModule, Result
+from ktest_api import CommandFailed, InvalidValue, KernelModule, Limits, Refused, Result
 from ktest_api._inventory import Node as SiteNode
 from ktest_api._values import sysctl_path
 
@@ -111,6 +111,17 @@ class KernelTest(SDKTestCase):
         self.answer("exec", answer("", "grep: /proc/sys/net/ipv4: Is a directory\n", 2))
         with self.assertRaises(CommandFailed):
             self.node_named("w1").sysctl(["net.ipv4"])
+
+    def test_the_file_limit_applies_to_sysctls(self) -> None:
+        self.answer("exec", answer("/proc/sys/net/ipv4/ip_forward:1\n"))
+        limits = Limits(allowed_file_paths=("/proc/sys/net/*", "/proc/sys/fs/[!b]*"))
+        node = fake_platform(self.fake, limits).node("w1")
+        assert node is not None
+        self.assertEqual(node.sysctl(["net.ipv4.ip_forward"]), {"net.ipv4.ip_forward": "1"})
+        for name in ("fs.binfmt_misc.status", "kernel.core_pattern", "fs/binfmt_misc/register"):
+            with self.assertRaises(Refused, msg=name):
+                node.sysctl(["net.ipv4.ip_forward", name])
+        self.assertEqual(len(self.sent()), 1)
 
     def test_no_names_run_nothing(self) -> None:
         self.assertEqual(self.node_named("w1").sysctl([]), {})

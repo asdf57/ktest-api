@@ -164,9 +164,9 @@ api = ktest_api.Platform(limits=limits)
 |-------|-------|--------|
 | `read_only` | each named write action; each Kubernetes request | Refuses each write action of Kubernetes, of a node and of Ansible (see [Read-only](#read-only)). Refuses each Kubernetes request other than GET, and a GET of `exec`, `attach`, `portforward` and `proxy` (except the stats summary of `k8s.usage()` and the configuration of `k8s.kubelet_config()`). |
 | `kinds` | each Kubernetes request for an object | Refuses each other kind. A pod log is of the kind `Pod`. |
-| `allowed_file_paths` | `node.file()`, `node.pull()` | Reads only a path that matches a pattern (see below). |
+| `allowed_file_paths` | `node.file()`, `node.pull()`, `node.sysctl()` | Reads only a path that matches a pattern (see below). |
 | `allowed_certificate_paths` | `node.certificate()` | Reads only a path that matches a pattern (see below). |
-| `max_seconds` | each node command (also `node.run()`), each Kubernetes request | The timeout is the smaller of the timeout of the call and `max_seconds`. |
+| `max_seconds` | each node command (also `node.run()`), each Kubernetes request | The timeout is the smaller of the timeout of the call and `max_seconds`. The node ends a node command at that time (`timeout`). |
 
 The constructor checks the values:
 
@@ -256,8 +256,17 @@ With `allowed_file_paths`, `node.file()` does these steps:
 2. The path must match a pattern.
 3. `realpath -e -- <path>` resolves the path on the node.
 4. The real path must also match a pattern. Thus a symlink cannot lead to a path that the limits refuse.
+5. cat or head reads the real path. Thus a change of a symlink after step 3 has no effect.
 
+A path with a NUL character is refused.
 If the path does not exist, `node.file()` returns `None`.
+
+`node.sysctl(names)` also obeys `allowed_file_paths`:
+
+- The file of each name under `/proc/sys` must match a pattern.
+- Example: `net.ipv4.ip_forward` is `/proc/sys/net/ipv4/ip_forward`.
+- The check uses the text of the path only: `/proc/sys` has no symlinks.
+- If a name does not match, `sysctl()` raises `Refused` and runs nothing.
 
 `node.pull(remote, local)` copies the files of a directory.
 With `allowed_file_paths`, it does these steps:
@@ -298,18 +307,31 @@ Example: `kubelet-client-current.pem` is a symlink to `kubelet-client-<date>.pem
 
 ## Time
 
-`node.file()` always wraps the read in `timeout` on the node:
+With `max_seconds`, the node also ends each node command.
+ktest-api puts `timeout -k 2 <seconds>` before the command:
+
+- `<seconds>` is the timeout of the call, at most `max_seconds`, with three decimals.
+- `timeout` comes before `sudo`. Thus the argv of sudo stays exact for a sudoers rule.
+- Example: `env ... timeout -k 2 30.000 sudo -n -- iptables-save -t nat`.
+- `timeout` sends SIGTERM. sudo sends it on to its command.
+- After 2 s, `timeout` sends SIGKILL to sudo.
+- sudo cannot send SIGKILL on. A command under sudo that ignores SIGTERM continues.
+- The local timeout is 5 s later. Thus the node ends the command first.
+- When the node ends the command, the call raises `WaitTimeout`.
+  ktest-api knows it from the exit code (124, 137, or 255 from ssh) and the duration.
+
+Without `max_seconds`, the node does not end a command.
+When the local timeout ends, ktest-api kills the local ssh client.
+The command can continue on the node.
+The readers of the output stop at most 2 s later, also if the SSH master holds the pipe open.
+
+`node.file()` always uses `timeout` on the node, also without `max_seconds`:
 
 - Without `max_bytes`: `timeout -k 2 <timeout> cat -- <path>`.
 - With `max_bytes`: `timeout -k 2 <timeout> head -c <max_bytes + 1> -- <path>`.
+- With `sudo=True`, `sudo -n --` comes after `timeout`.
 - `<timeout>` is the `timeout` of `node.file()`, at most `max_seconds`.
-- `-k 2` is the time between SIGTERM and SIGKILL on the node.
 - Thus the node ends a read that blocks, for example a FIFO.
-
-`max_seconds` caps the local timeout of the other node commands.
-ktest-api does not wrap them in `timeout` on the node.
-When the local timeout ends, ktest-api kills the local ssh client.
-The readers of the output stop at most 2 s later, also if the SSH master holds the pipe open.
 
 ## The line between ktest-api and a consumer
 
@@ -317,6 +339,7 @@ The readers of the output stop at most 2 s later, also if the SSH master holds t
 - The consumer decides which methods its users can call, and the size parameter of each call.
 
 On a node, only `max_seconds` applies to the other methods (for example `node.has_file()`).
+`node.sysctl()` also obeys `allowed_file_paths`.
 Each of them runs a fixed command.
 
 `python demos/limits.py` shows a client with limits.
