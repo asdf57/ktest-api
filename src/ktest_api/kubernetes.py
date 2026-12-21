@@ -937,8 +937,8 @@ class Kubernetes:
             The Health: ready, live and each check with its reason.
 
         Raises:
-            KubeError: the API refuses a call with a code other than 500 (a StatusError with .code), for
-                example 403.
+            KubeError: the API answers a call with a code that is not 2xx or 500 (a StatusError with .code),
+                for example 403. A 2xx code is healthy.
             JSONError: a check line has a wrong form.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 30 s (at most Limits.max_seconds)."""

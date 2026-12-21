@@ -488,15 +488,16 @@ class Client:
 
     def health(self, deadline: Deadline, endpoint: str) -> tuple[bool, str]:
         """Returns the answer of a health endpoint of the API server: GET /<endpoint>?verbose. The bool is
-        True for the code 200 and False for 500 (a check fails). The text has one line for each check.
-        Raises InvalidValue if endpoint is not "readyz" or "livez". Raises StatusError for another error
+        True for a 2xx code (healthy) and False for 500 (a check fails). The text has one line for each
+        check. Raises InvalidValue if endpoint is not "readyz" or "livez". Raises StatusError for another
         code, and Refused, Unreachable and WaitTimeout as request_bytes() does."""
         if endpoint not in HEALTH_ENDPOINTS:
             raise InvalidValue(f"{endpoint!r} is not a health endpoint: give one of {', '.join(HEALTH_ENDPOINTS)}")
         code, data = self._send(deadline, "GET", f"/{endpoint}", {"verbose": "true"})
-        if code not in (200, 500):
+        healthy = 200 <= code < 300
+        if not healthy and code != 500:
             raise _status_error(code, data)
-        return code == 200, data.decode(errors="replace")
+        return healthy, data.decode(errors="replace")
 
     def server_version(self, deadline: Deadline) -> str:
         """Returns the gitVersion of the API server, or "" if the answer has none. Raises StatusError,

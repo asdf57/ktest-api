@@ -104,3 +104,13 @@ class PodStateTest(SDKTestCase):
         res = self.t.wait.pods_settled("w1", timeout=0.05, interval=0.01, check=False)
         self.assertFalse(res.ok)
         self.assertIn("is not an object", res.state["error"])
+
+
+def test_health_takes_each_2xx_code_as_healthy() -> None:
+    c = client()
+    for code, healthy in ((200, True), (204, True), (299, True), (500, False)):
+        with mock.patch.object(Client, "_send", return_value=(code, b"[+]ping ok\n")):
+            assert c.health(Deadline(), "livez") == (healthy, "[+]ping ok\n")
+    for code in (301, 403, 503):
+        with mock.patch.object(Client, "_send", return_value=(code, b"")), pytest.raises(StatusError):
+            c.health(Deadline(), "readyz")
