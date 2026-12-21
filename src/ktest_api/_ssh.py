@@ -290,8 +290,9 @@ class Client:
 
         It finds the processes by name (ssh) and by the control directory in their command line, so it also
         finds a master that a command started. It sends SIGTERM, and scans again until no process is left
-        (a master that starts during the call is found too). After MASTER_STOP seconds it sends SIGKILL to
-        each that is still there. Thus it takes at most about MASTER_STOP seconds.
+        (a master that starts during the call is found too). MASTER_STOP seconds after the first SIGTERM, it
+        sends SIGKILL to each process that is still there. Each process thus gets SIGTERM first, also when a
+        scan of /proc is slow. The call takes about MASTER_STOP seconds plus two scans at most.
 
         Raises:
             Nothing."""
@@ -300,13 +301,13 @@ class Client:
             return
         self.control_dir = ""
         tag = f"ControlPath={directory}/"
-        end = time.monotonic() + MASTER_STOP
+        end: float | None = None  # the time for SIGKILL: it starts at the first SIGTERM, not before the scan
         sent: set[int] = set()
         while True:
             pids = ssh_processes_with(tag)
             if not pids:
                 return
-            if time.monotonic() >= end:
+            if end is not None and time.monotonic() >= end:
                 for pid in pids:
                     signal_process(pid, signal.SIGKILL)
                 return
@@ -314,6 +315,8 @@ class Client:
                 if pid not in sent:
                     signal_process(pid, signal.SIGTERM)
                     sent.add(pid)
+            if end is None:
+                end = time.monotonic() + MASTER_STOP
             time.sleep(0.02)
 
 

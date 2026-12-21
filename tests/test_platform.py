@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Callable
 from typing import override
 from unittest import mock
 
@@ -33,6 +34,12 @@ def _started(argv: list[str]) -> subprocess.Popen[str]:
     if proc.stdout.readline() != "ready\n":
         raise AssertionError(f"the test process {argv} did not start")
     return proc
+
+
+def _slow(scan: Callable[[str], list[int]], text: str) -> list[int]:
+    """A scan of /proc that takes longer than MASTER_STOP, as on a loaded host."""
+    time.sleep(_ssh.MASTER_STOP + 0.1)
+    return scan(text)
 
 
 def _host(hosts: Nodes, name: str) -> Node:
@@ -140,7 +147,7 @@ class PlatformTest(unittest.TestCase):
                 time.sleep(0.3)  # the stubborn process sets its handler
                 start = time.monotonic()
                 hosts.close()
-                self.assertLess(time.monotonic() - start, 1.0)
+                self.assertLess(time.monotonic() - start, 3.0)  # MASTER_STOP and two scans; a hang is longer
                 self.assertEqual(polite.wait(timeout=5), -signal.SIGTERM)
                 self.assertEqual(stubborn.wait(timeout=5), -signal.SIGKILL)
                 self.assertIsNone(other.poll())
@@ -164,6 +171,26 @@ class PlatformTest(unittest.TestCase):
                 with mock.patch.object(_ssh, "signal_process", wraps=_ssh.signal_process) as sent:
                     hosts.close()  # polite becomes a zombie: nothing reaps it during the call
                 # The zombie has no command line: close sees it as gone, and sends no SIGKILL.
+                self.assertEqual([c.args[1] for c in sent.call_args_list], [signal.SIGTERM])
+            finally:
+                polite.kill()
+                polite.wait()
+
+    def test_a_slow_scan_still_sends_sigterm_first(self) -> None:
+        # A scan of /proc can take longer than MASTER_STOP on a loaded host: the first signal is still SIGTERM.
+        hosts = Nodes(self.cluster.config()["inventory"], share_connections=SharedConnectionConfig())
+        tag = f"ControlPath={hosts._sockets}/"  # noqa: SLF001  # the test reads the state
+        scan = _ssh.ssh_processes_with
+        with tempfile.TemporaryDirectory() as tmp:
+            ssh = os.path.join(tmp, "ssh")
+            os.symlink(sys.executable, ssh)
+            polite = _started([ssh, "-c", SLEEP, tag + "a.sock"])
+            try:
+                with (
+                    mock.patch.object(_ssh, "ssh_processes_with", side_effect=lambda text: _slow(scan, text)),
+                    mock.patch.object(_ssh, "signal_process", wraps=_ssh.signal_process) as sent,
+                ):
+                    hosts.close()
                 self.assertEqual([c.args[1] for c in sent.call_args_list], [signal.SIGTERM])
             finally:
                 polite.kill()
