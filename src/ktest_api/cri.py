@@ -314,14 +314,11 @@ class Cri:
             The images. The list is empty if the node has none.
 
         Raises:
-            CommandFailed: crictl fails, for example when it cannot reach the runtime, or the command that
-                reads the clock of the node fails.
-            JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
-                node gives no time and uptime.
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            JSONError: the output of crictl is not JSON or has an item with no ID.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        _, out = self._crictl(["images", "-o", "json"])
-        return parse_images(out or "{}", raw)
+        return parse_images(self.node.run(["crictl", "images", "-o", "json"], sudo=True).stdout or "{}", raw)
 
     def stats(self, raw: bool = False) -> list[ContainerStats]:
         """The resource use of the running containers. A value is None when the runtime does not give it. For
@@ -333,14 +330,11 @@ class Cri:
             value is None if the runtime does not give it.
 
         Raises:
-            CommandFailed: crictl fails, for example when it cannot reach the runtime, or the command that
-                reads the clock of the node fails.
-            JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
-                node gives no time and uptime.
+            CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            JSONError: the output of crictl is not JSON or has an item with no ID.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        _, out = self._crictl(["stats", "-o", "json"])
-        return parse_stats(out or "{}", raw)
+        return parse_stats(self.node.run(["crictl", "stats", "-o", "json"], sudo=True).stdout or "{}", raw)
 
     def stop(self, container: "Container | str", timeout: int = 10, ignore_not_found: bool = False) -> None:
         """Stop a container. The runtime sends the stop signal. After `timeout` seconds, the runtime kills the
