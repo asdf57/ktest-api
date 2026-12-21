@@ -104,7 +104,7 @@ The commands run as the SSH user.
   `keep=n` makes the result hold only the first `n` entries.
   `matched` and `groups` still count each match.
   The default of `keep` is `None`: the result holds each entry.
-  `truncated` is `True` if `tail` or `keep` cut the result (see [A cut result](limits.md#a-cut-result)).
+  A `Journal` has no `truncated`: `tail` and `keep` select entries (see [A cut result](limits.md#a-cut-result)).
 - `node.journal.boots()`: the boots in the journal, for `entries(boot=...)`.
 - `node.journal.kernel_problems(boot)`: a short form of `entries()` for common kernel problems
   (hung tasks, OOM kills, Oops). It takes `tail` and `keep` as `entries()` does.

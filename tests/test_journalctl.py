@@ -1,5 +1,6 @@
 """The journalctl command that node.journal.entries() runs: the filters go to the node, not to Python."""
 
+import dataclasses
 import datetime
 import unittest
 from typing import Any, override
@@ -8,7 +9,7 @@ from _fake import SDKTestCase
 
 from ktest_api import Result
 from ktest_api._inventory import Node as SiteNode
-from ktest_api.journal import CLOCK_MARGIN, _journal_errors, journalctl_args
+from ktest_api.journal import CLOCK_MARGIN, Journal, _journal_errors, journalctl_args
 
 
 class JournalctlTest(unittest.TestCase):
@@ -90,23 +91,10 @@ class JournalLimitsTest(SDKTestCase):
         node.journal.kernel_problems(tail=50)
         node.journal.kernel_problems()
         sent = [c[c.index("-n") + 1] if "-n" in c else None for c in self.commands()]
-        self.assertEqual(sent, [None, "6", "51", None])
+        self.assertEqual(sent, [None, "5", "50", None])
 
-    def test_one_entry_more_tells_truncated(self) -> None:
-        lines = "".join(f'{{"MESSAGE": "m{i}", "__MONOTONIC_TIMESTAMP": "{i}"}}\n' for i in range(4))
-        self.answer("exec", Result(0, lines, "", 0.0))
-        node = self.node_named("w1")
-        cut = node.journal.entries(tail=3)
-        self.assertEqual(([e.message for e in cut.entries], cut.matched, cut.truncated), (["m1", "m2", "m3"], 3, True))
-        whole = node.journal.entries(tail=4)
-        self.assertEqual((len(whole.entries), whole.truncated), (4, False))
-        self.assertFalse(node.journal.entries().truncated)
-
-    def test_keep_tells_truncated(self) -> None:
-        lines = "".join(f'{{"MESSAGE": "m{i}", "__MONOTONIC_TIMESTAMP": "{i}"}}\n' for i in range(4))
-        self.answer("exec", Result(0, lines, "", 0.0))
-        kept = self.node_named("w1").journal.entries(keep=2)
-        self.assertEqual((kept.matched, len(kept.entries), kept.truncated), (4, 2, True))
+    def test_a_journal_has_no_truncated(self) -> None:
+        self.assertNotIn("truncated", [f.name for f in dataclasses.fields(Journal)])
 
     def test_keep_limits_the_entries_but_not_the_counts(self) -> None:
         lines = "".join(f'{{"MESSAGE": "port {i} up", "__MONOTONIC_TIMESTAMP": "{i}"}}\n' for i in range(5))

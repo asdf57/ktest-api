@@ -138,15 +138,13 @@ def journalctl_args(
 class Journal:
     """The matching journal entries of one boot.
 
-    truncated is True if the source had more matches than `entries` holds. Two cuts set it:
-    - tail (-n) cut the matches on the node: journalctl had older matches.
-    - keep dropped matches: `matched` is more than len(entries).
-    `matched` and `groups` count only the matches that came from the node."""
+    `matched` and `groups` count only the matches that came from the node. A Journal has no truncated:
+    tail and keep select entries, they do not cut a result. tail asks for the newest entries, so older
+    entries are expected. keep holds the first entries, and `matched` gives the count of all."""
 
     matched: int = 0
     entries: list[JournalEntry] = field(default_factory=list)
     groups: dict[str, int] = field(default_factory=dict)
-    truncated: bool = False
 
     @property
     def first(self) -> float | None:
@@ -212,12 +210,10 @@ class NodeJournal:
           unless it ends in UTC.
         Two values limit the entries:
         - tail: the entries that journalctl sends. journalctl sends only the newest `tail` entries
-          that match. Use it to limit the data that comes over SSH. ktest-api asks for one entry more
-          (-n tail+1): if it comes, the journal has more, and ktest-api drops that oldest entry.
+          that match (-n tail). Use it to limit the data that comes over SSH.
         - keep: the entries that the result holds. `entries` holds the first `keep` (None: each entry).
           `matched` and `groups` count each match that came, also a match that keep drops.
         Without tail, journalctl sends each match.
-        Journal.truncated is True if tail or keep cut the result.
         `group` counts the matches by the first capture group. raw=True: journalctl sends all fields (more
         data), and .raw of each entry holds the JSON entry. Else .raw is None.
 
@@ -266,7 +262,7 @@ class NodeJournal:
             fields=fields,
             boot_wall=base,
             raw=raw,
-            tail=None if tail is None else tail + 1,
+            tail=tail,
         )
         res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
         if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # a journalctl without PCRE2
@@ -282,7 +278,7 @@ class NodeJournal:
                 fields=fields,
                 boot_wall=base,
                 raw=raw,
-                tail=None if tail is None else tail + 1,
+                tail=tail,
             )
             res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
         # journalctl --grep exits 1 if nothing matches. A boot that is not in the journal is also not a
@@ -294,9 +290,6 @@ class NodeJournal:
         wall_lo = since.timestamp() if isinstance(since, datetime.datetime) else None
         wall_hi = until.timestamp() if isinstance(until, datetime.datetime) else None
         lines = res.stdout.splitlines()
-        cut = tail is not None and len(lines) > tail
-        if tail is not None and cut:
-            lines = lines[len(lines) - tail :]  # journalctl sends the oldest first: drop the extra oldest entry
         out = Journal()
         for line in lines:
             e = loads_dict(line, f"{self._node.name}: journalctl -o json")
@@ -329,7 +322,6 @@ class NodeJournal:
                         raw=raw_data(raw, e),
                     )
                 )
-        out.truncated = cut or out.matched > len(out.entries)
         return out
 
     def boots(self, sudo: bool = True, raw: bool = False) -> "builtins.list[JournalBoot]":
@@ -358,8 +350,8 @@ class NodeJournal:
     ) -> "Journal":
         """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
         entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, keep=keep, tail=tail). keep and tail
-        apply as in entries(): tail gives the newest `tail` matches (journalctl -n). Journal.truncated
-        and raw are as in entries(). Use entries() for other messages or for a time range around a
+        apply as in entries(): tail gives the newest `tail` matches (journalctl -n). raw is as in
+        entries(). Use entries() for other messages or for a time range around a
         problem. journalctl runs under sudo, as in entries().
 
         Returns:

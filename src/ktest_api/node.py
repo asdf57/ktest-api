@@ -92,7 +92,7 @@ class Filesystem:
 class FileContent:
     path: str  # the path that the caller gave
     text: str  # the content: at most max_bytes bytes, if the call gives max_bytes
-    truncated: bool  # True if the file is longer than max_bytes
+    truncated: bool  # True if max_bytes cut the file: the file is longer
 
 
 @dataclass(frozen=True)

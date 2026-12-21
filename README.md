@@ -117,8 +117,11 @@ Each name has one meaning:
 
 `Ansible.play(limit=)` is the one exception: it is the host pattern of Ansible.
 
-A result that a size parameter can cut tells it with `truncated`:
-a Kubernetes list (`Items`), `k8s.logs()` and `node.cri.logs()` (`LogText`), `node.journal.entries()` (`Journal`),
+`truncated` is `True` when `limit` or `max_bytes` cut the result.
+`tail` and `keep` select data and never set it.
+A cut list or text gives a wrong answer if nobody sees the cut.
+Older data after `tail` is expected, and `matched` counts what `keep` drops.
+These results have `truncated`: a Kubernetes list (`Items`), `k8s.logs()` and `node.cri.logs()` (`LogText`),
 `node.file()` (`FileContent`) and `Concourse.build_log_lines()` (`LogLines`).
 
 [Limits](docs/limits.md) tells each field.

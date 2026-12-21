@@ -89,22 +89,33 @@ A parameter can never raise the cap.
 
 ### A cut result
 
-A result that a size parameter can cut has the field `truncated`.
-`truncated` reports only a cut that the call asked for.
+The rule: `truncated` is `True` when `limit` or `max_bytes` cut the result.
+`tail` and `keep` select data and never set it.
+
+Why:
+
+- `limit` is about the completeness of a list.
+  A caller judges the whole list, for example "each pod runs".
+  A silent cut gives a wrong answer, so the result must tell it.
+- `max_bytes` is the same for a text: the text is not complete.
+- `tail` is about recency.
+  The caller asks for the newest data, so older data is expected.
+- `keep` holds the first entries.
+  `matched` gives the count of all the matches.
 
 | Call | Result | `truncated` is `True` if |
 |------|--------|--------------------------|
 | `k8s.list()`, `pods()`, `running_pods()`, `nodes()`, `workloads()`, `events()` | `Items` | `limit` cut the list: the API has more objects |
-| `node.journal.entries()`, `kernel_problems()` | `Journal` | `tail` cut the matches, or `keep` dropped entries |
 | `k8s.logs()`, `node.cri.logs()` | `LogText` | the log is longer than `max_bytes` |
 | `node.file()` | `FileContent` | the file is longer than `max_bytes` |
-| `Concourse.build_log_lines()` | `LogLines` | `max_bytes` stopped the lines and the log has more |
+| `Concourse.build_log_lines()` | `LogLines` | `max_bytes` stopped the lines before the end of the log |
+
+`node.journal.entries()` and `kernel_problems()` give a `Journal`.
+It has no `truncated`: its size parameters are `tail` and `keep`.
 
 ktest-api finds a cut without a guess:
 
 - An API list sends `metadata.continue` (or `remainingItemCount`) when the API has more.
-- For the journal, ktest-api asks journalctl for one entry more (`-n tail+1`).
-  If that entry comes, ktest-api drops it and sets `truncated`.
 - For a pod log, ktest-api asks for one byte more (`limitBytes = max_bytes + 1`).
 - For a container log of crictl, ktest-api asks for one byte more (`--limit-bytes <max_bytes + 1>`).
 - For a file, ktest-api reads one byte more (`head -c <max_bytes + 1>`).
@@ -114,6 +125,7 @@ ktest-api finds a cut without a guess:
 A slice, a copy or `sorted()` of it is a plain list without `truncated`.
 
 `tail` of `k8s.logs()` and `node.cri.logs()` selects lines. `truncated` does not report it.
+`max_bytes` counts from the start of the lines that `tail` selects.
 
 ### Where each limit is enforced
 
