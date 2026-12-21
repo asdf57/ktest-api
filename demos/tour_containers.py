@@ -63,7 +63,8 @@ def main() -> None:
                     status.exit_code,
                     status.reason,
                 )
-            log.info("  last log lines: %s", (node.cri.logs(worst, tail=3) or "").strip().splitlines())
+            found = node.cri.logs(worst, tail=3)  # a LogText, or None if the runtime has no such container
+            log.info("  last log lines: %s", found.text.strip().splitlines() if found else [])
 
         # Get the pods of the same node from the API.
         pods = api.k8s.pods(node=node)

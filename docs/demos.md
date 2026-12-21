@@ -39,13 +39,14 @@ These demos change nothing:
 
 | Demo | Shows |
 |---|---|
-| `tour_network.py` | the interfaces, the routes, iptables and tc of a node |
+| `tour_network.py` | the interfaces, the routes, the policy rules, the listening sockets, iptables and tc of a node |
 | `tour_containers.py` | the containers of a node (`node.cri`) against the pods of the API |
 | `journal.py` | journal entries with filters |
 | `node_report.py` | a report of a node, from SSH and the API together |
 | `boot_story.py` | the milestones of a boot, and the errors of kubelet by source |
 | `unit_timeline.py` | each unit that started in this boot, in the order of its start |
-| `node_facts.py` | the facts of each node from SSH, the API and the journal; commands run as the SSH user |
+| `node_facts.py` | the facts of each node (`node.facts()`: the OS, the CPUs, the memory, the clock), the API and the journal |
+| `vxlan.py` | the VXLAN interfaces of each node, their FDB and their neighbor entries |
 | `nic.py` | the interfaces and devices of a node: ethtool, SR-IOV, devlink, Mellanox |
 | `mellanox.py` | each Mellanox device of each node: PCI, SR-IOV, devlink, firmware, mlxconfig, and the count of cards, PFs and VFs (`Nodes`; mlxconfig takes about 4 s for each card) |
 | `kernel_cmdline.py` | the kernel command line, its iommu parameters and the cgroup version of each node (`Nodes`) |

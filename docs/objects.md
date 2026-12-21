@@ -64,6 +64,7 @@ These are the methods of a node:
 - `node.boot_id()` and `node.reachable()`.
 - `node.devices()`: the devices behind the interfaces. See [Network interfaces and devices](network.md).
 - `node.mlnx_ofed_version()`: the Mellanox OFED version, or `None`.
+- `node.facts()`: the host, the OS, the kernel, the CPUs, the memory, the boot and the clock (see below).
 
 `node.kernel_cmdline()` gives the parameters of the kernel command line (`/proc/cmdline`) as a
 `KernelCmdline`:
@@ -74,6 +75,18 @@ These are the methods of a node:
 - `get(name)` gives the value.
 - `has(name)` tells if the parameter is on the line.
 - The quotes are read as the kernel reads them: `a="b c"` gives `b c`.
+
+`node.facts()` gives the basic facts of the node as a `Facts`:
+
+- `hostname`, `kernel` and `architecture` (`uname -n -r -m`);
+- `os_name` and `os_version` (`NAME` and `VERSION_ID` of `/etc/os-release`);
+- `cpus` and `cpu_model` (`lscpu -J`);
+- `memory_bytes` (`MemTotal`), `uptime` (seconds) and `boot_time` (Unix time);
+- `ntp_synchronized` (`timedatectl show`);
+- `clock_offset`: the offset of the clock in seconds (`timedatectl timesync-status`).
+  It is `None` if systemd-timesyncd does not run, or has no offset yet.
+
+The commands run as the SSH user.
 
 `node.cgroup_version()` gives 2 for the unified hierarchy, and 1 for the legacy or hybrid hierarchy.
 
@@ -125,7 +138,12 @@ See [Installed packages on a node](packages.md).
 - It also works when the API server is down.
 
 Questions: `version()`, `sandboxes()`, `sandbox(pod)`, `containers(pod=...)`, `status(c)`,
-`inspect(c)`, `logs(c, tail=...)`, `images()`, `stats()`.
+`inspect(c)`, `logs(c, tail=..., limit_bytes=...)`, `images()`, `stats()`.
+
+- `logs()` gives a `LogText`, as `k8s.logs()` does.
+  With `limit_bytes` or `Limits.max_log_bytes`, crictl sends at most that many bytes.
+  These bytes include the time of each line.
+  `.truncated` is `True` if the log is longer.
 
 - `status()` gives the exit code, the reason and the times.
 - `inspect()` gives an `Inspect`: the ID, the state and the pid. With raw=True, `.raw` has the

@@ -25,6 +25,7 @@ DEVICE_ADDRESS = re.compile(r"[A-Za-z0-9:._-]{1,64}")  # a sysfs device name: "0
 # range of items "ESWITCH_HAIRPIN_DESCRIPTORS[0..2]".
 MLX_SETTING = re.compile(r"[A-Z][A-Z0-9_]{0,127}(\[[0-9]{1,4}(\.\.[0-9]{1,4})?\])?")
 FILE_MODE = re.compile(r"[0-7]{3,4}")  # an octal file mode for chmod: "644", "0644", "4755"
+RUNTIME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")  # a container or sandbox ID of crictl, or its prefix
 
 
 def unit_name(name: str) -> str:
@@ -162,3 +163,11 @@ def device_address(address: str) -> str:
     if not DEVICE_ADDRESS.fullmatch(address) or address.startswith("-") or address in (".", ".."):
         raise InvalidValue(f"{address!r} is not a device address")
     return address
+
+
+def runtime_id(value: str) -> str:
+    """Returns the value if it is a container or sandbox ID of crictl, or a prefix of one. Raises InvalidValue
+    if not."""
+    if not RUNTIME_ID.fullmatch(value):
+        raise InvalidValue(f"{value!r} is not a container or sandbox ID")
+    return value

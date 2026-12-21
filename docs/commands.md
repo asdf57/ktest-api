@@ -92,7 +92,8 @@ ktest-api adds sudo only when the caller asks for it, or in these methods:
 - `node.journal.entries()`, `boots()`, `kernel_problems()` (with `sudo=False`, they run as the SSH user)
 - `node.systemd.boot_timeline()`
 - all the `node.cri` methods
-- `netns.iptables()`, `netns.tc()`
+- `netns.iptables()`, `netns.tc()`, `netns.sockets()` (ss)
+- `netns.fdb()` (bridge: it is in `/usr/sbin`, often not on the `PATH` of the SSH user)
 - each call in the network namespace of a pod (nsenter)
 - `Interface.module()`
 - `Probe.run()` (ip, ping, tcpdump)

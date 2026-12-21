@@ -1,5 +1,6 @@
-"""Show the facts of each node: the kernel, the uptime, the kubelet version, the conditions, the pods
-that restart, and the errors of the kubelet in the last hour. The demo changes nothing.
+"""Show the facts of each node: the OS, the kernel, the CPUs, the memory, the uptime, the clock, the
+kubelet version, the conditions, the pods that restart, and the errors of the kubelet in the last hour.
+The demo changes nothing.
 
     python demos/node_facts.py
 """
@@ -21,8 +22,8 @@ def main() -> None:
     # end of the with block stops the local SSH processes.
     with ktest_api.Platform() as api:
         for node in api.nodes:
-            # A command runs as the SSH user, exactly as written. These commands need no root.
-            kernel, uptime = node.run("uname -r; cut -d' ' -f1 /proc/uptime").stdout.split()
+            # node.facts() runs five exact commands as the SSH user. They need no root.
+            facts = node.facts()
             status = api.k8s.node(node)  # a typed K8sNode, or None if the node is not in the cluster
             kubelet = status.kubelet_version if status else "?"
             conditions = status.conditions if status else {}
@@ -31,7 +32,20 @@ def main() -> None:
             # node.journal.entries() needs root for its own work, so it uses sudo. Its docstring tells this.
             errors = node.journal.entries(units=["kubelet"], priority="err", since="-1h")
 
-            log.info("%s: kernel %s, up %.1f h, kubelet %s", node.name, kernel, float(uptime) / 3600, kubelet)
+            log.info(
+                "%s: %s %s, kernel %s, %d CPUs (%s), %.1f GiB, up %.1f h, kubelet %s",
+                node.name,
+                facts.os_name,
+                facts.os_version,
+                facts.kernel,
+                facts.cpus,
+                facts.cpu_model,
+                facts.memory_bytes / (1 << 30),
+                facts.uptime / 3600,
+                kubelet,
+            )
+            # clock_offset is None if systemd-timesyncd does not run on the node.
+            log.info("  clock: NTP synchronized %s, offset %s s", facts.ntp_synchronized, facts.clock_offset)
             log.info("  conditions: %s", conditions)
             log.info("  pods: %d, most restarts: %s", len(pods), restarts.most_common(3))
             log.info("  kubelet errors in the last hour: %d", len(errors.entries))

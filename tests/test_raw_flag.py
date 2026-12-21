@@ -39,6 +39,7 @@ from ktest_api.shields import Shield, Shields
 
 MODULES = (cri, deb, device_module, journal, kubernetes, net, node, osb_module, shields, systemd)
 FIXTURES = Path(__file__).parent / "fixtures" / "crictl"
+BEELINK = Path(__file__).parent / "fixtures" / "beelink"
 
 __all__ = ["fixture_url"]  # the fixture "url" of test_contract: the local HTTP server
 
@@ -49,6 +50,16 @@ SELECTS = {"TcState.find": "selects the filters of the TcState, which has them a
 def crictl(command: str) -> str:
     suffix = "txt" if command == "version" else "json"
     return (FIXTURES / f"containerd-2.3-v1.37.0-{command}.{suffix}").read_text()
+
+
+def beelink(name: str) -> str:
+    """A fixture of the node beelink: the output of a command."""
+    return (BEELINK / name).read_text()
+
+
+def beelink_first(name: str) -> dict[str, Any]:
+    """The first object of a JSON fixture of the node beelink."""
+    return json.loads(beelink(name))[0]
 
 
 def first_item(command: str) -> dict[str, Any]:
@@ -240,6 +251,31 @@ CASES: dict[str, RawCase] = {
     "Interface.channels": RawCase(
         lambda e, raw: nic(e).channels(raw=raw), run({"ip -j": ok(IP_ADDR), "ethtool": ok(RINGS)}), LIMITS_SOURCE
     ),
+    "NetNS.sockets": RawCase(
+        lambda e, raw: w1(e).netns.sockets(raw=raw),
+        run({"ss -H": ok(beelink("ss.txt"))}),
+        beelink("ss.txt").splitlines()[0],
+    ),
+    "NetNS.routes": RawCase(
+        lambda e, raw: w1(e).netns.routes(raw=raw),
+        run({"ip -j route": ok(beelink("route.json"))}),
+        beelink_first("route.json"),
+    ),
+    "NetNS.route_rules": RawCase(
+        lambda e, raw: w1(e).netns.route_rules(raw=raw),
+        run({"ip -j rule": ok(beelink("rule.json"))}),
+        beelink_first("rule.json"),
+    ),
+    "NetNS.fdb": RawCase(
+        lambda e, raw: w1(e).netns.fdb("flannel.1", raw=raw),
+        run({"bridge": ok(beelink("fdb-flannel.json"))}),
+        beelink_first("fdb-flannel.json"),
+    ),
+    "NetNS.neighbors": RawCase(
+        lambda e, raw: w1(e).netns.neighbors(raw=raw),
+        run({"ip -j neigh": ok(beelink("neigh.json"))}),
+        beelink_first("neigh.json"),
+    ),
     "NetNS.tc": RawCase(
         lambda e, raw: w1(e).netns.tc("eth0", raw=raw),
         run({"qdisc show": ok(json.dumps([QDISC])), "filter show": ok(json.dumps([FILTER]))}),
@@ -251,6 +287,18 @@ CASES: dict[str, RawCase] = {
     "parse_cmdline": RawCase(lambda e, raw: node.parse_cmdline("ro quiet\n", raw), {}, "ro quiet"),
     "parse_df": RawCase(lambda e, raw: node.parse_df(DF, raw)),
     "parse_x509": RawCase(lambda e, raw: node.parse_x509("/c", X509, raw)),
+    "Node.facts": RawCase(
+        lambda e, raw: w1(e).facts(raw=raw),
+        run(
+            {
+                "uname": ok(beelink("uname.txt")),
+                "grep -H": ok(beelink("grep.txt")),
+                "lscpu": ok(beelink("lscpu.json")),
+                "timedatectl show": ok(beelink("timedatectl-show.txt")),
+                "timesync-status": ok(beelink("timesync-status.txt")),
+            }
+        ),
+    ),
     "Node.kernel_cmdline": RawCase(
         lambda e, raw: w1(e).kernel_cmdline(raw=raw), run({"/proc/cmdline": ok("ro quiet\n")}), "ro quiet"
     ),

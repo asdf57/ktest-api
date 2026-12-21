@@ -4,6 +4,7 @@ Back to the [README](../README.md).
 
 An `Interface` is a Linux network interface (a `net_device`).
 Get it with `node.netns.interface(name)` or `api.pod_netns(pod).interface(name)`.
+Its fields come from `ip -j -d addr`.
 Its methods run `ethtool` in the same network namespace.
 
 A `Device` is the hardware behind an interface: one device on a bus, usually a PCI function.
@@ -15,6 +16,8 @@ They change nothing.
 
 ```python
 eth = node.netns.interface("enp59s0f0")   # None if there is no such interface
+eth.name, eth.kind, eth.mtu, eth.up       # "enp59s0f0", "" (a plain device), 1500, True
+eth.addresses, eth.mac                    # ["10.1.1.243", "fe80::..."], "e8:ff:1e:d4:03:fa"
 eth.driver()                              # DriverInfo(driver="mlx5_core", version=..., firmware="16.35.2000 (...)", bus="0000:3b:00.0")
 eth.link()                                # LinkInfo(speed_mbps=25000, duplex="full", autoneg=True, up=True)
 eth.features().get("tcp-segmentation-offload")  # Feature(on=True, fixed=False)      (ethtool -k)
@@ -22,6 +25,43 @@ eth.rings(), eth.channels()               # {"rx": Limit(current=1024, max=8192)
 eth.coalesce(), eth.pause(), eth.stats()  # ethtool -c, -a, -S
 eth.module()                              # the transceiver data (ethtool -m, under sudo)
 ```
+
+## VXLAN
+
+A vxlan interface has `.vxlan`, from the linkinfo of `ip -j -d`.
+Another interface has `.vxlan` `None`.
+
+```python
+vx = node.netns.interface("flannel.1").vxlan
+vx.id, vx.port, vx.local, vx.device       # 1, 8472, "10.1.1.243", "enp1s0"
+vx.remote, vx.learning, vx.udp_csum       # "" (Flannel uses the FDB), False, True
+node.netns.fdb("flannel.1")               # [FdbEntry(mac="fe:27:...", destination="10.1.1.28", state="permanent", ...)]
+node.netns.neighbors()                    # [Neighbor(address="172.28.0.0", device="flannel.1", mac="fe:27:...", states=["PERMANENT"])]
+```
+
+- `fdb(device)` gives the forwarding database of a bridge or a vxlan interface (`bridge -j fdb show dev <device>`).
+  It returns `None` if the device does not exist.
+- `fdb()` runs `bridge` under sudo. `bridge` is in `/usr/sbin`, and the `PATH` of a user that is not root often does
+  not have it.
+- `neighbors()` gives the neighbor table: ARP and NDP (`ip -j neigh show`).
+
+For Flannel, each remote node has one FDB entry and one neighbor entry on `flannel.1`.
+The FDB entry gives the MAC of the remote VTEP and the address of the remote node.
+
+## Sockets and routes
+
+```python
+node.netns.sockets()                      # [Socket(protocol="tcp", state="LISTEN", address="0.0.0.0", port=22, processes=[SocketProcess("sshd", 1917)])]
+node.netns.routes()                       # [Route(destination="default", gateway="10.1.1.1", device="enp1s0", ...)]
+node.netns.route_rules()                  # [RouteRule(priority=0, source="all", table="local", ...)]
+```
+
+- `sockets()` gives the listening TCP and UDP sockets (`ss -H -l -n -t -u -p`, under sudo).
+  ss needs root to show the processes of other users.
+  A socket of the kernel (for example the UDP port of vxlan) has no process.
+- `routes()` gives the IPv4 routes of the main table (`ip -j route show table main`).
+- `route_rules()` gives the policy rules (`ip -j rule show`).
+- In a pod, use `api.pod_netns(pod)` in place of `node.netns`.
 
 ## Devices
 
@@ -83,8 +123,11 @@ A different failure raises `CommandFailed`.
 
 A missing tool raises `CommandFailed` with "command not found".
 
-- The `Interface` methods need `ethtool`.
+- The `Interface` methods need `ethtool`. `ethtool` is in `/usr/sbin`: on Debian, the `PATH` of a user that is
+  not root does not have it.
+- `fdb()` needs `bridge`, and `sockets()` needs `ss`.
 - `vfs()` needs `ip`. `devlink_info()` and `devlink_params()` need `devlink`.
 - `Mlx.firmware()` needs `mstflint`. `Mlx.config()` needs `mlxconfig`.
 
 `python demos/nic.py` shows the interfaces, the devices and the Mellanox data of a node.
+`python demos/vxlan.py` shows the VXLAN interfaces, the FDB and the neighbors of each node.

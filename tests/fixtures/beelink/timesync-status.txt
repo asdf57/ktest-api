@@ -1,0 +1,13 @@
+       Server: 99.28.14.242 (2.debian.pool.ntp.org)
+Poll interval: 34min 8s (min: 32s; max 34min 8s)
+         Leap: normal
+      Version: 4
+      Stratum: 1
+    Reference: PPS
+    Precision: 1us (-24)
+Root distance: 22us (max: 5s)
+       Offset: -14.453ms
+        Delay: 45.781ms
+       Jitter: 13.641ms
+ Packet count: 9
+    Frequency: +31.588ppm

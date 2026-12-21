@@ -26,8 +26,10 @@ import shlex
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from .errors import CommandFailed, JSONError, NotFound
-from .limits import refuse_write
+from . import _values
+from .errors import CommandFailed, InvalidValue, JSONError, NotFound
+from .limits import at_most, refuse_write
+from .result import LogText
 from ._json import dig, loads_dict
 from ._util import raw_data
 
@@ -227,6 +229,7 @@ class Cri:
             "code = NotFound"). A time that is not set yet is None.
 
         Raises:
+            InvalidValue: the ID has a wrong form. Nothing runs.
             CommandFailed: crictl fails, for example when it cannot reach the runtime, or the command that
                 reads the clock of the node fails.
             JSONError: the output of crictl is not JSON or has an item with no ID, or the clock of the
@@ -248,6 +251,7 @@ class Cri:
             "code = NotFound"). .pid is None if the runtime shows no process.
 
         Raises:
+            InvalidValue: the ID has a wrong form. Nothing runs.
             CommandFailed: crictl fails, for example when it cannot reach the runtime, or the command that
                 reads the clock of the node fails.
             JSONError: the output of crictl is not a JSON object or has no status ID, or the clock of the
@@ -258,27 +262,45 @@ class Cri:
         _, out = self._crictl([command, "-o", "json", _cid(item)], missing_ok=True)
         return parse_inspect(out, command == "inspectp", raw) if out is not None else None
 
-    def logs(self, container: "Container | str", tail: int | None = None) -> str | None:
+    def logs(
+        self, container: "Container | str", tail: int | None = None, limit_bytes: int | None = None
+    ) -> LogText | None:
         """The log of a container. The method also works for an exited container and when the API server is
         down. The text includes the stdout and the stderr of the container, in the order of their times.
         tail gives only the last lines. crictl runs under sudo, with --timestamps: the method puts the
         lines of the two streams in order and removes the times.
 
+        limit_bytes: crictl sends at most this many bytes, from the start of the lines that tail selects.
+        With Limits.max_log_bytes, the byte limit is the smaller of the two. The bytes of crictl include
+        the time of each line, so the text is shorter than the limit. crictl sends one byte more
+        (--limit-bytes <limit + 1>), so that .truncated tells if the log is longer.
+
         Returns:
-            The log, or None if the runtime has no container with that ID (crictl reports "code =
-            NotFound"). A container with no output gives "".
+            The LogText (text "" if the container wrote nothing), or None if the runtime has no container
+            with that ID (crictl reports "code = NotFound").
 
         Raises:
+            InvalidValue: the ID has a wrong form, or limit_bytes is less than 1. Nothing runs.
             CommandFailed: crictl fails for another reason.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        cid = _cid(container)
+        if limit_bytes is not None and limit_bytes < 1:
+            raise InvalidValue(f"limit_bytes {limit_bytes}: give 1 or more")
+        limit = at_most(limit_bytes, self.node.limits.max_log_bytes)
         argv = ["crictl", "logs", "--timestamps"]
         if tail is not None:
             argv += ["--tail", str(int(tail))]
-        argv.append(_cid(container))
+        if limit is not None:
+            argv += ["--limit-bytes", str(limit + 1)]
+        argv.append(cid)
         res = self.node.run(argv, check=False, sudo=True)
         if res.rc == 0:
-            return merge_logs(res.stdout, res.stderr)
+            text = merge_logs(res.stdout, res.stderr)
+            if limit is None:
+                return LogText(text, False)
+            truncated = len(res.stdout.encode()) + len(res.stderr.encode()) > limit
+            return LogText(text.encode()[:limit].decode(errors="ignore"), truncated)
         if _not_found(res.stderr):
             return None
         raise CommandFailed(self.node.name, shlex.join(argv), res)
@@ -324,6 +346,7 @@ class Cri:
         container. The kubelet can start the container again. crictl runs under sudo.
 
         Raises:
+            InvalidValue: the ID has a wrong form. Nothing runs.
             NotFound: the runtime has no container with that ID. With ignore_not_found=True, the call skips
                 only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
@@ -338,6 +361,7 @@ class Cri:
         stop finds no container and ignore_not_found=True, the method does not run crictl rm.
 
         Raises:
+            InvalidValue: the ID has a wrong form. Nothing runs.
             NotFound: the runtime has no container with that ID. With ignore_not_found=True, the call skips
                 only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
@@ -352,6 +376,7 @@ class Cri:
         """Stop a pod sandbox and its containers. crictl runs under sudo.
 
         Raises:
+            InvalidValue: the ID has a wrong form. Nothing runs.
             NotFound: the runtime has no sandbox with that ID. With ignore_not_found=True, the call skips
                 only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
@@ -367,6 +392,7 @@ class Cri:
         crictl rmp.
 
         Raises:
+            InvalidValue: the ID has a wrong form. Nothing runs.
             NotFound: the runtime has no sandbox with that ID. With ignore_not_found=True, the call skips
                 only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
@@ -391,6 +417,7 @@ class Cri:
             command that exits with a code other than 0 also gives the Result.
 
         Raises:
+            InvalidValue: the ID has a wrong form. Nothing runs.
             NotFound: the runtime has no container with that ID (crictl reports "code = NotFound"). Also
                 with check=False.
             CommandFailed: crictl cannot run the command (also with check=False), or check=True and the
@@ -719,8 +746,9 @@ def _bool_or_none(value: Any) -> bool | None:
 
 
 def _cid(item: "Container | Sandbox | str") -> str:
-    """Returns the ID of a container or a sandbox, or the str as it is. Raises nothing."""
-    return item if isinstance(item, str) else item.id
+    """Returns the ID of a container or a sandbox, or the str as it is. Raises InvalidValue if the ID has a
+    wrong form, for example a leading "-" (crictl takes it as an option)."""
+    return _values.runtime_id(item if isinstance(item, str) else item.id)
 
 
 def _not_found(text: str) -> bool:

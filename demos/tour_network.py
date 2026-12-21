@@ -1,5 +1,5 @@
-"""Tour: the network configuration of the node. It shows the interfaces, the routes, the iptables
-state of kube-proxy and Flannel, and tc. The demo changes nothing.
+"""Tour: the network configuration of the node. It shows the interfaces, the routes, the policy rules,
+the listening sockets, the iptables state of kube-proxy and Flannel, and tc. The demo changes nothing.
 
     python demos/tour_network.py
 """
@@ -42,11 +42,16 @@ def main() -> None:
                 " ".join(i.addresses),
             )
 
-        # The JSON output of a tool: .json_list() gives plain dicts. Read them with .get().
+        # Routes and policy rules: typed results (ktest_api.Route, ktest_api.RouteRule).
         log.info("routes:")
-        for route in node.run("ip -j route", check=False).json_list():
-            via = route.get("gateway", "")
-            log.info("  %-18s dev %-12s %s", route.get("dst", ""), route.get("dev", ""), "via " + via if via else "")
+        for route in node.netns.routes():
+            via = f"via {route.gateway}" if route.gateway else ""
+            log.info("  %-18s dev %-12s %s", route.destination, route.device, via)
+        log.info("policy rules: %s", [(r.priority, r.table or r.action) for r in node.netns.route_rules()])
+
+        # The listening sockets, with their processes (ss runs under sudo).
+        for s in node.netns.sockets():
+            log.info("  listen %s %s:%s %s", s.protocol, s.address, s.port, [p.name for p in s.processes])
 
         # Text output: .lines().
         nat = node.run("iptables-save -t nat", sudo=True, check=False).lines()

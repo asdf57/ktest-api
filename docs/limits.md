@@ -65,7 +65,7 @@ A result that a parameter or a cap can cut has the field `truncated`.
 |------|--------|--------------------------|
 | `k8s.list()`, `pods()`, `running_pods()`, `nodes()`, `workloads()`, `events()` | `Items` | the API has more objects |
 | `node.journal.entries()`, `kernel_problems()` | `Journal` | the journal has more matches, or `keep` dropped entries |
-| `k8s.logs()` | `LogText` | the log is longer than the byte limit |
+| `k8s.logs()`, `node.cri.logs()` | `LogText` | the log is longer than the byte limit |
 | `node.file()` | `FileContent` | the file is longer than `max_file_bytes` |
 
 ktest-api finds a cut without a guess:
@@ -74,19 +74,20 @@ ktest-api finds a cut without a guess:
 - For the journal, ktest-api asks journalctl for one entry more (`-n limit+1`).
   If that entry comes, ktest-api drops it and sets `truncated`.
 - For a pod log, ktest-api asks for one byte more (`limitBytes = limit + 1`).
+- For a container log of crictl, ktest-api asks for one byte more (`--limit-bytes <limit + 1>`).
 - For a file, ktest-api reads one byte more (`head -c <max_file_bytes + 1>`).
 
 `Items` is a list.
 A slice, a copy or `sorted()` of it is a plain list without `truncated`.
 
-`tail` of `k8s.logs()` selects lines. `truncated` does not report it.
+`tail` of `k8s.logs()` and `node.cri.logs()` selects lines. `truncated` does not report it.
 
 ### Where each limit is enforced
 
 ktest-api enforces each limit at one place for each kind of request:
 
 - the Kubernetes request: `read_only`, `kinds`, `max_items`, `max_log_bytes`, `max_seconds`;
-- the node command: `max_seconds`;
+- the node command: `max_seconds`, and `max_log_bytes` of `node.cri.logs()`;
 - the path check: `allowed_file_paths`, `allowed_certificate_paths`;
 - the write check, the first step of each named write action: `read_only`.
 
@@ -130,7 +131,7 @@ api = ktest_api.Platform(limits=limits)
 | `max_file_bytes` | `node.file()` | Reads at most this many bytes. `.truncated` tells if the file is longer. |
 | `max_items` | each Kubernetes list (`list`, `pods`, `nodes`, `events`, ...) | The API limit is the smaller of the `limit` of the call and `max_items`. `.truncated` tells if the API has more. |
 | `max_entries` | `node.journal.entries()`, `kernel_problems()` | The journal limit is the smaller of the `limit` of `entries()` and `max_entries`. It does not change `keep`. `.truncated` tells if the journal has more. |
-| `max_log_bytes` | `k8s.logs()` | The byte limit is the smaller of `limit_bytes` and `max_log_bytes`. `.truncated` tells if the log is longer. |
+| `max_log_bytes` | `k8s.logs()`, `node.cri.logs()` | The byte limit is the smaller of `limit_bytes` and `max_log_bytes`. `.truncated` tells if the log is longer. For `node.cri.logs()`, the bytes include the time of each line. |
 | `max_seconds` | each node command (also `node.run()`), each Kubernetes request | The timeout is the smaller of the timeout of the call and `max_seconds`. |
 
 The constructor checks the values:

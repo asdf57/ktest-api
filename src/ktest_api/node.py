@@ -15,6 +15,7 @@ import posixpath
 import re
 import shlex
 import shutil
+import string
 import tarfile
 import tempfile
 import threading
@@ -104,6 +105,26 @@ class Certificate:
 
 
 @dataclass(frozen=True)
+class Facts:
+    """The basic facts of a node: the host, the OS, the kernel, the CPUs, the memory, the boot and the
+    clock."""
+
+    hostname: str  # uname -n
+    os_name: str  # NAME of /etc/os-release, for example "Debian GNU/Linux"
+    os_version: str  # VERSION_ID of /etc/os-release, for example "13"; "" if the file has none
+    kernel: str  # uname -r, for example "6.1.0-45-amd64"
+    architecture: str  # uname -m, for example "x86_64"
+    cpus: int  # "CPU(s)" of lscpu
+    cpu_model: str  # "Model name" of lscpu; "" if lscpu shows none
+    memory_bytes: int  # MemTotal of /proc/meminfo
+    uptime: float  # the seconds since the boot (/proc/uptime)
+    boot_time: float  # the Unix time of the boot (btime of /proc/stat)
+    ntp_synchronized: bool  # NTPSynchronized of timedatectl show: the kernel clock is in sync
+    clock_offset: float | None  # seconds: the Offset of timedatectl timesync-status; None if timesyncd does not run
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the output of each command
+
+
+@dataclass(frozen=True)
 class KernelCmdline:
     """The parameters of the kernel command line (/proc/cmdline). A flag (a parameter with no "=") has
     the value None."""
@@ -151,6 +172,91 @@ def parse_cmdline(line: str, raw: bool = False) -> KernelCmdline:
         name, value, rest = _next_param(rest)
         params_all.setdefault(name, []).append(value)
     return KernelCmdline({k: v[-1] for k, v in params_all.items()}, params_all, raw_data(raw, text))
+
+
+# The files and the lines that Node.facts() reads with one grep -H. Each line of grep starts with its
+# file. "^[0-9]" is the one line of /proc/uptime: no line of the other files starts with a digit.
+FACT_FILES = ("/etc/os-release", "/proc/meminfo", "/proc/stat", "/proc/uptime")
+FACT_LINES = ("-e", "^NAME=", "-e", "^VERSION_ID=", "-e", "^MemTotal:", "-e", "^btime ", "-e", "^[0-9]")
+# The offset of the clock in the output of timedatectl timesync-status: "Offset: -14.453ms".
+_OFFSET = re.compile(r"^\s*Offset:\s*([+-]?[0-9.]+)(ns|us|µs|ms|s|min)\s*$", re.MULTILINE)
+_OFFSET_UNITS = {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1.0, "min": 60.0}
+
+
+def _grep_lines(text: str) -> dict[tuple[str, str], str]:
+    """Returns the lines of grep -H by their file and their first word ("NAME", "MemTotal", "btime"; "" for
+    the line of /proc/uptime). The value is the text after the word and its separator ("=", ":" or " ").
+    Raises nothing."""
+    found: dict[tuple[str, str], str] = {}
+    for line in text.splitlines():
+        path, _, rest = line.partition(":")
+        key = rest[: len(rest) - len(rest.lstrip(string.ascii_letters + "_"))]
+        found[(path, key)] = (rest[len(key) + 1 :] if key else rest).strip()
+    return found
+
+
+def _unquote(value: str) -> str:
+    """Returns the value of an os-release line without its shell quotes ("" for an empty value). Raises
+    ValueError if a quote is not closed."""
+    words = shlex.split(value)
+    return words[0] if words else ""
+
+
+def _lscpu(value: Any) -> dict[str, str]:
+    """Returns the fields of lscpu -J by their name without ":", also the fields in "children" (newer
+    versions of lscpu put some fields there). Raises nothing."""
+    found: dict[str, str] = {}
+    for entry in value if isinstance(value, list) else []:
+        if isinstance(entry, dict):
+            found[str(entry.get("field") or "").rstrip(":")] = str(entry.get("data") or "")
+            found.update(_lscpu(entry.get("children")))
+    return found
+
+
+def _clock_offset(status: str | None) -> float | None:
+    """Returns the Offset of timedatectl timesync-status in seconds, or None if status is None or has no
+    offset. Raises nothing."""
+    found = _OFFSET.search(status or "")
+    return float(found.group(1)) * _OFFSET_UNITS[found.group(2)] if found else None
+
+
+def _facts(
+    node: str, uname: str, files: str, lscpu: dict[str, Any], clock: str, timesync: str | None, raw: bool = False
+) -> "Facts":
+    """Returns the Facts of the outputs of Node.facts() (.raw: the outputs with raw=True). Raises JSONError
+    if uname has fewer than three words, if a line that it needs is missing, or if a number has a wrong
+    form."""
+    words = uname.split()
+    lines = _grep_lines(files)
+    cpu = _lscpu(lscpu.get("lscpu"))
+    show = dict(line.split("=", 1) for line in clock.splitlines() if "=" in line)
+    try:
+        hostname, kernel, architecture = words
+        os_name = _unquote(lines[("/etc/os-release", "NAME")])
+        os_version = _unquote(lines.get(("/etc/os-release", "VERSION_ID"), ""))
+        memory = int(lines[("/proc/meminfo", "MemTotal")].split()[0]) * 1024
+        boot = float(lines[("/proc/stat", "btime")])
+        uptime = float(lines[("/proc/uptime", "")].split()[0])
+        cpus = int(cpu["CPU(s)"])
+        synchronized = {"yes": True, "no": False}[show["NTPSynchronized"]]
+    except (KeyError, IndexError, ValueError) as e:
+        raise JSONError(f"{node}: the facts: a missing or wrong value: {e!r}") from e
+    data = {"uname": uname, "files": files, "lscpu": lscpu, "timedatectl": show, "timesync": timesync}
+    return Facts(
+        hostname=hostname,
+        os_name=os_name,
+        os_version=os_version,
+        kernel=kernel,
+        architecture=architecture,
+        cpus=cpus,
+        cpu_model=cpu.get("Model name", ""),
+        memory_bytes=memory,
+        uptime=uptime,
+        boot_time=boot,
+        ntp_synchronized=synchronized,
+        clock_offset=_clock_offset(timesync),
+        raw=raw_data(raw, data),
+    )
 
 
 def _next_param(text: str) -> tuple[str, str | None, str]:
@@ -351,6 +457,32 @@ class Node:
             WaitTimeout: a command does not end in time."""
         names = self.run(["ls", "-1", "--", "/sys/class/net"]).lines()
         return read_devices(self, [f"/sys/class/net/{name}/device" for name in names])
+
+    def facts(self, raw: bool = False) -> Facts:
+        """The basic facts of the node. Five exact commands run as the SSH user:
+        `uname -n -r -m`, `grep -H` of /etc/os-release, /proc/meminfo, /proc/stat and /proc/uptime (only the
+        lines that it needs), `lscpu -J`, `timedatectl show` and `timedatectl timesync-status`.
+        raw=True: .raw holds what the source sent. Else .raw is None.
+
+        Returns:
+            The Facts. clock_offset is None if systemd-timesyncd does not run (timesync-status fails with
+            "timesync1" in its stderr), or if it shows no offset yet.
+
+        Raises:
+            CommandFailed: a command fails, also timedatectl timesync-status for another cause.
+            JSONError: the output of a command has a wrong form: no three words of uname, no NAME, MemTotal,
+                btime or uptime, lscpu output that is not JSON or has no CPU count, or no NTPSynchronized.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time."""
+        uname = self.run(["uname", "-n", "-r", "-m"]).stdout
+        files = self.run(["grep", "-H", *FACT_LINES, "--", *FACT_FILES]).stdout
+        lscpu = self.run(["lscpu", "-J"]).json()
+        clock = self.run(["timedatectl", "show"]).stdout
+        timesync = self.run(["timedatectl", "timesync-status"], check=False)
+        if not timesync.ok and "timesync1" not in timesync.stderr:
+            raise CommandFailed(self.name, "timedatectl timesync-status", timesync)
+        status = timesync.stdout if timesync.ok else None
+        return _facts(self.name, uname, files, lscpu, clock, status, raw)
 
     def kernel_cmdline(self, raw: bool = False) -> KernelCmdline:
         """The parameters of the kernel command line of the running kernel, from the exact command

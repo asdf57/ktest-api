@@ -40,10 +40,11 @@ REPLY_WAIT = 2
 # interface first. "$1" is the seconds to listen, "$2" the count of packets, "$3" the filter. This is
 # the one command of ktest-api that needs a shell: the listeners must run in parallel, and one SSH
 # session for each interface can go over the MaxSessions limit of sshd. The text is fixed: the values
-# are arguments, not parts of the script.
+# are arguments, not parts of the script. tcpdump captures only the first 96 bytes of a packet (-s 96):
+# the headers. It needs no more for its line.
 TCPDUMP_EACH = r"""command -v tcpdump > /dev/null || { echo 'tcpdump is not installed'; exit 0; }
 for i in $(ip -o link show up | awk -F': ' '{print $2}' | cut -d@ -f1); do
-  timeout "$1" tcpdump -i "$i" -nn -l -q -c "$2" "$3" 2>&1 | sed -u "s/^/$i /" &
+  timeout "$1" tcpdump -i "$i" -nn -l -q -s 96 -c "$2" "$3" 2>&1 | sed -u "s/^/$i /" &
 done
 wait"""
 
@@ -103,6 +104,20 @@ class Limit:
 
 
 @dataclass(frozen=True)
+class Vxlan:
+    """The VXLAN settings of a vxlan interface, from the linkinfo of ip -j -d. A field that ip does not
+    show has its empty value."""
+
+    id: int | None  # the VXLAN network identifier (VNI)
+    port: int | None  # the UDP destination port, for example 8472 (Flannel) or 4789
+    local: str  # the local tunnel address; "" if not set
+    remote: str  # the remote or the multicast group address; "" if not set (Flannel uses the FDB)
+    device: str  # the underlay interface; "" if not set
+    learning: bool  # the interface learns the remote addresses from the packets that arrive
+    udp_csum: bool  # the interface computes the UDP checksum of the outer header (IPv4)
+
+
+@dataclass(frozen=True)
 class Interface:
     """A network interface (a Linux net_device) of a node or a pod. The fields come from ip -j -d addr.
     The methods are questions that run ethtool in the same network namespace. A method returns None if
@@ -115,6 +130,8 @@ class Interface:
     mtu: int
     up: bool
     addresses: list[str]  # IPv4 and IPv6, without prefix length
+    mac: str  # the link-layer address; "" if the interface has none
+    vxlan: Vxlan | None  # the VXLAN settings; None if the interface is not a vxlan interface
     netns: "NetNS" = field(compare=False, repr=False)
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the object of ip -j -d addr
 
@@ -604,6 +621,193 @@ class NetNS:
             filters[direction] = [parse_filter(e, direction, raw) for e in out.json_list() if "options" in e]
         return TcState(self, dev, [parse_qdisc(q, raw) for q in qdiscs.json_list()], filters)
 
+    def sockets(self, raw: bool = False) -> "list[Socket]":
+        """The listening TCP and UDP sockets of the namespace, with their processes. It runs the exact command
+        `ss -H -l -n -t -u -p` under sudo: ss needs root to show the processes of other users.
+        raw=True: .raw holds what the source sent. Else .raw is None.
+
+        Returns:
+            The sockets, in the order of ss. The list is empty if no socket listens.
+
+        Raises:
+            NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
+                deleted), or crictl inspectp gives no pid for the sandbox.
+            CommandFailed: ss fails, or (in a pod) crictl fails.
+            JSONError: a line of ss has a wrong form, or (in a pod) the output of crictl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        out = self.run(["ss", "-H", "-l", "-n", "-t", "-u", "-p"], sudo=True, timeout=30).stdout
+        return [_socket(self.label, line, raw) for line in out.splitlines() if line.strip()]
+
+    def routes(self, raw: bool = False) -> "list[Route]":
+        """The IPv4 routes of the main table of the namespace, from the exact command
+        `ip -j route show table main`. In the host namespace, ip runs as the SSH user.
+        raw=True: .raw holds what the source sent. Else .raw is None.
+
+        Returns:
+            The routes, in the order of ip. The list is empty if the table has no route.
+
+        Raises:
+            NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
+                deleted), or crictl inspectp gives no pid for the sandbox.
+            CommandFailed: ip fails, or (in a pod) crictl fails.
+            JSONError: the output of ip is not a JSON list of objects, or (in a pod) the output of crictl has
+                a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        found = self.run(["ip", "-j", "route", "show", "table", "main"], timeout=30).json_list()
+        return [_route(r, raw) for r in found]
+
+    def route_rules(self, raw: bool = False) -> "list[RouteRule]":
+        """The IPv4 routing policy rules of the namespace, from the exact command `ip -j rule show`. In the
+        host namespace, ip runs as the SSH user.
+        raw=True: .raw holds what the source sent. Else .raw is None.
+
+        Returns:
+            The rules, in the order of their priority. The list is empty if ip shows none.
+
+        Raises:
+            NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
+                deleted), or crictl inspectp gives no pid for the sandbox.
+            CommandFailed: ip fails, or (in a pod) crictl fails.
+            JSONError: the output of ip is not a JSON list of objects, or a rule has no priority, or (in a
+                pod) the output of crictl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        found = self.run(["ip", "-j", "rule", "show"], timeout=30).json_list()
+        return [_route_rule(self.label, r, raw) for r in found]
+
+    def fdb(self, device: str, raw: bool = False) -> "list[FdbEntry] | None":
+        """The forwarding database of one bridge or vxlan interface. Two exact commands run:
+        - `ip -j link show dev <device>`: it finds out if the device exists. In the host namespace, ip runs
+          as the SSH user.
+        - `bridge -j fdb show dev <device>`, under sudo: bridge is in /usr/sbin, and the PATH of a user that
+          is not root often does not have /usr/sbin (Debian). bridge exits with 255 for a missing device,
+          and SSH gives 255 for its own failure: thus ip checks the device first.
+        raw=True: .raw holds what the source sent. Else .raw is None.
+
+        Returns:
+            The entries, in the order of bridge. The list is empty if the device has no entry. None if
+            the device does not exist: ip exits with 1 and its stderr has "does not exist" (a text match).
+
+        Raises:
+            InvalidValue: the device name has a wrong form. Nothing runs.
+            NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
+                deleted), or crictl inspectp gives no pid for the sandbox.
+            CommandFailed: ip fails for another cause, bridge fails, or (in a pod) crictl fails.
+            JSONError: the output of bridge is not a JSON list of objects, or (in a pod) the output of
+                crictl has a wrong form.
+            Unreachable: SSH does not reach the node, or bridge exits with 255 (the device is deleted after
+                the check of ip).
+            WaitTimeout: the command does not end in time."""
+        link = ["ip", "-j", "link", "show", "dev", _values.ifname(device)]
+        res = self.run(link, timeout=30, check=False)
+        if res.rc == 1 and "does not exist" in res.stderr:
+            return None
+        if not res.ok:
+            raise CommandFailed(self.label, shlex.join(link), res)
+        found = self.run(["bridge", "-j", "fdb", "show", "dev", device], sudo=True, timeout=30).json_list()
+        return [_fdb_entry(device, e, raw) for e in found]
+
+    def neighbors(self, raw: bool = False) -> "list[Neighbor]":
+        """The neighbor table of the namespace (ARP and NDP), from the exact command `ip -j neigh show`. In
+        the host namespace, ip runs as the SSH user.
+        raw=True: .raw holds what the source sent. Else .raw is None.
+
+        Returns:
+            The neighbors, in the order of ip. The list is empty if the table is empty.
+
+        Raises:
+            NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
+                deleted), or crictl inspectp gives no pid for the sandbox.
+            CommandFailed: ip fails, or (in a pod) crictl fails.
+            JSONError: the output of ip is not a JSON list of objects, or (in a pod) the output of crictl has
+                a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        found = self.run(["ip", "-j", "neigh", "show"], timeout=30).json_list()
+        return [_neighbor(n, raw) for n in found]
+
+
+@dataclass(frozen=True)
+class SocketProcess:
+    """A process that has a socket open."""
+
+    name: str  # the command name, as ss shows it
+    pid: int
+
+
+@dataclass(frozen=True)
+class Socket:
+    """A listening TCP or UDP socket, from ss -H -l -n -t -u -p."""
+
+    protocol: str  # "tcp" or "udp"
+    state: str  # "LISTEN" for TCP, "UNCONN" for UDP
+    address: str  # the local address without brackets: "0.0.0.0", "::", "127.0.0.1", "*" (each address)
+    device: str  # the interface after "%" in the address ("127.0.0.53%lo"); "" if none
+    port: int | None  # the local port; None if ss shows "*"
+    processes: list[SocketProcess]  # empty if no process has the socket (a socket of the kernel, for example vxlan)
+    raw: str | None = field(default=None, compare=False, repr=False)  # the line of ss
+
+
+@dataclass(frozen=True)
+class Route:
+    """A route of the main table, from ip -j route show table main. A field that ip does not show has its
+    empty value."""
+
+    destination: str  # "default" or a prefix, for example "10.244.1.0/24"
+    gateway: str  # "" if the route has no gateway
+    device: str  # the interface; "" for a route with no interface (blackhole)
+    protocol: str  # "kernel", "dhcp", "static", "bird", ...
+    scope: str  # "link" or "host"; "" for the scope global
+    source: str  # the preferred source address (prefsrc)
+    metric: int | None
+    type: str  # "" for unicast; "blackhole", "unreachable", "local", ...
+    flags: list[str]  # for example ["onlink"]
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the object of ip -j route
+
+
+@dataclass(frozen=True)
+class RouteRule:
+    """A routing policy rule, from ip -j rule show. A field that ip does not show has its empty value."""
+
+    priority: int
+    source: str  # "all", or a prefix of source addresses
+    destination: str  # "" (each destination), or a prefix
+    iif: str  # the input interface; "" if the rule has none
+    oif: str  # the output interface; "" if the rule has none
+    fwmark: str  # the firewall mark, with "/mask" if the rule has a mask; "" if none
+    table: str  # the table to look up: "local", "main", "default" or a number; "" for another action
+    action: str  # "" for a table lookup; "unreachable", "prohibit", "blackhole", "goto", ...
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the object of ip -j rule
+
+
+@dataclass(frozen=True)
+class FdbEntry:
+    """An entry of the forwarding database of a bridge or a vxlan interface, from bridge -j fdb show. A
+    field that bridge does not show has its empty value."""
+
+    mac: str
+    device: str  # the interface of the entry
+    destination: str  # the remote tunnel address of a vxlan entry; "" if none
+    vlan: int | None
+    master: str  # the bridge of the device; "" if none
+    state: str  # "permanent", "static", "stale", ...; "" for a learned entry
+    flags: list[str]  # for example ["self"] or ["master"]
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the object of bridge -j
+
+
+@dataclass(frozen=True)
+class Neighbor:
+    """An entry of the neighbor table (ARP for IPv4, NDP for IPv6), from ip -j neigh show."""
+
+    address: str  # the IP address of the neighbor
+    device: str  # the interface
+    mac: str  # the link-layer address; "" if the kernel does not know it (INCOMPLETE, FAILED)
+    states: list[str]  # for example ["REACHABLE"], ["STALE"], ["PERMANENT"]
+    router: bool
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the object of ip -j neigh
+
 
 @dataclass(frozen=True)
 class Target:
@@ -985,8 +1189,27 @@ def _interface(link: dict[str, Any], netns: NetNS, raw: bool = False) -> "Interf
         addresses=[
             str(a.get("local")) for a in items(link, "addr_info") if a.get("scope") != "host" and a.get("local")
         ],
+        mac=str(link.get("address") or ""),
+        vxlan=_vxlan(dig(link, "linkinfo", "info_data", default={})) if kind == "vxlan" else None,
         raw=raw_data(raw, link),
         netns=netns,
+    )
+
+
+def _vxlan(data: Any) -> Vxlan:
+    """Returns the Vxlan of the info_data of a vxlan interface in ip -j -d. A field that is missing or of
+    another type has its empty value. Raises nothing."""
+    data = data if isinstance(data, dict) else {}
+    vni = data.get("id")
+    port = data.get("port")
+    return Vxlan(
+        id=vni if isinstance(vni, int) else None,
+        port=port if isinstance(port, int) else None,
+        local=str(data.get("local") or ""),
+        remote=str(data.get("remote") or data.get("group") or ""),
+        device=str(data.get("link") or ""),
+        learning=data.get("learning") is True,
+        udp_csum=data.get("udp_csum") is True,
     )
 
 
@@ -1215,3 +1438,110 @@ def _nsenter(node: "Node", pod: "Pod", argv: list[str]) -> list[str]:
     if pid is None:
         raise NotFound(f"pod {pod.label}: crictl inspectp gives no pid for sandbox {sandbox.id} on {node.name}")
     return ["nsenter", f"--net=/proc/{pid}/ns/net", "--", *argv]
+
+
+# A process in the last column of ss: ("name",pid=123,fd=4).
+_SS_PROCESS = re.compile(r'\("((?:[^"\\]|\\.)*)",pid=(\d+),')
+
+
+def _socket(label: str, line: str, raw: bool = False) -> Socket:
+    """Returns the Socket of one line of ss -H -l -n -t -u -p: the protocol, the state, the two queues, the
+    local and the peer address, and the processes (.raw: the line with raw=True). Raises JSONError if the
+    line has fewer than six fields, or a port that is not a number or "*"."""
+    fields = line.split(None, 6)
+    if len(fields) < 6:
+        raise JSONError(f"{label}: ss: a line of a wrong form: {line[:200]!r}")
+    local = fields[4]
+    address, _, port = local.rpartition(":")
+    if not address or not (port.isdigit() or port == "*"):
+        raise JSONError(f"{label}: ss: a local address of a wrong form: {local!r}")
+    address, _, device = address.partition("%")
+    processes = [
+        SocketProcess(m.group(1), int(m.group(2))) for m in _SS_PROCESS.finditer(fields[6] if len(fields) > 6 else "")
+    ]
+    return Socket(
+        protocol=fields[0],
+        state=fields[1],
+        address=address.strip("[]"),
+        device=device.strip("[]"),
+        port=int(port) if port.isdigit() else None,
+        processes=processes,
+        raw=raw_data(raw, line),
+    )
+
+
+def _route(obj: dict[str, Any], raw: bool = False) -> Route:
+    """Returns the Route of one object of ip -j route (.raw: the object with raw=True). A field that is
+    missing has its empty value. Raises nothing."""
+    metric = obj.get("metric")
+    return Route(
+        destination=str(obj.get("dst") or ""),
+        gateway=str(obj.get("gateway") or ""),
+        device=str(obj.get("dev") or ""),
+        protocol=str(obj.get("protocol") or ""),
+        scope=str(obj.get("scope") or ""),
+        source=str(obj.get("prefsrc") or ""),
+        metric=metric if isinstance(metric, int) else None,
+        type=str(obj.get("type") or ""),
+        flags=[str(f) for f in obj.get("flags") or []],
+        raw=raw_data(raw, obj),
+    )
+
+
+def _prefix(obj: dict[str, Any], key: str) -> str:
+    """Returns the address of a rule with its prefix length, if ip shows one ("10.0.0.0/8"), or "". Raises
+    nothing."""
+    address = str(obj.get(key) or "")
+    length = obj.get(f"{key}len")
+    return f"{address}/{length}" if address and isinstance(length, int) else address
+
+
+def _route_rule(label: str, obj: dict[str, Any], raw: bool = False) -> RouteRule:
+    """Returns the RouteRule of one object of ip -j rule (.raw: the object with raw=True). Raises JSONError
+    if the rule has no priority."""
+    priority = obj.get("priority")
+    if not isinstance(priority, int):
+        raise JSONError(f"{label}: ip -j rule: a rule with no priority: {obj}")
+    fwmark = str(obj.get("fwmark") or "")
+    if fwmark and obj.get("fwmask"):
+        fwmark += f"/{obj.get('fwmask')}"
+    return RouteRule(
+        priority=priority,
+        source=_prefix(obj, "src"),
+        destination=_prefix(obj, "dst"),
+        iif=str(obj.get("iif") or ""),
+        oif=str(obj.get("oif") or ""),
+        fwmark=fwmark,
+        table=str(obj.get("table") or ""),
+        action=str(obj.get("action") or ""),
+        raw=raw_data(raw, obj),
+    )
+
+
+def _fdb_entry(device: str, obj: dict[str, Any], raw: bool = False) -> FdbEntry:
+    """Returns the FdbEntry of one object of bridge -j fdb show dev <device> (.raw: the object with
+    raw=True). bridge leaves out the device when the command names it. Raises nothing."""
+    vlan = obj.get("vlan")
+    return FdbEntry(
+        mac=str(obj.get("mac") or ""),
+        device=str(obj.get("ifname") or device),
+        destination=str(obj.get("dst") or ""),
+        vlan=vlan if isinstance(vlan, int) else None,
+        master=str(obj.get("master") or ""),
+        state=str(obj.get("state") or ""),
+        flags=[str(f) for f in obj.get("flags") or []],
+        raw=raw_data(raw, obj),
+    )
+
+
+def _neighbor(obj: dict[str, Any], raw: bool = False) -> Neighbor:
+    """Returns the Neighbor of one object of ip -j neigh (.raw: the object with raw=True). Raises
+    nothing."""
+    return Neighbor(
+        address=str(obj.get("dst") or ""),
+        device=str(obj.get("dev") or ""),
+        mac=str(obj.get("lladdr") or ""),
+        states=[str(x) for x in obj.get("state") or []],
+        router="router" in obj,
+        raw=raw_data(raw, obj),
+    )

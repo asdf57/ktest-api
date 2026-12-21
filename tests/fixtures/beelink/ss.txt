@@ -1,0 +1,8 @@
+udp UNCONN 0      0        0.0.0.0:8472  0.0.0.0:*                                      
+tcp LISTEN 0      4096   127.0.0.1:43729 0.0.0.0:* users:(("containerd",pid=823,fd=12)) 
+tcp LISTEN 0      4096   127.0.0.1:10248 0.0.0.0:* users:(("kubelet",pid=2800,fd=19))   
+tcp LISTEN 0      4096   127.0.0.1:10249 0.0.0.0:* users:(("kube-proxy",pid=6019,fd=22))
+tcp LISTEN 0      128      0.0.0.0:22    0.0.0.0:* users:(("sshd",pid=1917,fd=6))       
+tcp LISTEN 0      4096           *:10256       *:* users:(("kube-proxy",pid=6019,fd=21))
+tcp LISTEN 0      4096           *:10250       *:* users:(("kubelet",pid=2800,fd=22))   
+tcp LISTEN 0      128         [::]:22       [::]:* users:(("sshd",pid=1917,fd=7))       

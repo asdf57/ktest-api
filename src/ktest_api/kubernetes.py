@@ -20,7 +20,7 @@ from ._kube import ListOptions, Ref, applyable, decode, is_not_found
 from .limits import Limits, refuse_write
 from ._proc import Deadline
 from ._json import api_object, field_dict, field_int, field_list, field_values, plain
-from .result import Handle, Items
+from .result import Handle, Items, LogText
 from ._util import Duration, abs_path, name_of, raw_data, seconds, setting
 from ._values import RestartKind, ScaleKind
 
@@ -335,14 +335,6 @@ class Pod:
         Raises:
             Nothing."""
         return self.phase == "Running" and self.ready and not self.deleting
-
-
-@dataclass(frozen=True)
-class LogText:
-    """The log of a container, from k8s.logs()."""
-
-    text: str  # the log: at most the byte limit (limit_bytes, Limits.max_log_bytes), if one is set
-    truncated: bool  # True if the log is longer than the byte limit
 
 
 class Kubernetes:

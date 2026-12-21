@@ -1,0 +1,5 @@
+/etc/os-release:NAME="Debian GNU/Linux"
+/etc/os-release:VERSION_ID="13"
+/proc/meminfo:MemTotal:       16140008 kB
+/proc/stat:btime 1797807866
+/proc/uptime:7325.62 23103.71

@@ -723,6 +723,12 @@ CONTRACT: dict[str, Entry] = {
             JSONError,
         ),
     ),
+    "Node.facts": Entry(
+        "question",
+        failure=Case(lambda e: w1(e).facts(), run({"uname": DENIED}), CommandFailed),
+        corrupt=Case(lambda e: w1(e).facts(), run({"uname": ok("x\n")}), JSONError),
+        static="each Linux node has facts: there is nothing to miss",
+    ),
     "Node.kernel_cmdline": Entry(
         "question",
         failure=Case(lambda e: w1(e).kernel_cmdline(), run({"/proc/cmdline": DENIED}), CommandFailed),
@@ -917,6 +923,46 @@ CONTRACT: dict[str, Entry] = {
         failure=Case(lambda e: w1(e).netns.tc("eth0"), run({"tc -j": DENIED}), CommandFailed),
         corrupt=Case(lambda e: w1(e).netns.tc("eth0"), run({"tc -j": ok("not json")}), JSONError),
     ),
+    "NetNS.sockets": Entry(
+        "question",
+        missing=Case(lambda e: w1(e).netns.sockets(), expect=[]),
+        gone=Case(lambda e: pod_netns(e).sockets(), NO_SANDBOX, NotFound),
+        failure=Case(lambda e: w1(e).netns.sockets(), run({"ss -H": DENIED}), CommandFailed),
+        corrupt=Case(lambda e: w1(e).netns.sockets(), run({"ss -H": ok("tcp LISTEN\n")}), JSONError),
+    ),
+    "NetNS.routes": Entry(
+        "question",
+        missing=Case(lambda e: w1(e).netns.routes(), expect=[]),
+        gone=Case(lambda e: pod_netns(e).routes(), NO_SANDBOX, NotFound),
+        failure=Case(lambda e: w1(e).netns.routes(), run({"ip -j route": DENIED}), CommandFailed),
+        corrupt=Case(lambda e: w1(e).netns.routes(), run({"ip -j route": ok("not json")}), JSONError),
+    ),
+    "NetNS.route_rules": Entry(
+        "question",
+        missing=Case(lambda e: w1(e).netns.route_rules(), expect=[]),
+        gone=Case(lambda e: pod_netns(e).route_rules(), NO_SANDBOX, NotFound),
+        failure=Case(lambda e: w1(e).netns.route_rules(), run({"ip -j rule": DENIED}), CommandFailed),
+        corrupt=Case(lambda e: w1(e).netns.route_rules(), run({"ip -j rule": ok('[{"table": "main"}]')}), JSONError),
+    ),
+    "NetNS.fdb": Entry(
+        "question",
+        missing=Case(
+            lambda e: w1(e).netns.fdb("nosuch"),
+            run({"ip -j link": fails('Device "nosuch" does not exist.')}),
+            None,
+        ),
+        gone=Case(lambda e: pod_netns(e).fdb("eth0"), NO_SANDBOX, NotFound),
+        failure=Case(lambda e: w1(e).netns.fdb("eth0"), run({"bridge": DENIED}), CommandFailed),
+        corrupt=Case(lambda e: w1(e).netns.fdb("eth0"), run({"bridge": ok("not json")}), JSONError),
+        bad=Case(lambda e: w1(e).netns.fdb("-x"), expect=InvalidValue),
+    ),
+    "NetNS.neighbors": Entry(
+        "question",
+        missing=Case(lambda e: w1(e).netns.neighbors(), expect=[]),
+        gone=Case(lambda e: pod_netns(e).neighbors(), NO_SANDBOX, NotFound),
+        failure=Case(lambda e: w1(e).netns.neighbors(), run({"ip -j neigh": DENIED}), CommandFailed),
+        corrupt=Case(lambda e: w1(e).netns.neighbors(), run({"ip -j neigh": ok("not json")}), JSONError),
+    ),
     "Probe.run": Entry(
         "action",
         gone=Case(lambda e: w1(e).netns.probe(w1(e).netns.at("lo")).run(), run({"ip -j -d": ok(NO_IPV4)}), NotFound),
@@ -958,6 +1004,7 @@ CONTRACT: dict[str, Entry] = {
         "question",
         missing=Case(lambda e: w1(e).cri.logs("c1"), run({"crictl": CRI_NOT_FOUND}), None),
         failure=Case(lambda e: w1(e).cri.logs("c1"), run({"crictl": DENIED}), CommandFailed),
+        bad=Case(lambda e: w1(e).cri.logs("-x"), expect=InvalidValue),
     ),
     **{
         f"Cri.{a}": Entry(

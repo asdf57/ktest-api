@@ -1,0 +1,230 @@
+"""The questions about a node and its network namespace, against the output of a real node (the fixtures
+of beelink: Debian 13, iproute2 6.15, Flannel with VXLAN): the exact commands and the fields."""
+
+import json
+from pathlib import Path
+from typing import Any, override
+
+from _fake import Fake, SDKTestCase, fake_platform
+
+from ktest_api import CommandFailed, InvalidValue, Limits, LogText, Result
+from ktest_api._inventory import Node as SiteNode
+
+NODES = [SiteNode("w1", "10.0.0.1", in_cluster=True)]
+BEELINK = Path(__file__).parent / "fixtures" / "beelink"
+
+
+def text(name: str) -> str:
+    return (BEELINK / name).read_text()
+
+
+def ok(stdout: str) -> Result:
+    return Result(0, stdout, "", 0.0)
+
+
+class Table:
+    """The answer of the fake SSH client: the Result of the first key that is a part of the command."""
+
+    def __init__(self, table: dict[str, Result]) -> None:
+        self.table = table
+
+    def __call__(self, cmd: Any, **_: object) -> Result:
+        line = " ".join(cmd) if isinstance(cmd, list) else cmd
+        return next((r for k, r in self.table.items() if k in line), ok(""))
+
+
+FACTS = {
+    "uname": ok(text("uname.txt")),
+    "grep -H": ok(text("grep.txt")),
+    "lscpu": ok(text("lscpu.json")),
+    "timedatectl show": ok(text("timedatectl-show.txt")),
+    "timesync-status": ok(text("timesync-status.txt")),
+}
+
+
+class SiteReadTest(SDKTestCase):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.answer("node_list", NODES)
+
+    def sent(self) -> list[tuple[Any, bool]]:
+        return [(c["cmd"], c["sudo"]) for m, c in self.calls if m == "exec"]
+
+    def test_facts(self) -> None:
+        self.answer("exec", Table(FACTS))
+        facts = self.node_named("w1").facts()
+        self.assertEqual(
+            (facts.hostname, facts.os_name, facts.os_version, facts.kernel, facts.architecture),
+            ("beelink", "Debian GNU/Linux", "13", "6.1.0-45-amd64", "x86_64"),
+        )
+        self.assertEqual((facts.cpus, facts.cpu_model, facts.memory_bytes), (4, "Intel(R) N200", 16140008 * 1024))
+        self.assertEqual((facts.uptime, facts.boot_time, facts.ntp_synchronized), (7325.62, 1797807866.0, True))
+        self.assertAlmostEqual(facts.clock_offset or 0.0, -0.014453)
+        self.assertIsNone(facts.raw)
+        grep = ["grep", "-H", "-e", "^NAME=", "-e", "^VERSION_ID=", "-e", "^MemTotal:", "-e", "^btime ", "-e", "^[0-9]"]
+        files = ["--", "/etc/os-release", "/proc/meminfo", "/proc/stat", "/proc/uptime"]
+        self.assertEqual(
+            self.sent(),
+            [
+                (["uname", "-n", "-r", "-m"], False),
+                (grep + files, False),
+                (["lscpu", "-J"], False),
+                (["timedatectl", "show"], False),
+                (["timedatectl", "timesync-status"], False),
+            ],
+        )
+
+    def test_no_offset_without_timesyncd(self) -> None:
+        stderr = "Failed to query server: The name org.freedesktop.timesync1 was not provided by any .service files"
+        self.answer("exec", Table({**FACTS, "timesync-status": Result(1, "", stderr, 0.0)}))
+        self.assertIsNone(self.node_named("w1").facts().clock_offset)
+        self.answer("exec", Table({**FACTS, "timesync-status": Result(1, "", "Permission denied", 0.0)}))
+        with self.assertRaises(CommandFailed):
+            self.node_named("w1").facts()
+
+    def test_lscpu_with_children(self) -> None:
+        nested = {"lscpu": [{"field": "CPU(s):", "data": "8"}, {"field": "Vendor ID:", "data": "ARM", "children": [
+            {"field": "Model name:", "data": "Cortex-A72"}]}]}  # fmt: skip
+        self.answer("exec", Table({**FACTS, "lscpu": ok(json.dumps(nested))}))
+        facts = self.node_named("w1").facts()
+        self.assertEqual((facts.cpus, facts.cpu_model), (8, "Cortex-A72"))
+
+    def test_sockets(self) -> None:
+        self.answer("exec", ok(text("ss.txt")))
+        sockets = self.node_named("w1").netns.sockets()
+        self.assertEqual(self.sent(), [(["ss", "-H", "-l", "-n", "-t", "-u", "-p"], True)])
+        vxlan, containerd = sockets[0], sockets[1]
+        self.assertEqual((vxlan.protocol, vxlan.state, vxlan.port, vxlan.processes), ("udp", "UNCONN", 8472, []))
+        self.assertEqual((containerd.address, containerd.port), ("127.0.0.1", 43729))
+        self.assertEqual([(p.name, p.pid) for p in containerd.processes], [("containerd", 823)])
+        self.assertEqual([(s.address, s.port) for s in sockets[-3:]], [("*", 10256), ("*", 10250), ("::", 22)])
+
+    def test_routes_and_rules(self) -> None:
+        self.answer("exec", Table({"ip -j route": ok(text("route.json")), "ip -j rule": ok(text("rule.json"))}))
+        netns = self.node_named("w1").netns
+        routes = netns.routes()
+        default, _, flannel = routes[0], routes[1], routes[2]
+        self.assertEqual((default.destination, default.gateway, default.device), ("default", "10.1.1.1", "enp1s0"))
+        self.assertEqual((default.protocol, default.source, default.metric), ("dhcp", "10.1.1.243", 100))
+        self.assertEqual(
+            (flannel.destination, flannel.device, flannel.flags), ("172.28.0.0/24", "flannel.1", ["onlink"])
+        )
+        rules = netns.route_rules()
+        self.assertEqual([(r.priority, r.source, r.table) for r in rules], [(0, "all", "local"), (32766, "all", "main"),
+            (32767, "all", "default")])  # fmt: skip
+        self.assertEqual(
+            self.sent(),
+            [(["ip", "-j", "route", "show", "table", "main"], False), (["ip", "-j", "rule", "show"], False)],
+        )
+
+    def test_a_rule_with_a_prefix_and_a_mark(self) -> None:
+        rule = {
+            "priority": 100,
+            "src": "10.0.0.0",
+            "srclen": 8,
+            "fwmark": "0x1",
+            "fwmask": "0xff",
+            "action": "unreachable",
+        }
+        self.answer("exec", ok(json.dumps([rule])))
+        [found] = self.node_named("w1").netns.route_rules()
+        self.assertEqual(
+            (found.source, found.fwmark, found.table, found.action), ("10.0.0.0/8", "0x1/0xff", "", "unreachable")
+        )
+
+    def test_fdb_of_flannel(self) -> None:
+        self.answer("exec", Table({"bridge": ok(text("fdb-flannel.json"))}))
+        entries = self.node_named("w1").netns.fdb("flannel.1")
+        assert entries is not None
+        self.assertEqual(
+            [(e.mac, e.device, e.destination, e.state) for e in entries],
+            [
+                ("ee:2d:5d:3e:fe:7e", "flannel.1", "10.1.1.26", "permanent"),
+                ("fe:27:49:39:94:15", "flannel.1", "10.1.1.28", "permanent"),
+            ],
+        )
+        self.assertEqual(
+            self.sent(),
+            [
+                (["ip", "-j", "link", "show", "dev", "flannel.1"], False),
+                (["bridge", "-j", "fdb", "show", "dev", "flannel.1"], True),
+            ],
+        )
+
+    def test_fdb_of_a_bridge(self) -> None:
+        self.answer("exec", Table({"bridge": ok(text("fdb-cni0.json"))}))
+        entries = self.node_named("w1").netns.fdb("cni0")
+        assert entries is not None
+        self.assertEqual((entries[-2].vlan, entries[-2].master, entries[0].flags), (1, "cni0", ["self"]))
+
+    def test_fdb_of_a_missing_device_runs_no_bridge(self) -> None:
+        self.answer("exec", Result(1, "", 'Device "nosuch" does not exist.\n', 0.0))
+        self.assertIsNone(self.node_named("w1").netns.fdb("nosuch"))
+        self.assertEqual(self.sent(), [(["ip", "-j", "link", "show", "dev", "nosuch"], False)])
+        with self.assertRaises(InvalidValue):
+            self.node_named("w1").netns.fdb("--all")
+
+    def test_neighbors(self) -> None:
+        self.answer("exec", ok(text("neigh.json")))
+        neighbors = self.node_named("w1").netns.neighbors()
+        flannel = [n for n in neighbors if n.device == "flannel.1"]
+        self.assertEqual(
+            [(n.address, n.mac, n.states) for n in flannel],
+            [("172.28.2.0", "ee:2d:5d:3e:fe:7e", ["PERMANENT"]), ("172.28.0.0", "fe:27:49:39:94:15", ["PERMANENT"])],
+        )
+        self.assertEqual(self.sent(), [(["ip", "-j", "neigh", "show"], False)])
+
+    def test_the_vxlan_settings_of_an_interface(self) -> None:
+        self.answer("exec", ok(text("addr-flannel.json")))
+        found = self.node_named("w1").netns.interface("flannel.1")
+        assert found is not None and found.vxlan is not None
+        self.assertEqual((found.kind, found.mtu, found.mac), ("vxlan", 1450, "6e:b2:b1:cf:5e:60"))
+        vxlan = found.vxlan
+        self.assertEqual((vxlan.id, vxlan.port, vxlan.local, vxlan.device), (1, 8472, "10.1.1.243", "enp1s0"))
+        self.assertEqual((vxlan.remote, vxlan.learning, vxlan.udp_csum), ("", False, True))
+
+
+class ContainerLogTest(SDKTestCase):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.answer("node_list", NODES)
+
+    LINES = "2026-12-20T10:00:00.000000001Z one\n2026-12-20T10:00:01.000000001Z two\n"
+
+    def test_no_limit_sends_no_limit(self) -> None:
+        self.answer("exec", ok(self.LINES))
+        self.assertEqual(self.node_named("w1").cri.logs("c1", tail=5), LogText("one\ntwo\n", False))
+        sent = [(c["cmd"], c["sudo"]) for m, c in self.calls if m == "exec"]
+        self.assertEqual(sent, [(["crictl", "logs", "--timestamps", "--tail", "5", "c1"], True)])
+
+    def test_the_byte_limit_of_the_limits_and_of_the_call(self) -> None:
+        fake = Fake()
+        fake.answers["node_list"] = lambda **_: NODES
+        fake.answers["exec"] = lambda **_: ok(self.LINES)
+        node = fake_platform(fake, Limits(max_log_bytes=40)).node("w1")
+        assert node is not None
+        self.assertEqual(node.cri.logs("c1"), LogText("one\ntwo\n", True))  # crictl sent more than 40 bytes
+        self.assertEqual(fake.calls[-1][1]["cmd"][3:5], ["--limit-bytes", "41"])
+        node.cri.logs("c1", limit_bytes=10)
+        self.assertEqual(fake.calls[-1][1]["cmd"][3:5], ["--limit-bytes", "11"])
+        self.assertEqual(node.cri.logs("c1", limit_bytes=200), LogText("one\ntwo\n", True))
+        self.assertEqual(fake.calls[-1][1]["cmd"][3:5], ["--limit-bytes", "41"])  # the smaller of the two
+
+    def test_a_cut_text_has_at_most_the_limit(self) -> None:
+        fake = Fake()
+        fake.answers["node_list"] = lambda **_: NODES
+        fake.answers["exec"] = lambda **_: ok("warning of crictl without a time\n")
+        node = fake_platform(fake, Limits(max_log_bytes=7)).node("w1")
+        assert node is not None
+        self.assertEqual(node.cri.logs("c1"), LogText("warning", True))
+
+    def test_values_of_a_wrong_form(self) -> None:
+        for call in (
+            lambda: self.node_named("w1").cri.logs("-x"),
+            lambda: self.node_named("w1").cri.logs("c1", limit_bytes=0),
+        ):
+            with self.assertRaises(InvalidValue):
+                call()
+        self.assertNotIn("exec", [m for m, _ in self.calls])

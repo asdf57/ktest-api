@@ -42,8 +42,8 @@ class Limits:
     max_entries: node.journal.entries() holds at most this many entries. It is the ceiling of the limit
         of entries(). It does not change keep of entries(). Journal.truncated tells if the journal has
         more.
-    max_log_bytes: k8s.logs() holds at most this many bytes of a pod log. LogText.truncated tells if the
-        log is longer.
+    max_log_bytes: k8s.logs() and node.cri.logs() hold at most this many bytes of a container log.
+        LogText.truncated tells if the log is longer.
     max_seconds: each node command and each Kubernetes request ends in at most this many seconds. The
         timeout of a call is the smaller of its own timeout and max_seconds.
 

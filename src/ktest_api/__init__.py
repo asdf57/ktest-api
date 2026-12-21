@@ -27,11 +27,22 @@ logging.basicConfig(level=logging.INFO).
 
 from ._util import Duration, seconds
 from .ansible import Ansible, InventoryEntry
-from .kubernetes import Event, K8sNode, Kubernetes, LogText, Pod, Taint, Workload
+from .kubernetes import Event, K8sNode, Kubernetes, Pod, Taint, Workload
 from .journal import KERNEL_PROBLEMS, Journal, JournalBoot, JournalEntry, NodeJournal
-from .node import Certificate, FileContent, Filesystem, InventoryHost, KernelCmdline, Node, NodeGroup, Nodes, Process
+from .node import (
+    Certificate,
+    Facts,
+    FileContent,
+    Filesystem,
+    InventoryHost,
+    KernelCmdline,
+    Node,
+    NodeGroup,
+    Nodes,
+    Process,
+)
 from .systemd import BootTimeline, Systemd, Unit
-from .result import Boot, Handle, Items, Result, WaitResult
+from .result import Boot, Handle, Items, LogText, Result, WaitResult
 from .wait import Wait
 from .errors import (
     AnsibleError,
@@ -57,16 +68,23 @@ from .device import DevlinkInfo, DevlinkParam, Device, Mlx, MlxFirmware, MlxPara
 from .net import (
     DriverInfo,
     Expectation,
+    FdbEntry,
     Feature,
     Interface,
     Limit,
     LinkInfo,
+    Neighbor,
     NetNS,
     ProbeResult,
     Qdisc,
+    Route,
+    RouteRule,
+    Socket,
+    SocketProcess,
     TcAction,
     TcFilter,
     TcState,
+    Vxlan,
 )
 from .limits import Limits
 from .platform import Platform
@@ -77,6 +95,8 @@ __all__ = [
     "Boot",
     "BootTimeline",
     "Certificate",
+    "Facts",
+    "FdbEntry",
     "KernelCmdline",
     "CommandFailed",
     "ConcourseError",
@@ -115,6 +135,7 @@ __all__ = [
     "Mlx",
     "MlxFirmware",
     "MlxParam",
+    "Neighbor",
     "NetNS",
     "Node",
     "NodeGroup",
@@ -131,8 +152,12 @@ __all__ = [
     "RegistryError",
     "RestartKind",
     "Result",
+    "Route",
+    "RouteRule",
     "ScaleKind",
     "seconds",
+    "Socket",
+    "SocketProcess",
     "StatusError",
     "Systemd",
     "Table",
@@ -144,6 +169,7 @@ __all__ = [
     "Unreachable",
     "Vf",
     "VfCount",
+    "Vxlan",
     "Wait",
     "WaitResult",
     "WaitTimeout",

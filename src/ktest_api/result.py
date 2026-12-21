@@ -8,6 +8,14 @@ from typing import Any
 from ._json import loads_dict, loads_list
 
 
+@dataclass(frozen=True)
+class LogText:
+    """The log of a container, from k8s.logs() or node.cri.logs()."""
+
+    text: str  # the log: at most the byte limit (limit_bytes, Limits.max_log_bytes), if one is set
+    truncated: bool  # True if the log is longer than the byte limit
+
+
 class Items[T](builtins.list[T]):
     """A list that tells if the source had more items than the list holds. A Kubernetes list returns it:
     k8s.list(), pods(), running_pods(), nodes(), workloads(), events().

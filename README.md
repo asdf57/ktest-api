@@ -103,7 +103,7 @@ ktest-api cannot judge an arbitrary command.
 A consumer that must be safe never gives `node.run()` or `netns.run()` to its users.
 
 A result that a limit can cut tells it with `truncated`:
-a Kubernetes list (`Items`), `k8s.logs()` (`LogText`), `node.journal.entries()` (`Journal`) and `node.file()` (`FileContent`).
+a Kubernetes list (`Items`), `k8s.logs()` and `node.cri.logs()` (`LogText`), `node.journal.entries()` (`Journal`) and `node.file()` (`FileContent`).
 
 [Limits](docs/limits.md) tells each field.
 
@@ -127,7 +127,8 @@ It gives an agent read tools on a site.
 - [Changes and undo](docs/changes.md): the `Handle` of each change, and a cleanup after a crash.
 - [The objects](docs/objects.md): the parts of a node, the typed classes, and `.raw`.
 - [Reboots](docs/reboots.md): `node.reboot(via=...)` and the start of a reboot.
-- [Network interfaces and devices](docs/network.md): ethtool, SR-IOV, devlink and Mellanox data.
+- [Network interfaces and devices](docs/network.md): ethtool, VXLAN, sockets, routes, the FDB, neighbors, SR-IOV,
+  devlink and Mellanox data.
 - [Clients for other systems](docs/clients.md): the rules for a client, OSB, Shields, Concourse,
   container images and Debian packages.
 - [Installed packages on a node](docs/packages.md): the dpkg database of a node.
