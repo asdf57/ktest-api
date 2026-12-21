@@ -5,6 +5,9 @@ import contextlib
 import glob
 import io
 import os
+import signal
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -14,7 +17,10 @@ from unittest import mock
 
 from fake.cluster import Cluster
 
-from ktest_api import Error, Kubernetes, Node, Nodes, Platform
+from ktest_api import Error, Kubernetes, Node, Nodes, Platform, SharedConnectionConfig, _ssh
+
+SLEEP = "import time; time.sleep(60)"
+IGNORE_TERM = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
 
 
 def _host(hosts: Nodes, name: str) -> Node:
@@ -89,10 +95,71 @@ class PlatformTest(unittest.TestCase):
         with Nodes(self.cluster.config()["inventory"]) as hosts:
             self.assertEqual(_host(hosts, "a").run("echo hi").stdout, "hi\n")
             self.assertEqual(set(glob.glob(os.path.join(tempfile.gettempdir(), "ktest-api-*"))), before)
-        with Nodes(self.cluster.config()["inventory"], share_connections=True) as hosts:
+        with Nodes(self.cluster.config()["inventory"], share_connections=SharedConnectionConfig()) as hosts:
             self.assertEqual(_host(hosts, "a").run("echo hi").stdout, "hi\n")
             self.assertEqual(len(set(glob.glob(os.path.join(tempfile.gettempdir(), "ktest-api-*"))) - before), 1)
         self.assertEqual(set(glob.glob(os.path.join(tempfile.gettempdir(), "ktest-api-*"))), before)
+
+    def test_a_preconnect_starts_each_master_in_the_constructor(self) -> None:
+        inventory = self.cluster.config()["inventory"]
+        with mock.patch.object(_ssh.Client, "_ensure_master") as start:
+            with Nodes(inventory, share_connections=SharedConnectionConfig()):
+                self.assertEqual(start.call_count, 0)  # a master starts at the first command
+            with Nodes(inventory, share_connections=SharedConnectionConfig(do_preconnect=True)) as hosts:
+                started = sorted(call.args[1].name for call in start.call_args_list)
+                self.assertEqual(started, sorted(n.name for n in hosts))  # each node, before any command
+
+    def test_share_connections_needs_a_config(self) -> None:
+        with self.assertRaisesRegex(TypeError, "SharedConnectionConfig or None, not bool"):
+            Nodes(self.cluster.config()["inventory"], share_connections=True)  # ty: ignore[invalid-argument-type]  # the test passes a wrong type
+
+    def test_close_stops_each_master_and_leaves_nothing(self) -> None:
+        hosts = Nodes(self.cluster.config()["inventory"], share_connections=SharedConnectionConfig())
+        sockets = hosts._sockets  # noqa: SLF001  # the test reads the state
+        tag = f"ControlPath={sockets}/"
+        with tempfile.TemporaryDirectory() as tmp:
+            ssh = os.path.join(tmp, "ssh")  # the processes must have the name ssh
+            os.symlink(sys.executable, ssh)
+            polite = subprocess.Popen([ssh, "-c", SLEEP, tag + "a.sock"])  # stops on SIGTERM
+            stubborn = subprocess.Popen([ssh, "-c", IGNORE_TERM, tag + "b.sock"])  # needs SIGKILL
+            other = subprocess.Popen([ssh, "-c", SLEEP, "ControlPath=/elsewhere/a.sock"])  # not this client
+            named = subprocess.Popen([sys.executable, "-c", SLEEP, tag + "c.sock"])  # not an ssh process
+            try:
+                time.sleep(0.3)  # the stubborn process sets its handler
+                start = time.monotonic()
+                hosts.close()
+                self.assertLess(time.monotonic() - start, 1.0)
+                self.assertEqual(polite.wait(timeout=5), -signal.SIGTERM)
+                self.assertEqual(stubborn.wait(timeout=5), -signal.SIGKILL)
+                self.assertIsNone(other.poll())
+                self.assertIsNone(named.poll())
+                self.assertFalse(os.path.exists(sockets))
+                hosts.close()  # a second call does nothing
+                self.assertEqual(hosts._ssh.control_dir, "")  # noqa: SLF001  # no new master after close
+            finally:
+                for proc in (polite, stubborn, other, named):
+                    proc.kill()
+                    proc.wait()
+
+    def test_close_does_not_wait_for_a_zombie(self) -> None:
+        hosts = Nodes(self.cluster.config()["inventory"], share_connections=SharedConnectionConfig())
+        tag = f"ControlPath={hosts._sockets}/"  # noqa: SLF001  # the test reads the state
+        with tempfile.TemporaryDirectory() as tmp:
+            ssh = os.path.join(tmp, "ssh")
+            os.symlink(sys.executable, ssh)
+            polite = subprocess.Popen([ssh, "-c", SLEEP, tag + "a.sock"])
+            try:
+                with mock.patch.object(_ssh, "signal_process", wraps=_ssh.signal_process) as sent:
+                    hosts.close()  # polite becomes a zombie: nothing reaps it during the call
+                # The zombie has no command line: close sees it as gone, and sends no SIGKILL.
+                self.assertEqual([c.args[1] for c in sent.call_args_list], [signal.SIGTERM])
+            finally:
+                polite.kill()
+                polite.wait()
+
+    def test_do_preconnect_must_be_a_bool(self) -> None:
+        with self.assertRaisesRegex(TypeError, "do_preconnect must be a bool, not str"):
+            SharedConnectionConfig(do_preconnect="no")  # ty: ignore[invalid-argument-type]  # the test passes a wrong type
 
     def test_nodes_without_a_cluster(self) -> None:
         with Nodes(self.cluster.config()["inventory"]) as hosts:

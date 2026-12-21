@@ -124,7 +124,7 @@ consumer (ktest, ktest-mcp, a script)
 - `Platform` builds the four for one site.
   It alone has the calls that need two of them: `pod_netns(pod)`.
 
-**Shared connections** (`share_connections=True`).
+**Shared connections** (`share_connections=SharedConnectionConfig()`).
 
 - There is one local SSH master process for each node.
 - The default is off: each command opens its own SSH connection.

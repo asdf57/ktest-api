@@ -9,8 +9,8 @@
 
 For only the cluster, use ktest_api.Kubernetes. For only the hosts, use ktest_api.Nodes.
 
-A platform records nothing and undoes nothing by itself. With share_connections=True, close() stops
-the local SSH master processes. It changes nothing on the site."""
+A platform records nothing and undoes nothing by itself. With share_connections=SharedConnectionConfig(),
+close() stops the local SSH master processes. It changes nothing on the site."""
 
 from collections.abc import Sequence
 from types import TracebackType
@@ -21,7 +21,7 @@ from .errors import InvalidValue, NotFound
 from .kubernetes import Kubernetes, Pod
 from .limits import Limits
 from .net import NetNS
-from .node import Node, Nodes
+from .node import Node, Nodes, SharedConnectionConfig
 from .wait import Wait
 
 
@@ -61,7 +61,7 @@ class Platform:
         kubeconfig: str | None = None,
         context: str | None = None,
         project_dir: str | None = None,
-        share_connections: bool = False,
+        share_connections: SharedConnectionConfig | None = None,
         limits: Limits | None = None,
     ) -> None:
         """Build the parts for the site. It reads the kubeconfig, lists the nodes of the API, and runs

@@ -1155,6 +1155,26 @@ class NodeGroup(builtins.list[Node]):
         return [f.result() for f in futures]
 
 
+@dataclasses.dataclass(frozen=True)
+class SharedConnectionConfig:
+    """The shared SSH connections of Nodes and Platform (share_connections=).
+
+    With a SharedConnectionConfig, each node gets one local SSH master process. All the commands to the
+    node go through it, so a command needs no new SSH login. close() stops the processes.
+
+    do_preconnect: start the master process of each node in the constructor, for all nodes at the same
+        time. Then the first command to a node is fast too. Default: False: a master process starts at the
+        first command to its node. A node that is not reachable does not make the constructor fail: its
+        first command connects directly and reports the failure."""
+
+    do_preconnect: bool = False
+
+    def __post_init__(self) -> None:
+        """Check the field. Raises TypeError if do_preconnect is not a bool."""
+        if not isinstance(self.do_preconnect, bool):
+            raise TypeError(f"do_preconnect must be a bool, not {type(self.do_preconnect).__name__}")
+
+
 class Nodes:
     """The hosts of an Ansible inventory, over SSH.
 
@@ -1172,10 +1192,10 @@ class Nodes:
         They replace the defaults. Without StrictHostKeyChecking or UserKnownHostsFile, ssh does not
         check the host keys and does not record them.
     project_dir: the directory of ansible-inventory. Default: the directory of the inventory.
-    share_connections: keep one local SSH master process for each node, and send all commands to the
-        node through it. A command then needs no new SSH login. close() stops the processes. Python
-        calls close() at exit. Default: False. Each command opens its own SSH connection, unless
-        ~/.ssh/config sets ControlMaster.
+    share_connections: a SharedConnectionConfig: keep one local SSH master process for each node, and
+        send all commands to the node through it. A command then needs no new SSH login. close() stops
+        the processes. Python calls close() at exit. Default: None. Each command opens its own SSH
+        connection, unless ~/.ssh/config sets ControlMaster.
     k8s_nodes: the nodes of a cluster (Kubernetes.nodes()). Then a host that matches a Kubernetes node
         by name or address gets its Kubernetes name. The inventory name stays in node.inventory_name.
         Nodes keeps no link to the cluster: the Kubernetes calls are on Kubernetes.
@@ -1200,15 +1220,22 @@ class Nodes:
         ssh_options: Sequence[str] = (),
         project_dir: str | None = None,
         k8s_nodes: "Sequence[K8sNode] | None" = None,
-        share_connections: bool = False,
+        share_connections: SharedConnectionConfig | None = None,
         limits: Limits | None = None,
     ) -> None:
-        """Read the hosts of the inventory with ansible-inventory. It connects to no node.
+        """Read the hosts of the inventory with ansible-inventory. It connects to no node, unless
+        share_connections has do_preconnect=True.
 
         Raises InvalidValue if inventory is None and KTEST_INVENTORY is not set, NotFound if the inventory
         file does not exist. Raises AnsibleError if ansible-inventory is not found or fails, WaitTimeout if
         it does not end in 300 seconds, and JSONError if its output has a wrong form or has no group
-        "all". Raises Error if share_connections cannot make its local directory."""
+        "all". Raises TypeError if share_connections is not a SharedConnectionConfig or None. Raises Error if
+        share_connections cannot make its local directory, or if the system has no /proc (not Linux).
+        An unreachable node does not make a preconnect fail: its first command reports the failure."""
+        if share_connections is not None and not isinstance(share_connections, SharedConnectionConfig):
+            raise TypeError(
+                f"share_connections must be a SharedConnectionConfig or None, not {type(share_connections).__name__}"
+            )
         given = setting(inventory, "KTEST_INVENTORY")
         if given is None:
             raise InvalidValue("no inventory: pass inventory= or set KTEST_INVENTORY")
@@ -1230,13 +1257,17 @@ class Nodes:
             (Node(inv.node(spec, user or "", discovered), self, self._ssh) for spec in specs), key=lambda n: n.name
         )
         self._sockets = ""
-        if share_connections:
+        if share_connections is not None:
+            if not os.path.isdir("/proc"):
+                raise Error("share_connections needs /proc to stop its SSH processes: it works on Linux only")
             try:
                 self._sockets = tempfile.mkdtemp(prefix="ktest-api-")
             except OSError as e:
                 raise Error(f"share_connections: cannot make a local directory: {e}") from e
             self._ssh.multiplex(self._sockets)
             atexit.register(self.close)
+            if share_connections.do_preconnect:
+                self._ssh.start_masters([n._spec for n in self._nodes])  # noqa: SLF001  # Nodes and Node are one unit
 
     def inventory_data(self) -> "dict[str, InventoryEntry]":
         """The hosts of the inventory with their groups and hostvars, by inventory name. ansible-inventory
@@ -1262,8 +1293,9 @@ class Nodes:
             Nothing."""
         if not self._sockets:
             return
+        atexit.unregister(self.close)
         try:
-            self._ssh.close_masters([n._spec for n in self._nodes])  # noqa: SLF001  # Nodes and Node are one unit
+            self._ssh.close_masters()
         finally:
             shutil.rmtree(self._sockets, ignore_errors=True)
             self._sockets = ""

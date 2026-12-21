@@ -1,11 +1,15 @@
 """Commands on nodes with the OpenSSH client of the system. Thus the ssh config, the agent, the
 certificates and the jump hosts of the user apply."""
 
+import concurrent.futures
+import logging
 import os
 import re
 import shlex
+import signal
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 
 from . import _values
@@ -15,6 +19,11 @@ from .errors import CommandFailed, JSONError, Unreachable, WaitTimeout
 from .limits import at_most
 from .result import Result as CommandResult
 from .result import WaitResult
+
+log = logging.getLogger("ktest_api")
+
+MASTER_START = 20.0  # seconds for the start of one master connection
+MASTER_STOP = 0.5  # seconds that close waits for the masters after SIGTERM; then it sends SIGKILL
 
 # The line that ssh logs for each new host key when it does not record the keys (UserKnownHostsFile=/dev/null).
 _KNOWN_HOSTS_LINE = re.compile(r"^Warning: Permanently added .* to the list of known hosts\.\r?\n", re.MULTILINE)
@@ -224,7 +233,7 @@ class Client:
                     args[i + 1] = "ControlMaster=yes"
             args += ["-o", "ControlPersist=1h", "-N", "-f", target]
             # No pipes: the master in the background would keep them open.
-            timeout = 20.0
+            timeout = MASTER_START
             rem = deadline.remaining()
             if rem is not None:
                 timeout = min(timeout, rem)
@@ -240,14 +249,78 @@ class Client:
             except (subprocess.TimeoutExpired, OSError):
                 pass
 
-    def close_masters(self, nodes: list[Node]) -> None:
-        """Stop the master connection of each node. A node with no master is not an error. Raises nothing:
-        if the ssh program cannot start, no master can run."""
-        if not self.control_dir:
+    def start_masters(self, nodes: list[Node]) -> None:
+        """Start the master connection of each node, all at the same time. Each start has MASTER_START
+        seconds. Raises nothing: a node whose master does not start gets a warning on the logger
+        "ktest_api", and its first command connects directly and reports the failure."""
+        if not self.control_dir or not nodes:
             return
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, len(nodes))) as pool:
+            list(pool.map(lambda n: self._ensure_master(Deadline(MASTER_START), n), nodes))
         for n in nodes:
-            base = self._args(n)
-            try:
-                subprocess.run(["ssh", *base[:-1], "-O", "exit", base[-1]], capture_output=True, check=False)
-            except OSError:
+            if not os.path.exists(self._socket(n)):
+                log.warning("%s: the SSH master connection did not start; each command connects directly", n.name)
+
+    def close_masters(self) -> None:
+        """Stop each SSH process of this client: the master connections, and also the commands that run now
+        through them (they fail). After the call, no new master starts, and a command connects directly.
+
+        It finds the processes by name (ssh) and by the control directory in their command line, so it also
+        finds a master that a command started. It sends SIGTERM, and scans again until no process is left
+        (a master that starts during the call is found too). After MASTER_STOP seconds it sends SIGKILL to
+        each that is still there. Thus it takes at most about MASTER_STOP seconds.
+
+        Raises:
+            Nothing."""
+        directory = self.control_dir
+        if not directory:
+            return
+        self.control_dir = ""
+        tag = f"ControlPath={directory}/"
+        end = time.monotonic() + MASTER_STOP
+        sent: set[int] = set()
+        while True:
+            pids = ssh_processes_with(tag)
+            if not pids:
                 return
+            if time.monotonic() >= end:
+                for pid in pids:
+                    signal_process(pid, signal.SIGKILL)
+                return
+            for pid in pids:
+                if pid not in sent:
+                    signal_process(pid, signal.SIGTERM)
+                    sent.add(pid)
+            time.sleep(0.02)
+
+
+def ssh_processes_with(text: str) -> list[int]:
+    """Find the local ssh processes (the name of the program is ssh) whose command line has text. It reads
+    /proc, so it works on Linux only (Nodes checks this when it starts).
+
+    Returns:
+        Their process ids. A process that ends during the scan, and a zombie (it has no command line), are
+        not in the list.
+
+    Raises:
+        Nothing."""
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/cmdline", "rb") as f:
+                argv = f.read().decode(errors="replace").split("\0")
+        except OSError:
+            continue
+        if os.path.basename(argv[0]) == "ssh" and any(text in arg for arg in argv):
+            found.append(int(name))
+    return found
+
+
+def signal_process(pid: int, sig: signal.Signals) -> None:
+    """Send sig to the process pid. Raises nothing: a process that is gone is not an error."""
+    try:
+        os.kill(pid, sig)
+    except OSError:
+        return

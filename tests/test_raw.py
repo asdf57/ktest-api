@@ -52,6 +52,7 @@ COMPUTED = {
     "LogText",  # .text is the data as the API sends it
     "LogLine",  # .text is the data as the source sends it
     "Limits",  # settings of the caller, not data of a site
+    "SharedConnectionConfig",  # settings of the caller, not data of a site
     "Arrival",
     "Reference",
     "Nodes",

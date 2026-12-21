@@ -53,7 +53,7 @@ class FakeSSH:
     def boot_id(self, _deadline: Deadline, n: Any) -> str:
         return str(self.fake.handle("boot_id", "boot-1", node=n.name))
 
-    def close_masters(self, nodes: list[Any]) -> None:
+    def close_masters(self) -> None:
         pass
 
 

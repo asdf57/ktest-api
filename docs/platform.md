@@ -37,7 +37,7 @@ A relative file path in a keyword is relative to the current directory.
 ## Nodes
 
 `Nodes(inventory=None, *, ssh_key=None, user=None, ssh_options=(), project_dir=None, k8s_nodes=None,
-share_connections=False, limits=None)` reaches the hosts of an Ansible inventory over SSH.
+share_connections=None, limits=None)` reaches the hosts of an Ansible inventory over SSH.
 
 `inventory`: an Ansible inventory file, INI or YAML.
 
@@ -79,14 +79,33 @@ The default is the directory of the inventory.
 - `node.inventory_name` is the name in the inventory.
 - `nodes.get()` accepts each of the three. For an unknown name, it returns `None`.
 
-`share_connections`: keep one local SSH master process for each node.
+`share_connections`: a `ktest_api.SharedConnectionConfig`, or `None` (the default).
 
+- With a `SharedConnectionConfig`, ktest-api keeps one local SSH master process for each node.
 - All the commands to the node go through this process.
 - Thus a command needs no new SSH login (about 5 ms, not 100 to 300 ms).
 - Use it for a program that runs many commands.
+- `SharedConnectionConfig(do_preconnect=True)` starts the master process of each node in the
+  constructor, for all nodes at the same time. Then the first command is fast too.
+- Without `do_preconnect`, a master process starts at the first command to its node.
+- A node that is not reachable does not make the constructor fail. The logger `ktest_api` gives a
+  warning, and the first command to the node connects directly and reports the failure.
 - Stop the processes with `with` or `close()`. Python also calls `close()` at exit.
-- Without `share_connections`, each command opens its own SSH connection, unless `~/.ssh/config`
+- `close()` stops each SSH process of the client with SIGTERM: the master processes, and also the
+  commands that run through them now. It sends SIGKILL to a process that is still there after
+  0.5 seconds. Then it removes the temporary directory. Thus the end of a `with` block or of the
+  program takes at most about 0.5 seconds, and leaves no process and no directory.
+- After `close()`, a command connects directly. No new master process starts.
+- Shared connections work on Linux only: `close()` finds the processes in `/proc`. On another system,
+  the constructor raises `Error`.
+- If the program ends without `close()` (SIGKILL, SIGTERM without a handler, `os._exit()`), the
+  temporary directory stays, and a master process stops by itself after one hour without use.
+- With `share_connections=None`, each command opens its own SSH connection, unless `~/.ssh/config`
   sets `ControlMaster`.
+
+```python
+api = ktest_api.Platform(share_connections=ktest_api.SharedConnectionConfig(do_preconnect=True))
+```
 
 `limits`: the guards of the nodes (`ktest_api.Limits`). See [Limits](limits.md).
 

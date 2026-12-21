@@ -111,6 +111,7 @@ from .node import (
     NodeGroup,
     Nodes,
     Process,
+    SharedConnectionConfig,
 )
 from .platform import Platform
 from .result import Boot, Handle, Items, LogLine, LogText, Result, WaitResult
@@ -188,6 +189,7 @@ __all__ = [
     "NodeUsage",
     "NotFound",
     "Nodes",
+    "SharedConnectionConfig",
     "OsbError",
     "Platform",
     "Pod",
