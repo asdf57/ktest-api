@@ -168,17 +168,38 @@ class ExactCommandTest(unittest.TestCase):
         self.assertEqual((found.has("ro"), found.has("nosuch")), (True, False))
         self.assertEqual(parse_cmdline("").params, {})
 
-    def test_df_keeps_spaces_in_the_mount_point(self) -> None:
+    def test_df_keeps_spaces_in_the_mount_point_and_the_source(self) -> None:
+        # The output of df 9.12 with LC_CTYPE=C.UTF-8 on this computer, with tmpfs mounts in a user namespace.
+        # 日本 and ソース have the display width 2 for each character.
         text = (
-            "Filesystem Type 1B-blocks Used Avail Inodes IUsed Mounted on\n"
-            "/dev/sda1 ext4 1000 400 600 50 5 /mnt/my disk\n"
-            "proc proc 0 0 0 - - /proc\n"
+            "Type   1B-blocks  Used Avail Inodes IUsed Mounted on    Filesystem\n"
+            "ext4        1000   400   600     50     5 /             /dev/sda1\n"
+            "proc           0     0     0      -     - /proc         proc\n"
+            "tmpfs         10     0    10      4     1 /mnt/my disk  my src\n"
+            "tmpfs         10     0    10      4     1 /mnt/日本 x   ソース x\n"
+            "fuse.sshfs    10     0    10      4     1 /mnt/é        u@h:/a b\n"
+            "tmpfs         10     0    10      4     1 /mnt/a long b x\n"
         )
         found = parse_df(text)
-        self.assertEqual(len(found), 2)
-        disk, proc = found[0], found[1]
-        self.assertEqual((disk.size, disk.used, disk.inodes_used, disk.mount), (1000, 400, 5, "/mnt/my disk"))
-        self.assertEqual((proc.inodes, proc.mount), (0, "/proc"))
+        self.assertEqual(
+            [(f.mount, f.source) for f in found],
+            [
+                ("/", "/dev/sda1"),
+                ("/proc", "proc"),
+                ("/mnt/my disk", "my src"),
+                ("/mnt/日本 x", "ソース x"),
+                ("/mnt/é", "u@h:/a b"),
+                ("/mnt/a long b", "x"),
+            ],
+        )
+        disk = found[0]
+        self.assertEqual((disk.kind, disk.size, disk.used, disk.inodes_used), ("ext4", 1000, 400, 5))
+        self.assertEqual(found[1].inodes, 0)
+
+    def test_df_names_that_are_not_in_their_columns_are_a_wrong_form(self) -> None:
+        text = "Type 1B-blocks Used Avail Inodes IUsed Mounted on Filesystem\ntmpfs 1 0 1 1 1 /mnt/a b c d\n"
+        with self.assertRaises(ktest_api.JSONError):
+            parse_df(text)
 
 
 class NodeReadTest(SDKTestCase):
@@ -271,10 +292,26 @@ class NodeReadTest(SDKTestCase):
         self.assertIsNone(self.node_named("w1").certificate("/nothing.crt"))
 
     def test_filesystems_is_one_exact_command(self) -> None:
-        self.answer("exec", Result(0, "header\n/dev/sda1 ext4 10 4 6 5 1 /\n", "", 0.0))
+        self.answer("exec", Result(0, "header\next4 10 4 6 5 1 / /dev/sda1\n", "", 0.0))
         [fs] = self.node_named("w1").filesystems()
-        self.assertEqual(fs.mount, "/")
-        self.assertEqual(self.calls[-1][1]["cmd"][:2], ["df", "-B1"])
+        self.assertEqual((fs.mount, fs.source), ("/", "/dev/sda1"))
+        self.assertEqual(self.calls[-1][1]["cmd"][:4], ["env", "LC_CTYPE=C.UTF-8", "df", "-B1"])
+
+    def test_filesystems_leaves_out_a_mount_that_df_cannot_read(self) -> None:
+        rows = "header\next4 10 4 6 5 1 / /dev/sda1\n"
+        doc = "df: /run/user/1000/doc: Operation not permitted\n"
+        self.answer("exec", Result(1, rows, doc, 0.0))
+        self.assertEqual([fs.mount for fs in self.node_named("w1").filesystems()], ["/"])
+        for res in (
+            Result(1, "", doc, 0.0),  # no output
+            Result(1, "header\n", doc, 0.0),  # no mount
+            Result(1, rows, "", 0.0),  # no cause
+            Result(1, rows, doc + "df: cannot read table of mounted file systems\n", 0.0),
+            Result(2, rows, doc, 0.0),
+        ):
+            self.answer("exec", res)
+            with self.assertRaises(ktest_api.CommandFailed, msg=repr(res)):
+                self.node_named("w1").filesystems()
 
     def test_kernel_problems_is_a_journal_query(self) -> None:
         with mock.patch.object(ktest_api.NodeJournal, "entries") as journal:

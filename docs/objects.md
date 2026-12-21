@@ -61,6 +61,7 @@ These are the methods of a node:
 - `node.replace_file(path, content)` and `node.restore_file(path)`: see [Changes and undo](changes.md).
 - `node.processes(comm)`: the processes, with the state and the command line.
 - `node.filesystems()`: the size, the use and the inodes, as `df`.
+  A mount that `df` cannot read (for example "Operation not permitted") is not in the list.
 - `node.certificate(path)`: the subject and the end date, or `None`.
 - `node.boot_id()` and `node.reachable()`.
 - `node.devices()`: the devices behind the interfaces. See [Network interfaces and devices](network.md).

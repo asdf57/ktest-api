@@ -20,6 +20,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import unicodedata
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from types import TracebackType
@@ -286,30 +287,79 @@ def _next_param(text: str) -> tuple[str, str | None, str]:
     return word[:equals], value[1:] if value_quoted else value, rest
 
 
-DF_FIELDS = "source,fstype,size,used,avail,itotal,iused,target"
+# The fields of df. The source and the mount point can have spaces: they are the last two fields, and the
+# column of the header "Filesystem" tells where the source starts.
+DF_FIELDS = "fstype,size,used,avail,itotal,iused,target,source"
+# df runs with a UTF-8 LC_CTYPE: then it pads a name with non-ASCII characters to its display width.
+DF_COMMAND = ["env", "LC_CTYPE=C.UTF-8", "df", "-B1", f"--output={DF_FIELDS}"]
+# A stderr line of df for one mount that it cannot read, for example "df: /run/user/1000/doc: Operation not
+# permitted". df then exits with 1, and leaves out only that mount.
+DF_MOUNT_ERROR = re.compile(r"df: .+: [^:]+")
 ZOMBIE_ARGS = re.compile(r"\[(.*)\] <defunct>")  # the args column of ps for a zombie
 
 
 def parse_df(text: str, raw: bool = False) -> "list[Filesystem]":
     """Read the filesystems in the output of `df -B1 --output=<DF_FIELDS>`. The first line is the header.
-    The mount point is the last field. A "-" number is 0.
+    The mount point and the source are the last two fields, and both can have spaces. If neither has a
+    space, a space separates them. Else the source starts at the display column of "Filesystem" in the
+    header: df pads each column to its display width. A "-" number is 0.
     raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
         One Filesystem for each line. Output with only the header gives [].
 
     Raises:
-        JSONError: a line has fewer fields, or a number of a wrong form."""
+        JSONError: a line has fewer fields, a number of a wrong form, or a mount point and a source that
+            the column of the header does not separate."""
+    lines = text.splitlines()
+    column = lines[0].find("Filesystem") if lines else -1
     found = []
-    for line in text.splitlines()[1:]:
+    for line in lines[1:]:
         try:
-            source, kind, size, used, avail, inodes, iused, mount = line.split(None, 7)
+            kind, size, used, avail, inodes, iused, rest = line.split(None, 6)
             num = [0 if v == "-" else int(v) for v in (size, used, avail, inodes, iused)]
         except ValueError as e:
             raise JSONError(f"df: a line of a wrong form: {line!r}") from e
-        data: dict[str, str] = dict(zip(DF_FIELDS.split(","), (source, kind, size, used, avail, inodes, iused, mount)))
+        mount, source = _df_names(line, rest, column)
+        data: dict[str, str] = dict(zip(DF_FIELDS.split(","), (kind, size, used, avail, inodes, iused, mount, source)))
         found.append(Filesystem(source, kind, *num, mount, raw=raw_data(raw, data)))
     return found
+
+
+def _df_names(line: str, rest: str, column: int) -> tuple[str, str]:
+    """Split the end of a df line (rest) into the mount point and the source. column is the display column
+    of "Filesystem" in the header.
+
+    Returns:
+        The mount point and the source.
+
+    Raises:
+        JSONError: a name has a space, and the column does not start the source after a space."""
+    names = rest.split()
+    if len(names) == 2:
+        return names[0], names[1]
+    width = 0
+    for i, char in enumerate(line):
+        if width == column and i > 0 and line[i - 1] == " " and len(line) - i < len(rest):
+            return line[len(line) - len(rest) : i].rstrip(), line[i:]
+        if width >= column:
+            break
+        width += display_width(char)
+    raise JSONError(f"df: the mount point and the source are not in their columns: {line!r}")
+
+
+def display_width(char: str) -> int:
+    """The columns of a character on a terminal: 0 for a combining character, 2 for a wide East Asian
+    character, else 1.
+
+    Returns:
+        0, 1 or 2.
+
+    Raises:
+        Nothing."""
+    if unicodedata.combining(char):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
 
 
 def parse_x509(path: str, text: str, raw: bool = False) -> Certificate:
@@ -1086,17 +1136,24 @@ class Node:
 
     def filesystems(self, raw: bool = False) -> "builtins.list[Filesystem]":
         """The mounted filesystems of the node, with their size and inodes (GNU df). Needs no sudo.
+        df exits with 1 if it cannot read a mount, for example "df: /run/user/1000/doc: Operation not
+        permitted". It still writes the other mounts. Then the result has the other mounts.
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
-            One Filesystem for each mount.
+            One Filesystem for each mount that df can read.
 
         Raises:
-            CommandFailed: df fails, for example if a mount does not answer.
+            CommandFailed: df fails, and it writes no mount, or a stderr line that is not about one mount.
             JSONError: a line of df has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
-        return parse_df(self.run(["df", "-B1", f"--output={DF_FIELDS}"], sudo=False).stdout, raw)
+            WaitTimeout: the command does not end in time, for example if a mount does not answer."""
+        res = self.run(DF_COMMAND, sudo=False, check=False)
+        rows = len(res.stdout.splitlines()) > 1
+        per_mount = all(DF_MOUNT_ERROR.fullmatch(line) for line in res.stderr.splitlines() if line.strip())
+        if not res.ok and not (res.rc == 1 and rows and per_mount and res.stderr.strip()):
+            raise CommandFailed(self.name, shlex.join(DF_COMMAND), res)
+        return parse_df(res.stdout, raw)
 
     def certificate(self, path: str, sudo: bool = True, raw: bool = False) -> Certificate | None:
         """The X.509 certificate in the file at path (PEM). It runs the exact command

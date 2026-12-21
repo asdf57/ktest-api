@@ -94,7 +94,7 @@ DEVLINK_PARAM = {"name": "flow_steering_mode", "type": "driver-specific", "value
 QDISC = {"kind": "clsact", "handle": "ffff:", "parent": "ffff:fff1"}
 ACTION = {"kind": "gact", "stats": {"bytes": 1}}
 FILTER = {"kind": "flower", "protocol": "ip", "pref": 1, "options": {"handle": 1, "actions": [ACTION]}}
-DF = "Filesystem Type 1B-blocks Used Avail Inodes IUsed Mounted\n/dev/sda1 ext4 10 5 5 100 1 /\n"
+DF = "Type 1B-blocks Used Avail Inodes IUsed Mounted on Filesystem\next4 10 5 5 100 1 / /dev/sda1\n"
 X509 = "subject=CN = a\nissuer=CN = ca\nnotAfter=Jan  1 00:00:00 2030 GMT\n"
 PS = "  10     1   500 Ss   kubelet         /usr/bin/kubelet --v=2\n"
 RINGS = "Ring parameters for eth0:\nPre-set maximums:\nRX:\t8192\nCurrent hardware settings:\nRX:\t1024\n"
