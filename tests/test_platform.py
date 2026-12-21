@@ -19,8 +19,20 @@ from fake.cluster import Cluster
 
 from ktest_api import Error, Kubernetes, Node, Nodes, Platform, SharedConnectionConfig, _ssh
 
-SLEEP = "import time; time.sleep(60)"
-IGNORE_TERM = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
+SLEEP = "import time; print('ready', flush=True); time.sleep(60)"
+IGNORE_TERM = (
+    "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); time.sleep(60)"
+)
+
+
+def _started(argv: list[str]) -> subprocess.Popen[str]:
+    """Start a test process and wait until it prints "ready": then its command line and its signal
+    handler are in place, and close() sees it at its first scan."""
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
+    assert proc.stdout is not None
+    if proc.stdout.readline() != "ready\n":
+        raise AssertionError(f"the test process {argv} did not start")
+    return proc
 
 
 def _host(hosts: Nodes, name: str) -> Node:
@@ -120,10 +132,10 @@ class PlatformTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ssh = os.path.join(tmp, "ssh")  # the processes must have the name ssh
             os.symlink(sys.executable, ssh)
-            polite = subprocess.Popen([ssh, "-c", SLEEP, tag + "a.sock"])  # stops on SIGTERM
-            stubborn = subprocess.Popen([ssh, "-c", IGNORE_TERM, tag + "b.sock"])  # needs SIGKILL
-            other = subprocess.Popen([ssh, "-c", SLEEP, "ControlPath=/elsewhere/a.sock"])  # not this client
-            named = subprocess.Popen([sys.executable, "-c", SLEEP, tag + "c.sock"])  # not an ssh process
+            polite = _started([ssh, "-c", SLEEP, tag + "a.sock"])  # stops on SIGTERM
+            stubborn = _started([ssh, "-c", IGNORE_TERM, tag + "b.sock"])  # needs SIGKILL
+            other = _started([ssh, "-c", SLEEP, "ControlPath=/elsewhere/a.sock"])  # not this client
+            named = _started([sys.executable, "-c", SLEEP, tag + "c.sock"])  # not an ssh process
             try:
                 time.sleep(0.3)  # the stubborn process sets its handler
                 start = time.monotonic()
@@ -147,7 +159,7 @@ class PlatformTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ssh = os.path.join(tmp, "ssh")
             os.symlink(sys.executable, ssh)
-            polite = subprocess.Popen([ssh, "-c", SLEEP, tag + "a.sock"])
+            polite = _started([ssh, "-c", SLEEP, tag + "a.sock"])
             try:
                 with mock.patch.object(_ssh, "signal_process", wraps=_ssh.signal_process) as sent:
                     hosts.close()  # polite becomes a zombie: nothing reaps it during the call
