@@ -626,7 +626,10 @@ class Event:
 
     @classmethod
     def from_raw(cls, obj: dict[str, Any], raw: bool = False) -> "Event":
-        """The event of an API object. A missing field gets its empty value.
+        """The event of an API object. A missing field gets its empty value. An event of the
+        events.k8s.io/v1 API (for example of the scheduler) has no lastTimestamp and no count. If it
+        repeats, it has them in series: the time is series.lastObservedTime, else eventTime, and the count
+        is series.count.
         raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
@@ -638,7 +641,8 @@ class Event:
         obj, what = api_object(obj, "Event")
         involved = field_dict(obj, what, "involvedObject")
         created = field_dict(obj, what, "metadata").get("creationTimestamp")
-        when = obj.get("lastTimestamp") or obj.get("eventTime") or created
+        series = field_dict(obj, what, "series")
+        when = obj.get("lastTimestamp") or series.get("lastObservedTime") or obj.get("eventTime") or created
         return cls(
             time=str(when or ""),
             type=str(obj.get("type") or ""),
@@ -647,7 +651,7 @@ class Event:
             namespace=str(involved.get("namespace") or ""),
             name=str(involved.get("name") or ""),
             message=str(obj.get("message") or ""),
-            count=field_int(obj.get("count") or 1, what, "count"),
+            count=field_int(obj.get("count") or series.get("count") or 1, what, "count"),
             raw=raw_data(raw, obj),
         )
 

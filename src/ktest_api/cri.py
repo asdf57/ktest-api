@@ -395,8 +395,10 @@ class Cri:
         Raises:
             InvalidValue: the ID has a wrong form. Nothing runs.
             TypeError: the container is not a Container or a str. Nothing runs.
-            NotFound: the runtime has no container with that ID. With ignore_not_found=True, the call skips
-                only this case and returns None.
+            NotFound: the runtime has no container with that ID (containerd 1.x). A newer runtime (for
+                example containerd 2) stops a missing ID with success: then the call raises nothing. Use
+                remove() to get NotFound. With ignore_not_found=True, the call skips only this case and
+                returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time.
@@ -428,8 +430,10 @@ class Cri:
         Raises:
             InvalidValue: the ID has a wrong form. Nothing runs.
             TypeError: the sandbox is not a Sandbox or a str. Nothing runs.
-            NotFound: the runtime has no sandbox with that ID. With ignore_not_found=True, the call skips
-                only this case and returns None.
+            NotFound: the runtime has no sandbox with that ID (containerd 1.x). A newer runtime (for
+                example containerd 2) stops a missing ID with success: then the call raises nothing. Use
+                remove_sandbox() to get NotFound. With ignore_not_found=True, the call skips only this case
+                and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time.

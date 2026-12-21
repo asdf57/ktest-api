@@ -46,6 +46,20 @@ class WorkloadTest(unittest.TestCase):
             (e.type, e.reason, e.time, e.count, e.name), ("Warning", "BackOff", "2026-12-20T10:00:00Z", 1, "")
         )
 
+    def test_an_event_of_the_events_api_with_a_series(self) -> None:
+        # The form of a repeated events.k8s.io/v1 event (the scheduler) in the core/v1 API: no lastTimestamp
+        # and no count, but a series.
+        e = Event.from_raw(
+            {
+                "type": "Warning",
+                "reason": "FailedScheduling",
+                "eventTime": "2026-12-20T10:00:00.000000Z",
+                "series": {"count": 7, "lastObservedTime": "2026-12-20T10:05:00.000000Z"},
+                "involvedObject": {"kind": "Pod", "namespace": "demo", "name": "web"},
+            }
+        )
+        self.assertEqual((e.time, e.count), ("2026-12-20T10:05:00.000000Z", 7))
+
 
 if __name__ == "__main__":
     unittest.main()
