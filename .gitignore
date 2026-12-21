@@ -4,3 +4,6 @@ __pycache__/
 .coverage
 .coverage.*
 core.*
+# The real-output suite (tests/real/README.md): the local sites and the outputs. The outputs can hold secrets.
+/tests/real/sites.local.yaml
+/tests/real/out/

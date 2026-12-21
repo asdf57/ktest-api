@@ -213,3 +213,12 @@ ktest-api follows these Python standards:
 make test    # ty, ruff check, pylint (the checks that ruff and ty do not have), ruff format, unit tests with coverage
 make fmt     # format with ruff format
 ```
+
+### The real-output suite
+
+`make real` calls each public question against your own sites.
+It finds the differences between the fakes and real nodes.
+It reads only: the clients have `Limits(read_only=True)`.
+The sites come from `tests/real/sites.local.yaml`, and git ignores that file.
+`make test` does not run the suite.
+See [tests/real/README.md](tests/real/README.md).

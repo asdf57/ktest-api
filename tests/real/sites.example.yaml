@@ -1,0 +1,29 @@
+# The format of tests/real/sites.local.yaml. Copy this file to sites.local.yaml, and write your sites in it.
+# git ignores sites.local.yaml. Each path is a path on the machine that runs the site (see container).
+sites:
+  # A site with a Kubernetes cluster.
+  - name: cluster                          # the name of the site: the outputs go to tests/real/out/<name>/
+    inventory: /path/to/inventory.yaml     # the Ansible inventory of the nodes
+    ssh_key: /path/to/id_ed25519           # the SSH key of the nodes (optional)
+    kubeconfig: /path/to/kubeconfig        # optional: without it, the suite calls no Kubernetes question
+    notes: Debian 13, Kubernetes 1.31      # optional: a note for the reports
+
+  # Nodes with no cluster.
+  - name: host
+    inventory: /path/to/hosts.yaml
+    ssh_key: /path/to/key
+    sudo: false                            # optional: the SSH user has no sudo. The questions get sudo=False.
+
+  # A site that only a container can reach. The suite copies itself into a temporary directory of the
+  # container, runs the site there, copies the outputs back, and removes the directory.
+  - name: remote
+    inventory: /path/in/the/container/inventory
+    project_dir: /path/in/the/container    # optional: the Ansible project directory
+    ssh_key: /path/in/the/container/key
+    user: ansible                          # optional: the SSH user
+    ssh_options: [IdentitiesOnly=yes]      # optional: more ssh -o options
+    kubeconfig: /path/in/the/container/kubeconfig
+    nodes: [node-1, node-2]                # optional: only these nodes of the inventory
+    container: lab                         # run the site in this docker container
+    setup: source /path/to/env.sh          # optional: a shell command before the run, in the container
+    python: python3                        # the Python command with the packages of ktest-api and pytest

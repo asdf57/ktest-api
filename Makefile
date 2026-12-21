@@ -5,7 +5,7 @@ TY := uv run --python 3.12 ty
 PY_SRC := src tests demos
 PY_PATH := src:tests:demos
 
-.PHONY: test typecheck lint fmt
+.PHONY: test typecheck lint fmt real
 
 test: typecheck lint
 	$(PYTHON) -m coverage erase
@@ -25,3 +25,8 @@ lint:
 
 fmt:
 	$(PYTHON) -m ruff format $(PY_SRC)
+
+# The real-output suite: each question against the sites of tests/real/sites.local.yaml (tests/real/README.md).
+# make test does not run it. Delete this target and tests/real/ to remove the suite.
+real:
+	PYTHONPATH=src:tests:tests/real $(PYTHON) tests/real/run.py
