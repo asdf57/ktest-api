@@ -1285,7 +1285,7 @@ class Kubernetes:
         patch = {"metadata": {"labels": dict(labels)}}
         return self.patch(api_version, kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
 
-    def annotate(
+    def set_annotations(
         self,
         api_version: str,
         kind: str,
@@ -1309,7 +1309,7 @@ class Kubernetes:
             Unreachable: the API does not answer.
             Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
-        refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "annotate()")
+        refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "set_annotations()")
         patch = {"metadata": {"annotations": dict(annotations)}}
         return self.patch(api_version, kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
 

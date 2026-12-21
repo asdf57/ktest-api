@@ -164,7 +164,7 @@ class Handle:
         - k8s.apply(), k8s.create_namespace(): for each object, the newest first, apply the old object again, or
           delete an object that did not exist and wait up to 600 s until it is gone. An object that is
           gone already is not an error.
-        - k8s.set_labels(), k8s.annotate(), k8s.patch(), k8s.scale(), k8s.cordon(), k8s.uncordon(): set the old
+        - k8s.set_labels(), k8s.set_annotations(), k8s.patch(), k8s.scale(), k8s.cordon(), k8s.uncordon(): set the old
           values of the changed keys with a merge patch.
         - node.replace_file(): node.restore_file(path) moves the saved original back.
         - A Handle of an action with ignore_not_found=True that found no object: nothing.

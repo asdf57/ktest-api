@@ -712,9 +712,9 @@ CONTRACT: dict[str, Entry] = {
                 lambda e: e.p.k8s.set_labels("v1", "Node", "w1", {"a": "b"}, ignore_not_found=True),
             ),
             (
-                "annotate",
-                lambda e: e.p.k8s.annotate("v1", "Node", "w1", {"a": "b"}),
-                lambda e: e.p.k8s.annotate("v1", "Node", "w1", {"a": "b"}, ignore_not_found=True),
+                "set_annotations",
+                lambda e: e.p.k8s.set_annotations("v1", "Node", "w1", {"a": "b"}),
+                lambda e: e.p.k8s.set_annotations("v1", "Node", "w1", {"a": "b"}, ignore_not_found=True),
             ),
             (
                 "patch",

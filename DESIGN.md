@@ -223,7 +223,7 @@ An action that changes the site returns a `Handle`.
 |---|---|---|
 | `k8s.apply(m)` | for each object: its old manifest, or "did not exist" | applies the old manifest again, or deletes the object |
 | `k8s.create_namespace(n)` | whether the namespace existed | deletes the namespace only if the call made it |
-| `k8s.set_labels`, `k8s.annotate`, `k8s.patch` (merge or strategic) | the old value of each changed key | sets the old values again |
+| `k8s.set_labels`, `k8s.set_annotations`, `k8s.patch` (merge or strategic) | the old value of each changed key | sets the old values again |
 | `k8s.scale` | the old replica count | scales back |
 | `k8s.cordon(node)`, `k8s.uncordon(node)` | the old value of `spec.unschedulable` | sets the old value again |
 | `node.replace_file()` | the original file, kept on the node | moves the original back |

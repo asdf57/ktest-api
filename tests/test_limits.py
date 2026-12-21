@@ -26,7 +26,7 @@ ACTIONS: dict[str, Callable[[Kubernetes], Any]] = {
     "apply": lambda k: k.apply({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "x", "namespace": "n"}}),
     "create_namespace": lambda k: k.create_namespace("n"),
     "set_labels": lambda k: k.set_labels("v1", "Pod", "x", {"a": "b"}, namespace="n"),
-    "annotate": lambda k: k.annotate("v1", "Pod", "x", {"a": "b"}, namespace="n"),
+    "set_annotations": lambda k: k.set_annotations("v1", "Pod", "x", {"a": "b"}, namespace="n"),
     "patch": lambda k: k.patch("v1", "Pod", "x", {"a": 1}, namespace="n"),
     "delete": lambda k: k.delete("v1", "Pod", "x", "n"),
     "scale": lambda k: k.scale("Deployment", "x", "n", 1),
