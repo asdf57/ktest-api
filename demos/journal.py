@@ -25,18 +25,17 @@ def main() -> None:
 
         # since/until in seconds since the boot. They can also be a datetime, or a journalctl time
         # string such as "-10m" or "2026-12-08 10:00:00".
-        # keep: the result holds only the first 5 entries. matched counts each match.
-        first_minute = node.journal.entries(units=["kubelet.service"], since=0, until=60, keep=5)
-        log.info("kubelet, first minute of the boot: %d entries", first_minute.matched)
-        for e in first_minute.entries:
+        first_minute = node.journal.entries(units=["kubelet.service"], since=0, until=60)
+        log.info("kubelet, first minute of the boot: %d entries", len(first_minute.entries))
+        for e in first_minute.entries[:5]:
             log.info("  %7.2fs  %s", e.t, e.message[:90])
 
         errors = node.journal.entries(priority="0..3", since="-1h")
-        log.info("errors in the last hour: %d", errors.matched)
+        log.info("errors in the last hour: %d", len(errors.entries))
 
         # tail: journalctl sends only the newest 20 entries. The other entries do not come over SSH.
         newest = node.journal.entries(units=["kubelet.service"], tail=20)
-        log.info("the newest kubelet entries: %d", newest.matched)
+        log.info("the newest kubelet entries: %d", len(newest.entries))
 
         # grep is a regular expression. group counts the entries by the first capture group.
         links = node.journal.entries(
@@ -52,10 +51,12 @@ def main() -> None:
         by_string = node.journal.entries(
             since=f"{start:%Y-%m-%d %H:%M:%S} UTC", until=f"{end:%Y-%m-%d %H:%M:%S} UTC", boot=None, priority="0..4"
         )
-        log.info("warnings in the last hour: %d (datetime), %d (string)", by_datetime.matched, by_string.matched)
+        log.info(
+            "warnings in the last hour: %d (datetime), %d (string)", len(by_datetime.entries), len(by_string.entries)
+        )
 
-        previous = node.journal.entries(boot=-1, units=["kubelet.service"], priority="0..3", keep=3)
-        log.info("kubelet errors in the previous boot: %d", previous.matched)
+        previous = node.journal.entries(boot=-1, units=["kubelet.service"], priority="0..3", tail=3)
+        log.info("kubelet errors in the previous boot: %d", len(previous.entries))
 
 
 if __name__ == "__main__":

@@ -113,14 +113,13 @@ Each name has one meaning:
 - `limit`: the first N items that the source sends (the Kubernetes lists).
 - `tail`: the last N lines or entries (the logs, the journal).
 - `max_bytes`: at most N bytes (the logs, `node.file()`).
-- `keep`: count each match, hold the first N (the journal).
 
 `Ansible.play(limit=)` is the one exception: it is the host pattern of Ansible.
 
 `truncated` is `True` when `limit` or `max_bytes` cut the result.
-`tail` and `keep` select data and never set it.
+`tail` selects data and never sets it.
 A cut list or text gives a wrong answer if nobody sees the cut.
-Older data after `tail` is expected, and `matched` counts what `keep` drops.
+Older data after `tail` is expected.
 These results have `truncated`: a Kubernetes list (`Items`), `k8s.logs()` and `node.cri.logs()` (`LogText`),
 `node.file()` (`FileContent`) and `Concourse.build_log_lines()` (`LogLines`).
 

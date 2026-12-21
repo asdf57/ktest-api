@@ -21,7 +21,7 @@ log = logging.getLogger("boot_story")
 def errors(journal: ktest_api.Journal) -> str:
     """The number of errors and the four sources with the most errors."""
     top = sorted(journal.groups.items(), key=lambda kv: -kv[1])[:4]
-    return f"{journal.matched} errors" + (": " + ", ".join(f"{f} x{n}" for f, n in top) if top else "")
+    return f"{len(journal.entries)} errors" + (": " + ", ".join(f"{f} x{n}" for f, n in top) if top else "")
 
 
 def at(value: float | None) -> str:
@@ -39,7 +39,7 @@ def main() -> None:
         tl = node.systemd.boot_timeline(
             units=["containerd.service", "kubelet.service"], processes=["kubelet", "containerd-shim", "flanneld"]
         )
-        first_sandbox = node.journal.entries(units=["containerd.service"], grep="RunPodSandbox", keep=1).first
+        first_sandbox = node.journal.entries(units=["containerd.service"], grep="RunPodSandbox").first
 
         log.info("%s: boot %s, up %.1f h", node.name, tl.boot_id[:8], tl.uptime / 3600)
         log.info("  userspace started      %s", at(tl.userspace))
@@ -54,9 +54,9 @@ def main() -> None:
 
         for boot, label in ((0, "this boot"), (-1, "previous boot")):
             kubelet = node.journal.entries(units=["kubelet.service"], boot=boot, grep=r"^E\d{4} ", group=SOURCE)
-            kernel = node.journal.entries(kernel=True, boot=boot, grep=r"(?i)\b(error|fail|warn)", keep=3)
-            log.info("  %s: kubelet %s; kernel %d warnings/errors", label, errors(kubelet), kernel.matched)
-            for e in kernel.entries:
+            kernel = node.journal.entries(kernel=True, boot=boot, grep=r"(?i)\b(error|fail|warn)")
+            log.info("  %s: kubelet %s; kernel %d warnings/errors", label, errors(kubelet), len(kernel.entries))
+            for e in kernel.entries[:3]:
                 log.info("      %8.1fs  %s", e.t, e.message[:100])
 
         kubelet_unit = tl.units.get("kubelet.service")

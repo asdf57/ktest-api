@@ -853,7 +853,7 @@ CONTRACT: dict[str, Entry] = {
     # The journal and systemd
     "NodeJournal.entries": Entry(
         "question",
-        missing=Case(lambda e: w1(e).journal.entries().matched, run({"journalctl": fails("-- No entries --")}), 0),
+        missing=Case(lambda e: w1(e).journal.entries().entries, run({"journalctl": fails("-- No entries --")}), []),
         failure=Case(lambda e: w1(e).journal.entries(), run({"journalctl": DENIED}), CommandFailed),
         corrupt=Case(lambda e: w1(e).journal.entries(), run({"journalctl": ok("not json\n")}), JSONError),
         bad=Case(lambda e: w1(e).journal.entries(grep="("), expect=InvalidValue),
@@ -867,7 +867,7 @@ CONTRACT: dict[str, Entry] = {
     "NodeJournal.kernel_problems": Entry(
         "question",
         missing=Case(
-            lambda e: w1(e).journal.kernel_problems().matched, run({"journalctl": fails("-- No entries --")}), 0
+            lambda e: w1(e).journal.kernel_problems().entries, run({"journalctl": fails("-- No entries --")}), []
         ),
         failure=Case(lambda e: w1(e).journal.kernel_problems(), run({"journalctl": DENIED}), CommandFailed),
     ),

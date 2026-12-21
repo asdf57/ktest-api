@@ -225,7 +225,7 @@ class NodeReadTest(SDKTestCase):
         with mock.patch.object(ktest_api.NodeJournal, "entries") as journal:
             self.node_named("w1").journal.kernel_problems(boot=-1)
         journal.assert_called_once_with(
-            grep=ktest_api.KERNEL_PROBLEMS, boot=-1, kernel=True, keep=None, sudo=True, raw=False, tail=None
+            grep=ktest_api.KERNEL_PROBLEMS, boot=-1, kernel=True, sudo=True, raw=False, tail=None
         )
 
     def test_a_package_pattern_is_not_an_option(self) -> None:

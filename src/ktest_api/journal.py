@@ -138,11 +138,10 @@ def journalctl_args(
 class Journal:
     """The matching journal entries of one boot.
 
-    `matched` and `groups` count only the matches that came from the node. A Journal has no truncated:
-    tail and keep select entries, they do not cut a result. tail asks for the newest entries, so older
-    entries are expected. keep holds the first entries, and `matched` gives the count of all."""
+    `entries` holds each match that came from the node; len(entries) is the count. `groups` counts them
+    by the first capture group. A Journal has no truncated: tail selects the newest entries, so older
+    entries are expected."""
 
-    matched: int = 0
     entries: list[JournalEntry] = field(default_factory=list)
     groups: dict[str, int] = field(default_factory=dict)
 
@@ -188,7 +187,6 @@ class NodeJournal:
         priority: str | None = None,
         identifiers: list[str] | None = None,
         fields: dict[str, str] | None = None,
-        keep: int | None = None,
         sudo: bool = True,
         raw: bool = False,
         tail: int | None = None,
@@ -211,8 +209,6 @@ class NodeJournal:
         Two values limit the entries:
         - tail: the entries that journalctl sends. journalctl sends only the newest `tail` entries
           that match (-n tail). Use it to limit the data that comes over SSH.
-        - keep: the entries that the result holds. `entries` holds the first `keep` (None: each entry).
-          `matched` and `groups` count each match that came, also a match that keep drops.
         Without tail, journalctl sends each match.
         `group` counts the matches by the first capture group. raw=True: journalctl sends all fields (more
         data), and .raw of each entry holds the JSON entry. Else .raw is None.
@@ -303,7 +299,6 @@ class NodeJournal:
                 continue
             if pattern and not pattern.search(msg):
                 continue
-            out.matched += 1
             if grouping:
                 m = grouping.search(msg)
                 if m:
@@ -311,17 +306,16 @@ class NodeJournal:
                     if m.groups():
                         key = m.group(1)
                     out.groups[key] = out.groups.get(key, 0) + 1
-            if keep is None or len(out.entries) < keep:
-                out.entries.append(
-                    JournalEntry(
-                        t=round(t, 3),
-                        unit=e.get("_SYSTEMD_UNIT", ""),
-                        message=msg,
-                        wall=wall,
-                        identifier=e.get("SYSLOG_IDENTIFIER", ""),
-                        raw=raw_data(raw, e),
-                    )
+            out.entries.append(
+                JournalEntry(
+                    t=round(t, 3),
+                    unit=e.get("_SYSTEMD_UNIT", ""),
+                    message=msg,
+                    wall=wall,
+                    identifier=e.get("SYSLOG_IDENTIFIER", ""),
+                    raw=raw_data(raw, e),
                 )
+            )
         return out
 
     def boots(self, sudo: bool = True, raw: bool = False) -> "builtins.list[JournalBoot]":
@@ -343,14 +337,13 @@ class NodeJournal:
     def kernel_problems(
         self,
         boot: int | None = 0,
-        keep: int | None = None,
         sudo: bool = True,
         raw: bool = False,
         tail: int | None = None,
     ) -> "Journal":
         """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
-        entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, keep=keep, tail=tail). keep and tail
-        apply as in entries(): tail gives the newest `tail` matches (journalctl -n). raw is as in
+        entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, tail=tail). tail applies as in
+        entries(): tail gives the newest `tail` matches (journalctl -n). raw is as in
         entries(). Use entries() for other messages or for a time range around a
         problem. journalctl runs under sudo, as in entries().
 
@@ -363,7 +356,7 @@ class NodeJournal:
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        return self.entries(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, keep=keep, sudo=sudo, raw=raw, tail=tail)
+        return self.entries(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, sudo=sudo, raw=raw, tail=tail)
 
     def _boot_wall(self, boot: int, sudo: bool) -> float | None:
         """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries, or

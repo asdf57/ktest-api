@@ -101,13 +101,11 @@ The commands run as the SSH user.
 - `node.journal.entries()`: the journal entries, with filters.
   `tail=n` makes journalctl send only the newest `n` entries that match (`-n`).
   Thus less data comes over SSH.
-  `keep=n` makes the result hold only the first `n` entries.
-  `matched` and `groups` still count each match.
-  The default of `keep` is `None`: the result holds each entry.
-  A `Journal` has no `truncated`: `tail` and `keep` select entries (see [A cut result](limits.md#a-cut-result)).
+  `len(journal.entries)` is the count of the matches; `groups` counts them by the first capture group.
+  A `Journal` has no `truncated`: `tail` selects the newest entries (see [A cut result](limits.md#a-cut-result)).
 - `node.journal.boots()`: the boots in the journal, for `entries(boot=...)`.
 - `node.journal.kernel_problems(boot)`: a short form of `entries()` for common kernel problems
-  (hung tasks, OOM kills, Oops). It takes `tail` and `keep` as `entries()` does.
+  (hung tasks, OOM kills, Oops). It takes `tail` as `entries()` does.
 - `node.systemd.boot_timeline()`: the milestones of a boot.
 - `node.systemd.unit_timeline()`: each unit that started in this boot, in order, as
   `systemd-analyze plot`.

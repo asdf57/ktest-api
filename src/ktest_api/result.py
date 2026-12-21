@@ -22,7 +22,7 @@ class Items[T](builtins.list[T]):
 
     truncated is True if `limit` cut the list. The API then sends metadata.continue (or
     metadata.remainingItemCount above 0). Without a limit, it is False. The rule of ktest-api: limit and
-    max_bytes set truncated; tail and keep select data and never set it.
+    max_bytes set truncated; tail selects data and never sets it.
 
     Items is a list: len(), iteration, == and the index work. A slice, a copy or sorted() of it is a
     plain list without truncated."""

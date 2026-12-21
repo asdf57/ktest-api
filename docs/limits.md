@@ -18,7 +18,7 @@ ktest-api has two ways to bound a call.
 ### Call parameters: what one call asks for
 
 The caller gives a parameter on each call.
-Examples: `pods(limit=50)`, `logs(tail=100)`, `file(path, max_bytes=4096)`, `entries(keep=20)`.
+Examples: `pods(limit=50)`, `logs(tail=100)`, `file(path, max_bytes=4096)`, `entries(tail=20)`.
 
 - With no size parameter, the call returns the full result.
 - ktest-api adds no hidden cap.
@@ -34,7 +34,6 @@ Each name has one meaning.
 | `limit` | the first N items that the source sends | `k8s.list()`, `pods()`, `running_pods()`, `nodes()`, `events()`, `workloads()`, `Shields.objects()`, `Shields.pods()` |
 | `tail` | the last (newest) N lines or entries | `k8s.logs()`, `node.cri.logs()`, `node.journal.entries()`, `kernel_problems()`, `Concourse.build_log_tail()` |
 | `max_bytes` | at most N bytes | `k8s.logs()`, `node.cri.logs()`, `node.file()`, `Concourse.build_log_lines()` |
-| `keep` | count each match, hold the first N | `node.journal.entries()`, `kernel_problems()` |
 
 One exception:
 
@@ -90,7 +89,7 @@ A parameter can never raise the cap.
 ### A cut result
 
 The rule: `truncated` is `True` when `limit` or `max_bytes` cut the result.
-`tail` and `keep` select data and never set it.
+`tail` selects data and never sets it.
 
 Why:
 
@@ -100,8 +99,6 @@ Why:
 - `max_bytes` is the same for a text: the text is not complete.
 - `tail` is about recency.
   The caller asks for the newest data, so older data is expected.
-- `keep` holds the first entries.
-  `matched` gives the count of all the matches.
 
 | Call | Result | `truncated` is `True` if |
 |------|--------|--------------------------|
@@ -111,7 +108,7 @@ Why:
 | `Concourse.build_log_lines()` | `LogLines` | `max_bytes` stopped the lines before the end of the log |
 
 `node.journal.entries()` and `kernel_problems()` give a `Journal`.
-It has no `truncated`: its size parameters are `tail` and `keep`.
+It has no `truncated`: its size parameter is `tail`.
 
 ktest-api finds a cut without a guess:
 
