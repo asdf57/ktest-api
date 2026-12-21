@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, override
 
 import yaml
 
-from . import _values
+from . import _stderr, _values
 from ._json import dig, field_dict, field_int, field_list, items, plain
 from ._util import raw_data
 from .device import Device, colon_pairs, device_at, raise_if_gone
@@ -161,25 +161,18 @@ class Interface:
         each error of NetNS.run (NotFound, CommandFailed, JSONError, Unreachable, WaitTimeout)."""
         argv = ["ethtool", *args, _values.ifname(self.name)]
         res = self.netns.run(argv, sudo=sudo, timeout=30, check=False)
-        if not res.ok and "No such device" in res.stderr.replace("No such device or address", ""):
+        if _stderr.says(res.rc, res.stderr, _stderr.NO_SUCH_DEVICE):
             raise NotFound(f"{self.netns.label}: the interface {self.name} does not exist any more")
         return shlex.join(argv), res
 
-    def _ethtool(self, *args: str) -> str:
-        """Returns the stdout of ethtool. Raises CommandFailed if ethtool fails, and each error of
-        _ethtool_run."""
-        cmd, res = self._ethtool_run(*args)
-        if not res.ok:
-            raise CommandFailed(self.netns.node.name, cmd, res)
-        return res.stdout
-
     def _ethtool_optional(self, *args: str) -> str | None:
         """Returns the stdout of ethtool, or None if its stderr has "not supported" (case ignored).
-        Raises CommandFailed for another failure of ethtool, and each error of _ethtool_run."""
+        Raises CommandFailed for another failure of ethtool (also the exit code 127), and each error of
+        _ethtool_run."""
         cmd, res = self._ethtool_run(*args)
         if res.ok:
             return res.stdout
-        if "not supported" in res.stderr.lower():
+        if _stderr.says(res.rc, res.stderr, _stderr.NOT_SUPPORTED):
             return None
         raise CommandFailed(self.netns.node.name, cmd, res)
 
@@ -231,7 +224,7 @@ class Interface:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cmd, res = self._ethtool_run()
-        if not res.ok and "No data available" in res.stdout + res.stderr:
+        if _stderr.says(res.rc, res.stdout + res.stderr, _stderr.NO_LINK_DATA):
             return None
         if not res.ok:
             raise CommandFailed(self.netns.node.name, cmd, res)
@@ -247,24 +240,28 @@ class Interface:
             raw=raw_data(raw, fields),
         )
 
-    def features(self, raw: bool = False) -> dict[str, Feature]:
+    def features(self, raw: bool = False) -> dict[str, Feature] | None:
         """The offload features (ethtool -k), for example {"tcp-segmentation-offload": Feature(on=True,
         fixed=False)}.
         raw=True: .raw of each Feature holds its line of ethtool as {name: value}. Else .raw is None.
 
         Returns:
-            The features by name.
+            The features by name, or None if the driver does not support the question: the stderr of
+            ethtool has "not supported" (a text match, case ignored).
 
         Raises:
             NotFound: the interface does not exist any more (ethtool says "No such device"), or the
                 namespace is of a pod that has no ready sandbox now.
             InvalidValue: the interface name has a wrong form. Nothing runs.
-            CommandFailed: ethtool fails for another cause, or (in a pod) crictl fails.
+            CommandFailed: ethtool fails for a cause other than "not supported", or (in a pod) crictl fails.
             JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        out = self._ethtool_optional("-k")
+        if out is None:
+            return None
         found: dict[str, Feature] = {}
-        for line in self._ethtool("-k").splitlines()[1:]:
+        for line in out.splitlines()[1:]:
             name, sep, rest = line.strip().partition(": ")
             if sep and rest.split(" ")[0] in ("on", "off"):
                 found[name] = Feature(
@@ -390,13 +387,13 @@ class Interface:
             WaitTimeout: the command does not end in time."""
         argv = ["ip", "-j", "-s", "-s", "link", "show", "dev", _values.ifname(self.name)]
         res = self.netns.run(argv, timeout=30, check=False)
-        if not res.ok and "does not exist" in res.stderr:
+        if _stderr.says(res.rc, res.stderr, _stderr.NO_IP_DEVICE):
             raise NotFound(f"{self.netns.label}: the interface {self.name} does not exist any more")
         if not res.ok:
             raise CommandFailed(self.netns.label, shlex.join(argv), res)
         link = next(iter(res.json_list()), {})
         cmd, driver = self._ethtool_run("-S")
-        if not driver.ok and not any(e in driver.stderr.lower() for e in ("not supported", "no stats available")):
+        if not driver.ok and not _stderr.says(driver.rc, driver.stderr, _stderr.NO_DRIVER_STATS):
             raise CommandFailed(self.netns.node.name, cmd, driver)
         return InterfaceStats(
             name=self.name,
@@ -426,7 +423,7 @@ class Interface:
         cmd, res = self._ethtool_run("-m", sudo=True)
         if res.ok:
             return colon_pairs(res.stdout)
-        if any(e in res.stderr for e in ("not supported", "Input/output error", "No such device or address")):
+        if _stderr.says(res.rc, res.stderr, _stderr.NO_MODULE):
             return None
         raise CommandFailed(self.netns.node.name, cmd, res)
 
@@ -933,7 +930,7 @@ class NetNS:
             WaitTimeout: the command does not end in time."""
         argv = ["tc", "-j", "-s", "-d", "qdisc", "show", "dev", _values.ifname(ifname)]
         qdiscs = self.run(argv, timeout=30, check=False)
-        if not qdiscs.ok and "Cannot find device" in qdiscs.stderr:
+        if _stderr.says(qdiscs.rc, qdiscs.stderr, _stderr.NO_TC_DEVICE):
             return None
         if not qdiscs.ok:
             raise CommandFailed(self.label, shlex.join(argv), qdiscs)
@@ -1027,7 +1024,7 @@ class NetNS:
             WaitTimeout: the command does not end in time."""
         link = ["ip", "-j", "link", "show", "dev", _values.ifname(ifname)]
         res = self.run(link, timeout=30, check=False)
-        if res.rc == 1 and "does not exist" in res.stderr:
+        if res.rc == 1 and _stderr.says(res.rc, res.stderr, _stderr.NO_IP_DEVICE):
             return None
         if not res.ok:
             raise CommandFailed(self.label, shlex.join(link), res)
@@ -1232,36 +1229,55 @@ class Probe:
             text += f" via {self._via}"
         return text
 
-    def _ping(self, size: int | None) -> str:
-        """Send the pings under sudo, with check=False. Returns the output of ping (stdout, then stderr),
-        also when ping fails. Raises each error of NetNS.run: NotFound (a pod with no ready sandbox),
-        CommandFailed and JSONError (crictl), Unreachable and WaitTimeout."""
+    def _ping(self, result: "ProbeResult", size: int | None) -> None:
+        """Send the pings under sudo, and put the output, the counts and the round trips of ping in result.
+        A ping that fails with no summary (for example "Network is unreachable", or sudo needs a password)
+        goes into result.errors. Returns nothing.
+
+        Raises:
+            CommandFailed: ping is not installed (exit code 127), or (in a pod) crictl fails.
+            JSONError: ping exits with 0 and its output has no summary, or (in a pod) the output of crictl
+                has a wrong form.
+            NotFound: the namespace is of a pod that has no ready sandbox now.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: ping does not end in time."""
         argv = ["ping", "-n", "-c", str(self._count), "-i", "0.2", "-W", str(REPLY_WAIT)]
         if self._via:
             argv += ["-I", self._via]
         if size:
             argv += ["-M", "do", "-s", str(size - 28)]  # 20 bytes IP header + 8 bytes ICMP header
-        res = self.source.run(
-            [*argv, self.target.address], timeout=self._count + REPLY_WAIT + 30, check=False, sudo=True
-        )
-        return res.stdout + res.stderr
+        argv.append(self.target.address)
+        res = self.source.run(argv, timeout=self._count + REPLY_WAIT + 30, check=False, sudo=True)
+        if res.rc == 127:
+            raise CommandFailed(self.source.label, shlex.join(argv), res)
+        result.output = res.stdout + res.stderr
+        counts = _parse_ping(result.output)
+        if counts is None and res.ok:
+            raise JSONError(
+                f"{self.source.label}: {shlex.join(argv)}: the output has no summary: {result.output[:200]!r}"
+            )
+        if counts is None:
+            result.errors.append(f"ping on {self.source.node.name}: {_why(res)}")
+            return
+        result.sent, result.received, result.rtt_avg, result.rtt_max = counts
 
     def run(self) -> "ProbeResult":
         """Send the probe: ip route get, then ping. If the target is a namespace, tcpdump there records the
-        interface that each echo request arrives on. A failed ip or tcpdump goes into result.errors. ip, ping
-        and tcpdump run under sudo.
+        interface that each echo request arrives on. ip, ping and tcpdump run under sudo.
 
         Returns:
             The ProbeResult. It is a measurement: a probe with no replies is a result, not an exception.
-            A failed ip route get or tcpdump (a command that ends with an exit code that is not 0) is in
-            result.errors, not an exception.
+            A failed ip route get, ping or tcpdump (a command that ends with an exit code that is not 0 and
+            not 127) is in result.errors, not an exception. A ping that fails and gives no summary has
+            sent 0.
 
         Raises:
             NotFound: the target namespace has no IPv4 address (on the interface of at()), or the source
                 or the target namespace is of a pod that has no ready sandbox now.
-            CommandFailed: ip fails when it reads the address of the target namespace, or (in a pod)
-                crictl fails.
-            JSONError: the output of ip is not JSON, or (in a pod) the output of crictl has a wrong form.
+            CommandFailed: ip or ping is not installed (exit code 127), ip fails when it reads the address
+                of the target namespace, or (in a pod) crictl fails.
+            JSONError: the output of ip is not JSON, ping exits with 0 and gives no summary, or (in a pod)
+                the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node of the source or of the target.
             WaitTimeout: a command does not end in time.
             Error: the tcpdump thread on the target stops with an exception that is not an Error. The
@@ -1273,6 +1289,8 @@ class Probe:
         if self._via:
             route_cmd += ["oif", self._via]
         route = self.source.run(route_cmd, timeout=30, check=False, sudo=True)
+        if route.rc == 127:
+            raise CommandFailed(self.source.label, shlex.join(route_cmd), route)
         routes = route.json_list() if route.ok else []
         if not route.ok:
             result.errors.append(f"ip route get on {self.source.node.name}: {_why(route)}")
@@ -1285,8 +1303,7 @@ class Probe:
             watcher = threading.Thread(target=_watch, args=(result, failures), daemon=True)
             watcher.start()
             time.sleep(1)  # let tcpdump start before the first packet
-        result.output = self._ping(None)
-        result.sent, result.received, result.rtt_avg, result.rtt_max = _parse_ping(result.output)
+        self._ping(result, None)
         if watcher is not None:
             watcher.join(timeout=REPLY_WAIT + 10)
         if failures:
@@ -1311,19 +1328,21 @@ def _why(result: "Result") -> str:
     return result.stderr.strip() or f"exit code {result.rc}"
 
 
-def _parse_ping(output: str) -> tuple[int, int, float | None, float | None]:
+def _parse_ping(output: str) -> tuple[int, int, float | None, float | None] | None:
     """Returns the sent and received counts, and the average and the largest round trip in ms, from the
-    output of ping. A count is 0 and a time is None if ping does not show it. Raises nothing."""
+    summary of ping. A time is None if ping shows no round trip (no reply). Returns None if the output has no
+    summary ("N packets transmitted, M received"). Raises nothing."""
     counts = re.search(r"(\d+) packets transmitted, (\d+) received", output)
-    sent = 0
-    received = 0
-    if counts:
-        sent = int(counts.group(1))
-        received = int(counts.group(2))
-    rtt = re.search(r"= [\d.]+/([\d.]+)/([\d.]+)/", output)
+    if counts is None:
+        return None
+    sent, received = int(counts.group(1)), int(counts.group(2))
+    rtt = re.search(r"= ([\d.]+)/([\d.]+)/([\d.]+)/", output)
     if rtt is None:
         return sent, received, None, None
-    return sent, received, float(rtt.group(1)), float(rtt.group(2))
+    try:
+        return sent, received, float(rtt.group(2)), float(rtt.group(3))
+    except ValueError:
+        return None
 
 
 @dataclass
@@ -1520,8 +1539,7 @@ class ProbeResult:
         """Returns a new ProbeResult with the counts of a ping of `size` bytes with Don't Fragment set.
         Raises each error of Probe._ping."""
         again = ProbeResult(self.probe)
-        again.output = self.probe._ping(size)  # noqa: SLF001  # one unit with Probe
-        again.sent, again.received, again.rtt_avg, again.rtt_max = _parse_ping(again.output)
+        self.probe._ping(again, size)  # noqa: SLF001  # one unit with Probe
         return again
 
 

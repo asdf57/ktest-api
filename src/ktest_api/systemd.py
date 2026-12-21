@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from . import _values
-from ._util import path_not_there, raw_data
+from ._stderr import path_not_there
+from ._util import raw_data
 from .errors import CommandFailed, InvalidValue, JSONError
 
 if TYPE_CHECKING:

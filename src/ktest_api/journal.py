@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 
 from . import _values
 from ._json import loads_dict
+from ._stderr import JOURNAL_NOTES, NO_JOURNAL_PATTERN, only, says
 from ._util import raw_data, utc_seconds
 from .errors import CommandFailed, InvalidValue, JSONError
 
@@ -237,7 +238,8 @@ class NodeJournal:
 
         Returns:
             The Journal. It is empty if nothing matches or the boot is not in the journal. journalctl
-            then exits with an error, but its stderr has only the notes of JOURNAL_NOTES (a text match).
+            then exits with an error, and each line of its stderr has a note of JOURNAL_NOTES (a text
+            match, case ignored).
 
         Raises:
             InvalidValue: since/until is in seconds and boot is None; match or group is not a valid regexp;
@@ -246,7 +248,8 @@ class NodeJournal:
             TypeError: units or identifiers is not a list of str; fields is not a dict of str; match, group
                 or priority is not a str; tail is not an int; or since or until is not a str, a number, a
                 datetime or None. Nothing runs.
-            CommandFailed: journalctl fails, and its stderr has a line that is not in JOURNAL_NOTES.
+            CommandFailed: journalctl fails, and its stderr is empty or has a line with no note of
+                JOURNAL_NOTES. Also the exit code 127 (no journalctl).
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -290,7 +293,7 @@ class NodeJournal:
             tail=tail,
         )
         res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
-        if match and res.rc != 0 and "pattern" in res.stderr.lower():  # a journalctl without PCRE2
+        if match and says(res.rc, res.stderr, NO_JOURNAL_PATTERN):  # a journalctl without PCRE2
             # The same command without -g: Python applies the pattern.
             cmd = journalctl_args(
                 boot=boot,
@@ -307,8 +310,8 @@ class NodeJournal:
             )
             res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
         # journalctl --grep exits 1 if nothing matches. A boot that is not in the journal is also not a
-        # failure. The answer is then an empty Journal. Only other stderr lines are a failure.
-        if res.rc != 0 and _journal_errors(res.stderr):
+        # failure. journalctl then writes only the notes of JOURNAL_NOTES, and the answer is an empty Journal.
+        if res.rc != 0 and not only(res.rc, res.stderr, JOURNAL_NOTES):
             raise CommandFailed(self._node.name, " ".join(cmd), res)
         lo = since if isinstance(since, (int, float)) else None
         hi = until if isinstance(until, (int, float)) else None
@@ -352,16 +355,22 @@ class NodeJournal:
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
-            The boots. The list is empty if the journal has none.
+            The boots. The list is empty if the journal has none: journalctl exits with an error, and each
+            line of its stderr has a note of JOURNAL_NOTES (a text match, case ignored), as in entries().
 
         Raises:
-            CommandFailed: journalctl exits with a code other than 0, also for a journal with no boots.
-                boots() does not accept the notes of JOURNAL_NOTES, as entries() does.
+            CommandFailed: journalctl fails, and its stderr is empty or has a line with no note of
+                JOURNAL_NOTES.
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cmd = ["env", "TZ=UTC", "journalctl", "--list-boots", "--no-pager"]
-        return parse_journal_boots(self._node.run(cmd, sudo=sudo).stdout, raw)
+        res = self._node.run(cmd, sudo=sudo, check=False)
+        if res.rc != 0 and only(res.rc, res.stderr, JOURNAL_NOTES):
+            return []
+        if res.rc != 0:
+            raise CommandFailed(self._node.name, " ".join(cmd), res)
+        return parse_journal_boots(res.stdout, raw)
 
     def kernel_problems(
         self,
@@ -381,7 +390,8 @@ class NodeJournal:
 
         Raises:
             InvalidValue: tail is less than 1. Nothing runs.
-            CommandFailed: journalctl fails, and its stderr has a line that is not in JOURNAL_NOTES.
+            CommandFailed: journalctl fails, and its stderr is empty or has a line with no note of
+                JOURNAL_NOTES.
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -391,14 +401,14 @@ class NodeJournal:
         """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries, or
         None if the boot has no entries. Raises CommandFailed if journalctl fails with a stderr line
         that is not in JOURNAL_NOTES, JSONError if the entry is not JSON or has no timestamps, and
-        Unreachable or WaitTimeout from SSH."""
+        Unreachable or WaitTimeout from SSH. A failure with an empty stderr raises CommandFailed."""
         res = self._node.run(
             ["journalctl", f"--boot={boot}", "-n", "1", "-o", "json", "--output-fields=_BOOT_ID"],
             timeout=60,
             check=False,
             sudo=sudo,
         )
-        if res.rc != 0 and _journal_errors(res.stderr):
+        if res.rc != 0 and not only(res.rc, res.stderr, JOURNAL_NOTES):
             raise CommandFailed(self._node.name, f"journalctl --boot={boot} -n 1", res)
         lines = res.stdout.splitlines()
         if not lines:
@@ -437,20 +447,3 @@ def _times(entry: dict[str, Any], node: str) -> tuple[float, float]:
         return int(entry.get("__MONOTONIC_TIMESTAMP", 0)) / 1e6, int(entry.get("__REALTIME_TIMESTAMP", 0)) / 1e6
     except (TypeError, ValueError) as e:
         raise JSONError(f"{node}: a journal entry with a time of a wrong form: {e}") from e
-
-
-# The stderr notes of journalctl that come with "nothing matches" or "no such boot". They are no failure.
-# systemd 255 and later says "No journal boot entry found for the specified boot (N)." for a missing boot.
-JOURNAL_NOTES = (
-    "-- No entries --",
-    "No such boot",
-    "No journal boot entry found",
-    "no persistent journal",
-    "boot offset has no effect",
-)
-
-
-def _journal_errors(stderr: str) -> list[str]:
-    """Returns the stderr lines of journalctl that are not empty and have no text of JOURNAL_NOTES.
-    Raises nothing."""
-    return [line for line in stderr.splitlines() if line.strip() and not any(n in line for n in JOURNAL_NOTES)]

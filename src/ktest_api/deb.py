@@ -39,7 +39,8 @@ from typing import TYPE_CHECKING, override
 from debian import arfile, deb822
 
 from . import _http, _values
-from ._util import path_not_there, raw_data
+from ._stderr import path_not_there
+from ._util import raw_data
 from .errors import CommandFailed, DebError, Error, InvalidValue, JSONError, NotFound
 
 if TYPE_CHECKING:

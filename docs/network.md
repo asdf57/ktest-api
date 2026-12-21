@@ -21,7 +21,7 @@ eth.addresses, eth.mac                    # ["10.1.1.243", "fe80::..."], "e8:ff:
 eth.vlan_id, eth.netns                    # the VLAN ID of a vlan interface (else None), the NetNS of the interface
 eth.driver()                              # DriverInfo(driver="mlx5_core", version=..., firmware="16.35.2000 (...)", bus="0000:3b:00.0"); None for lo
 eth.link()                                # LinkInfo(speed_mbps=25000, duplex="full", autoneg=True, up=True); None for pimreg
-eth.features().get("tcp-segmentation-offload")  # Feature(on=True, fixed=False)      (ethtool -k)
+eth.features()["tcp-segmentation-offload"]  # Feature(on=True, fixed=False)  (ethtool -k); None if not supported
 eth.rings(), eth.channels()               # {"rx": Size(current=1024, max=8192), ...}  (ethtool -g, -l); None if no number
 eth.coalesce(), eth.pause()               # ethtool -c, -a
 eth.stats()                               # InterfaceStats: the counters of the kernel and of the driver
@@ -101,7 +101,7 @@ if (mlx := dev.mlx()):                    # None if not mlx4 or mlx5, not PCI, o
     mlx.firmware()                        # MlxFirmware(version="16.35.2000", psid="MT_0000000080", ...)  (mstflint query, under sudo)
     mlx.config().get("NUM_OF_VFS")        # MlxParam(default="0", current="8", next_boot="16")  (mstconfig -e query, under sudo)
     mlx.config(["SRIOV_EN", "NUM_OF_VFS"]) # only these settings: quicker than the full query
-node.mlnx_ofed_version()                  # "MLNX_OFED_LINUX-5.8-1.1.2.1", or None if OFED is not installed
+node.mlnx_ofed_version()                  # "MLNX_OFED_LINUX-5.8-1.1.2.1"; CommandFailed if OFED is not installed
 ```
 
 - `mlx()` on a VF returns `None`, because the firmware belongs to the card.
@@ -112,7 +112,7 @@ node.mlnx_ofed_version()                  # "MLNX_OFED_LINUX-5.8-1.1.2.1", or No
 - A name can select an item of an array (`NUM_PF_MSIX[1]`) or a range
   (`ESWITCH_HAIRPIN_DESCRIPTORS[0..2]`).
 - A name that the card does not have is not in the result.
-- `mlnx_ofed_version()` runs `ofed_info -s`. If `ofed_info` is not installed, it returns `None`.
+- `mlnx_ofed_version()` runs `ofed_info -s`. If `ofed_info` is not installed, it raises `CommandFailed`.
 - The Mellanox parsers were tested on a ConnectX-5 (firmware 16.35, mstflint 4.36).
 
 ## Not there and errors

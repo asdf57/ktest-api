@@ -179,6 +179,7 @@ class NicTest(SDKTestCase):
         assert link is not None
         self.assertEqual((link.speed_mbps, link.duplex, link.autoneg, link.up), (25000, "full", True, True))
         features = eth.features()
+        assert features is not None
         self.assertTrue(features["tcp-segmentation-offload"].on)
         self.assertTrue(features["tx-tcp-segmentation"].on)
         self.assertEqual((features["hw-tc-offload"].on, features["hw-tc-offload"].fixed), (False, True))
@@ -391,12 +392,13 @@ class NicTest(SDKTestCase):
         self.assertIn("SRIOV_EN", mlx.config(["SRIOV_EN", "NOPE_X[0..2]"]))
         self.assertEqual(self.exec.commands[-1].split("query")[-1], " SRIOV_EN")
 
-    def test_devlink_info_that_the_driver_does_not_support_has_empty_fields(self) -> None:
-        # mlx4_core, or a kernel before 6.2: the driver has a devlink instance but no info_get.
-        self.exec.table["devlink -j dev info"] = Result(1, "", "kernel answers: Operation not supported\n", 0.0)
-        info = self.node.devices()[0].devlink_info()
-        assert info is not None
-        self.assertEqual((info.driver, info.serial_number, info.running), ("", "", {}))
+    def test_devlink_info_that_the_driver_does_not_support_is_none(self) -> None:
+        # mlx4_core, or a kernel before 6.2: the driver has a devlink instance but no info_get. R2: "not
+        # supported" is None, as for the ethtool questions. The case of the text does not change the answer.
+        for text in ("kernel answers: Operation not supported\n", "kernel answers: Operation Not Supported\n"):
+            self.exec.table["devlink -j dev info"] = Result(1, "", text, 0.0)
+            with self.subTest(text=text):
+                self.assertIsNone(self.node.devices()[0].devlink_info())
 
     def test_a_device_that_is_gone_raises_not_found(self) -> None:
         no_file = Result(1, "", "No such file or directory", 0.0)
@@ -452,9 +454,48 @@ class NicTest(SDKTestCase):
         )
         self.assertEqual((param.name, param.type, param.values), ("enable_roce", "generic", {"driverinit": True}))
 
-    def test_ofed_not_installed(self) -> None:
+    def test_ofed_not_installed_is_a_failure(self) -> None:
         self.exec.table = {"ofed_info": Result(127, "", "sh: 1: ofed_info: not found", 0.0)}
-        self.assertIsNone(self.node.mlnx_ofed_version())
+        with self.assertRaisesRegex(CommandFailed, "exited 127"):
+            self.node.mlnx_ofed_version()
 
     def test_mstconfig_skips_other_lines(self) -> None:
         self.assertEqual(set(parse_mstconfig(MLXCONFIG)), {"MEMIC_BAR_SIZE", "SRIOV_EN", "NUM_OF_VFS"})
+
+
+class NotThereRuleTest(SDKTestCase):
+    """One rule for each "not there" and "not supported" answer (_stderr): the case of the text does not change
+    the answer, and the exit code 127 (no tool) is always a failure."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.answer("node_list", [SiteNode("w1", "10.0.0.1", in_cluster=True)])
+        self.exec = Answers({})
+        self.answer("exec", self.exec)
+        self.node = self.node_named("w1")
+
+    def eth(self) -> Any:
+        found = self.node.netns.interface("enp59s0f0")
+        assert found is not None
+        return found
+
+    def test_not_supported_ignores_the_case_in_each_question(self) -> None:
+        # The old module() matched "not supported" with the case: "Not Supported" raised CommandFailed.
+        unsupported = Result(1, "", "netlink error: Operation Not Supported\n", 0.0)
+        for option, question in (("-g", "rings"), ("-m", "module"), ("-k", "features"), ("-c", "coalesce")):
+            self.exec.table = {"ip -j -d addr": ok(IP_ADDR), f"ethtool {option} ": unsupported}
+            with self.subTest(question=question):
+                self.assertIsNone(getattr(self.eth(), question)())
+
+    def test_features_that_the_driver_does_not_support_are_none(self) -> None:
+        # R2: the old features() raised CommandFailed for "not supported", as no other ethtool question did.
+        self.exec.table = {"ip -j -d addr": ok(IP_ADDR), "ethtool -k ": Result(1, "", "Operation not supported", 0.0)}
+        self.assertIsNone(self.eth().features())
+
+    def test_a_missing_tool_is_a_failure_also_with_a_not_there_text(self) -> None:
+        missing = Result(127, "", "sh: ethtool: not supported: No such file or directory\n", 0.0)
+        self.exec.table = {"ip -j -d addr": ok(IP_ADDR), "ethtool": missing}
+        for question in ("rings", "module", "features", "driver", "link"):
+            with self.subTest(question=question), self.assertRaisesRegex(CommandFailed, "exited 127"):
+                getattr(self.eth(), question)()

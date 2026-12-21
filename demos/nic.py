@@ -28,7 +28,7 @@ def main() -> None:
             except ktest_api.CommandFailed as e:  # for example: ethtool is not installed
                 log.warning("%s: %s", eth.name, e)
                 continue
-            on = sorted(name for name, f in eth.features().items() if f.on)
+            on = sorted(name for name, f in (eth.features() or {}).items() if f.on)
             log.info(
                 "%s: driver %s, speed %s Mb/s, link up %s, %d features on",
                 eth.name,
@@ -55,7 +55,8 @@ def main() -> None:
                 pending = {k: p for k, p in mlx.config().items() if p.current != p.next_boot}
                 log.info("  firmware settings that wait for a reboot: %s", pending or "none")
 
-        log.info("OFED: %s", node.mlnx_ofed_version() or "not installed")
+        if node.dpkg.packages("mlnx-ofed-kernel*"):
+            log.info("OFED: %s", node.mlnx_ofed_version())
 
 
 if __name__ == "__main__":

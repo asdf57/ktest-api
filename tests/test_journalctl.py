@@ -8,9 +8,10 @@ from typing import Any, override
 
 from _fake import SDKTestCase
 
-from ktest_api import InvalidValue, Result
+from ktest_api import CommandFailed, InvalidValue, Result
 from ktest_api._inventory import Node as SiteNode
-from ktest_api.journal import CLOCK_MARGIN, Journal, _journal_errors, journalctl_args
+from ktest_api._stderr import JOURNAL_NOTES, only
+from ktest_api.journal import CLOCK_MARGIN, Journal, journalctl_args
 
 
 class JournalctlTest(unittest.TestCase):
@@ -70,8 +71,10 @@ class JournalctlTest(unittest.TestCase):
 
     def test_only_real_journalctl_errors_count(self) -> None:
         notes = "Specifying boot ID or boot offset has no effect, no persistent journal was found.\n-- No entries --\n"
-        self.assertEqual(_journal_errors(notes), [])
-        self.assertEqual(_journal_errors(notes + "Failed to parse timestamp: x\n"), ["Failed to parse timestamp: x"])
+        self.assertTrue(only(1, notes, JOURNAL_NOTES))
+        self.assertFalse(only(1, notes + "Failed to parse timestamp: x\n", JOURNAL_NOTES))
+        self.assertFalse(only(1, "", JOURNAL_NOTES))  # a failure with no message is a failure
+        self.assertFalse(only(127, "-- No entries --", JOURNAL_NOTES))  # no journalctl
 
 
 def _no_pcre(cmd: list[str], **_: Any) -> Result:
@@ -157,3 +160,33 @@ class JournalLimitsTest(SDKTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JournalFailureTest(SDKTestCase):
+    """A failed journalctl is an empty answer only if each line of its stderr is a note of JOURNAL_NOTES."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.answer("node_list", [SiteNode("w1", "10.0.0.1", in_cluster=True)])
+
+    def test_a_failure_with_no_message_raises(self) -> None:
+        # The old entries() and _boot_wall() took exit code 1 with an empty stderr as "nothing matches".
+        self.answer("exec", Result(1, "", "", 0.0))
+        journal = self.node_named("w1").journal
+        with self.assertRaises(CommandFailed):
+            journal.entries()
+        with self.assertRaises(CommandFailed):
+            journal.entries(since=5.0)  # _boot_wall
+        with self.assertRaises(CommandFailed):
+            journal.boots()
+
+    def test_no_journalctl_raises_also_with_a_note(self) -> None:
+        self.answer("exec", Result(127, "", "-- No entries --\n", 0.0))
+        with self.assertRaises(CommandFailed):
+            self.node_named("w1").journal.entries()
+
+    def test_boots_of_a_journal_with_no_boots_is_an_empty_list(self) -> None:
+        # The old boots() raised CommandFailed for the notes that entries() takes as "nothing there".
+        self.answer("exec", Result(1, "", "No journal boot entry found for the specified boot.\n", 0.0))
+        self.assertEqual(self.node_named("w1").journal.boots(), [])

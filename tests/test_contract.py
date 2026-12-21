@@ -471,6 +471,7 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Interface.features": Entry(
         "question",
+        missing=Case(lambda e: eth(e).features(), eth_with(fails("Operation not supported")), None),
         gone=Case(lambda e: eth(e).features(), eth_with(fails("No such device")), NotFound),
         failure=Case(lambda e: eth(e).features(), eth_with(DENIED), CommandFailed),
     ),
@@ -886,8 +887,9 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Node.mlnx_ofed_version": Entry(
         "question",
-        missing=Case(lambda e: w1(e).mlnx_ofed_version(), run({"ofed_info": fails("not found", 127)}), None),
-        failure=Case(lambda e: w1(e).mlnx_ofed_version(), run({"ofed_info": DENIED}), CommandFailed),
+        failure=Case(lambda e: w1(e).mlnx_ofed_version(), run({"ofed_info": fails("not found", 127)}), CommandFailed),
+        corrupt=Case(lambda e: w1(e).mlnx_ofed_version(), run({"ofed_info": ok("\n")}), JSONError),
+        static="a tool that is not installed is a failure (exit code 127): there is nothing to miss",
     ),
     "Node.run": Entry(
         "action",
@@ -1002,7 +1004,7 @@ CONTRACT: dict[str, Entry] = {
     ),
     "NodeJournal.boots": Entry(
         "question",
-        missing=Case(lambda e: w1(e).journal.boots(), expect=[]),
+        missing=Case(lambda e: w1(e).journal.boots(), run({"journalctl": fails("-- No entries --")}), []),
         failure=Case(lambda e: w1(e).journal.boots(), run({"journalctl": DENIED}), CommandFailed),
         corrupt=Case(lambda e: w1(e).journal.boots(), run({"journalctl": ok("x " * 10 + "\n")}), JSONError),
     ),

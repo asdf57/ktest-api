@@ -81,24 +81,6 @@ def utc_seconds(text: str, fmt: str) -> float:
         raise JSONError(f"not a time of the form {fmt!r}: {text!r}") from e
 
 
-# The stderr texts of a path that does not exist. "Not a directory" (ENOTDIR): a path under a regular file,
-# for example /etc/hostname/x or /sys/class/net/bonding_masters/device.
-NOT_THERE = ("No such file", "Not a directory")
-
-
-def path_not_there(rc: int, stderr: str) -> bool:
-    """Tell if a failed command says that a path does not exist: the stderr has "No such file" or "Not a
-    directory". The exit code 127 (command not found) is never "not there": the program is missing, not
-    the path. Each function that reads a path of a node uses this test.
-
-    Returns:
-        True if the path does not exist, else False.
-
-    Raises:
-        Nothing."""
-    return rc != 127 and any(m in stderr for m in NOT_THERE)
-
-
 PROGRESS_EVERY = 60.0  # seconds between the "still waiting" lines of a wait
 
 

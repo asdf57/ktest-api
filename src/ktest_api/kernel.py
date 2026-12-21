@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ._util import NOT_THERE
+from ._stderr import NO_PATH, about, line_says
 from .errors import JSONError
 
 CONNTRACK_COUNT = "/proc/sys/net/netfilter/nf_conntrack_count"
@@ -144,7 +144,7 @@ def grep_files(out: str, stderr: str, paths: list[str]) -> tuple[dict[str, list[
         if sep and lines is not None:
             lines.append(text)
     for path in paths:
-        if any(f"{path}: {m}" in stderr for m in NOT_THERE):
+        if about(stderr, path, NO_PATH):
             files[path] = None
-    other = [line for line in stderr.splitlines() if line.strip() and not any(m in line for m in NOT_THERE)]
+    other = [line for line in stderr.splitlines() if line.strip() and not line_says(line, NO_PATH)]
     return files, other

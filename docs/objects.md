@@ -84,7 +84,7 @@ api.nodes.others(node).run(lambda n: n.reachable())          # the other nodes o
 - `node.certificate(path)`: the subject, the issuer and the end date, or `None`.
 - `node.boot_id()` and `node.reachable()`.
 - `node.devices()`: the devices behind the interfaces. See [Network interfaces and devices](network.md).
-- `node.mlnx_ofed_version()`: the Mellanox OFED version, or `None`.
+- `node.mlnx_ofed_version()`: the Mellanox OFED version. A missing `ofed_info` raises `CommandFailed`.
 - `node.facts()`: the host, the OS, the kernel, the CPUs, the memory, the boot and the clock (see below).
 - `node.conntrack()`, `node.kernel_modules()`, `node.sysctl(names)`: see [The kernel](#the-kernel).
 

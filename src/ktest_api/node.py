@@ -30,7 +30,8 @@ from . import _inventory as inv
 from . import _values
 from ._proc import Deadline, timestamp
 from ._ssh import Client as SSHClient
-from ._util import Duration, abs_path, name_of, path_not_there, raw_data, seconds, setting, utc_seconds
+from ._stderr import DF_MOUNT_ERROR, NO_TIMESYNCD, has_line, only, path_not_there, says
+from ._util import Duration, abs_path, name_of, raw_data, seconds, setting, utc_seconds
 from .ansible import Ansible, InventoryEntry
 from .cri import Cri
 from .deb import Dpkg
@@ -309,9 +310,6 @@ def _next_param(text: str) -> tuple[str, str | None, str]:
 DF_FIELDS = "fstype,size,used,avail,itotal,iused,target,source"
 # df runs with a UTF-8 LC_CTYPE: then it pads a name with non-ASCII characters to its display width.
 DF_COMMAND = ["env", "LC_CTYPE=C.UTF-8", "df", "-B1", f"--output={DF_FIELDS}"]
-# A stderr line of df for one mount that it cannot read, for example "df: /run/user/1000/doc: Operation not
-# permitted". df then exits with 1, and leaves out only that mount.
-DF_MOUNT_ERROR = re.compile(r"df: .+: [^:]+")
 ZOMBIE_ARGS = re.compile(r"\[(.*)\] <defunct>")  # the args column of ps for a zombie
 
 
@@ -569,7 +567,7 @@ class Node:
         lscpu = self.run(["lscpu", "-J"]).json()
         clock = self.run(["timedatectl", "show"]).stdout
         timesync = self.run(TIMESYNC_STATUS, check=False)
-        if not timesync.ok and timesync.rc not in (124, 137) and "timesync1" not in timesync.stderr:
+        if not timesync.ok and timesync.rc not in (124, 137) and not says(timesync.rc, timesync.stderr, NO_TIMESYNCD):
             raise CommandFailed(self.name, shlex.join(TIMESYNC_STATUS), timesync)
         status = timesync.stdout if timesync.ok else None
         return _facts(self.name, uname, found.stdout, os_release, lscpu, clock, status, raw)
@@ -696,23 +694,23 @@ class Node:
             return 1
         raise JSONError(f"{self.name}: stat -f /sys/fs/cgroup: an unexpected filesystem type {fstype!r}")
 
-    def mlnx_ofed_version(self) -> str | None:
+    def mlnx_ofed_version(self) -> str:
         """The version of the installed Mellanox OFED, for example "MLNX_OFED_LINUX-5.8-1.1.2.1". It runs the
-        exact command `ofed_info -s` as the SSH user.
+        exact command `ofed_info -s` as the SSH user. A tool that is not installed is a failure, as for each
+        command of ktest-api: node.dpkg.package() tells if a package of OFED is installed.
 
         Returns:
-            The version, or None if OFED is not installed: the exit code is 127 (command not found).
+            The version.
 
         Raises:
-            CommandFailed: ofed_info is installed but fails.
+            CommandFailed: ofed_info fails, also when it is not installed (exit code 127).
+            JSONError: ofed_info gives no version.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        res = self.run(["ofed_info", "-s"], check=False)
-        if res.ok:
-            return res.stdout.strip().rstrip(":")
-        if res.rc == 127:
-            return None
-        raise CommandFailed(self.name, "ofed_info -s", res)
+        version = self.run(["ofed_info", "-s"]).stdout.strip().rstrip(":")
+        if not version:
+            raise JSONError(f"{self.name}: ofed_info -s gives no version")
+        return version
 
     def run(
         self,
@@ -756,7 +754,7 @@ class Node:
             where = "." if cwd == "~" else cwd.removeprefix("~/")  # the command starts in the home directory
             full = f"cd -- {shlex.quote(where)} 2>/dev/null || {{ echo {shlex.quote(marker)} >&2; exit 1; }}\n{cmd}"
         res = self._exec(full, sudo, timeout, stdin)
-        if cwd and res.rc == 1 and marker in res.stderr.splitlines():
+        if cwd and res.rc == 1 and has_line(res.stderr, marker):
             raise NotFound(marker.removeprefix("ktest-api: "))
         if check and not res.ok:
             raise CommandFailed(self.name, cmd, res)
@@ -1187,8 +1185,7 @@ class Node:
             WaitTimeout: the command does not end in time, for example if a mount does not answer."""
         res = self.run(DF_COMMAND, sudo=False, check=False)
         rows = len(res.stdout.splitlines()) > 1
-        per_mount = all(DF_MOUNT_ERROR.fullmatch(line) for line in res.stderr.splitlines() if line.strip())
-        if not res.ok and not (res.rc == 1 and rows and per_mount and res.stderr.strip()):
+        if not res.ok and not (res.rc == 1 and rows and only(res.rc, res.stderr, DF_MOUNT_ERROR)):
             raise CommandFailed(self.name, shlex.join(DF_COMMAND), res)
         return parse_df(res.stdout, raw)
 

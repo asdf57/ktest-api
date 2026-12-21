@@ -12,15 +12,15 @@ on the node: Mlx.firmware() runs mstflint, and Mlx.config() runs mstconfig.
 """
 
 import posixpath
-import re
 import shlex
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from . import _values
+from . import _stderr, _values
 from ._json import dig, field_dict, field_list, items
-from ._util import Duration, path_not_there, raw_data
+from ._stderr import path_not_there
+from ._util import Duration, raw_data
 from .errors import CommandFailed, JSONError, NotFound
 
 if TYPE_CHECKING:
@@ -288,10 +288,10 @@ class Device:
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
-            The DevlinkInfo, or None if the device is not on the PCI bus (nothing runs), or if its driver
-            has no devlink instance for it. If devlink shows no info for the device, the fields are empty.
-            The fields are also empty if the driver cannot give the info: devlink fails and its stderr has
+            The DevlinkInfo, or None if the device is not on the PCI bus (nothing runs), if its driver has no
+            devlink instance for it, or if the driver cannot give the info: devlink fails and its stderr has
             "not supported" (a text match, case ignored), for example mlx4_core or a kernel before 6.2.
+            If devlink shows no info for the device, the fields are empty.
 
         Raises:
             NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
@@ -305,8 +305,8 @@ class Device:
             return None
         argv = ["devlink", "-j", "dev", "info", handle]
         res = self.node.run(argv, check=False)
-        if not res.ok and "not supported" in res.stderr.lower():
-            return parse_devlink_info({}, raw)
+        if _stderr.says(res.rc, res.stderr, _stderr.NOT_SUPPORTED):
+            return None
         if not res.ok:
             raise_if_gone(self.node, self._path(), f"the device {self.address}")
             raise CommandFailed(self.node.name, shlex.join(argv), res)
@@ -431,16 +431,12 @@ class Mlx:
             res = self.node.run(argv, sudo=True, timeout=120, check=False)
             if res.ok:
                 return parse_mstconfig(res.stdout)
-            unknown = _UNKNOWN_SETTING.search(res.stdout + res.stderr)
-            dropped = _unknown_names(wanted, unknown.group(1) or unknown.group(2)) if wanted and unknown else []
+            unknown = _stderr.unknown_mlx_setting(res.rc, res.stdout + res.stderr)
+            dropped = _unknown_names(wanted, unknown) if wanted and unknown else []
             if wanted is None or not dropped:
                 raise_if_gone(self.node, pci_path(address), f"the card {address}")
                 raise CommandFailed(self.node.name, shlex.join(argv), res)
             wanted = [w for w in wanted if w not in dropped]
-
-
-# The mstconfig errors for a name that the card does not have: a setting, or an item of an array.
-_UNKNOWN_SETTING = re.compile(r"Failed to find Param / (?:TLV with name '([^']*)'|index out of range: (\S+))")
 
 
 def _unknown_names(wanted: list[str], name: str) -> list[str]:

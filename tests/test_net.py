@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import override
 
-from ktest_api import CommandFailed, Error, NotFound, Result, Unreachable
+from ktest_api import CommandFailed, Error, JSONError, NotFound, Result, Unreachable
 from ktest_api.cri import Inspect, Sandbox
 from ktest_api.net import TCPDUMP_EACH, NetNS, Probe, ProbeResult, Target
 
@@ -156,7 +156,8 @@ class ProbeThreadTest(unittest.TestCase):
     def test_an_exception_of_the_tcpdump_thread_comes_to_the_caller(self) -> None:
         for error, expected in ((Unreachable("w2: ssh: no route"), Unreachable), (RuntimeError("bug"), Error)):
             target = NetNS(_FailingNode("w2", error))  # ty: ignore[invalid-argument-type]  # a fake node
-            probe = Probe(_pod(), Target(target, "10.244.2.7"))
+            source = _netns("w1", Result(1, "", "", 0.0))  # ip route get and ping fail: result.errors
+            probe = Probe(source, Target(target, "10.244.2.7"))
             with self.assertRaises(expected) as caught:
                 probe.run()
             if expected is Unreachable:
@@ -216,3 +217,50 @@ class TcpdumpEachTest(unittest.TestCase):
             sorted(done.stdout.splitlines()),
             ["a@b*\\x IP 10.0.0.1 > 10.0.0.2: ICMP echo request", "a@b*\\x args: -i a@b*\\x -nn -l -q -s 96 -c 1 icmp"],
         )
+
+
+class _TableNode(_Node):
+    """A node whose run() gives the result of the first key that is in the command."""
+
+    def __init__(self, name: str, table: dict[str, Result]) -> None:
+        super().__init__(name, Result(0, "", "", 0.0))
+        self.table = table
+
+    @override
+    def run(self, cmd: object, sudo: bool = False, check: bool = True, **__: object) -> Result:
+        text = " ".join(cmd) if isinstance(cmd, list) else str(cmd)
+        return next((r for key, r in self.table.items() if key in text), self.result)
+
+
+PING_SUMMARY = "3 packets transmitted, 3 received, 0% packet loss\nrtt min/avg/max/mdev = 0.1/0.2/0.3/0.1 ms\n"
+
+
+class PingTest(unittest.TestCase):
+    """The error model of a probe (R3): a missing tool raises CommandFailed, a failed command goes into
+    result.errors, and output of a wrong form raises JSONError."""
+
+    def probe(self, table: dict[str, Result]) -> Probe:
+        return Probe(NetNS(_TableNode("w1", table)), Target(None, "10.0.0.2"))  # ty: ignore[invalid-argument-type]
+
+    def test_the_counts_of_ping(self) -> None:
+        result = self.probe({"ping": Result(0, PING_SUMMARY, "", 0.0)}).run()
+        self.assertEqual((result.sent, result.received, result.rtt_avg, result.rtt_max), (3, 3, 0.2, 0.3))
+
+    def test_a_missing_ping_or_ip_raises(self) -> None:
+        # The old probe gave sent 0 and no error for ping 127, and put ip 127 into result.errors.
+        missing = Result(127, "", "sudo: ping: command not found\n", 0.0)
+        with self.assertRaisesRegex(CommandFailed, "exited 127"):
+            self.probe({"ping": missing}).run()
+        with self.assertRaisesRegex(CommandFailed, "exited 127"):
+            self.probe({"ip -j route get": missing, "ping": Result(0, PING_SUMMARY, "", 0.0)}).run()
+
+    def test_a_failed_ping_with_no_summary_goes_into_the_errors(self) -> None:
+        # The old probe gave sent 0 and no error: the cause was lost.
+        password = Result(1, "", "sudo: a password is required\n", 0.0)
+        result = self.probe({"ping": password}).run()
+        self.assertEqual(result.sent, 0)
+        self.assertIn("ping on w1: sudo: a password is required", result.errors)
+
+    def test_a_ping_that_works_and_gives_no_summary_is_a_wrong_form(self) -> None:
+        with self.assertRaises(JSONError):
+            self.probe({"ping": Result(0, "garbage\n", "", 0.0)}).run()

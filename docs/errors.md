@@ -32,6 +32,31 @@ Examples:
 Thus `None` always means "not there".
 It never means "unknown".
 
+### Not there, not supported and a missing tool
+
+A node command tells "not there" or "not supported" only in the text of its error.
+One module reads these texts: `ktest_api._stderr`.
+Each text is a named constant there, for example `NO_PATH` ("No such file", "Not a directory").
+
+The rules:
+
+- The match of a text ignores the case.
+  Thus "Operation Not Supported" and "Operation not supported" give the same answer.
+- Only a failed command tells an answer: the exit code is not 0.
+- A failed command with an empty stderr tells nothing. It raises `CommandFailed`.
+- "Not supported by the driver or the kernel" is `None`.
+  Examples: `rings()`, `features()`, `module()` and `devlink_info()`.
+- A tool that is not installed (exit code 127) is a failure. It always raises `CommandFailed`.
+  This is also true when the stderr has a text of "not there".
+  Example: `node.mlnx_ofed_version()` raises `CommandFailed` if `ofed_info` is not installed.
+
+A probe is a measurement:
+
+- A failed `ip route get`, ping or tcpdump goes into `result.errors`. The probe returns its result.
+- A ping that fails and gives no summary has `sent` 0, and its cause is in `result.errors`.
+- A missing `ip` or `ping` (exit code 127) raises `CommandFailed`.
+- A ping that exits with 0 and gives no summary raises `JSONError`.
+
 A returned object is a typed class.
 See [the raw flag](objects.md#the-raw-flag) for `.raw`.
 
