@@ -86,7 +86,7 @@ def journalctl_args(
     boot: int | None = 0,
     units: list[str] | None = None,
     kernel: bool = False,
-    grep: str | None = None,
+    match: str | None = None,
     since: "JournalTime | None" = None,
     until: "JournalTime | None" = None,
     priority: str | None = None,
@@ -116,8 +116,8 @@ def journalctl_args(
         cmd += ["-t", i]
     if priority:
         cmd += ["-p", _values.priority(priority)]
-    if grep:
-        cmd += ["--case-sensitive=true", "-g", grep]
+    if match:
+        cmd += ["--case-sensitive=true", "-g", match]
     if tail is not None:
         cmd += ["-n", str(tail)]
     for flag, value, margin in (("--since", since, -CLOCK_MARGIN), ("--until", until, CLOCK_MARGIN)):
@@ -160,7 +160,7 @@ class Journal:
 
 
 # Kernel messages that tell of a common problem: hung tasks, OOM kills, kernel bugs, lockups, segfaults,
-# disk errors and a full conntrack table. A regular expression for entries(kernel=True, grep=...).
+# disk errors and a full conntrack table. A regular expression for entries(kernel=True, match=...).
 KERNEL_PROBLEMS = (
     r"blocked for more than|hung_task|Out of memory|oom-kill|Killed process|Oops|BUG:|soft lockup"
     r"|hard LOCKUP|Call Trace|segfault|I/O error|EXT4-fs error|XFS.*error|nf_conntrack: table full"
@@ -178,7 +178,7 @@ class NodeJournal:
     def entries(
         self,
         units: list[str] | None = None,
-        grep: str | None = None,
+        match: str | None = None,
         group: str | None = None,
         boot: int | None = 0,
         kernel: bool = False,
@@ -199,7 +199,7 @@ class NodeJournal:
         - units (-u), kernel (-k), identifiers (-t).
         - priority (-p), for example "err" or "0..3".
         - fields: {"_PID": "1234"} gives the match FIELD=value.
-        - grep (-g). Python checks the regexp again. A journalctl without pattern support returns all
+        - match (-g). Python checks the regexp again. A journalctl without pattern support returns all
           entries, and Python applies the filter.
         since/until is one of these:
         - The seconds since that boot. The cut is exact. It needs a boot.
@@ -218,7 +218,7 @@ class NodeJournal:
             then exits with an error, but its stderr has only the notes of JOURNAL_NOTES (a text match).
 
         Raises:
-            InvalidValue: since/until is in seconds and boot is None; grep or group is not a valid regexp;
+            InvalidValue: since/until is in seconds and boot is None; match or group is not a valid regexp;
                 a unit name, a priority or a time string has a wrong form; or tail is less than 1. Nothing
                 runs then.
             CommandFailed: journalctl fails, and its stderr has a line that is not in JOURNAL_NOTES.
@@ -226,7 +226,7 @@ class NodeJournal:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         try:
-            pattern = re.compile(grep) if grep else None
+            pattern = re.compile(match) if match else None
             grouping = re.compile(group) if group else None
         except re.error as e:
             raise InvalidValue(f"{self._node.name}: not a valid regexp: {e}") from e
@@ -250,7 +250,7 @@ class NodeJournal:
             boot=boot,
             units=units,
             kernel=kernel,
-            grep=grep,
+            match=match,
             since=since,
             until=until,
             priority=priority,
@@ -261,7 +261,7 @@ class NodeJournal:
             tail=tail,
         )
         res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
-        if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # a journalctl without PCRE2
+        if match and res.rc != 0 and "pattern" in res.stderr.lower():  # a journalctl without PCRE2
             # The same command without -g: Python applies the pattern.
             cmd = journalctl_args(
                 boot=boot,
@@ -342,7 +342,7 @@ class NodeJournal:
         tail: int | None = None,
     ) -> "Journal":
         """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
-        entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, tail=tail). tail applies as in
+        entries(kernel=True, match=KERNEL_PROBLEMS, boot=boot, tail=tail). tail applies as in
         entries(): tail gives the newest `tail` matches (journalctl -n). raw is as in
         entries(). Use entries() for other messages or for a time range around a
         problem. journalctl runs under sudo, as in entries().
@@ -356,7 +356,7 @@ class NodeJournal:
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        return self.entries(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, sudo=sudo, raw=raw, tail=tail)
+        return self.entries(match=KERNEL_PROBLEMS, boot=boot, kernel=True, sudo=sudo, raw=raw, tail=tail)
 
     def _boot_wall(self, boot: int, sudo: bool) -> float | None:
         """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries, or

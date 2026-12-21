@@ -972,7 +972,7 @@ CONTRACT: dict[str, Entry] = {
         missing=Case(lambda e: w1(e).journal.entries().entries, run({"journalctl": fails("-- No entries --")}), []),
         failure=Case(lambda e: w1(e).journal.entries(), run({"journalctl": DENIED}), CommandFailed),
         corrupt=Case(lambda e: w1(e).journal.entries(), run({"journalctl": ok("not json\n")}), JSONError),
-        bad=Case(lambda e: w1(e).journal.entries(grep="("), expect=InvalidValue),
+        bad=Case(lambda e: w1(e).journal.entries(match="("), expect=InvalidValue),
     ),
     "NodeJournal.boots": Entry(
         "question",

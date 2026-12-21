@@ -39,7 +39,7 @@ def main() -> None:
         tl = node.systemd.boot_timeline(
             units=["containerd.service", "kubelet.service"], processes=["kubelet", "containerd-shim", "flanneld"]
         )
-        first_sandbox = node.journal.entries(units=["containerd.service"], grep="RunPodSandbox").first
+        first_sandbox = node.journal.entries(units=["containerd.service"], match="RunPodSandbox").first
 
         log.info("%s: boot %s, up %.1f h", node.name, tl.boot_id[:8], tl.uptime / 3600)
         log.info("  userspace started      %s", at(tl.userspace))
@@ -53,8 +53,8 @@ def main() -> None:
         log.info("  boot finished          %s", at(tl.boot_finished))
 
         for boot, label in ((0, "this boot"), (-1, "previous boot")):
-            kubelet = node.journal.entries(units=["kubelet.service"], boot=boot, grep=r"^E\d{4} ", group=SOURCE)
-            kernel = node.journal.entries(kernel=True, boot=boot, grep=r"(?i)\b(error|fail|warn)")
+            kubelet = node.journal.entries(units=["kubelet.service"], boot=boot, match=r"^E\d{4} ", group=SOURCE)
+            kernel = node.journal.entries(kernel=True, boot=boot, match=r"(?i)\b(error|fail|warn)")
             log.info("  %s: kubelet %s; kernel %d warnings/errors", label, errors(kubelet), len(kernel.entries))
             for e in kernel.entries[:3]:
                 log.info("      %8.1fs  %s", e.t, e.message[:100])

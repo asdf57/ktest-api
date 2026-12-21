@@ -39,7 +39,7 @@ def main() -> None:
 
         # grep is a regular expression. group counts the entries by the first capture group.
         links = node.journal.entries(
-            identifiers=["kernel"], grep=r"(\S+): link (?:is|becomes) (up|down)", group=r"(\S+): link"
+            identifiers=["kernel"], match=r"(\S+): link (?:is|becomes) (up|down)", group=r"(\S+): link"
         )
         log.info("link changes in this boot, by interface: %s", links.groups)
 

@@ -19,7 +19,7 @@ class JournalctlTest(unittest.TestCase):
             units=["kubelet.service"],
             identifiers=["kernel"],
             priority="0..3",
-            grep="E\\d{4}",
+            match="E\\d{4}",
             fields={"_PID": "42"},
             since="-5m",
             until="2026-12-08 10:00:00",
@@ -106,7 +106,7 @@ class JournalLimitsTest(SDKTestCase):
     def test_without_pattern_support_the_command_has_no_grep_option(self) -> None:
         # A unit name can be the same text as the pattern: only the -g option goes away.
         self.answer("exec", lambda cmd, **_: _no_pcre(cmd))
-        self.node_named("w1").journal.entries(units=["x.service"], grep="x.service")
+        self.node_named("w1").journal.entries(units=["x.service"], match="x.service")
         first, second = self.commands()
         self.assertEqual(first[first.index("-u") + 1], "x.service")
         at = first.index("-g")
