@@ -29,7 +29,7 @@ from . import _inventory as inv
 from . import _values
 from ._proc import Deadline, timestamp
 from ._ssh import Client as SSHClient
-from ._util import Duration, abs_path, name_of, raw_data, seconds, setting, utc_seconds
+from ._util import Duration, abs_path, name_of, path_not_there, raw_data, seconds, setting, utc_seconds
 from .ansible import Ansible, InventoryEntry
 from .cri import Cri
 from .deb import Dpkg
@@ -287,6 +287,7 @@ def _next_param(text: str) -> tuple[str, str | None, str]:
 
 
 DF_FIELDS = "source,fstype,size,used,avail,itotal,iused,target"
+ZOMBIE_ARGS = re.compile(r"\[(.*)\] <defunct>")  # the args column of ps for a zombie
 
 
 def parse_df(text: str, raw: bool = False) -> "list[Filesystem]":
@@ -540,12 +541,13 @@ class Node:
             /proc/modules (a kernel without modules).
 
         Raises:
-            CommandFailed: cat fails for another cause than a missing file.
+            CommandFailed: cat fails for another cause than a missing file ("No such file" or "Not a
+                directory").
             JSONError: a line has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         res = self.run(["cat", "/proc/modules"], check=False)
-        if not res.ok and "No such file" in res.stderr:
+        if not res.ok and path_not_there(res.rc, res.stderr):
             return []
         if not res.ok:
             raise CommandFailed(self.name, "cat /proc/modules", res)
@@ -622,8 +624,7 @@ class Node:
         "MLNX_OFED_LINUX-5.8-1.1.2.1".
 
         Returns:
-            The version, or None if OFED is not installed: the exit code is 127, or stderr contains
-            "not found".
+            The version, or None if OFED is not installed: the exit code is 127 (command not found).
 
         Raises:
             CommandFailed: ofed_info is installed but fails.
@@ -632,7 +633,7 @@ class Node:
         res = self.run(["ofed_info", "-s"], check=False)
         if res.ok:
             return res.stdout.strip().rstrip(":")
-        if res.rc == 127 or "not found" in res.stderr:
+        if res.rc == 127:
             return None
         raise CommandFailed(self.name, "ofed_info -s", res)
 
@@ -677,7 +678,7 @@ class Node:
             where = "." if cwd == "~" else cwd.removeprefix("~/")  # the command starts in the home directory
             full = f"cd -- {shlex.quote(where)} 2>/dev/null || {{ echo {shlex.quote(marker)} >&2; exit 1; }}\n{cmd}"
         res = self._exec(full, sudo, timeout, stdin)
-        if cwd and res.rc == 1 and res.stderr.strip() == marker:
+        if cwd and res.rc == 1 and marker in res.stderr.splitlines():
             raise NotFound(marker.removeprefix("ktest-api: "))
         if check and not res.ok:
             raise CommandFailed(self.name, cmd, res)
@@ -789,9 +790,10 @@ class Node:
                 then.
             TypeError: `remote` or `local` is not a str. Nothing runs then.
             Refused: the limits refuse `remote`, its real path, or a file in it. No local file is written.
-            NotFound: `remote` does not exist on the node: tar fails and its stderr contains "No such file"
-                (or realpath tells "No such file").
-            CommandFailed: tar fails on the node for another cause.
+            NotFound: `remote` does not exist on the node: realpath tells it, or tar fails and then
+                `stat -L -- <remote>` under sudo tells that the directory is not there.
+            CommandFailed: tar fails on the node and the directory exists (for example, a file is removed
+                while tar reads it), or stat fails.
             JSONError: the output of tar is not a tar archive.
             Error: a local file or directory cannot be written. Files that are written stay.
             Unreachable: SSH does not reach the node.
@@ -803,7 +805,7 @@ class Node:
         if real is None:
             raise NotFound(f"{self.name}: no directory {remote}")
         res = self._ssh.run(deadline, self._spec, ["tar", "-C", real, "-cf", "-", "."], True)
-        if res.rc != 0 and "No such file" in res.stderr:
+        if res.rc != 0 and not self._exists(real, sudo=True):
             raise NotFound(f"{self.name}: no directory {remote}")
         if res.rc != 0:
             raise CommandFailed(self.name, f"tar -C {remote} -cf - .", Result(res.rc, "", res.stderr, res.duration))
@@ -909,14 +911,15 @@ class Node:
             raise NotFound(f"{path} does not exist on {self.name}")
 
     def _exists(self, path: str, sudo: bool) -> bool:
-        """Tell if the path exists: `stat -L -- <path>`. Only "No such file" in the stderr of stat is "not
-        there". Returns True or False. Raises CommandFailed for each other failure (for example "Permission
-        denied", or sudo needs a password), and Unreachable or WaitTimeout from SSH."""
+        """Tell if the path exists: `stat -L -- <path>`. Only "No such file" or "Not a directory" in the
+        stderr of stat is "not there" (path_not_there). Returns True or False. Raises CommandFailed for each
+        other failure (for example "Permission denied", or sudo needs a password), and Unreachable or
+        WaitTimeout from SSH."""
         cmd = ["stat", "-L", "--", path]
         res = self.run(cmd, check=False, sudo=sudo)
         if res.ok:
             return True
-        if "No such file" in res.stderr:
+        if path_not_there(res.rc, res.stderr):
             return False
         raise CommandFailed(self.name, shlex.join(cmd), res)
 
@@ -932,7 +935,7 @@ class Node:
 
         Raises:
             Refused: the limit refuses the path or its real path.
-            CommandFailed: realpath fails for another reason than "No such file".
+            CommandFailed: realpath fails for another reason than "No such file" or "Not a directory".
             Unreachable: SSH does not reach the node.
             WaitTimeout: realpath does not end in time."""
         if self.limits.path_patterns(limit) is None:
@@ -972,7 +975,8 @@ class Node:
 
         Returns:
             The FileContent, or None if the file does not exist: the stderr of the read (or of realpath)
-            has "No such file" (a text match). Each other failure raises CommandFailed.
+            has "No such file" or "Not a directory" (a text match). Each other failure raises
+            CommandFailed.
 
         Raises:
             InvalidValue: timeout is not a duration, or max_bytes is less than 1. Without limits, also a path
@@ -999,7 +1003,7 @@ class Node:
             data = res.raw_stdout
             size = max_bytes if max_bytes is not None else len(data)
             return FileContent(path, data[:size].decode(errors="replace"), len(data) > size)
-        if "No such file" in res.stderr:
+        if path_not_there(res.rc, res.stderr):
             return None
         raise CommandFailed(self.name, shlex.join(cmd), Result(res.rc, res.stdout, res.stderr, res.duration))
 
@@ -1009,7 +1013,8 @@ class Node:
         missing path does not exist.
 
         Returns:
-            True if the path exists. False if not: the stderr of stat has "No such file" (a text match).
+            True if the path exists. False if not: the stderr of stat has "No such file" or "Not a
+            directory" (a text match, for example /etc/hostname/x).
 
         Raises:
             InvalidValue: the path has a NUL or a lone surrogate. Nothing runs then.
@@ -1027,7 +1032,7 @@ class Node:
 
         Returns:
             The real path, or None if the path does not exist: realpath fails and its stderr contains
-            "No such file".
+            "No such file" or "Not a directory".
 
         Raises:
             InvalidValue: the path has a NUL or a lone surrogate. Nothing runs then.
@@ -1038,14 +1043,15 @@ class Node:
         res = self.run(["realpath", "-e", "--", _values.plain_text(path, "the path")], check=False, sudo=sudo)
         if res.ok:
             return res.stdout.strip()
-        if "No such file" in res.stderr:
+        if path_not_there(res.rc, res.stderr):
             return None
         raise CommandFailed(self.name, f"realpath -e -- {path}", res)
 
     def processes(self, comm: str, raw: bool = False) -> "builtins.list[Process]":
         """The processes whose command name (comm, at most 15 characters) matches the regexp `comm`. For
         example: node.processes(r"^(iptables|ip6tables|portmap)$"). It runs the exact command
-        `ps -eo pid=,ppid=,etimes=,stat=,comm:15=,args=` with no sudo and no shell.
+        `ps -eo pid=,ppid=,etimes=,stat=,comm:15=,args=` with no sudo and no shell. For a zombie, ps
+        shows "<comm> <defunct>": the comm comes from the args "[<comm>] <defunct>".
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
@@ -1067,6 +1073,9 @@ class Node:
             try:
                 pid, ppid, age, state, rest = line.split(None, 4)
                 name, cmdline = rest[:15].rstrip(), rest[15:].strip()
+                zombie = ZOMBIE_ARGS.fullmatch(cmdline) if state.startswith("Z") else None
+                if zombie:
+                    name = zombie.group(1)  # ps shows "<comm> <defunct>" cut to 15 characters
                 process = Process(int(pid), int(ppid), float(age), name, state, cmdline)
             except ValueError as e:
                 raise JSONError(f"{self.name}: ps: a line of a wrong form: {line!r}") from e
@@ -1102,7 +1111,7 @@ class Node:
 
         Returns:
             The Certificate, or None if the file does not exist: openssl fails and its stderr contains
-            "No such file" (or realpath tells "No such file").
+            "No such file" or "Not a directory" (or realpath tells it).
 
         Raises:
             InvalidValue: without limits, the path has a NUL or a lone surrogate (from the SSH client).
@@ -1110,7 +1119,8 @@ class Node:
             TypeError: the path is not a str. Nothing runs then.
             Refused: the limits refuse the path or its real path (also for a NUL or a lone surrogate).
                 openssl does not run then.
-            CommandFailed: openssl fails for another reason, for example no read access, or realpath fails.
+            CommandFailed: openssl fails for another reason, for example no read access or no openssl on the
+                node (exit code 127), or realpath fails.
             JSONError: the output of openssl has no subject, issuer or end date.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -1119,7 +1129,7 @@ class Node:
             return None
         cmd = ["openssl", "x509", "-noout", "-subject", "-issuer", "-enddate", "-in", path]
         res = self.run(cmd, check=False, sudo=sudo)
-        if not res.ok and "No such file" in res.stderr:
+        if not res.ok and path_not_there(res.rc, res.stderr):
             return None
         if not res.ok:
             raise CommandFailed(self.name, shlex.join(cmd), res)

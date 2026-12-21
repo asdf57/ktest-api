@@ -415,7 +415,14 @@ def _times(entry: dict[str, Any], node: str) -> tuple[float, float]:
 
 
 # The stderr notes of journalctl that come with "nothing matches" or "no such boot". They are no failure.
-JOURNAL_NOTES = ("-- No entries --", "No such boot", "no persistent journal", "boot offset has no effect")
+# systemd 255 and later says "No journal boot entry found for the specified boot (N)." for a missing boot.
+JOURNAL_NOTES = (
+    "-- No entries --",
+    "No such boot",
+    "No journal boot entry found",
+    "no persistent journal",
+    "boot offset has no effect",
+)
 
 
 def _journal_errors(stderr: str) -> list[str]:

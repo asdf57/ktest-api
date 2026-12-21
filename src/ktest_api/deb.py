@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, override
 from debian import arfile, deb822
 
 from . import _http, _values
-from ._util import raw_data
+from ._util import path_not_there, raw_data
 from .errors import CommandFailed, DebError, Error, InvalidValue, JSONError, NotFound
 
 if TYPE_CHECKING:
@@ -683,7 +683,7 @@ class Dpkg:
         if since is not None and since.tzinfo is not None:
             raise InvalidValue(f"since {since} has a time zone: give the local time of the node, without a zone")
         res = self._node.run(APT_HISTORY, check=False)
-        if res.rc != 0 and not (res.rc == 1 and "No such file" in res.stderr):
+        if res.rc != 0 and not (res.rc == 1 and path_not_there(res.rc, res.stderr)):
             raise CommandFailed(self._node.name, shlex.join(APT_HISTORY), res)
         files = sorted(res.lines() if res.rc == 0 else [])
         if not files:

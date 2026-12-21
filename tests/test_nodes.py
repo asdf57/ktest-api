@@ -9,7 +9,17 @@ from unittest import mock
 
 from _fake import SDKTestCase
 
-from ktest_api import CommandFailed, Error, FileContent, InvalidValue, Node, Result, Unreachable, WaitTimeout
+from ktest_api import (
+    CommandFailed,
+    Error,
+    FileContent,
+    InvalidValue,
+    Node,
+    NotFound,
+    Result,
+    Unreachable,
+    WaitTimeout,
+)
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.ansible import InventoryEntry
 
@@ -132,6 +142,49 @@ class NodeCommandTest(SDKTestCase):
         self.assertTrue(self.node.has_file(f"{self.dir}/empty"))
         self.assertTrue(self.node.has_file(self.dir))
         self.assertFalse(self.node.has_file(f"{self.dir}/nope"))
+
+    def test_a_path_under_a_regular_file_is_not_there(self) -> None:
+        under = f"{self.dir}/hostname/x"  # "Not a directory" (ENOTDIR)
+        self.assertFalse(self.node.has_file(under))
+        self.assertIsNone(self.node.file(under))
+        self.assertIsNone(self.node.real_path(under))
+        self.assertEqual(self.node.sysctl(["net.ipv4.ip_forward.x"]), {"net.ipv4.ip_forward.x": None})
+
+    def test_a_missing_program_is_a_failure_not_a_missing_file(self) -> None:
+        env = Result(127, "", "env: 'openssl': No such file or directory\n", 0.0)
+        self.answer("exec", lambda **_: env)
+        with self.assertRaisesRegex(CommandFailed, "exited 127"):
+            self.node.certificate(f"{self.dir}/cert.pem", sudo=False)
+        broken = Result(1, "", "ofed_info: /usr/share/ofed: not found\n", 0.0)  # installed, but it fails
+        self.answer("exec", lambda **_: broken)
+        with self.assertRaises(CommandFailed):
+            self.node.mlnx_ofed_version()
+
+    def test_pull_of_a_directory_that_changes_while_tar_reads_is_a_failure(self) -> None:
+        changed = Result(2, "", "tar: ./f: Cannot stat: No such file or directory\n", 0.0)
+        self.answer("exec", lambda cmd, **_: changed if cmd[0] == "tar" else _run_here(cmd))
+        with self.assertRaisesRegex(CommandFailed, "Cannot stat"):
+            self.node.pull(self.dir, f"{self.dir}/out")
+        with self.assertRaisesRegex(Error, "no directory"):
+            self.node.pull(f"{self.dir}/nope", f"{self.dir}/out")
+
+    def test_a_missing_cwd_with_another_stderr_line(self) -> None:
+        marker = f"ktest-api: {self.dir}/nope is not a directory on w1"
+        self.answer("exec", lambda **_: Result(1, "", f"sudo: unable to resolve host w1\n{marker}\n", 0.0))
+        with self.assertRaisesRegex(NotFound, "nope is not a directory on w1"):
+            self.node.run("true", cwd=f"{self.dir}/nope", sudo=True)
+
+    def test_a_process_name_longer_than_the_kernel_comm_runs_nothing(self) -> None:
+        with self.assertRaisesRegex(InvalidValue, "at most 15 characters"):
+            self.node.systemd.boot_timeline(processes=["kube-controller-manager"])
+        self.assertNotIn("exec", self.methods())
+
+    def test_the_comm_of_a_zombie(self) -> None:
+        # ps cuts "<comm> <defunct>" to 15 characters; the args column has the full comm.
+        ps = "  1777  3115 583240 Zs   git <defunct>   [git] <defunct>\n"
+        ps += "  1561 1560       1 ZN   abcdefghijkl <d [abcdefghijkl] <defunct>\n"
+        self.answer("exec", lambda **_: Result(0, ps, "", 0.0))
+        self.assertEqual([p.comm for p in self.node.processes(r"^(git|abcdefghijkl)$")], ["git", "abcdefghijkl"])
 
     def test_run_has_no_sudo_unless_asked(self) -> None:
         self.node.run("true")

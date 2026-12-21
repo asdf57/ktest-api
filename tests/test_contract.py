@@ -915,7 +915,9 @@ CONTRACT: dict[str, Entry] = {
     "Node.pull": Entry(
         "action",
         missing=Case(
-            lambda e: w1(e).pull("/nope", "/tmp/x"), run({"tar": fails("tar: /nope: No such file", 2)}), NotFound
+            lambda e: w1(e).pull("/nope", "/tmp/x"),
+            run({"tar": fails("tar: /nope: No such file", 2), **NO_PATH}),
+            NotFound,
         ),
         failure=Case(lambda e: w1(e).pull("/x", "/tmp/x"), run({"tar": DENIED}), CommandFailed),
         corrupt=Case(lambda e: w1(e).pull("/x", "/tmp/ktest-contract-pull"), run({"tar": ok("not tar")}), JSONError),

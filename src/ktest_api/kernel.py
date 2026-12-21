@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from ._util import NOT_THERE
 from .errors import JSONError
 
 CONNTRACK_COUNT = "/proc/sys/net/netfilter/nf_conntrack_count"
@@ -131,7 +132,8 @@ def grep_files(out: str, stderr: str, paths: list[str]) -> tuple[dict[str, list[
 
     Returns:
         The lines of each path ([] for an empty file, None for a file that does not exist: the stderr has
-        "<path>: No such file"), and the lines of the stderr with another cause.
+        "<path>: No such file" or "<path>: Not a directory"), and the lines of the stderr with another
+        cause.
 
     Raises:
         Nothing."""
@@ -142,7 +144,7 @@ def grep_files(out: str, stderr: str, paths: list[str]) -> tuple[dict[str, list[
         if sep and lines is not None:
             lines.append(text)
     for path in paths:
-        if f"{path}: No such file" in stderr:
+        if any(f"{path}: {m}" in stderr for m in NOT_THERE):
             files[path] = None
-    other = [line for line in stderr.splitlines() if line.strip() and "No such file" not in line]
+    other = [line for line in stderr.splitlines() if line.strip() and not any(m in line for m in NOT_THERE)]
     return files, other

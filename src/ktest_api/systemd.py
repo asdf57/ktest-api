@@ -7,11 +7,14 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from . import _values
-from ._util import raw_data
-from .errors import CommandFailed, JSONError
+from ._util import path_not_there, raw_data
+from .errors import CommandFailed, InvalidValue, JSONError
 
 if TYPE_CHECKING:
     from .node import Node
+
+
+COMM_MAX = 15  # the kernel keeps at most 15 characters of a process name (comm); pgrep -x matches it
 
 
 @dataclass
@@ -161,8 +164,9 @@ class Systemd:
         sudo: bool = False,
     ) -> BootTimeline:
         """The boot milestones: from systemd (the start of a unit, the active state, the failed units), the
-        time when a file appeared (mtime), and the start of the oldest process for each name. systemctl,
-        pgrep and the reads of /proc run as the SSH user. stat of each file in `files` runs as the SSH user,
+        time when a file appeared (mtime), and the start of the oldest process for each name. A process name
+        is the kernel comm, as `pgrep -x` matches it: at most 15 characters. systemctl, pgrep and the
+        reads of /proc run as the SSH user. stat of each file in `files` runs as the SSH user,
         or under sudo with sudo=True: use it for a file in a directory that only root can read. With
         raw=True, each unit has all its properties in .raw.
 
@@ -172,7 +176,8 @@ class Systemd:
             are None if systemd does not tell them (boot_finished: the boot is not finished).
 
         Raises:
-            InvalidValue: a unit name has a wrong form. Nothing runs then.
+            InvalidValue: a unit name has a wrong form, or a process name is longer than 15 characters.
+                Nothing runs then.
             TypeError: units is not a list of str. Nothing runs then.
             CommandFailed: systemctl, stat, pgrep or the read of /proc fails, for example "Permission
                 denied" for stat (use sudo=True). A file that does not exist and a process that is not there
@@ -181,6 +186,9 @@ class Systemd:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         names = [_values.unit_name(u) for u in _values.texts(units, "units")] if units is not None else []
+        for name in processes or []:
+            if len(name) > COMM_MAX:
+                raise InvalidValue(f"process name {name!r}: the kernel comm has at most {COMM_MAX} characters")
         head = self._node.run(
             ["cat", "/proc/sys/kernel/random/boot_id", "/proc/uptime", "/proc/stat"], check=True
         ).stdout.splitlines()
@@ -220,10 +228,10 @@ class Systemd:
 
     def _file_time(self, path: str, btime: int, sudo: bool) -> float | None:
         """Returns the mtime of the file in seconds since the boot (btime), or None if stat reports "No such
-        file". Raises CommandFailed if stat fails for another cause, JSONError if the mtime is not a number,
-        and Unreachable or WaitTimeout from the command."""
+        file" or "Not a directory". Raises CommandFailed if stat fails for another cause, JSONError if the
+        mtime is not a number, and Unreachable or WaitTimeout from the command."""
         res = self._node.run(["stat", "-c", "%Y", "--", path], check=False, sudo=sudo)
-        if not res.ok and "No such file" in res.stderr:
+        if not res.ok and path_not_there(res.rc, res.stderr):
             return None
         if not res.ok:
             raise CommandFailed(self._node.name, f"stat -c %Y -- {path}", res)
@@ -246,7 +254,7 @@ class Systemd:
             raise JSONError(f"{self._node.name}: pgrep -xo {name}: not a pid: {found.stdout!r}")
         path = f"/proc/{found.stdout.strip()}/stat"
         res = self._node.run(["cat", "--", path], check=False)
-        if not res.ok and "No such file" in res.stderr:
+        if not res.ok and path_not_there(res.rc, res.stderr):
             return None  # the process ended
         if not res.ok:
             raise CommandFailed(self._node.name, f"cat -- {path}", res)

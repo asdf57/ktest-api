@@ -92,6 +92,13 @@ class JournalLimitsTest(SDKTestCase):
         sent = [c[c.index("-n") + 1] if "-n" in c else None for c in self.commands()]
         self.assertEqual(sent, [None, "5", "50", None])
 
+    def test_a_boot_that_is_not_in_the_journal_gives_an_empty_journal(self) -> None:
+        # systemd 255 and later: journalctl exits 1 with this line for a boot that is not in the journal.
+        self.answer("exec", Result(1, "", "No journal boot entry found for the specified boot (-999).\n", 0.0))
+        node = self.node_named("w1")
+        self.assertEqual(node.journal.entries(boot=-999).entries, [])
+        self.assertEqual(node.journal.kernel_problems(boot=-999).entries, [])
+
     def test_a_journal_has_entries_and_groups_only(self) -> None:
         self.assertEqual([f.name for f in dataclasses.fields(Journal)], ["entries", "groups"])
 
