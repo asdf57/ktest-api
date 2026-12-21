@@ -78,7 +78,7 @@ class SiteReadTest(SDKTestCase):
         self.assertAlmostEqual(facts.clock_offset or 0.0, -0.014453)
         self.assertIsNone(facts.raw)
         grep = ["grep", "-H", "-e", "^NAME=", "-e", "^VERSION_ID=", "-e", "^MemTotal:", "-e", "^btime ", "-e", "^[0-9]"]
-        files = ["--", "/etc/os-release", "/proc/meminfo", "/proc/stat", "/proc/uptime"]
+        files = ["--", "/etc/os-release", "/usr/lib/os-release", "/proc/meminfo", "/proc/stat", "/proc/uptime"]
         self.assertEqual(
             self.sent(),
             [
@@ -89,6 +89,30 @@ class SiteReadTest(SDKTestCase):
                 (["timeout", "-k", "1", "5", "timedatectl", "timesync-status"], False),
             ],
         )
+
+    def test_the_os_comes_from_usr_lib_if_etc_has_no_os_release(self) -> None:
+        # os-release(5): /etc/os-release wins. Without it, /usr/lib/os-release.
+        procs = "".join(line + "\n" for line in text("grep.txt").splitlines() if line.startswith("/proc/"))
+        usr = '/usr/lib/os-release:NAME="Fedora Linux"\n/usr/lib/os-release:VERSION_ID=41\n'
+        etc = '/etc/os-release:NAME="Debian GNU/Linux"\n'
+        no_etc = "grep: /etc/os-release: No such file or directory\n"
+        no_usr = "grep: /usr/lib/os-release: No such file or directory\n"
+        for out, err, expect in (
+            (usr + procs, no_etc, ("Fedora Linux", "41")),
+            (etc + usr + procs, "", ("Debian GNU/Linux", "")),
+            (etc + procs, no_usr, ("Debian GNU/Linux", "")),
+        ):
+            self.answer("exec", Table({**FACTS, "grep -H": Result(2 if err else 0, out, err, 0.0)}))
+            facts = self.node_named("w1").facts()
+            self.assertEqual((facts.os_name, facts.os_version), expect)
+        for err in (
+            no_etc + no_usr,
+            no_etc + "grep: /proc/stat: No such file or directory\n",
+            "grep: x: Input/output error\n",
+        ):
+            self.answer("exec", Table({**FACTS, "grep -H": Result(2, procs, err, 0.0)}))
+            with self.assertRaises(CommandFailed, msg=err):
+                self.node_named("w1").facts()
 
     def test_no_offset_without_timesyncd_or_in_time(self) -> None:
         stderr = "Failed to query server: The name org.freedesktop.timesync1 was not provided by any .service files"

@@ -111,8 +111,8 @@ class Facts:
     clock."""
 
     hostname: str  # uname -n
-    os_name: str  # NAME of /etc/os-release, for example "Debian GNU/Linux"
-    os_version: str  # VERSION_ID of /etc/os-release, for example "13"; "" if the file has none
+    os_name: str  # NAME of os-release, for example "Debian GNU/Linux"
+    os_version: str  # VERSION_ID of os-release, for example "13"; "" if the file has none
     kernel: str  # uname -r, for example "6.1.0-45-amd64"
     architecture: str  # uname -m, for example "x86_64"
     cpus: int  # "CPU(s)" of lscpu
@@ -177,7 +177,9 @@ def parse_cmdline(line: str, raw: bool = False) -> KernelCmdline:
 
 # The files and the lines that Node.facts() reads with one grep -H. Each line of grep starts with its
 # file. "^[0-9]" is the one line of /proc/uptime: no line of the other files starts with a digit.
-FACT_FILES = ("/etc/os-release", "/proc/meminfo", "/proc/stat", "/proc/uptime")
+# os-release(5): /etc/os-release, or /usr/lib/os-release if the first does not exist.
+OS_RELEASE_FILES = ("/etc/os-release", "/usr/lib/os-release")
+FACT_FILES = (*OS_RELEASE_FILES, "/proc/meminfo", "/proc/stat", "/proc/uptime")
 FACT_LINES = ("-e", "^NAME=", "-e", "^VERSION_ID=", "-e", "^MemTotal:", "-e", "^btime ", "-e", "^[0-9]")
 # The seconds that Node.facts() waits for timedatectl timesync-status, and its exact command. The node stops
 # the command (timeout exits 124). Without it, D-Bus can wait 25 s for a start of systemd-timesyncd.
@@ -226,19 +228,26 @@ def _clock_offset(status: str | None) -> float | None:
 
 
 def _facts(
-    node: str, uname: str, files: str, lscpu: dict[str, Any], clock: str, timesync: str | None, raw: bool = False
+    node: str,
+    uname: str,
+    files: str,
+    os_release: str,
+    lscpu: dict[str, Any],
+    clock: str,
+    timesync: str | None,
+    raw: bool = False,
 ) -> "Facts":
-    """Returns the Facts of the outputs of Node.facts() (.raw: the outputs with raw=True). Raises JSONError
-    if uname has fewer than three words, if a line that it needs is missing, or if a number has a wrong
-    form."""
+    """Returns the Facts of the outputs of Node.facts() (.raw: the outputs with raw=True). os_release is the
+    os-release file that the lines of the OS come from. Raises JSONError if uname has fewer than three
+    words, if a line that it needs is missing, or if a number has a wrong form."""
     words = uname.split()
     lines = _grep_lines(files)
     cpu = _lscpu(lscpu.get("lscpu"))
     show = dict(line.split("=", 1) for line in clock.splitlines() if "=" in line)
     try:
         hostname, kernel, architecture = words
-        os_name = _unquote(lines[("/etc/os-release", "NAME")])
-        os_version = _unquote(lines.get(("/etc/os-release", "VERSION_ID"), ""))
+        os_name = _unquote(lines[(os_release, "NAME")])
+        os_version = _unquote(lines.get((os_release, "VERSION_ID"), ""))
         memory = int(lines[("/proc/meminfo", "MemTotal")].split()[0]) * 1024
         boot = float(lines[("/proc/stat", "btime")])
         uptime = float(lines[("/proc/uptime", "")].split()[0])
@@ -520,9 +529,10 @@ class Node:
 
     def facts(self, raw: bool = False) -> Facts:
         """The basic facts of the node. Five exact commands run as the SSH user:
-        `uname -n -r -m`, `grep -H` of /etc/os-release, /proc/meminfo, /proc/stat and /proc/uptime (only the
-        lines that it needs), `lscpu -J`, `timedatectl show` and
-        `timeout -k 1 5 timedatectl timesync-status`.
+        `uname -n -r -m`, `grep -H` of /etc/os-release, /usr/lib/os-release, /proc/meminfo, /proc/stat and
+        /proc/uptime (only the lines that it needs), `lscpu -J`, `timedatectl show` and
+        `timeout -k 1 5 timedatectl timesync-status`. The OS comes from /etc/os-release, or from
+        /usr/lib/os-release if /etc/os-release does not exist (os-release(5)).
         The node stops timesync-status after TIMESYNC_SECONDS (5).
         raw=True: .raw holds what the source sent. Else .raw is None.
 
@@ -533,20 +543,28 @@ class Node:
             - timesyncd has no offset yet.
 
         Raises:
-            CommandFailed: a command fails, also timedatectl timesync-status for another cause.
+            CommandFailed: a command fails, also timedatectl timesync-status for another cause. grep fails
+                if a file of /proc or both os-release files do not exist.
             JSONError: the output of a command has a wrong form: no three words of uname, no NAME, MemTotal,
                 btime or uptime, lscpu output that is not JSON or has no CPU count, or no NTPSynchronized.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""
         uname = self.run(["uname", "-n", "-r", "-m"]).stdout
-        files = self.run(["grep", "-H", *FACT_LINES, "--", *FACT_FILES]).stdout
+        grep = ["grep", "-H", *FACT_LINES, "--", *FACT_FILES]
+        found = self.run(grep, check=False)
+        files, other = grep_files(found.stdout, found.stderr, list(FACT_FILES))
+        missing = [path for path, lines in files.items() if lines is None]
+        one_os_release = missing in ([OS_RELEASE_FILES[0]], [OS_RELEASE_FILES[1]])
+        if other or not ((found.rc in (0, 1) and not missing) or (found.rc == 2 and one_os_release)):
+            raise CommandFailed(self.name, shlex.join(grep), found)
+        os_release = OS_RELEASE_FILES[1] if OS_RELEASE_FILES[0] in missing else OS_RELEASE_FILES[0]
         lscpu = self.run(["lscpu", "-J"]).json()
         clock = self.run(["timedatectl", "show"]).stdout
         timesync = self.run(TIMESYNC_STATUS, check=False)
         if not timesync.ok and timesync.rc not in (124, 137) and "timesync1" not in timesync.stderr:
             raise CommandFailed(self.name, shlex.join(TIMESYNC_STATUS), timesync)
         status = timesync.stdout if timesync.ok else None
-        return _facts(self.name, uname, files, lscpu, clock, status, raw)
+        return _facts(self.name, uname, found.stdout, os_release, lscpu, clock, status, raw)
 
     def kernel_cmdline(self, raw: bool = False) -> KernelCmdline:
         """The parameters of the kernel command line of the running kernel, from the exact command

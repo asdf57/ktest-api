@@ -82,7 +82,8 @@ These are the methods of a node:
 `node.facts()` gives the basic facts of the node as a `Facts`:
 
 - `hostname`, `kernel` and `architecture` (`uname -n -r -m`);
-- `os_name` and `os_version` (`NAME` and `VERSION_ID` of `/etc/os-release`);
+- `os_name` and `os_version` (`NAME` and `VERSION_ID` of `/etc/os-release`, or of `/usr/lib/os-release`
+  if `/etc/os-release` does not exist);
 - `cpus` and `cpu_model` (`lscpu -J`);
 - `memory_bytes` (`MemTotal`), `uptime` (seconds) and `boot_time` (Unix time);
 - `ntp_synchronized` (`timedatectl show`);
