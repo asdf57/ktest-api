@@ -107,7 +107,7 @@ def journalctl_args(
     if not raw:
         cmd.append("--output-fields=MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER")
     if boot is not None:
-        cmd += ["-b", str(boot)]
+        cmd.append(f"--boot={boot}")
     if kernel:
         cmd.append("-k")
     for u in units or []:
@@ -364,19 +364,19 @@ class NodeJournal:
         that is not in JOURNAL_NOTES, JSONError if the entry is not JSON or has no timestamps, and
         Unreachable or WaitTimeout from SSH."""
         res = self._node.run(
-            ["journalctl", "-b", str(boot), "-n", "1", "-o", "json", "--output-fields=_BOOT_ID"],
+            ["journalctl", f"--boot={boot}", "-n", "1", "-o", "json", "--output-fields=_BOOT_ID"],
             timeout=60,
             check=False,
             sudo=sudo,
         )
         if res.rc != 0 and _journal_errors(res.stderr):
-            raise CommandFailed(self._node.name, f"journalctl -b {boot} -n 1", res)
+            raise CommandFailed(self._node.name, f"journalctl --boot={boot} -n 1", res)
         lines = res.stdout.splitlines()
         if not lines:
             return None
-        e = loads_dict(lines[-1], f"{self._node.name}: journalctl -b {boot} -n 1")
+        e = loads_dict(lines[-1], f"{self._node.name}: journalctl --boot={boot} -n 1")
         if e.get("__REALTIME_TIMESTAMP") is None or e.get("__MONOTONIC_TIMESTAMP") is None:
-            raise JSONError(f"{self._node.name}: journalctl -b {boot} gives an entry with no timestamps")
+            raise JSONError(f"{self._node.name}: journalctl --boot={boot} gives an entry with no timestamps")
         mono, wall = _times(e, self._node.name)
         return wall - mono
 

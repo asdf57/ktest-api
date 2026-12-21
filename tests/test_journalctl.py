@@ -25,8 +25,7 @@ class JournalctlTest(unittest.TestCase):
             until="2026-12-08 10:00:00",
         )
         for arg in (
-            "-b",
-            "-1",
+            "--boot=-1",
             "-u",
             "kubelet.service",
             "-t",
@@ -59,8 +58,8 @@ class JournalctlTest(unittest.TestCase):
         self.assertIn(f"--until=@{int(start.timestamp()) + 1}", cmd)  # ceil
 
     def test_all_boots(self) -> None:
-        self.assertNotIn("-b", journalctl_args(boot=None))
-        self.assertIn("-b", journalctl_args(boot=0))
+        self.assertFalse([a for a in journalctl_args(boot=None) if a.startswith(("-b", "--boot"))])
+        self.assertIn("--boot=0", journalctl_args(boot=0))
 
     def test_only_real_journalctl_errors_count(self) -> None:
         notes = "Specifying boot ID or boot offset has no effect, no persistent journal was found.\n-- No entries --\n"
