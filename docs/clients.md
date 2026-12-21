@@ -90,18 +90,28 @@ from ktest_api.concourse import Concourse
 ci = Concourse("https://ci.example", username="ktest", password=password, team="main")
 ci.build_log("deploy", "unit", build=12)              # the log text of build 12, or None
 ci.build_log("deploy", "unit", build=12, attempt=2)   # its second rerun: build 12.2
-ci.build_log_tail("deploy", "unit", build=12, lines=200)       # the last 200 lines, or None
-lines = ci.build_log_lines("deploy", "unit", build=12)         # the lines one at a time, or None
-first = list(itertools.islice(lines, 100))                     # the first 100; the rest is not read
+ci.build_log_tail("deploy", "unit", build=12, tail=200)        # the last 200 lines, or None
+lines = ci.build_log_lines("deploy", "unit", build=12)         # a LogLines, or None
+first = list(itertools.islice(lines, 100))                     # the first 100 lines
+lines.close()                                                  # stop the download
 ```
 
 Concourse sends a log as one stream from its start.
 It cannot send only a part.
 
 - `build_log()` keeps all the text in memory.
-- `build_log_lines()` gives each line when the line arrives. The download stops when the loop stops.
+- `build_log_lines()` gives a `LogLines`.
+  It gives each line when the line arrives.
   Use it for a large log.
+- `LogLines.close()` stops the download.
+  The end of the loop also stops it.
 - `build_log_lines(..., max_bytes=n)` stops after the line that reaches `n` bytes.
+  Each line counts its UTF-8 bytes and 1 for the line end.
+  The last line is complete, so the lines can have some bytes more than `n`.
+- `LogLines.truncated` is `True` if `max_bytes` stopped the lines before the end of the log.
+  It is valid after the loop.
+- The read does not wait for more text after the limit.
+  Thus a log that ends exactly at the limit also gives `True`.
 - `build_log_tail()` reads all the stream, but it keeps only the last lines in memory.
 
 The text is the log of all the steps in their order, as Concourse gives it, with its color codes.

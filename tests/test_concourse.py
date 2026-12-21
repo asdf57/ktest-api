@@ -8,7 +8,7 @@ from typing import override
 import httpx
 
 from ktest_api import Unreachable
-from ktest_api.concourse import _log_lines
+from ktest_api.concourse import LogLines
 
 
 def event(payload: str) -> str:
@@ -34,27 +34,43 @@ class _Broken(httpx.SyncByteStream):
 class ConcourseTest(unittest.TestCase):
     def test_a_payload_can_have_many_lines_or_a_part_of_one(self) -> None:
         body = event("a\nb") + event("c part1") + event(" part2\nd\n") + event("e") + "event: end\ndata: \n\n"
-        self.assertEqual(list(_log_lines(stream(body), 5)), ["a", "bc part1 part2", "d", "e"])
+        self.assertEqual(list(LogLines(stream(body), 5)), ["a", "bc part1 part2", "d", "e"])
 
     def test_max_bytes_stops_after_the_line_that_reaches_it(self) -> None:
         events = stream(event("aa\nbb\ncc\ndd\n") + "event: end\ndata: \n\n")
-        self.assertEqual(list(_log_lines(events, 5, max_bytes=6)), ["aa", "bb"])
+        lines = LogLines(events, 5, max_bytes=6)
+        self.assertEqual(list(lines), ["aa", "bb"])
+        self.assertTrue(lines.truncated)
         self.assertTrue(events.is_closed)
-        self.assertEqual(list(_log_lines(stream(event("aa\n")), 5, max_bytes=100)), ["aa"])
+        whole = LogLines(stream(event("aa\n")), 5, max_bytes=100)
+        self.assertEqual(list(whole), ["aa"])
+        self.assertFalse(whole.truncated)
+
+    def test_the_limit_reads_nothing_more(self) -> None:
+        # _Broken breaks after its first event: a read after the limit would raise Unreachable.
+        cut = LogLines(stream(_Broken()), 5, max_bytes=2)
+        self.assertEqual(list(cut), ["1"])
+        self.assertTrue(cut.truncated)
+
+    def test_a_loop_that_stops_early_is_not_truncated(self) -> None:
+        lines = LogLines(stream(event("1\n2\n3\n")), 5)
+        self.assertEqual(next(iter(lines)), "1")
+        lines.close()
+        self.assertFalse(lines.truncated)
 
     def test_the_stream_closes_when_the_caller_stops(self) -> None:
         events = stream(event("1\n2\n3\n") + "event: end\ndata: \n\n")
-        lines = _log_lines(events, 5)
-        self.assertEqual(next(lines), "1")
+        lines = LogLines(events, 5)
+        self.assertEqual(next(iter(lines)), "1")
         lines.close()
         self.assertTrue(events.is_closed)
 
     def test_the_lines_after_the_end_event_are_not_read(self) -> None:
         body = event("x\n") + "event: end\ndata: \n\n" + event("after\n")
-        self.assertEqual(list(_log_lines(stream(body), 5)), ["x"])
+        self.assertEqual(list(LogLines(stream(body), 5)), ["x"])
 
     def test_a_broken_stream_is_unreachable(self) -> None:
-        lines = _log_lines(stream(_Broken()), 5)
+        lines = iter(LogLines(stream(_Broken()), 5))
         self.assertEqual(next(lines), "1")
         with self.assertRaisesRegex(Unreachable, "concourse: the log stream: peer closed connection"):
             next(lines)

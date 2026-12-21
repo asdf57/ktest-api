@@ -50,7 +50,7 @@ from ktest_api.node import parse_cmdline
 from ktest_api.kubernetes import Event, K8sNode, Workload
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.ansible import Ansible, InventoryEntry
-from ktest_api.concourse import Concourse
+from ktest_api.concourse import Concourse, LogLines
 from ktest_api.deb import Package, Repository
 from ktest_api.device import Device, Mlx
 from ktest_api.net import NetNS, TcState
@@ -312,6 +312,7 @@ CONTRACT: dict[str, Entry] = {
     "NodeGroup.run": OTHER,
     "Nodes.run": OTHER,
     "Nodes.close": OTHER,
+    "LogLines.close": OTHER,
     "Platform.close": OTHER,
     "ProbeResult.expect_reachable": OTHER,
     "ProbeResult.expect_unreachable": OTHER,
@@ -1205,7 +1206,7 @@ def test_the_case(name: str, what: str, case: Case, url: str) -> None:
 
 def consume(result: Any) -> Any:
     """The result. A generator runs to its end, so that its errors come now."""
-    return list(result) if isinstance(result, Iterator) else result
+    return list(result) if isinstance(result, (Iterator, LogLines)) else result
 
 
 def function(name: str) -> Callable[..., Any]:

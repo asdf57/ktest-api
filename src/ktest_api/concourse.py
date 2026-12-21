@@ -5,9 +5,10 @@
     ci = Concourse("https://ci.example", username="ktest", password="...")
     ci.build_log("deploy", "unit", build=12)                # all the log of build 12, as one string
     ci.build_log("deploy", "unit", build=12, attempt=2)     # the second rerun of build 12: 12.2
-    ci.build_log_tail("deploy", "unit", build=12, lines=200)  # the last 200 lines
+    ci.build_log_tail("deploy", "unit", build=12, tail=200)   # the last 200 lines
     lines = ci.build_log_lines("deploy", "unit", build=12)  # the lines one at a time, as they arrive
-    first = list(itertools.islice(lines, 100))              # the first 100 lines; the rest is not read
+    first = list(itertools.islice(lines, 100))              # the first 100 lines
+    lines.close()                                           # stop the download: the rest is not read
 
 Concourse sends a log as one stream from its start. A part from the start is quick: stop reading.
 The tail reads all the stream, but keeps only the last lines in memory.
@@ -23,7 +24,7 @@ import contextlib
 import json
 import urllib.parse
 
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 from functools import cached_property
 from typing import Any
 
@@ -70,16 +71,19 @@ class Concourse:
 
     def build_log_lines(
         self, pipeline: str, job: str, build: int, attempt: int = 0, max_bytes: int | None = None
-    ) -> Generator[str, None, None] | None:
+    ) -> "LogLines | None":
         """The log lines of a build, one at a time, without the line end. The lines come as Concourse sends
-        them, so the first lines come quickly also for a large log. Stop the loop (or call close()) to
-        stop the download. max_bytes: the generator stops after the line that reaches max_bytes (each
-        line counts its UTF-8 bytes and 1 for the line end), and stops the download. A caller that counts
-        the same way gets max_bytes or more only if the log is that long.
+        them, so the first lines come quickly also for a large log. Call close() to stop the download.
+
+        max_bytes: the lines stop after the line that reaches max_bytes, and the download stops. Each line
+        counts its UTF-8 bytes and 1 for the line end. Thus the lines can have some bytes more than
+        max_bytes: the last line is complete. LogLines.truncated is True if max_bytes stopped the lines
+        before the end of the log. It is valid after the loop. The read does not wait for more text after
+        the limit: a log that ends exactly at the limit also gives True.
 
         Returns:
-            A generator of the lines, or None if the build does not exist (Concourse answers 404 for the
-            build or for its events). The call reads the build and opens the stream before it returns.
+            The LogLines, or None if the build does not exist (Concourse answers 404 for the build or for
+            its events). The call reads the build and opens the stream before it returns.
 
         Raises:
             InvalidValue: max_bytes is less than 1. Nothing is sent.
@@ -90,27 +94,28 @@ class Concourse:
         if max_bytes is not None and max_bytes < 1:
             raise InvalidValue(f"build_log_lines: max_bytes must be 1 or more, not {max_bytes}")
         events = self._events(pipeline, job, build, attempt)
-        return _log_lines(events, self.timeout, max_bytes) if events is not None else None
+        return LogLines(events, self.timeout, max_bytes) if events is not None else None
 
     def build_log_tail(
-        self, pipeline: str, job: str, build: int, attempt: int = 0, lines: int = 200
+        self, pipeline: str, job: str, build: int, attempt: int = 0, tail: int | None = None
     ) -> list[str] | None:
-        """The last lines of the log of a build. It reads all the log, but keeps only `lines` lines in memory.
+        """The last `tail` lines of the log of a build (None: each line). It reads all the log, but keeps
+        only `tail` lines in memory.
 
         Returns:
             The lines, without the line end, or None if the build does not exist (Concourse answers 404
-            for the build or for its events). lines=0 gives [].
+            for the build or for its events).
 
         Raises:
-            InvalidValue: lines is less than 0. Nothing is sent.
+            InvalidValue: tail is less than 1. Nothing is sent.
             ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code).
             JSONError: an answer is not JSON, or has no build id or token.
             Unreachable: Concourse does not answer, or the connection breaks.
             WaitTimeout: Concourse does not answer in time."""
-        if lines < 0:
-            raise InvalidValue(f"build_log_tail: lines must be 0 or more, not {lines}")
+        if tail is not None and tail < 1:
+            raise InvalidValue(f"build_log_tail: tail {tail}: give 1 or more")
         found = self.build_log_lines(pipeline, job, build, attempt)
-        return list(collections.deque(found, maxlen=lines)) if found is not None else None
+        return list(collections.deque(found, maxlen=tail)) if found is not None else None
 
     @cached_property
     def _client(self) -> httpx.Client:
@@ -184,27 +189,66 @@ def _log_payloads(events: httpx.Response, timeout: float) -> Generator[str, None
                     yield str((data.get("data") or {}).get("payload") or "")
 
 
-def _log_lines(events: httpx.Response, timeout: float, max_bytes: int | None = None) -> Generator[str, None, None]:
-    """Yields the log lines of an event stream, without the line end. With max_bytes, it stops after the
-    line that reaches max_bytes. The stream closes at the end, or when the caller stops the loop. Returns
-    nothing at the end. Raises what _log_payloads raises: JSONError, WaitTimeout, Unreachable or
-    ConcourseError."""
-    payloads = _log_payloads(events, timeout)
-    size = 0
-    with contextlib.closing(payloads):
-        rest = ""
-        for payload in payloads:
-            *done, rest = (rest + payload).split("\n")
-            for line in done:
-                yield line
-                size += len(line.encode()) + 1
-                if max_bytes is not None and size >= max_bytes:
-                    return
-        if rest:
-            yield rest
+class LogLines:
+    """The log lines of a build, from Concourse.build_log_lines(). Iterate over it once: each line comes
+    when it arrives, without the line end.
+
+    - close() stops the download. The end of the loop and the end of the log also stop it.
+    - truncated is True if max_bytes stopped the lines before the end of the log. It is valid after the
+      loop. The read does not wait for more text after the limit: a log that ends exactly at the limit
+      also gives True. A loop that the caller stops early does not set it."""
+
+    def __init__(self, events: httpx.Response, timeout: float, max_bytes: int | None = None) -> None:
+        """Keep the open event stream. timeout: the seconds for one read. It reads nothing. Raises nothing."""
+        self.max_bytes = max_bytes
+        self.truncated = False
+        self._lines = self._read(events, timeout)
+
+    def __iter__(self) -> Iterator[str]:
+        """The lines, one at a time.
+
+        Returns:
+            The iterator of the lines. Iterate over it once.
+
+        Raises:
+            JSONError: the data of an event is not JSON. During the loop.
+            ConcourseError: the stream has a wrong form. During the loop.
+            Unreachable: the connection breaks. During the loop.
+            WaitTimeout: a read runs out of time. During the loop."""
+        return self._lines
+
+    def close(self) -> None:
+        """Stop the download, and close the stream.
+
+        Raises:
+            Nothing."""
+        self._lines.close()
+
+    def _read(self, events: httpx.Response, timeout: float) -> Generator[str, None, None]:
+        """Yields the lines of the event stream. With max_bytes, it stops after the line that reaches
+        max_bytes, and sets truncated. It reads nothing after the limit: a build that still runs would
+        block the read. The stream closes at the end, or when the
+        caller stops. Returns nothing at the end.
+
+        Raises what _log_payloads raises: JSONError, WaitTimeout, Unreachable or
+        ConcourseError."""
+        payloads = _log_payloads(events, timeout)
+        size = 0
+        with contextlib.closing(payloads):
+            rest = ""
+            for payload in payloads:
+                *done, rest = (rest + payload).split("\n")
+                for line in done:
+                    yield line
+                    size += len(line.encode()) + 1
+                    if self.max_bytes is not None and size >= self.max_bytes:
+                        self.truncated = True
+                        return
+            if rest:
+                yield rest
 
 
-__all__ = ["Concourse"]
+__all__ = ["Concourse", "LogLines"]
 
 
 def _json(text: str, what: str) -> Any:

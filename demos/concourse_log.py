@@ -32,7 +32,7 @@ def main() -> None:
         raise SystemExit("set CONCOURSE_URL and CONCOURSE_PASSWORD")
     ci = Concourse(URL, username=USER, password=PASSWORD, team=TEAM)
     # The last lines: a large log is not kept in memory. build_log() gives all the text.
-    tail = ci.build_log_tail(PIPELINE, JOB, build=BUILD, attempt=ATTEMPT, lines=LINES)
+    tail = ci.build_log_tail(PIPELINE, JOB, build=BUILD, attempt=ATTEMPT, tail=LINES)
     if tail is None:
         raise SystemExit(f"{PIPELINE}/{JOB}: no build {BUILD} attempt {ATTEMPT}")
     log.info("%s/%s build %d attempt %d, the last %d lines:\n%s", PIPELINE, JOB, BUILD, ATTEMPT, LINES, "\n".join(tail))
