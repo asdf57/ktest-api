@@ -11,6 +11,7 @@ import hashlib
 import io
 import logging
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -33,7 +34,7 @@ from ._proc import Deadline, timestamp
 from ._ssh import Client as SSHClient
 from .deb import Dpkg
 from .journal import NodeJournal
-from .limits import Limits, at_most
+from .limits import Limits, PathField, at_most
 from .net import NetNS
 from .systemd import Systemd
 from .result import Boot, Handle, Result, WaitResult
@@ -320,7 +321,7 @@ class Node:
         self.systemd = Systemd(self)  # systemd on the node (ktest_api.systemd)
         self.dpkg = Dpkg(self)  # the dpkg database of the node (ktest_api.deb)
         self.inventory = InventoryHost(self, nodes)  # the entry of the node in the Ansible inventory
-        self.limits: Limits = nodes.limits  # the limits of Nodes: node.file() and node.journal enforce them
+        self.limits: Limits = nodes.limits  # the limits of Nodes: the methods of the node enforce them
         self._spec = spec
         self._nodes = nodes
         self._ssh = ssh
@@ -540,28 +541,58 @@ class Node:
         """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH, under
         sudo). Only regular files inside `remote` are copied.
 
+        The Limits of Nodes apply:
+        - With allowed_file_paths, `remote` must be absolute and normalized, and match a pattern. Then
+          `realpath -e -- <remote>` resolves it on the node, and the real path must also match a pattern.
+        - Each regular file in the archive (below the real path) must also match a pattern. Else pull writes
+          no local file.
+        - max_file_bytes does not apply.
+
         Raises:
             InvalidValue: `timeout` is not a duration. Nothing runs then.
-            NotFound: `remote` does not exist on the node: tar fails and its stderr contains "No such file".
+            Refused: the limits refuse `remote`, its real path, or a file in it. No local file is written.
+            NotFound: `remote` does not exist on the node: tar fails and its stderr contains "No such file"
+                (or realpath tells "No such file").
             CommandFailed: tar fails on the node for another cause.
             JSONError: the output of tar is not a tar archive.
             Error: a local file or directory cannot be written. Files that are written stay.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in `timeout`."""
-        res = self._ssh.run(Deadline(seconds(timeout)), self._spec, ["tar", "-C", remote, "-cf", "-", "."], True)
+            WaitTimeout: the command does not end in `timeout` (at most Limits.max_seconds)."""
+        deadline = Deadline(at_most(seconds(timeout), self.limits.max_seconds))
+        real = self._checked_path(remote, "allowed_file_paths", True)
+        if real is None:
+            raise NotFound(f"{self.name}: no directory {remote}")
+        res = self._ssh.run(deadline, self._spec, ["tar", "-C", real, "-cf", "-", "."], True)
         if res.rc != 0 and "No such file" in res.stderr:
             raise NotFound(f"{self.name}: no directory {remote}")
         if res.rc != 0:
             raise CommandFailed(self.name, f"tar -C {remote} -cf - .", Result(res.rc, "", res.stderr, res.duration))
         try:
-            os.makedirs(local, exist_ok=True)
             with tarfile.open(fileobj=io.BytesIO(res.raw_stdout), mode="r:") as tar:
-                for member in tar:
+                members = tar.getmembers()
+                self._check_members(remote, real, members)
+                os.makedirs(local, exist_ok=True)
+                for member in members:
                     _write_member(tar, member, local)
         except tarfile.TarError as e:
             raise JSONError(f"{self.name}: tar -C {remote}: the output is not a tar archive: {e}") from e
         except OSError as e:
             raise Error(f"{self.name}: pull {remote} to {local}: {e}") from e
+
+    def _check_members(self, remote: str, real: str, members: "builtins.list[tarfile.TarInfo]") -> None:
+        """Enforce allowed_file_paths on each regular file of a pull archive. `real` is the real path of
+        `remote`. Without the limit, it checks nothing. Returns nothing.
+
+        Raises:
+            Refused: the limit refuses a regular file of the archive."""
+        for member in members:
+            name = os.path.normpath(member.name)
+            if not (member.isreg() and _is_local(name)):
+                continue  # _write_member skips it
+            path = posixpath.join(real, name)
+            why = self.limits.path_refusal(path, "allowed_file_paths")
+            if why:
+                raise Refused(f"{self.name}: {remote}: the file {path}: {why}")
 
     def replace_file(self, path: str, content: bytes, mode: str = "0644") -> Handle:
         """Replace the file at `path` with `content`, under sudo. ktest-api writes the new file next to `path`
@@ -641,6 +672,34 @@ class Node:
         if not res.ok:
             raise CommandFailed(self.name, shlex.join(["test", "-e", path]), res)
 
+    def _checked_path(self, path: str, limit: PathField, sudo: bool) -> str | None:
+        """Enforce the path limit `limit` of Limits before a read. Without the limit, it checks nothing and
+        runs nothing. With the limit, the path must be absolute and normalized, and match a pattern. Then
+        `realpath -e -- <path>` resolves the path on the node (under sudo with sudo=True). The real path
+        must also match a pattern. Thus a symlink cannot lead to a path that the limit refuses.
+
+        Returns:
+            The path to read: the real path with the limit, the path itself without it. None if the
+            path does not exist (only with the limit).
+
+        Raises:
+            Refused: the limit refuses the path or its real path.
+            CommandFailed: realpath fails for another reason than "No such file".
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: realpath does not end in time."""
+        if self.limits.path_patterns(limit) is None:
+            return path
+        why = self.limits.path_refusal(path, limit)
+        if why:
+            raise Refused(f"{self.name}: {path}: {why}")
+        real = self.real_path(path, sudo=sudo)
+        if real is None:
+            return None
+        why = self.limits.path_refusal(real, limit)
+        if why:
+            raise Refused(f"{self.name}: {path} is {real}: {why}")
+        return real
+
     def file(self, path: str, sudo: bool = False, timeout: Duration = 60) -> FileContent | None:
         """Read a file. It changes nothing. A sysctl is also a file:
         node.file("/proc/sys/net/ipv4/ip_forward"). It reads as the SSH user. With sudo=True, it reads
@@ -670,16 +729,8 @@ class Node:
             WaitTimeout: the read does not end in `timeout` (for example, a FIFO blocks it)."""
         limit_s = at_most(seconds(timeout), self.limits.max_seconds)
         assert limit_s is not None  # seconds() gives a float
-        if self.limits.allowed_file_paths is not None:
-            why = self.limits.file_refusal(path)
-            if why:
-                raise Refused(f"{self.name}: {path}: {why}")
-            real = self.real_path(path, sudo=sudo)
-            if real is None:
-                return None
-            why = self.limits.file_refusal(real)
-            if why:
-                raise Refused(f"{self.name}: {path} is {real}: {why}")
+        if self._checked_path(path, "allowed_file_paths", sudo) is None:
+            return None
         size = self.limits.max_file_bytes
         if size is None:
             cmd = ["cat", "--", path]
@@ -783,15 +834,23 @@ class Node:
         `openssl x509 -noout -subject -issuer -enddate -in <path>`. It reads under sudo. With
         sudo=False, it reads as the SSH user.
 
+        The Limits of Nodes apply:
+        - With allowed_certificate_paths, the path must be absolute and normalized, and match a pattern.
+          Then `realpath -e -- <path>` resolves the path on the node, and the real path must also match a
+          pattern. Thus a symlink cannot lead to a path that the limits refuse. openssl runs only then.
+
         Returns:
             The Certificate, or None if the file does not exist: openssl fails and its stderr contains
-            "No such file".
+            "No such file" (or realpath tells "No such file").
 
         Raises:
-            CommandFailed: openssl fails for another reason, for example no read access.
+            Refused: the limits refuse the path or its real path. openssl does not run then.
+            CommandFailed: openssl fails for another reason, for example no read access, or realpath fails.
             JSONError: the output of openssl has no subject, issuer or end date.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        if self._checked_path(path, "allowed_certificate_paths", sudo) is None:
+            return None
         cmd = ["openssl", "x509", "-noout", "-subject", "-issuer", "-enddate", "-in", path]
         res = self.run(cmd, check=False, sudo=sudo)
         if not res.ok and "No such file" in res.stderr:
@@ -855,7 +914,8 @@ class Nodes:
         by name or address gets its Kubernetes name. The inventory name stays in node.inventory_name.
         Nodes keeps no link to the cluster: the Kubernetes calls are on Kubernetes.
     limits: the guards that the nodes enforce (ktest_api.Limits): allowed_file_paths and
-        max_file_bytes in node.file(), max_entries in node.journal, and max_seconds for each node command
+        max_file_bytes in node.file(), allowed_file_paths in node.pull(), allowed_certificate_paths in
+        node.certificate(), max_entries in node.journal, and max_seconds for each node command
         (also node.run()). Default: no limits. The limits do not make node.run() safe: ktest-api cannot
         judge an arbitrary command.
 

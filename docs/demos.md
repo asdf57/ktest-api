@@ -51,7 +51,7 @@ These demos change nothing:
 | `kernel_cmdline.py` | the kernel command line, its iommu parameters and the cgroup version of each node (`Nodes`) |
 | `packages.py` | the Kubernetes packages on each node against the newest in the repository |
 | `write_client.py` | a client for a system: a plain class whose methods take the node |
-| `limits.py` | a client with `Limits`: the questions work; an action, a kind outside `kinds` and a file outside `allowed_file_paths` raise `Refused` |
+| `limits.py` | a client with `Limits`: the questions work; an action, a kind outside `kinds` a file outside `allowed_file_paths` and a certificate outside `allowed_certificate_paths` raise `Refused` |
 | `reboot_methods.py` | the start of a reboot (`via=`), and a start that fails (no reboot) |
 | `image_file.py` | a file from a container image (no platform) |
 | `deb_file.py` | a file from a Debian package in an apt repository (no platform) |

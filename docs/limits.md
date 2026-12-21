@@ -18,6 +18,7 @@ limits = ktest_api.Limits(
     read_only=True,
     kinds=frozenset({"Pod", "Node", "Event"}),
     allowed_file_paths=("/etc/hosts", "/var/log/*", "/proc/meminfo"),
+    allowed_certificate_paths=("/etc/kubernetes/pki/*.crt",),
     max_file_bytes=65536,
     max_items=500,
     max_entries=1000,
@@ -31,7 +32,8 @@ api = ktest_api.Platform(limits=limits)
 |-------|-------|--------|
 | `read_only` | each Kubernetes request | Refuses each method other than GET. Refuses a GET of `exec`, `attach`, `portforward` and `proxy`. |
 | `kinds` | each Kubernetes request for an object | Refuses each other kind. A pod log is of the kind `Pod`. |
-| `allowed_file_paths` | `node.file()` | Reads only a path that matches a pattern (see below). |
+| `allowed_file_paths` | `node.file()`, `node.pull()` | Reads only a path that matches a pattern (see below). |
+| `allowed_certificate_paths` | `node.certificate()` | Reads only a path that matches a pattern (see below). |
 | `max_file_bytes` | `node.file()` | Reads at most this many bytes. `.truncated` tells if the file is longer. |
 | `max_items` | each Kubernetes list (`list`, `pods`, `nodes`, `events`, ...) | The API limit is the smaller of the `limit` of the call and `max_items`. |
 | `max_entries` | `node.journal.entries()`, `kernel_problems()` | `journalctl -n` is the smaller of the `limit` of `entries()` and `max_entries`. |
@@ -40,7 +42,7 @@ api = ktest_api.Platform(limits=limits)
 
 The constructor checks the values:
 
-- Each pattern of `allowed_file_paths` must start with `/`.
+- Each pattern of `allowed_file_paths` and `allowed_certificate_paths` must start with `/`.
 - Each `max_` value must be 1 or more (`max_seconds`: more than 0).
 - A wrong value raises `InvalidValue`.
 
@@ -48,7 +50,7 @@ The constructor checks the values:
 
 `Kubernetes(limits=...)` enforces `read_only`, `kinds`, `max_items`, `max_log_bytes` and `max_seconds`.
 
-`Nodes(limits=...)` enforces `allowed_file_paths`, `max_file_bytes`, `max_entries` and `max_seconds`.
+`Nodes(limits=...)` enforces `allowed_file_paths`, `allowed_certificate_paths`, `max_file_bytes`, `max_entries` and `max_seconds`.
 
 `Platform(limits=...)` gives the limits to both.
 
@@ -85,6 +87,45 @@ With `allowed_file_paths`, `node.file()` does these steps:
 
 If the path does not exist, `node.file()` returns `None`.
 
+`node.pull(remote, local)` copies the files of a directory.
+With `allowed_file_paths`, it does these steps:
+
+1. It does steps 1 to 4 for `remote`.
+2. tar copies the real path of `remote`.
+3. Each regular file in the archive must match a pattern.
+4. If a file does not match, `pull()` raises `Refused` and writes no local file.
+
+Example: `/var/log/pods*` allows `node.pull("/var/log/pods", ...)`.
+`/var/log/pods/*` does not allow it: `/var/log/pods` does not match.
+
+`max_file_bytes` does not apply to `node.pull()`.
+
+## Certificate paths
+
+An entry of `allowed_certificate_paths` is a pattern as in `allowed_file_paths`.
+`None` is no certificate limit.
+`()` allows no certificate.
+
+With `allowed_certificate_paths`, `node.certificate()` does steps 1 to 4 of `node.file()`.
+openssl runs only after these steps.
+realpath runs under sudo, as openssl.
+With `sudo=False`, both run as the SSH user.
+
+If the path does not exist, `node.certificate()` returns `None`.
+
+Why two fields:
+
+- `node.certificate()` runs `openssl x509 -noout`.
+  It gives only the subject, the issuer and the dates.
+- `node.file()` gives the content of the file.
+- A certificate file can also hold a private key.
+  Example: `/var/lib/kubelet/pki/kubelet-client-current.pem`.
+- Thus a path can be in `allowed_certificate_paths` and never in `allowed_file_paths`.
+
+A symlink needs a pattern for its real path too.
+Example: `kubelet-client-current.pem` is a symlink to `kubelet-client-<date>.pem`.
+`/var/lib/kubelet/pki/kubelet-client-*.pem` allows both.
+
 ## Sizes and time
 
 With `max_file_bytes`, the read is `timeout -k 2 <timeout> head -c <max_file_bytes + 1> -- <path>`.
@@ -111,7 +152,7 @@ This is the line between ktest-api and a consumer such as ktest-mcp:
 
 Limits has no effect on Ansible.
 
-On a node, only `max_seconds` applies to the other methods (for example `node.certificate()`).
+On a node, only `max_seconds` applies to the other methods (for example `node.has_file()`).
 Each of them runs a fixed command.
 
 `python demos/limits.py` shows a client with limits.

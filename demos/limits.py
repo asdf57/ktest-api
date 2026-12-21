@@ -1,5 +1,5 @@
-"""A client with limits. The questions work. An action, a kind that the limits do not have and a file
-outside the allowed paths raise Refused. Nothing is sent then. The demo changes nothing.
+"""A client with limits. The questions work. An action, a kind that the limits do not have, and a file or a
+certificate outside the allowed paths raise Refused. Nothing is sent then. The demo changes nothing.
 
     python demos/limits.py
 """
@@ -15,6 +15,7 @@ LIMITS = ktest_api.Limits(
     read_only=True,
     kinds=frozenset({"Node", "Pod"}),
     allowed_file_paths=("/etc/hostname", "/etc/hosts", "/proc/sys/net/*"),
+    allowed_certificate_paths=("/etc/kubernetes/pki/*.crt",),
     max_file_bytes=4096,
     max_items=50,
     max_entries=100,
@@ -35,11 +36,15 @@ def main() -> None:
         hostname = node.file("/etc/hostname")
         log.info("hostname: %s", hostname.text.strip() if hostname else "missing")
         log.info("journal: %d entries (at most 100)", node.journal.entries(max_entries=None).matched)
+        ca = node.certificate("/etc/kubernetes/pki/ca.crt")
+        log.info("ca.crt: %s", f"ends {ca.not_after:.0f}" if ca else "missing")
         refused = [
             lambda: api.k8s.cordon(NODE),
             lambda: api.k8s.list("v1", "Secret", "kube-system"),
             lambda: node.file("/etc/shadow"),
             lambda: node.file("/root/.bashrc"),
+            lambda: node.file("/etc/kubernetes/pki/ca.crt"),  # a certificate path is not a file path
+            lambda: node.certificate("/etc/kubernetes/pki/ca.key"),
         ]
         for call in refused:
             try:

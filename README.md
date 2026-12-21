@@ -87,6 +87,10 @@ The caller selects the values.
 ktest-api enforces them.
 A refused call raises `Refused`, and the refused request does not go out.
 
+`allowed_file_paths` limits `node.file()` and `node.pull()`.
+`allowed_certificate_paths` limits `node.certificate()`.
+The two fields are separate: `node.certificate()` gives no file content.
+
 Limits does not make `node.run()` safe.
 ktest-api cannot judge an arbitrary command.
 A consumer that must be safe never gives `node.run()` to its users.

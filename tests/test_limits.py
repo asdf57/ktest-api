@@ -3,6 +3,7 @@ refused call raises Refused before it sends anything."""
 
 import os
 import pathlib
+import subprocess
 import tempfile
 import time
 import unittest
@@ -12,7 +13,7 @@ from unittest import mock
 
 from fake.cluster import Cluster
 
-from ktest_api import Error, InvalidValue, Kubernetes, Limits, Node, Platform, Refused, WaitTimeout
+from ktest_api import Error, InvalidValue, Kubernetes, Limits, Node, NotFound, Platform, Refused, WaitTimeout
 from ktest_api._kube import refused_read_only
 from ktest_api._proc import Deadline
 
@@ -168,14 +169,15 @@ class LimitsValuesTest(unittest.TestCase):
             lambda: Limits(max_seconds=0),
             lambda: Limits(allowed_file_paths=("etc/*",)),
             lambda: Limits(allowed_file_paths=("*",)),
+            lambda: Limits(allowed_certificate_paths=("etc/*.crt",)),
         ):
             with self.assertRaises(InvalidValue):
                 bad()
 
-    def test_file_refusal(self) -> None:
+    def test_path_refusal(self) -> None:
         limits = Limits(allowed_file_paths=("/etc/host*", "/etc/cni/*", "/proc/meminfo"))
         for path in ("/etc/hostname", "/etc/hosts", "/etc/cni/net.d/10.conflist", "/proc/meminfo"):
-            self.assertIsNone(limits.file_refusal(path), path)
+            self.assertIsNone(limits.path_refusal(path, "allowed_file_paths"), path)
         for path in (
             "etc/hostname",
             "/etc/../root/x",
@@ -189,9 +191,16 @@ class LimitsValuesTest(unittest.TestCase):
             "/etc/HOSTS",
             "/etc/cni",
         ):
-            self.assertIsNotNone(limits.file_refusal(path), path)
-        self.assertIsNotNone(Limits(allowed_file_paths=()).file_refusal("/etc/hosts"))
-        self.assertIsNone(Limits().file_refusal("/etc/hosts"))
+            self.assertIsNotNone(limits.path_refusal(path, "allowed_file_paths"), path)
+        self.assertIsNotNone(Limits(allowed_file_paths=()).path_refusal("/etc/hosts", "allowed_file_paths"))
+        self.assertIsNone(Limits().path_refusal("/etc/hosts", "allowed_file_paths"))
+        self.assertIsNone(limits.path_refusal("/etc/hosts/../x", "allowed_certificate_paths"))  # no limit
+
+    def test_the_two_path_limits_are_separate(self) -> None:
+        limits = Limits(allowed_file_paths=("/etc/hosts",), allowed_certificate_paths=("/pki/*.pem",))
+        self.assertIsNone(limits.path_refusal("/pki/a.pem", "allowed_certificate_paths"))
+        self.assertIsNotNone(limits.path_refusal("/pki/a.pem", "allowed_file_paths"))
+        self.assertIsNotNone(limits.path_refusal("/etc/hosts", "allowed_certificate_paths"))
 
 
 class FileLimitsTest(unittest.TestCase):
@@ -264,6 +273,123 @@ class FileLimitsTest(unittest.TestCase):
         found = node.file(f"{self.dir}/link")
         assert found is not None
         self.assertEqual((found.text, found.truncated), ("outside", False))
+
+
+class CertificateLimitsTest(unittest.TestCase):
+    """node.certificate() with allowed_certificate_paths. The fake ssh runs openssl on this machine."""
+
+    @override
+    def setUp(self) -> None:
+        self.cluster = Cluster(self.enterContext(tempfile.TemporaryDirectory()))
+        self.addCleanup(self.cluster.close)
+        self.enterContext(mock.patch.dict(os.environ, self.cluster.env()))
+        self.dir = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.outside = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        for cert in (self.dir / "ca.crt", self.outside / "other.crt"):
+            subprocess.run(
+                ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"]
+                + ["-keyout", str(cert.with_suffix(".key")), "-out", str(cert), "-subj", "/CN=test", "-days", "1"],
+                check=True,
+                capture_output=True,
+            )
+        (self.dir / "link.crt").symlink_to(self.outside / "other.crt")
+
+    def node(self, limits: Limits) -> Node:
+        p = self.enterContext(Platform(**self.cluster.config(), limits=limits))
+        node = p.node("a")
+        assert node is not None
+        return node
+
+    def limits(self) -> Limits:
+        return Limits(allowed_certificate_paths=(f"{self.dir}/*.crt",))
+
+    def test_an_allowed_certificate(self) -> None:
+        cert = self.node(self.limits()).certificate(f"{self.dir}/ca.crt")
+        assert cert is not None
+        self.assertIn("CN=test", cert.subject)
+
+    def test_a_missing_certificate(self) -> None:
+        self.assertIsNone(self.node(self.limits()).certificate(f"{self.dir}/none.crt"))
+
+    def test_refused_paths_run_no_openssl(self) -> None:
+        node = self.node(self.limits())
+        for path in (f"{self.outside}/other.crt", f"{self.dir}/ca.key", f"{self.dir}/../x.crt", "ca.crt"):
+            with mock.patch.object(node, "run", wraps=node.run) as run, self.assertRaises(Refused, msg=path):
+                node.certificate(path)
+            self.assertFalse([c for c in run.call_args_list if c.args[0][0] == "openssl"], path)
+
+    def test_a_symlink_to_a_refused_path_is_refused_after_realpath(self) -> None:
+        with self.assertRaises(Refused) as caught:
+            self.node(self.limits()).certificate(f"{self.dir}/link.crt")
+        self.assertIn(f"is {self.outside}/other.crt", str(caught.exception))
+
+    def test_an_empty_tuple_allows_no_certificate(self) -> None:
+        with self.assertRaises(Refused):
+            self.node(Limits(allowed_certificate_paths=())).certificate(f"{self.dir}/ca.crt")
+
+    def test_none_is_no_limit(self) -> None:
+        node = self.node(Limits(allowed_file_paths=()))  # the file limit does not apply to certificates
+        cert = node.certificate(f"{self.dir}/link.crt")
+        assert cert is not None
+        self.assertIn("CN=test", cert.subject)
+
+    def test_the_certificate_limit_does_not_allow_file(self) -> None:
+        node = self.node(Limits(allowed_file_paths=(), allowed_certificate_paths=(f"{self.dir}/*",)))
+        with self.assertRaises(Refused):
+            node.file(f"{self.dir}/ca.key")
+
+
+class PullLimitsTest(unittest.TestCase):
+    """node.pull() with allowed_file_paths. The fake ssh runs tar on this machine."""
+
+    @override
+    def setUp(self) -> None:
+        self.cluster = Cluster(self.enterContext(tempfile.TemporaryDirectory()))
+        self.addCleanup(self.cluster.close)
+        self.enterContext(mock.patch.dict(os.environ, self.cluster.env()))
+        self.dir = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.local = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())) / "out"
+        (self.dir / "logs").mkdir()
+        (self.dir / "logs" / "a.log").write_text("a")
+        (self.dir / "mixed").mkdir()
+        (self.dir / "mixed" / "a.log").write_text("a")
+        (self.dir / "mixed" / "key").write_text("k")
+        (self.dir / "link").symlink_to(self.dir / "mixed")
+
+    def node(self, limits: Limits) -> Node:
+        p = self.enterContext(Platform(**self.cluster.config(), limits=limits))
+        node = p.node("a")
+        assert node is not None
+        return node
+
+    def limits(self) -> Limits:
+        return Limits(allowed_file_paths=(f"{self.dir}/logs*", f"{self.dir}/link", f"{self.dir}/mixed*.log"))
+
+    def test_an_allowed_directory(self) -> None:
+        self.node(self.limits()).pull(f"{self.dir}/logs", str(self.local))
+        self.assertEqual((self.local / "a.log").read_text(), "a")
+
+    def test_a_file_that_does_not_match_refuses_the_pull(self) -> None:
+        node = self.node(Limits(allowed_file_paths=(f"{self.dir}/mixed*",)))
+        node.pull(f"{self.dir}/mixed", str(self.local))  # each file matches
+        node = self.node(Limits(allowed_file_paths=(f"{self.dir}/mixed", f"{self.dir}/mixed/*.log")))
+        with self.assertRaises(Refused) as caught:
+            node.pull(f"{self.dir}/mixed", str(self.local / "2"))
+        self.assertIn("mixed/key", str(caught.exception))
+        self.assertFalse((self.local / "2").exists())
+
+    def test_a_symlink_to_a_refused_directory_is_refused_after_realpath(self) -> None:
+        with self.assertRaises(Refused) as caught:
+            self.node(self.limits()).pull(f"{self.dir}/link", str(self.local))
+        self.assertIn(f"is {self.dir}/mixed", str(caught.exception))
+
+    def test_a_missing_directory(self) -> None:
+        with self.assertRaises(NotFound):
+            self.node(self.limits()).pull(f"{self.dir}/logs2", str(self.local))
+
+    def test_none_is_no_limit(self) -> None:
+        self.node(Limits(allowed_certificate_paths=())).pull(f"{self.dir}/link", str(self.local))
+        self.assertEqual((self.local / "key").read_text(), "k")
 
 
 class MaxSecondsTest(unittest.TestCase):
