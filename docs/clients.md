@@ -88,7 +88,7 @@ In ktest, `make kind` installs it (`hack/shields.yaml`).
 from ktest_api.concourse import Concourse
 
 ci = Concourse("https://ci.example", username="ktest", password=password, team="main")
-ci.builds("deploy", "unit", limit=10)                 # the newest 10 builds of the job, or None
+ci.builds("deploy", "unit", limit=10)                 # the newest 10 builds as Items (.truncated), or None
 ci.build_log("deploy", "unit", build=12)              # the log text of build 12, or None
 ci.build_log("deploy", "unit", build=12, attempt=2)   # its second rerun: build 12.2
 ci.build_log_tail("deploy", "unit", build=12, tail=200)        # the last 200 lines, or None

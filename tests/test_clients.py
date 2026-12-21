@@ -134,6 +134,7 @@ class ConcourseTest(unittest.TestCase):
         ci = Concourse(self.url, username="ktest", password="good")
         builds = ci.builds("deploy", "unit", limit=2)
         assert builds is not None
+        self.assertTrue(builds.truncated)  # limit=2 and the job has more builds
         self.assertEqual(_Concourse.paths, [BUILD.rstrip("/") + "?limit=2"])
         self.assertEqual(
             [(b.name, b.status) for b in builds],

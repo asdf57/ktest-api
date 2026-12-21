@@ -37,6 +37,8 @@ def main() -> None:
         started = time.strftime("%Y-%m-%d %H:%M", time.localtime(build.start_time)) if build.start_time else "-"
         took = f"{build.end_time - build.start_time} s" if build.start_time and build.end_time else "-"
         log.info("%s/%s build %s: %s, started %s, took %s", PIPELINE, JOB, build.name, build.status, started, took)
+    if builds.truncated:
+        log.info("the job has more than %d builds; raise LIMIT to see more", LIMIT)
 
 
 if __name__ == "__main__":

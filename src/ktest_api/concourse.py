@@ -31,7 +31,7 @@ from typing import Any
 
 import httpx
 
-from ktest_api import ConcourseError, InvalidValue, JSONError, _http
+from ktest_api import ConcourseError, InvalidValue, Items, JSONError, _http
 from ktest_api._json import field_int
 from ktest_api._util import raw_data
 
@@ -94,15 +94,16 @@ class Concourse:
         self.timeout = timeout
         self._token = ""
 
-    def builds(self, pipeline: str, job: str, limit: int | None = None, raw: bool = False) -> list[Build] | None:
+    def builds(self, pipeline: str, job: str, limit: int | None = None, raw: bool = False) -> "Items[Build] | None":
         """The builds of a job of the team, newest first: GET
         /api/v1/teams/<team>/pipelines/<pipeline>/jobs/<job>/builds. With limit, Concourse sends at most
         limit builds. Without limit, Concourse uses its default page size.
         raw=True: .raw holds the object of Concourse. Else .raw is None.
 
         Returns:
-            The builds, or None if the pipeline or the job does not exist (Concourse answers 404). A job
-            with no builds gives [].
+            The builds, as Items, or None if the pipeline or the job does not exist (Concourse answers
+            404). A job with no builds gives []. .truncated is True if limit cut the list (Concourse sent
+            at least limit builds), else False.
 
         Raises:
             InvalidValue: limit is less than 1. Nothing is sent.
@@ -121,7 +122,8 @@ class Concourse:
         found = _json(res.text, what)
         if not isinstance(found, list) or not all(isinstance(b, dict) for b in found):
             raise JSONError(f"{what}: the answer is not a list of builds: {res.text[:200]!r}")
-        return [Build.from_raw(b, raw) for b in found]
+        builds = [Build.from_raw(b, raw) for b in found]
+        return Items(builds, truncated=limit is not None and len(builds) >= limit)
 
     def build_log(self, pipeline: str, job: str, build: int, attempt: int = 0) -> str | None:
         """All the log text of a build of a job. attempt 0 is the build itself. attempt N is its Nth rerun
