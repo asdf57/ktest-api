@@ -161,7 +161,7 @@ class Handle:
         nothing. If an undo() fails, the next undo() tries the whole restore again. The action that made
         the Handle tells what its undo() does:
 
-        - k8s.apply(), k8s.namespace(): for each object, the newest first, apply the old object again, or
+        - k8s.apply(), k8s.create_namespace(): for each object, the newest first, apply the old object again, or
           delete an object that did not exist and wait up to 600 s until it is gone. An object that is
           gone already is not an error.
         - k8s.label(), k8s.annotate(), k8s.patch(), k8s.scale(), k8s.cordon(), k8s.uncordon(): set the old

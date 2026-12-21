@@ -32,7 +32,7 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     with ktest_api.Platform() as api:
         api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)  # the rest of an earlier run
-        namespace = api.k8s.namespace(NAMESPACE)  # a Handle: undo() deletes the namespace and its objects
+        namespace = api.k8s.create_namespace(NAMESPACE)  # a Handle: undo() deletes the namespace and its objects
 
         # Any object can go to apply() as a full manifest.
         api.k8s.apply(

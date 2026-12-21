@@ -93,7 +93,7 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     with ktest_api.Platform() as api:
         api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)  # the rest of an earlier run
-        namespace = api.k8s.namespace(NAMESPACE)
+        namespace = api.k8s.create_namespace(NAMESPACE)
         try:
             check(api)
         finally:

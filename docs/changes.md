@@ -10,7 +10,7 @@ The handle keeps the old state in memory:
 | Change | `handle.undo()` |
 |---|---|
 | `k8s.apply(manifest)` | applies each old object again, or deletes an object that did not exist |
-| `k8s.namespace(name)` | deletes the namespace, if the call made it |
+| `k8s.create_namespace(name)` | deletes the namespace, if the call made it |
 | `k8s.label`, `k8s.annotate`, `k8s.patch` (merge or strategic), `k8s.scale` | sets the old values of the changed keys |
 | `k8s.cordon(node)`, `k8s.uncordon(node)` | sets the old value of `spec.unschedulable` |
 | `node.replace_file(path, content)` | moves the original file back (also `node.restore_file(path)`) |

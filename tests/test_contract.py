@@ -691,10 +691,10 @@ CONTRACT: dict[str, Entry] = {
         ),
         static="an apply makes the object: no object to miss",
     ),
-    "Kubernetes.namespace": Entry(
+    "Kubernetes.create_namespace": Entry(
         "action",
-        failure=Case(lambda e: e.p.k8s.namespace("n"), {"k8s_apply": refused()}, StatusError),
-        refused=Case(lambda e: e.p.k8s.namespace("n"), expect=Refused),
+        failure=Case(lambda e: e.p.k8s.create_namespace("n"), {"k8s_apply": refused()}, StatusError),
+        refused=Case(lambda e: e.p.k8s.create_namespace("n"), expect=Refused),
         static="it makes the namespace: no object to miss",
     ),
     **{

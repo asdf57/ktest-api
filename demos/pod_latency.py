@@ -43,7 +43,7 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
     with ktest_api.Platform() as api:
         api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)  # the rest of an earlier run
-        namespace = api.k8s.namespace(NAMESPACE)
+        namespace = api.k8s.create_namespace(NAMESPACE)
         try:
             api.k8s.apply([pause_pod("a"), pause_pod("b")])
             # status= and report_every= show the state of the pods each 5 seconds while the wait continues.

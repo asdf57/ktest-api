@@ -41,7 +41,7 @@ Start with one of three classes:
 - `Platform` reaches both, and links them.
 
 The example asks a question (`api.node()`).
-It does actions (`node.run()`, `api.k8s.namespace()`).
+It does actions (`node.run()`, `api.k8s.create_namespace()`).
 It undoes a change with its `Handle`.
 
 ```python
@@ -58,7 +58,7 @@ with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519", kub
     node = api.node("worker-1")          # None if the inventory has no host worker-1
     print(node.run("uname -r").stdout)
     node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", sudo=True)
-    demo = api.k8s.namespace("demo")     # a Handle with the old state
+    demo = api.k8s.create_namespace("demo")     # a Handle with the old state
     try:
         api.wait.pods_settled(node, timeout="5m")
     finally:

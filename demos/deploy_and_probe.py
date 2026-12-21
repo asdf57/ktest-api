@@ -38,7 +38,7 @@ def main() -> None:
 
         # Each change returns a Handle with the old state. The namespace handle knows if the namespace
         # existed before: undo() deletes it only if this call made it.
-        namespace = api.k8s.namespace(NAMESPACE)
+        namespace = api.k8s.create_namespace(NAMESPACE)
         pods = api.k8s.apply([pod("probe-a", a.name), pod("probe-b", b.name)])
         try:
             api.wait.until(

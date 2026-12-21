@@ -212,7 +212,7 @@ These actions are refused:
 
 | Object | Actions |
 |--------|---------|
-| `k8s` | `apply()`, `namespace()`, `label()`, `annotate()`, `patch()`, `delete()`, `scale()`, `rollout_restart()`, `cordon()`, `uncordon()` |
+| `k8s` | `apply()`, `create_namespace()`, `label()`, `annotate()`, `patch()`, `delete()`, `scale()`, `rollout_restart()`, `cordon()`, `uncordon()` |
 | `node` | `reboot()`, `replace_file()`, `restore_file()` |
 | `node.cri` | `stop()`, `remove()`, `stop_sandbox()`, `remove_sandbox()`, `exec()`, `pull()` |
 | `Osb` | `cold_boot(node)`: the `read_only` of the node applies |

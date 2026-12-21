@@ -49,7 +49,7 @@ def main() -> None:
         log_result(shields.expect_controller_running())
 
         api.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)  # the rest of an earlier run
-        namespace = api.k8s.namespace(NAMESPACE)
+        namespace = api.k8s.create_namespace(NAMESPACE)
         try:
             api.k8s.apply([shield("a", NAMESPACE, True), shield("b", NAMESPACE, False)])
             api.wait.until(

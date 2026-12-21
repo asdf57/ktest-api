@@ -24,7 +24,7 @@ READ_ONLY = Limits(read_only=True)
 # Each action of Kubernetes, with arguments.
 ACTIONS: dict[str, Callable[[Kubernetes], Any]] = {
     "apply": lambda k: k.apply({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "x", "namespace": "n"}}),
-    "namespace": lambda k: k.namespace("n"),
+    "create_namespace": lambda k: k.create_namespace("n"),
     "label": lambda k: k.label("v1", "Pod", "x", {"a": "b"}, namespace="n"),
     "annotate": lambda k: k.annotate("v1", "Pod", "x", {"a": "b"}, namespace="n"),
     "patch": lambda k: k.patch("v1", "Pod", "x", {"a": 1}, namespace="n"),

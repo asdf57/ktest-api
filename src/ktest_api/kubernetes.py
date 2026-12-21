@@ -1235,7 +1235,7 @@ class Kubernetes:
         pods = self.pods(namespace, selector, node, name, limit=limit, raw=raw)
         return Items((p for p in pods if p.running), pods.truncated)
 
-    def namespace(self, name: str, labels: Mapping[str, str] | None = None) -> Handle:
+    def create_namespace(self, name: str, labels: Mapping[str, str] | None = None) -> Handle:
         """Create the namespace `name` (apply).
 
         Returns:
@@ -1250,7 +1250,7 @@ class Kubernetes:
             Unreachable: the API does not answer.
             Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
             WaitTimeout: the API does not answer in 60 s."""
-        refuse_write(self._api.limits, f"Namespace/{name}", "namespace()")
+        refuse_write(self._api.limits, f"Namespace/{name}", "create_namespace()")
         metadata: dict[str, Any] = {"name": name}
         if labels:
             metadata["labels"] = dict(labels)

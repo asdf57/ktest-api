@@ -11,7 +11,7 @@ is one consumer: the `t` of a scenario gives the objects of a Platform.
     with ktest_api.Platform(inventory="hosts.yaml", ssh_key="~/.ssh/id_ed25519", kubeconfig="~/.kube/lab") as p:
         node = p.node("worker-1")
         print(node.run("uname -r").stdout)
-        demo = p.k8s.namespace("demo")      # a Handle
+        demo = p.k8s.create_namespace("demo")      # a Handle
         demo.undo()                         # deletes the namespace again, because this call made it
 
 The objects that ktest-api understands are typed classes (Pod, Sandbox, Interface, Unit, ...).
