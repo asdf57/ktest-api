@@ -28,6 +28,7 @@ COMPUTED = {
     "ProbeResult",
     "Result",
     "Taint",
+    "NodeCondition",
     "SocketProcess",  # a part of Socket: Socket.raw is the line of ss
     "Vxlan",  # a part of Interface: Interface.raw is the object of ip
     "Target",

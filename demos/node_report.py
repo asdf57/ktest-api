@@ -38,7 +38,7 @@ def main() -> None:
         # The data of the API for the same node: a typed K8sNode.
         status = api.k8s.node(node)
         kubelet = status.kubelet_version if status else "?"
-        conditions = status.conditions if status else {}
+        conditions = {k: c.status for k, c in status.conditions.items()} if status else {}
         allocatable = status.allocatable if status else {}
 
         pods = api.k8s.pods(node=node)

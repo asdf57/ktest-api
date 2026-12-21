@@ -26,7 +26,9 @@ def main() -> None:
             facts = node.facts()
             status = api.k8s.node(node)  # a typed K8sNode, or None if the node is not in the cluster
             kubelet = status.kubelet_version if status else "?"
-            conditions = status.conditions if status else {}
+            conditions = {k: c.status for k, c in status.conditions.items()} if status else {}
+            # Each NodeCondition also has the reason and the time of its last change.
+            ready = status.conditions.get("Ready") if status else None
             pods = api.k8s.pods(node=node)
             restarts = Counter({p.name: p.restarts for p in pods if p.restarts})
             # node.journal.entries() needs root for its own work, so it uses sudo. Its docstring tells this.
@@ -47,6 +49,9 @@ def main() -> None:
             # clock_offset is None if systemd-timesyncd does not run on the node.
             log.info("  clock: NTP synchronized %s, offset %s s", facts.ntp_synchronized, facts.clock_offset)
             log.info("  conditions: %s", conditions)
+            if ready is not None:
+                log.info("  Ready: %s since %s (%s)", ready.status, ready.last_transition_time, ready.reason)
+            log.info("  OS image of the kubelet: %s", status.os_image if status else "?")
             log.info("  pods: %d, most restarts: %s", len(pods), restarts.most_common(3))
             log.info("  kubelet errors in the last hour: %d", len(errors.entries))
 

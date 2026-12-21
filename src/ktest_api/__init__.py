@@ -27,7 +27,7 @@ logging.basicConfig(level=logging.INFO).
 
 from ._util import Duration, seconds
 from .ansible import Ansible, InventoryEntry
-from .kubernetes import Event, K8sNode, Kubernetes, Pod, Taint, Workload
+from .kubernetes import Event, K8sNode, Kubernetes, NodeCondition, Pod, Taint, Workload
 from .journal import KERNEL_PROBLEMS, Journal, JournalBoot, JournalEntry, NodeJournal
 from .node import (
     Certificate,
@@ -138,6 +138,7 @@ __all__ = [
     "Neighbor",
     "NetNS",
     "Node",
+    "NodeCondition",
     "NodeGroup",
     "NodeJournal",
     "NotFound",

@@ -18,8 +18,11 @@ class K8sNodeTest(unittest.TestCase):
                 status = K8sNode.from_raw(raw, raw=True)
                 self.assertTrue(status.name.endswith("-worker"))
                 self.assertTrue(status.ready)
-                self.assertEqual(status.conditions["Ready"], "True")
-                self.assertEqual(status.conditions["MemoryPressure"], "False")
+                self.assertEqual(status.conditions["Ready"].status, "True")
+                self.assertEqual(status.conditions["Ready"].reason, "KubeletReady")
+                self.assertTrue(status.conditions["Ready"].last_transition_time)
+                self.assertEqual(status.conditions["MemoryPressure"].status, "False")
+                self.assertTrue(status.os_image)
                 self.assertFalse(status.unschedulable)
                 self.assertTrue(status.boot_id)
                 self.assertTrue(status.kubelet_version.startswith(version))
@@ -36,6 +39,7 @@ class K8sNodeTest(unittest.TestCase):
         status = K8sNode.from_raw({"metadata": {"name": "new"}})
         self.assertEqual((status.name, status.ready, status.boot_id), ("new", False, ""))
         self.assertEqual((status.conditions, status.capacity, status.allocatable), ({}, {}, {}))
+        self.assertEqual(status.os_image, "")
 
     def test_a_cordoned_node(self) -> None:
         self.assertTrue(K8sNode.from_raw({"spec": {"unschedulable": True}}).unschedulable)

@@ -67,6 +67,13 @@ class Taint:
     effect: str  # "NoSchedule", "PreferNoSchedule" or "NoExecute"
 
 
+@dataclass(frozen=True)
+class NodeCondition:
+    status: str  # "True", "False" or "Unknown"
+    reason: str  # for example "KubeletReady", or ""
+    last_transition_time: str  # the time of the last change of status (RFC 3339), or ""
+
+
 @dataclass
 class K8sNode:
     """A Node object of the Kubernetes API, as `kubectl get node <name> -o yaml` shows it. It has only
@@ -80,7 +87,7 @@ class K8sNode:
     taints: list[Taint]
     pod_cidrs: list[str]
     ready: bool  # status: the condition Ready is "True"
-    conditions: dict[str, str]  # each condition: {"Ready": "True", "MemoryPressure": "False", ...}
+    conditions: dict[str, NodeCondition]  # each condition by its type: "Ready", "MemoryPressure", ...
     internal_ip: str  # the first InternalIP, or ""
     addresses: list[str]  # each address: InternalIP, ExternalIP, Hostname
     capacity: dict[str, str]  # {"pods": "110", "cpu": "4", ...}, or {}
@@ -88,6 +95,7 @@ class K8sNode:
     boot_id: str  # status.nodeInfo, or ""
     kubelet_version: str
     kernel_version: str
+    os_image: str  # for example "Debian GNU/Linux 13 (trixie)", or ""
     container_runtime: str  # for example "containerd://2.3.4"
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the whole API object
 
@@ -106,10 +114,13 @@ class K8sNode:
         meta, spec = field_dict(obj, what, "metadata"), field_dict(obj, what, "spec")
         info = field_dict(obj, what, "status", "nodeInfo")
         conditions = {
-            str(c.get("type")): str(c.get("status"))
+            str(c.get("type")): NodeCondition(
+                str(c.get("status") or ""), str(c.get("reason") or ""), str(c.get("lastTransitionTime") or "")
+            )
             for c in field_list(obj, what, "status", "conditions")
             if c.get("type")
         }
+        ready = conditions.get("Ready")
         addresses = [a for a in field_list(obj, what, "status", "addresses") if a.get("address")]
         cidrs = field_values(obj, what, "spec", "podCIDRs") or ([spec["podCIDR"]] if spec.get("podCIDR") else [])
         return cls(
@@ -122,7 +133,7 @@ class K8sNode:
                 for t in field_list(obj, what, "spec", "taints")
             ],
             pod_cidrs=[str(c) for c in cidrs],
-            ready=conditions.get("Ready") == "True",
+            ready=ready is not None and ready.status == "True",
             conditions=conditions,
             internal_ip=next((str(a.get("address")) for a in addresses if a.get("type") == "InternalIP"), ""),
             addresses=[str(a.get("address")) for a in addresses],
@@ -131,6 +142,7 @@ class K8sNode:
             boot_id=str(info.get("bootID") or ""),
             kubelet_version=str(info.get("kubeletVersion") or ""),
             kernel_version=str(info.get("kernelVersion") or ""),
+            os_image=str(info.get("osImage") or ""),
             container_runtime=str(info.get("containerRuntimeVersion") or ""),
             raw=raw_data(raw, obj),
         )

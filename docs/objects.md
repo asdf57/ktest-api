@@ -161,9 +161,11 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 - `node()` returns `None` if the node is not in the cluster.
 - A `K8sNode` is the whole object, as `kubectl get node -o yaml`.
 - Its fields: `name`, `labels`, `annotations`, `unschedulable`, `taints`, `pod_cidrs`, `ready`,
-  `conditions` (`{"Ready": "True", ...}`), `internal_ip`, `addresses`, `capacity` and `allocatable`
-  (`{"pods": "110", ...}`), `boot_id`, `kubelet_version`, `kernel_version`, `container_runtime`,
-  and `raw`.
+  `conditions`, `internal_ip`, `addresses`, `capacity` and `allocatable`
+  (`{"pods": "110", ...}`), `boot_id`, `kubelet_version`, `kernel_version`, `os_image`,
+  `container_runtime`, and `raw`.
+- `conditions` has a `NodeCondition` for each type (`"Ready"`, `"MemoryPressure"`, ...).
+  A `NodeCondition` has `status` (`"True"`, `"False"` or `"Unknown"`), `reason` and `last_transition_time`.
 - It has only the fields that each Kubernetes version since 1.23 has.
 - A field that the kubelet did not report yet is empty.
 
