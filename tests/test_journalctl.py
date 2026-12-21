@@ -8,10 +8,10 @@ from typing import Any, override
 
 from _fake import SDKTestCase
 
-from ktest_api import CommandFailed, InvalidValue, Result
+from ktest_api import CommandFailed, InvalidValue, JSONError, Result
 from ktest_api._inventory import Node as SiteNode
 from ktest_api._stderr import JOURNAL_NOTES, only
-from ktest_api.journal import CLOCK_MARGIN, Journal, journalctl_args
+from ktest_api.journal import CLOCK_MARGIN, Journal, journalctl_args, parse_journal_boots
 
 
 class JournalctlTest(unittest.TestCase):
@@ -118,7 +118,10 @@ class JournalLimitsTest(SDKTestCase):
         self.assertEqual([f.name for f in dataclasses.fields(Journal)], ["entries", "groups"])
 
     def test_groups_count_each_entry(self) -> None:
-        lines = "".join(f'{{"MESSAGE": "port {i} up", "__MONOTONIC_TIMESTAMP": "{i}"}}\n' for i in range(5))
+        lines = "".join(
+            f'{{"MESSAGE": "port {i} up", "__MONOTONIC_TIMESTAMP": "{i}", "__REALTIME_TIMESTAMP": "9"}}\n'
+            for i in range(5)
+        )
         self.answer("exec", Result(0, lines, "", 0.0))
         node = self.node_named("w1")
         found = node.journal.entries(group=r"port \d+ (up)")
@@ -134,7 +137,9 @@ class JournalLimitsTest(SDKTestCase):
             {"MESSAGE": [[104, 105], "there"], "_SYSTEMD_UNIT": None},
             {"MESSAGE": None, "_SYSTEMD_UNIT": 7},
         ]
-        lines = "".join(json.dumps({**e, "__MONOTONIC_TIMESTAMP": "1"}) + "\n" for e in entries)
+        lines = "".join(
+            json.dumps({**e, "__MONOTONIC_TIMESTAMP": "1", "__REALTIME_TIMESTAMP": "9"}) + "\n" for e in entries
+        )
         self.answer("exec", Result(0, lines, "", 0.0))
         found = self.node_named("w1").journal.entries().entries
         self.assertEqual(
@@ -190,3 +195,29 @@ class JournalFailureTest(SDKTestCase):
         # The old boots() raised CommandFailed for the notes that entries() takes as "nothing there".
         self.answer("exec", Result(1, "", "No journal boot entry found for the specified boot.\n", 0.0))
         self.assertEqual(self.node_named("w1").journal.boots(), [])
+
+
+class JournalFormTest(SDKTestCase):
+    """Output of a wrong form raises JSONError: it never gives an empty answer or a time of 0."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.answer("node_list", [SiteNode("w1", "10.0.0.1", in_cluster=True)])
+
+    def test_an_entry_with_no_time_is_a_wrong_form(self) -> None:
+        # 2c: the old entries() gave t=0 and wall=0 for an entry with no time.
+        for entry in ({"MESSAGE": "x"}, {"MESSAGE": "x", "__MONOTONIC_TIMESTAMP": "1"}):
+            self.answer("exec", Result(0, json.dumps(entry) + "\n", "", 0.0))
+            with self.subTest(entry=entry), self.assertRaises(JSONError):
+                self.node_named("w1").journal.entries()
+
+    def test_boots_of_a_wrong_form_are_an_error(self) -> None:
+        # 2d: the old parser skipped each line that did not have 10 columns: garbage gave [].
+        for text in ("garbage\n", "-1 abc Sun 2026-12-13\n"):
+            with self.subTest(text=text), self.assertRaises(JSONError):
+                parse_journal_boots(text)
+        header = "IDX BOOT ID FIRST ENTRY LAST ENTRY\n"
+        line = "0 b1 Sun 2026-12-13 21:54:54 UTC Sun 2026-12-13 23:33:10 UTC\n"
+        self.assertEqual([b.boot_id for b in parse_journal_boots(header + line + "\n")], ["b1"])
+        self.assertEqual(parse_journal_boots(""), [])

@@ -117,7 +117,7 @@ DENIED = fails("Permission denied")
 CRI_NOT_FOUND = fails("rpc error: code = NotFound desc = an error occurred when try to find container")
 CLOCK = {"date +%s.%N": ok("1000.0\n"), "cat /proc/uptime": ok("10.0 20.0\n")}
 IP_ADDR = json.dumps([{"ifname": "eth0", "mtu": 1500, "flags": ["UP"], "addr_info": []}])
-NO_IPV4 = json.dumps([{"ifname": "lo", "addr_info": []}])
+NO_IPV4 = json.dumps([{"ifname": "lo", "mtu": 65536, "addr_info": []}])
 HEAD = ok("b1\n10.0 20.0\ncpu 1 2 3\nbtime 1000\n")
 POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "spec": {"nodeName": "w1"}})
 LOST_POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "spec": {"nodeName": "gone"}})
@@ -396,7 +396,7 @@ CONTRACT: dict[str, Entry] = {
             lambda e: device(e, "pf").devlink_info(), run({"devlink": fails("No such device"), **NO_PATH}), NotFound
         ),
         failure=Case(lambda e: device(e, "pf").devlink_info(), run({"devlink": DENIED}), CommandFailed),
-        corrupt=Case(lambda e: device(e, "pf").devlink_info(), run({"devlink": ok("x")}), JSONError),
+        corrupt=Case(lambda e: device(e, "pf").devlink_info(), run({"devlink": ok('{"x": 1}')}), JSONError),
     ),
     "Device.devlink_params": Entry(
         "question",
@@ -415,12 +415,14 @@ CONTRACT: dict[str, Entry] = {
         "question",
         gone=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").firmware(), run({"mstflint": fails("x"), **NO_PATH}), NotFound),
         failure=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").firmware(), run({"mstflint": DENIED}), CommandFailed),
+        corrupt=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").firmware(), run({"mstflint": ok("garbage\n")}), JSONError),
         static="the card is the object that is called: there is nothing to miss",
     ),
     "Mlx.config": Entry(
         "question",
         gone=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").config(), run({"mstconfig": fails("x"), **NO_PATH}), NotFound),
         failure=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").config(), run({"mstconfig": DENIED}), CommandFailed),
+        corrupt=Case(lambda e: Mlx(w1(e), "0000:3b:00.0").config(), run({"mstconfig": ok("garbage\n")}), JSONError),
         missing=Case(
             lambda e: Mlx(w1(e), "0000:3b:00.0").config(["NOSUCH"]),
             run({"mstconfig": fails("", 3, "-E- Failed to find Param / TLV with name 'NOSUCH' port 0 module -1\n")}),
@@ -433,6 +435,7 @@ CONTRACT: dict[str, Entry] = {
         "question",
         missing=Case(lambda e: w1(e).dpkg.packages("nosuch*"), run({"dpkg-query": fails("no packages found")}), []),
         failure=Case(lambda e: w1(e).dpkg.packages(), run({"dpkg-query": fails("not found", 127)}), CommandFailed),
+        corrupt=Case(lambda e: w1(e).dpkg.packages(), run({"dpkg-query": ok("garbage\n")}), JSONError),
         bad=Case(lambda e: w1(e).dpkg.packages("--admindir=/tmp"), expect=InvalidValue),
     ),
     "Dpkg.package": Entry(
@@ -463,17 +466,20 @@ CONTRACT: dict[str, Entry] = {
         "question",
         gone=Case(lambda e: eth(e).driver(), eth_with(fails("No such device")), NotFound),
         failure=Case(lambda e: eth(e).driver(), eth_with(DENIED), CommandFailed),
+        corrupt=Case(lambda e: eth(e).driver(), eth_with(ok("garbage\n")), JSONError),
     ),
     "Interface.link": Entry(
         "question",
         gone=Case(lambda e: eth(e).link(), eth_with(fails("No such device")), NotFound),
         failure=Case(lambda e: eth(e).link(), eth_with(DENIED), CommandFailed),
+        corrupt=Case(lambda e: eth(e).link(), eth_with(ok("garbage\n")), JSONError),
     ),
     "Interface.features": Entry(
         "question",
         missing=Case(lambda e: eth(e).features(), eth_with(fails("Operation not supported")), None),
         gone=Case(lambda e: eth(e).features(), eth_with(fails("No such device")), NotFound),
         failure=Case(lambda e: eth(e).features(), eth_with(DENIED), CommandFailed),
+        corrupt=Case(lambda e: eth(e).features(), eth_with(ok("garbage\n")), JSONError),
     ),
     **{
         f"Interface.{q}": Entry(
@@ -481,6 +487,7 @@ CONTRACT: dict[str, Entry] = {
             missing=Case(lambda e, q=q: getattr(eth(e), q)(), eth_with(fails("Operation not supported")), None),
             gone=Case(lambda e, q=q: getattr(eth(e), q)(), eth_with(fails("No such device")), NotFound),
             failure=Case(lambda e, q=q: getattr(eth(e), q)(), eth_with(DENIED), CommandFailed),
+            corrupt=Case(lambda e, q=q: getattr(eth(e), q)(), eth_with(ok("garbage\n")), JSONError),
         )
         for q in ("rings", "channels", "coalesce", "pause", "module")
     },
@@ -1113,7 +1120,7 @@ CONTRACT: dict[str, Entry] = {
         missing=Case(lambda e: w1(e).netns.routes(), expect=[]),
         gone=Case(lambda e: pod_netns(e).routes(), NO_SANDBOX, NotFound),
         failure=Case(lambda e: w1(e).netns.routes(), run({"ip -j route": DENIED}), CommandFailed),
-        corrupt=Case(lambda e: w1(e).netns.routes(), run({"ip -j route": ok("not json")}), JSONError),
+        corrupt=Case(lambda e: w1(e).netns.routes(), run({"ip -j route": ok('[{"x": 1}]')}), JSONError),
     ),
     "NetNS.route_rules": Entry(
         "question",
@@ -1131,7 +1138,7 @@ CONTRACT: dict[str, Entry] = {
         ),
         gone=Case(lambda e: pod_netns(e).fdb("eth0"), NO_SANDBOX, NotFound),
         failure=Case(lambda e: w1(e).netns.fdb("eth0"), run({"bridge": DENIED}), CommandFailed),
-        corrupt=Case(lambda e: w1(e).netns.fdb("eth0"), run({"bridge": ok("not json")}), JSONError),
+        corrupt=Case(lambda e: w1(e).netns.fdb("eth0"), run({"bridge": ok('[{"x": 1}]')}), JSONError),
         bad=Case(lambda e: w1(e).netns.fdb("-x"), expect=InvalidValue),
     ),
     "NetNS.neighbors": Entry(
@@ -1139,7 +1146,7 @@ CONTRACT: dict[str, Entry] = {
         missing=Case(lambda e: w1(e).netns.neighbors(), expect=[]),
         gone=Case(lambda e: pod_netns(e).neighbors(), NO_SANDBOX, NotFound),
         failure=Case(lambda e: w1(e).netns.neighbors(), run({"ip -j neigh": DENIED}), CommandFailed),
-        corrupt=Case(lambda e: w1(e).netns.neighbors(), run({"ip -j neigh": ok("not json")}), JSONError),
+        corrupt=Case(lambda e: w1(e).netns.neighbors(), run({"ip -j neigh": ok('[{"x": 1}]')}), JSONError),
     ),
     "NetNS.dns": Entry(
         "question",

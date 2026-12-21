@@ -39,27 +39,32 @@ def parse_journal_boots(text: str, raw: bool = False) -> "list[JournalBoot]":
     raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
-        The boots, in the order of the output. The parser skips a line that does not have 10 columns.
+        The boots, in the order of the output. The parser skips the header line and an empty line. No lines
+        give [].
 
     Raises:
-        JSONError: a line of 10 columns has an index that is not a number, or a time of a wrong form."""
+        JSONError: a line does not have 10 columns, or has an index that is not a number, or a time of a
+            wrong form."""
     boots = []
     for line in text.splitlines():
         f = line.split()
-        if len(f) == 10 and f[0] != "IDX":
-            first, last = " ".join(f[2:6]), " ".join(f[6:10])
-            fmt = "%a %Y-%m-%d %H:%M:%S UTC"
-            if not f[0].lstrip("-").isdigit():
-                raise JSONError(f"journalctl --list-boots: not an index: {line!r}")
-            boots.append(
-                JournalBoot(
-                    int(f[0]),
-                    f[1],
-                    utc_seconds(first, fmt),
-                    utc_seconds(last, fmt),
-                    raw_data(raw, {"index": f[0], "boot_id": f[1], "first": first, "last": last}),
-                )
+        if not f or f[0] == "IDX":
+            continue
+        if len(f) != 10:
+            raise JSONError(f"journalctl --list-boots: a line of a wrong form: {line!r}")
+        first, last = " ".join(f[2:6]), " ".join(f[6:10])
+        fmt = "%a %Y-%m-%d %H:%M:%S UTC"
+        if not f[0].lstrip("-").isdigit():
+            raise JSONError(f"journalctl --list-boots: not an index: {line!r}")
+        boots.append(
+            JournalBoot(
+                int(f[0]),
+                f[1],
+                utc_seconds(first, fmt),
+                utc_seconds(last, fmt),
+                raw_data(raw, {"index": f[0], "boot_id": f[1], "first": first, "last": last}),
             )
+        )
     return boots
 
 
@@ -414,8 +419,6 @@ class NodeJournal:
         if not lines:
             return None
         e = loads_dict(lines[-1], f"{self._node.name}: journalctl --boot={boot} -n 1")
-        if e.get("__REALTIME_TIMESTAMP") is None or e.get("__MONOTONIC_TIMESTAMP") is None:
-            raise JSONError(f"{self._node.name}: journalctl --boot={boot} gives an entry with no timestamps")
         mono, wall = _times(e, self._node.name)
         return wall - mono
 
@@ -441,9 +444,12 @@ def field_values(value: object) -> list[str]:
 
 
 def _times(entry: dict[str, Any], node: str) -> tuple[float, float]:
-    """Returns the monotonic time and the wall time of a journal entry, in seconds. A missing time is 0.
-    Raises JSONError if one is not a number."""
+    """Returns the monotonic time and the wall time of a journal entry, in seconds. journalctl -o json gives
+    both in each entry. Raises JSONError if one is missing or is not a number."""
+    mono, wall = entry.get("__MONOTONIC_TIMESTAMP"), entry.get("__REALTIME_TIMESTAMP")
+    if mono is None or wall is None:
+        raise JSONError(f"{node}: a journal entry with no __MONOTONIC_TIMESTAMP or __REALTIME_TIMESTAMP")
     try:
-        return int(entry.get("__MONOTONIC_TIMESTAMP", 0)) / 1e6, int(entry.get("__REALTIME_TIMESTAMP", 0)) / 1e6
+        return int(mono) / 1e6, int(wall) / 1e6
     except (TypeError, ValueError) as e:
         raise JSONError(f"{node}: a journal entry with a time of a wrong form: {e}") from e

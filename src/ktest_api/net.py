@@ -190,13 +190,16 @@ class Interface:
                 namespace is of a pod that has no ready sandbox now.
             InvalidValue: the interface name has a wrong form. Nothing runs.
             CommandFailed: ethtool fails for a cause other than "not supported", or (in a pod) crictl fails.
-            JSONError: (in a pod) the output of crictl has a wrong form.
+            JSONError: the output of ethtool has no driver line, or (in a pod) the output of crictl has a
+                wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-i")
         if out is None:
             return None
         fields = colon_pairs(out)
+        if "driver" not in fields:
+            raise JSONError(f"{self.netns.label}: ethtool -i {self.name}: the output has no driver: {out[:200]!r}")
         return DriverInfo(
             fields.get("driver", ""),
             fields.get("version", ""),
@@ -220,7 +223,8 @@ class Interface:
             InvalidValue: the interface name has a wrong form. Nothing runs.
             CommandFailed: ethtool fails for a cause other than "No data available", or (in a pod) crictl
                 fails.
-            JSONError: (in a pod) the output of crictl has a wrong form.
+            JSONError: the output of ethtool has no line "Link detected", or (in a pod) the output of crictl
+                has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cmd, res = self._ethtool_run()
@@ -229,6 +233,8 @@ class Interface:
         if not res.ok:
             raise CommandFailed(self.netns.node.name, cmd, res)
         fields = colon_pairs(res.stdout)
+        if fields.get("Link detected") not in ("yes", "no"):
+            raise JSONError(f"{self.netns.label}: {cmd}: the output has no line Link detected: {res.stdout[:200]!r}")
         speed = re.match(r"(\d+)Mb/s", fields.get("Speed", ""))
         duplex = fields.get("Duplex", "").split(" ")[0].lower()
         autoneg = fields.get("Auto-negotiation")
@@ -254,7 +260,8 @@ class Interface:
                 namespace is of a pod that has no ready sandbox now.
             InvalidValue: the interface name has a wrong form. Nothing runs.
             CommandFailed: ethtool fails for a cause other than "not supported", or (in a pod) crictl fails.
-            JSONError: (in a pod) the output of crictl has a wrong form.
+            JSONError: the output of ethtool has no feature, or (in a pod) the output of crictl has a wrong
+                form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-k")
@@ -267,6 +274,8 @@ class Interface:
                 found[name] = Feature(
                     on=rest.startswith("on"), fixed="[fixed]" in rest, raw=raw_data(raw, {name: rest})
                 )
+        if not found:
+            raise JSONError(f"{self.netns.label}: ethtool -k {self.name}: the output has no feature: {out[:200]!r}")
         return found
 
     def rings(self, raw: bool = False) -> dict[str, Size] | None:
@@ -285,11 +294,12 @@ class Interface:
             InvalidValue: the interface name has a wrong form. Nothing runs.
             CommandFailed: ethtool fails for a cause other than "not supported", or (in a pod) crictl
                 fails.
-            JSONError: (in a pod) the output of crictl has a wrong form.
+            JSONError: the output of ethtool has no "Pre-set maximums" or no "Current hardware settings",
+                or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-g")
-        return None if out is None else _sizes(out, raw) or None
+        return None if out is None else _sizes(f"{self.netns.label}: ethtool -g {self.name}", out, raw) or None
 
     def channels(self, raw: bool = False) -> dict[str, Size] | None:
         """The queue counts (ethtool -l), for example {"combined": Size(current=8, max=63)}.
@@ -306,11 +316,12 @@ class Interface:
             InvalidValue: the interface name has a wrong form. Nothing runs.
             CommandFailed: ethtool fails for a cause other than "not supported", or (in a pod) crictl
                 fails.
-            JSONError: (in a pod) the output of crictl has a wrong form.
+            JSONError: the output of ethtool has no "Pre-set maximums" or no "Current hardware settings",
+                or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-l")
-        return None if out is None else _sizes(out, raw) or None
+        return None if out is None else _sizes(f"{self.netns.label}: ethtool -l {self.name}", out, raw) or None
 
     def coalesce(self) -> dict[str, str] | None:
         """The interrupt coalescing settings (ethtool -c), for example {"rx-usecs": "8", "adaptive-rx": "on",
@@ -326,7 +337,8 @@ class Interface:
             InvalidValue: the interface name has a wrong form. Nothing runs.
             CommandFailed: ethtool fails for a cause other than "not supported", or (in a pod) crictl
                 fails.
-            JSONError: (in a pod) the output of crictl has a wrong form.
+            JSONError: the output of ethtool has no setting, or (in a pod) the output of crictl has a wrong
+                form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-c")
@@ -342,6 +354,8 @@ class Interface:
             name, sep, value = line.partition(":")
             if sep and name.strip():
                 found[name.strip()] = value.strip()
+        if not found:
+            raise JSONError(f"{self.netns.label}: ethtool -c {self.name}: the output has no setting: {out[:200]!r}")
         return found
 
     def pause(self) -> dict[str, bool] | None:
@@ -357,13 +371,17 @@ class Interface:
             InvalidValue: the interface name has a wrong form. Nothing runs.
             CommandFailed: ethtool fails for a cause other than "not supported", or (in a pod) crictl
                 fails.
-            JSONError: (in a pod) the output of crictl has a wrong form.
+            JSONError: the output of ethtool has no setting of on or off, or (in a pod) the output of crictl
+                has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-a")
         if out is None:
             return None
-        return {k.lower(): v == "on" for k, v in colon_pairs(out).items() if v in ("on", "off")}
+        found = {k.lower(): v == "on" for k, v in colon_pairs(out).items() if v in ("on", "off")}
+        if not found:
+            raise JSONError(f"{self.netns.label}: ethtool -a {self.name}: the output has no setting: {out[:200]!r}")
+        return found
 
     def stats(self, raw: bool = False) -> "InterfaceStats":
         """The counters of the interface: the counters of the kernel (ip -j -s -s link show dev <name>) and
@@ -417,10 +435,13 @@ class Interface:
                 namespace is of a pod that has no ready sandbox now.
             InvalidValue: the interface name has a wrong form. Nothing runs.
             CommandFailed: ethtool fails for another cause, or (in a pod) crictl fails.
-            JSONError: (in a pod) the output of crictl has a wrong form.
+            JSONError: the output of ethtool has no "key: value" line, or (in a pod) the output of crictl has
+                a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cmd, res = self._ethtool_run("-m", sudo=True)
+        if res.ok and not colon_pairs(res.stdout):
+            raise JSONError(f"{self.netns.label}: {cmd}: the output has no field: {res.stdout[:200]!r}")
         if res.ok:
             return colon_pairs(res.stdout)
         if _stderr.says(res.rc, res.stderr, _stderr.NO_MODULE):
@@ -482,23 +503,29 @@ def _known(value: str) -> str:
     return "" if value == "N/A" else value
 
 
-def _sizes(text: str, raw: bool = False) -> dict[str, Size]:
+def _sizes(what: str, text: str, raw: bool = False) -> dict[str, Size]:
     """Returns the Sizes in the two sections of ethtool -g and -l: "Pre-set maximums" and "Current
-    hardware settings". The function skips a name with no maximum.
-    raw=True: .raw holds the two values. Else .raw is None. Raises nothing."""
+    hardware settings". The function skips a name with no maximum, and a value that is not a number ("n/a").
+    raw=True: .raw holds the two values. Else .raw is None. Raises JSONError if the text does not have both
+    sections. `what` names the command in the message."""
     maxes: dict[str, int] = {}
     current: dict[str, int] = {}
     section: dict[str, int] | None = None
+    sections = 0
     for line in text.splitlines():
         stripped = line.strip()
         if stripped.startswith("Pre-set maximums"):
             section = maxes
+            sections |= 1
         elif stripped.startswith("Current hardware settings"):
             section = current
+            sections |= 2
         elif section is not None:
             key, sep, value = stripped.partition(":")
             if sep and value.strip().isdigit():
                 section[key.strip().lower().replace(" ", "-")] = int(value.strip())
+    if sections != 3:
+        raise JSONError(f"{what}: the output has no Pre-set maximums or no Current hardware settings: {text[:200]!r}")
     return {
         k: Size(v, maxes[k], raw_data(raw, {"current": str(v), "max": str(maxes[k])}))
         for k, v in current.items()
@@ -783,7 +810,7 @@ class NetNS:
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: ip fails, or (in a pod) crictl fails.
             JSONError: the output of ip is not JSON, or has a wrong form (for example an interface
-                with no name), or (in a pod) the output of crictl has a wrong form.
+                with no name or no mtu), or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         links = self.run(["ip", "-j", "-d", "addr", "show"], timeout=30).json_list()
@@ -971,12 +998,12 @@ class NetNS:
             NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: ip fails, or (in a pod) crictl fails.
-            JSONError: the output of ip is not a JSON list of objects, or (in a pod) the output of crictl has
-                a wrong form.
+            JSONError: the output of ip is not a JSON list of objects, a route has no dst, or (in a pod) the
+                output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         found = self.run(["ip", "-j", "route", "show", "table", "main"], timeout=30).json_list()
-        return [_route(r, raw) for r in found]
+        return [_route(self.label, r, raw) for r in found]
 
     def route_rules(self, raw: bool = False) -> "list[RouteRule]":
         """The IPv4 routing policy rules of the namespace, from the exact command `ip -j rule show`. In the
@@ -1017,8 +1044,8 @@ class NetNS:
             NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: ip fails for another cause, bridge fails, or (in a pod) crictl fails.
-            JSONError: the output of bridge is not a JSON list of objects, or (in a pod) the output of
-                crictl has a wrong form.
+            JSONError: the output of bridge is not a JSON list of objects, an entry has no mac, or (in a
+                pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node, or bridge exits with 255 (the device is deleted after
                 the check of ip).
             WaitTimeout: the command does not end in time."""
@@ -1029,7 +1056,7 @@ class NetNS:
         if not res.ok:
             raise CommandFailed(self.label, shlex.join(link), res)
         found = self.run(["bridge", "-j", "fdb", "show", "dev", ifname], timeout=30).json_list()
-        return [_fdb_entry(ifname, e, raw) for e in found]
+        return [_fdb_entry(self.label, ifname, e, raw) for e in found]
 
     def neighbors(self, raw: bool = False) -> "list[Neighbor]":
         """The neighbor table of the namespace (ARP and NDP), from the exact command `ip -j neigh show`. In
@@ -1043,12 +1070,12 @@ class NetNS:
             NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: ip fails, or (in a pod) crictl fails.
-            JSONError: the output of ip is not a JSON list of objects, or (in a pod) the output of crictl has
-                a wrong form.
+            JSONError: the output of ip is not a JSON list of objects, a neighbor has no dst, or (in a pod)
+                the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         found = self.run(["ip", "-j", "neigh", "show"], timeout=30).json_list()
-        return [_neighbor(n, raw) for n in found]
+        return [_neighbor(self.label, n, raw) for n in found]
 
 
 @dataclass(frozen=True)
@@ -1555,8 +1582,7 @@ def _matches(actual: Any, wanted: Any) -> bool:
 
 def _interface(link: dict[str, Any], netns: NetNS, raw: bool = False) -> "Interface":
     """Returns the Interface of one object of ip -j -d addr (.raw: the object with raw=True). Raises
-    JSONError if the object has no name, and ValueError or TypeError if the mtu is not a number
-    (NetNS.interfaces turns them into JSONError)."""
+    JSONError if the object has no name or no mtu, or the mtu is not a whole number."""
     kind = str(dig(link, "linkinfo", "info_kind", default=""))
     vlan_id = dig(link, "linkinfo", "info_data", "id") if kind == "vlan" else None
     name = link.get("ifname")
@@ -1566,7 +1592,7 @@ def _interface(link: dict[str, Any], netns: NetNS, raw: bool = False) -> "Interf
         name=str(name),
         kind=kind,
         vlan_id=vlan_id if isinstance(vlan_id, int) else None,
-        mtu=int(link.get("mtu") or 0),
+        mtu=_required_int(link, "mtu", f"{netns.label}: ip -j -d addr {name}"),
         up="UP" in (link.get("flags") or []),
         addresses=[
             str(a.get("local")) for a in items(link, "addr_info") if a.get("scope") != "host" and a.get("local")
@@ -1576,6 +1602,23 @@ def _interface(link: dict[str, Any], netns: NetNS, raw: bool = False) -> "Interf
         raw=raw_data(raw, link),
         netns=netns,
     )
+
+
+def _required_int(obj: dict[str, Any], key: str, what: str) -> int:
+    """Returns the whole number at key of an object that ip always shows. Raises JSONError if it is missing
+    or is not a whole number."""
+    if obj.get(key) is None:
+        raise JSONError(f"{what}: the output has no {key}")
+    return field_int(obj.get(key), what, key)
+
+
+def _required_text(obj: dict[str, Any], key: str, what: str) -> str:
+    """Returns the text at key of an object that ip or bridge always shows. Raises JSONError if it is
+    missing or is not a str that is not empty."""
+    value = obj.get(key)
+    if not isinstance(value, str) or not value:
+        raise JSONError(f"{what}: the output has no {key}: {str(obj)[:200]}")
+    return value
 
 
 def _vxlan(data: Any) -> Vxlan:
@@ -1604,11 +1647,6 @@ def _offloaded(options: dict[str, Any]) -> bool:
     return not isinstance(count, int) or count > 0
 
 
-def _int(value: Any) -> int:
-    """Returns an int of tc, or 0 if tc shows none or another type. Raises nothing."""
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
-
-
 def parse_qdisc(obj: dict[str, Any], raw: bool = False) -> "Qdisc":
     """Read one qdisc of tc -j -s -d qdisc show.
     raw=True: .raw holds what the source sent. Else .raw is None.
@@ -1617,17 +1655,18 @@ def parse_qdisc(obj: dict[str, Any], raw: bool = False) -> "Qdisc":
         The Qdisc. A field that tc does not show has its empty value.
 
     Raises:
-        JSONError: options is not an object."""
+        JSONError: options is not an object, or a count is not a whole number."""
+    what = "tc qdisc"
     return Qdisc(
         kind=str(obj.get("kind") or ""),
         handle=str(obj.get("handle") or ""),
         parent="root" if obj.get("root") else str(obj.get("parent") or ""),
-        options=dict(field_dict(obj, "tc qdisc", "options")),
-        bytes=_int(obj.get("bytes")),
-        packets=_int(obj.get("packets")),
-        drops=_int(obj.get("drops")),
-        overlimits=_int(obj.get("overlimits")),
-        backlog=_int(obj.get("backlog")),
+        options=dict(field_dict(obj, what, "options")),
+        bytes=field_int(obj.get("bytes"), what, "bytes"),
+        packets=field_int(obj.get("packets"), what, "packets"),
+        drops=field_int(obj.get("drops"), what, "drops"),
+        overlimits=field_int(obj.get("overlimits"), what, "overlimits"),
+        backlog=field_int(obj.get("backlog"), what, "backlog"),
         raw=raw_data(raw, obj),
     )
 
@@ -1640,24 +1679,25 @@ def parse_filter(obj: dict[str, Any], direction: str, raw: bool = False) -> "TcF
         The TcFilter. A field that tc does not show has its empty value.
 
     Raises:
-        JSONError: options is not an object."""
-    options = dict(field_dict(obj, "tc filter", "options"))
+        JSONError: options is not an object, or a count is not a whole number."""
+    what = "tc filter"
+    options = dict(field_dict(obj, what, "options"))
     handle = options.get("handle")
     return TcFilter(
         direction=direction,
         kind=str(obj.get("kind") or ""),
         protocol=str(obj.get("protocol") or ""),
-        pref=_int(obj.get("pref")),
-        chain=_int(obj.get("chain")),
+        pref=field_int(obj.get("pref"), what, "pref"),
+        chain=field_int(obj.get("chain"), what, "chain"),
         handle=handle if isinstance(handle, int) else None,
         in_hw=_offloaded(options),
         options=options,
         actions=[
             TcAction(
                 kind=str(a.get("kind") or ""),
-                bytes=_int(dig(a, "stats", "bytes")),
-                packets=_int(dig(a, "stats", "packets")),
-                drops=_int(dig(a, "stats", "drops")),
+                bytes=field_int(dig(a, "stats", "bytes"), what, "stats.bytes"),
+                packets=field_int(dig(a, "stats", "packets"), what, "stats.packets"),
+                drops=field_int(dig(a, "stats", "drops"), what, "stats.drops"),
                 raw=raw_data(raw, a),
             )
             for a in items(options, "actions")
@@ -1910,13 +1950,14 @@ def _socket(label: str, line: str, raw: bool = False) -> Socket:
     )
 
 
-def _route(obj: dict[str, Any], raw: bool = False) -> Route:
+def _route(label: str, obj: dict[str, Any], raw: bool = False) -> Route:
     """Returns the Route of one object of ip -j route (.raw: the object with raw=True). A field that is
-    missing has its empty value. A next hop that is not an object is left out. Raises nothing."""
+    missing has its empty value, but dst: ip shows it for each route ("default" or a prefix). A next hop that
+    is not an object is left out. Raises JSONError if the route has no dst."""
     metric = obj.get("metric")
     hops = obj.get("nexthops")
     return Route(
-        destination=str(obj.get("dst") or ""),
+        destination=_required_text(obj, "dst", f"{label}: ip -j route"),
         gateway=str(obj.get("gateway") or ""),
         device=str(obj.get("dev") or ""),
         protocol=str(obj.get("protocol") or ""),
@@ -1973,12 +2014,13 @@ def _route_rule(label: str, obj: dict[str, Any], raw: bool = False) -> RouteRule
     )
 
 
-def _fdb_entry(device: str, obj: dict[str, Any], raw: bool = False) -> FdbEntry:
+def _fdb_entry(label: str, device: str, obj: dict[str, Any], raw: bool = False) -> FdbEntry:
     """Returns the FdbEntry of one object of bridge -j fdb show dev <device> (.raw: the object with
-    raw=True). bridge leaves out the device when the command names it. Raises nothing."""
+    raw=True). bridge leaves out the device when the command names it. Raises JSONError if the entry has no
+    mac."""
     vlan = obj.get("vlan")
     return FdbEntry(
-        mac=str(obj.get("mac") or ""),
+        mac=_required_text(obj, "mac", f"{label}: bridge -j fdb show dev {device}"),
         device=str(obj.get("ifname") or device),
         destination=str(obj.get("dst") or ""),
         vlan=vlan if isinstance(vlan, int) else None,
@@ -1989,11 +2031,11 @@ def _fdb_entry(device: str, obj: dict[str, Any], raw: bool = False) -> FdbEntry:
     )
 
 
-def _neighbor(obj: dict[str, Any], raw: bool = False) -> Neighbor:
-    """Returns the Neighbor of one object of ip -j neigh (.raw: the object with raw=True). Raises
-    nothing."""
+def _neighbor(label: str, obj: dict[str, Any], raw: bool = False) -> Neighbor:
+    """Returns the Neighbor of one object of ip -j neigh (.raw: the object with raw=True). Raises JSONError if
+    the neighbor has no dst."""
     return Neighbor(
-        address=str(obj.get("dst") or ""),
+        address=_required_text(obj, "dst", f"{label}: ip -j neigh"),
         device=str(obj.get("dev") or ""),
         mac=str(obj.get("lladdr") or ""),
         states=[str(x) for x in obj.get("state") or []],

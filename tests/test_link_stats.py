@@ -11,7 +11,7 @@ from ktest_api._inventory import Node as SiteNode
 
 NODES = [SiteNode("w1", "10.0.0.1", in_cluster=True)]
 BEELINK = Path(__file__).parent / "fixtures" / "beelink"
-ADDR = '[{"ifname": "enp1s0", "addr_info": []}, {"ifname": "flannel.1", "addr_info": []}]'
+ADDR = '[{"ifname": "enp1s0", "mtu": 1500, "addr_info": []}, {"ifname": "flannel.1", "mtu": 1450, "addr_info": []}]'
 
 
 def text(name: str) -> str:

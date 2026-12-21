@@ -90,6 +90,12 @@ class SiteReadTest(SDKTestCase):
             ],
         )
 
+    def test_a_clock_offset_that_is_not_a_number_is_a_wrong_form(self) -> None:
+        # 2e: the old facts() raised a bare ValueError for "1.2.3ms".
+        self.answer("exec", Table({**FACTS, "timesync-status": ok("       Offset: 1.2.3ms\n")}))
+        with self.assertRaisesRegex(JSONError, "the offset is not a number"):
+            self.node_named("w1").facts()
+
     def test_the_os_comes_from_usr_lib_if_etc_has_no_os_release(self) -> None:
         # os-release(5): /etc/os-release wins. Without it, /usr/lib/os-release.
         procs = "".join(line + "\n" for line in text("grep.txt").splitlines() if line.startswith("/proc/"))

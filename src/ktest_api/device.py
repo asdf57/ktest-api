@@ -277,9 +277,9 @@ class Device:
             return None
         handle = f"pci/{_values.device_address(self.address)}"
         res = run_on_device(self.node, ["devlink", "-j", "dev", "show"], self._path(), f"the device {self.address}")
-        listed = res.json().get("dev", {})
+        listed = res.json().get("dev")
         if not isinstance(listed, dict):
-            raise JSONError(f"{self.node.name}: devlink dev show: unexpected output")
+            raise JSONError(f"{self.node.name}: devlink dev show: the output has no object dev: {res.stdout[:200]!r}")
         return handle if handle in listed else None
 
     def devlink_info(self, raw: bool = False) -> DevlinkInfo | None:
@@ -297,7 +297,8 @@ class Device:
             NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
             CommandFailed: devlink fails for another cause or is not installed, or `stat` fails.
-            JSONError: the output of devlink has a wrong form.
+            JSONError: the output of devlink has a wrong form: devlink dev show has no object "dev", or
+                devlink dev info has no object for the device.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         handle = self._devlink_handle()
@@ -310,9 +311,9 @@ class Device:
         if not res.ok:
             raise_if_gone(self.node, self._path(), f"the device {self.address}")
             raise CommandFailed(self.node.name, shlex.join(argv), res)
-        info = dig(res.json(), "info", handle, default={})
+        info = dig(res.json(), "info", handle)
         if not isinstance(info, dict):
-            raise JSONError(f"{self.node.name}: devlink dev info: unexpected output for {handle}")
+            raise JSONError(f"{self.node.name}: devlink dev info: the output has no object info.{handle}")
         return parse_devlink_info(info, raw)
 
     def devlink_params(self, raw: bool = False) -> list[DevlinkParam]:
@@ -378,12 +379,13 @@ class Mlx:
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
-            The MlxFirmware. A field that mstflint does not show is "".
+            The MlxFirmware. release_date is "" if mstflint does not show it.
 
         Raises:
             NotFound: the card does not exist any more: mstflint fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
             CommandFailed: mstflint fails or is not installed, or `stat` fails.
+            JSONError: the output of mstflint has no "FW Version" or no "PSID".
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         address = _values.device_address(self.address)
@@ -391,6 +393,8 @@ class Mlx:
         fields = colon_pairs(
             run_on_device(self.node, argv, pci_path(address), f"the card {address}", sudo=True, timeout=60).stdout
         )
+        if not fields.get("FW Version") or not fields.get("PSID"):
+            raise JSONError(f"{self.node.name}: mstflint -d {address} query: no FW Version or PSID: {fields}")
         return MlxFirmware(
             version=fields.get("FW Version", ""),
             psid=fields.get("PSID", ""),
@@ -420,6 +424,7 @@ class Mlx:
             InvalidValue: the address or a name has a wrong form. Nothing runs.
             TypeError: names is not a list of str. Nothing runs.
             CommandFailed: mstconfig fails or is not installed, or `stat` fails.
+            JSONError: the output of mstconfig has no line "Configurations:".
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""
         address = _values.device_address(self.address)
@@ -588,10 +593,12 @@ def parse_mstconfig(text: str) -> dict[str, MlxParam]:
     default), the name, and the default, current and next-boot values.
 
     Returns:
-        The settings by name. A row with another count of columns is left out.
+        The settings by name. A row with another count of columns (a note) is left out.
 
     Raises:
-        Nothing."""
+        JSONError: the text has no line "Configurations:"."""
+    if not any(line.startswith("Configurations:") for line in text.splitlines()):
+        raise JSONError(f"mstconfig query: the output has no line Configurations: {text[:200]!r}")
     found: dict[str, MlxParam] = {}
     rows = False
     for line in text.splitlines():

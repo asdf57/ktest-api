@@ -18,7 +18,7 @@ from typing import Literal, override
 from unittest import mock
 
 from ktest_api.deb import Package, Repository, Version, parse_installed
-from ktest_api.errors import DebError, NotFound
+from ktest_api.errors import DebError, JSONError, NotFound
 
 
 def tar(files: dict[str, bytes], mode: Literal["w:gz", "w:xz"], links: dict[str, str] | None = None) -> bytes:
@@ -156,6 +156,14 @@ class RepositoryTest(unittest.TestCase):
         with self.assertRaisesRegex(DebError, "InRelease: the Release file has no SHA256 list"):
             Repository(self.url).versions("cni")
 
+    def test_an_entry_with_no_sha256_is_an_error(self) -> None:
+        # 2h: the old package() gave a Package with no check of its data.
+        entry = "Package: cni\nVersion: 1.2.0-1\nArchitecture: amd64\nFilename: cni_1.2.0-1.deb\n"
+        (self.root / "Packages.gz").write_bytes(gzip.compress(entry.encode()))
+        write_release(self.root, ["Packages.gz"])
+        with self.assertRaisesRegex(DebError, "the index gives no SHA256"):
+            Repository(self.url).package("cni")
+
     def test_no_release_file_tells_the_cause(self) -> None:
         with self.assertRaisesRegex(NotFound, r"nothing/: no Release file \(InRelease, Release\)"):
             Repository(self.url + "nothing/").versions("cni")
@@ -226,13 +234,19 @@ class InstalledTest(unittest.TestCase):
             "kubernetes-cni\t1.5.1-1.1\tamd64\tii \n"
             "libc6\t2.41-12\tamd64\tii \n"
             "old-tool\t0.1-1\tamd64\trc \n"  # removed; only its config files are there
-            "broken\n"
         )
         found = [(p.name, p.version, p.held) for p in parse_installed(text)]
         self.assertEqual(
             found,
             [("kubelet", "1.31.4-1.1", True), ("kubernetes-cni", "1.5.1-1.1", False), ("libc6", "2.41-12", False)],
         )
+
+    def test_a_line_of_a_wrong_form_is_an_error(self) -> None:
+        # 2d: the old parser skipped the line, so a garbage output gave [] (no package).
+        for text in ("broken\n", "garbage", "kubelet\t1.0\tamd64\t\n"):
+            with self.subTest(text=text), self.assertRaises(JSONError):
+                parse_installed(text)
+        self.assertEqual(parse_installed(""), [])
 
 
 if __name__ == "__main__":

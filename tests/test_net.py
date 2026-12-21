@@ -13,7 +13,7 @@ from typing import override
 
 from ktest_api import CommandFailed, Error, JSONError, NotFound, Result, Unreachable
 from ktest_api.cri import Inspect, Sandbox
-from ktest_api.net import TCPDUMP_EACH, NetNS, Probe, ProbeResult, Target
+from ktest_api.net import TCPDUMP_EACH, NetNS, Probe, ProbeResult, Target, parse_filter, parse_qdisc
 
 IP_ADDR = [
     {
@@ -180,7 +180,7 @@ class FailureTest(unittest.TestCase):
             _netns("w1", Result(1, "", "Operation not permitted", 0.0)).tc("eth0")
 
     def test_no_ipv4_address_is_none_for_the_question_and_not_found_for_a_probe(self) -> None:
-        netns = _netns("w1", Result(0, json.dumps([{"ifname": "lo", "addr_info": []}]), "", 0.0))
+        netns = _netns("w1", Result(0, json.dumps([{"ifname": "lo", "mtu": 65536, "addr_info": []}]), "", 0.0))
         self.assertIsNone(netns.address_of())
         probe = netns.probe(netns.at("lo"))  # nothing runs yet
         with self.assertRaisesRegex(NotFound, "no IPv4 address on lo"):
@@ -264,3 +264,23 @@ class PingTest(unittest.TestCase):
     def test_a_ping_that_works_and_gives_no_summary_is_a_wrong_form(self) -> None:
         with self.assertRaises(JSONError):
             self.probe({"ping": Result(0, "garbage\n", "", 0.0)}).run()
+
+
+class OutputFormTest(unittest.TestCase):
+    """2g: one policy for the fields of ip, bridge and tc. A field that the tool always shows is required, and a
+    count of a wrong type is a wrong form: JSONError, never 0 or ""."""
+
+    def test_a_count_of_tc_of_a_wrong_type(self) -> None:
+        with self.assertRaises(JSONError):
+            parse_qdisc({"kind": "clsact", "bytes": "many"})
+        with self.assertRaises(JSONError):
+            parse_filter({"kind": "flower", "pref": [1], "options": {}}, "ingress")
+        self.assertEqual(parse_qdisc({"kind": "clsact"}).bytes, 0)  # an older tc shows no count
+
+    def test_a_field_that_ip_always_shows(self) -> None:
+        netns = _netns("w1", Result(0, json.dumps([{"ifname": "eth0", "addr_info": []}]), "", 0.0))
+        with self.assertRaisesRegex(JSONError, "no mtu"):
+            netns.interfaces()
+        for method, out in (("routes", [{"dev": "eth0"}]), ("neighbors", [{"dev": "eth0"}])):
+            with self.subTest(method=method), self.assertRaisesRegex(JSONError, "no dst"):
+                getattr(_netns("w1", Result(0, json.dumps(out), "", 0.0)), method)()

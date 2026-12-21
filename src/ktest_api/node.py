@@ -229,11 +229,16 @@ def _lscpu(value: Any) -> dict[str, str]:
     return found
 
 
-def _clock_offset(status: str | None) -> float | None:
+def _clock_offset(node: str, status: str | None) -> float | None:
     """Returns the Offset of timedatectl timesync-status in seconds, or None if status is None or has no
-    offset. Raises nothing."""
+    offset. Raises JSONError if the offset is not a number, for example "1.2.3ms"."""
     found = _OFFSET.search(status or "")
-    return float(found.group(1)) * _OFFSET_UNITS[found.group(2)] if found else None
+    if found is None:
+        return None
+    try:
+        return float(found.group(1)) * _OFFSET_UNITS[found.group(2)]
+    except ValueError as e:
+        raise JSONError(f"{node}: timedatectl timesync-status: the offset is not a number: {found.group(0)!r}") from e
 
 
 def _facts(
@@ -248,7 +253,7 @@ def _facts(
 ) -> "Facts":
     """Returns the Facts of the outputs of Node.facts() (.raw: the outputs with raw=True). os_release is the
     os-release file that the lines of the OS come from. Raises JSONError if uname has fewer than three
-    words, if a line that it needs is missing, or if a number has a wrong form."""
+    words, if a line that it needs is missing, or if a number (also the clock offset) has a wrong form."""
     words = uname.split()
     lines = _grep_lines(files)
     cpu = _lscpu(lscpu.get("lscpu"))
@@ -277,7 +282,7 @@ def _facts(
         uptime=uptime,
         boot_time=boot,
         ntp_synchronized=synchronized,
-        clock_offset=_clock_offset(timesync),
+        clock_offset=_clock_offset(node, timesync),
         raw=raw_data(raw, data),
     )
 
@@ -552,7 +557,8 @@ class Node:
             CommandFailed: a command fails, also timedatectl timesync-status for another cause. grep fails
                 if a file of /proc or both os-release files do not exist.
             JSONError: the output of a command has a wrong form: no three words of uname, no NAME, MemTotal,
-                btime or uptime, lscpu output that is not JSON or has no CPU count, or no NTPSynchronized.
+                btime or uptime, lscpu output that is not JSON or has no CPU count, no NTPSynchronized, or a
+                clock offset that is not a number.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""
         uname = self.run(["uname", "-n", "-r", "-m"]).stdout

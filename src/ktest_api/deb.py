@@ -286,6 +286,8 @@ class Repository:
                 - The server gives 404 for an index that the Release file lists.
                 - The sha256 of the index is wrong, or Python cannot decompress the index.
                 - A version in the index has a wrong form.
+                - The entry of the package in the index has no SHA256: the data of the package cannot be
+                  checked.
             Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time.
             TypeError: name, version or arch is not a str. Nothing goes out."""
@@ -295,6 +297,8 @@ class Repository:
         versions = [version] if version else self.versions(name, arch)
         for e in self._entries(arch):
             if versions and _matches(e, name, arch) and e.get("Version") == versions[0]:
+                if not e.get("SHA256"):
+                    raise DebError(f"{self.url}: {name} {versions[0]}: the index gives no SHA256 for the package")
                 return Package(self.url + e.get("Filename", ""), sha256=e.get("SHA256", ""), timeout=self.timeout)
         return None
 
@@ -321,14 +325,18 @@ def parse_installed(text: str, raw: bool = False) -> list[InstalledPackage]:
     raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
-        The installed packages. The function skips a line that does not have 4 fields. Empty text gives [].
+        The installed packages. The function skips an empty line. Empty text gives [].
 
     Raises:
-        Nothing."""
+        JSONError: a line does not have 4 fields, or its status does not have 2 or 3 letters."""
     found = []
     for line in text.splitlines():
+        if not line:
+            continue
         fields = line.split("\t")
-        if len(fields) == 4 and fields[3][1:2] == "i":
+        if len(fields) != 4 or not 2 <= len(fields[3]) <= 3:
+            raise JSONError(f"dpkg-query: a line of a wrong form: {line!r}")
+        if fields[3][1:2] == "i":
             data = dict(zip(("Package", "Version", "Architecture", "db:Status-Abbrev"), fields))
             found.append(InstalledPackage(fields[0], fields[1], fields[2], fields[3][:1] == "h", raw_data(raw, data)))
     return found
@@ -606,6 +614,7 @@ class Dpkg:
             TypeError: the pattern is not a str. Nothing runs.
             CommandFailed: dpkg-query exits with a code other than 0 and 1, for example if the node has no
                 dpkg.
+            JSONError: a line of dpkg-query has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cmd = ["dpkg-query", "-W", "-f", DPKG_FORMAT, "--", _values.package_pattern(pattern)]
@@ -627,6 +636,7 @@ class Dpkg:
             TypeError: name is not a str. Nothing runs.
             CommandFailed: dpkg-query exits with a code other than 0 and 1, for example if the node has no
                 dpkg.
+            JSONError: a line of dpkg-query has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         found = self.packages(_values.package_name(name), raw)
