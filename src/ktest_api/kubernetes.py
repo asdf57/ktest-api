@@ -918,11 +918,11 @@ class Kubernetes:
         """The version of the API server, for example "v1.31.2".
 
         Returns:
-            The version, or "" if the answer has no gitVersion.
+            The version.
 
         Raises:
             KubeError: the API refuses the call (a StatusError with .code).
-            JSONError: the answer of the API is not a JSON object.
+            JSONError: the answer of the API is not a JSON object, or it has no gitVersion.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 30 s (at most Limits.max_seconds)."""
         return self._api.server_version(Deadline(30))
@@ -1172,7 +1172,7 @@ class Kubernetes:
             TypeError: a namespace or a selector is not a str, limit is not an int, or all_namespaces is
                 not a bool.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
-            JSONError: the answer of the API is not a JSON object.
+            JSONError: the answer of the API is not a JSON object, or it has no list of items.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.collection_ref(api_version, kind, namespace)

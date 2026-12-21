@@ -161,15 +161,17 @@ class Client:
         query: dict[str, str] | None = None,
         body: Any = None,
         content_type: str = "application/json",
-    ) -> Any:
-        """Do one API call, with JSON in and out. Returns the JSON object of the answer, or None if the
-        answer has no body.
+    ) -> JSON:
+        """Do one API call, with JSON in and out. Returns the JSON object of the answer. Each answer of the
+        API to a JSON request has a body: an empty body is a wrong form.
 
         Raises Refused before it sends anything if the limits refuse the request. Raises StatusError if the
         API returns an error, KubeNotFound for the code 404. Raises Unreachable if the API does not answer,
-        WaitTimeout if the deadline ends, and JSONError if the answer is not a JSON object."""
+        WaitTimeout if the deadline ends, and JSONError if the answer is empty or not a JSON object."""
         data = self.request_bytes(deadline, method, path, query, body, content_type)
-        return loads_dict(data.decode(errors="replace"), f"{method} {path}") if data else None
+        if not data:
+            raise JSONError(f"{method} {path}: the answer is empty")
+        return loads_dict(data.decode(errors="replace"), f"{method} {path}")
 
     def request_bytes(
         self,
@@ -260,14 +262,12 @@ class Client:
         path = f"/apis/{group}/{version}" if group else f"/api/{version}"
         found: dict[str, _Mapping] = {}
         try:
-            listing = self.request(deadline, "GET", path) or {}
+            listing = self.request(deadline, "GET", path)
         except StatusError as e:
             if e.code != 404:
                 raise
             listing = {}
-        for r in listing.get("resources") or []:
-            if not isinstance(r, dict):
-                raise JSONError(f"GET {path}: a resource is not a JSON object: {str(r)[:200]}")
+        for r in field_list(listing, f"GET {path}", "resources"):
             name = str(r.get("name") or "")
             if "/" in name:
                 continue
@@ -369,7 +369,8 @@ class Client:
         metadata.remainingItemCount above 0: the API has more objects. Raises Refused as _mapping() does.
         Raises InvalidValue or KubeError (an unknown kind, no discovery retry) as _mapping() does. Raises
         StatusError if the API refuses the list, Unreachable, WaitTimeout and JSONError as request()
-        does, and JSONError if an item is not an object or remainingItemCount is not a number."""
+        does, and JSONError if the answer has no items list, an item is not an object, or
+        remainingItemCount is not a number."""
         m = self._mapping(deadline, o.api_version, o.kind, retry=False)
         namespace = None if o.all_namespaces else (o.namespace or "default")
         query = {}
@@ -380,14 +381,14 @@ class Client:
         if o.limit:
             query["limit"] = str(o.limit)
         try:
-            listing = self.request(deadline, "GET", self._url(m, namespace), query) or {}
+            listing = self.request(deadline, "GET", self._url(m, namespace), query)
         except (KubeError, Unreachable) as e:
             raise _within(e, f"list {o.kind}") from e
+        if "items" not in listing:
+            raise JSONError(f"list {o.kind}: the answer has no items: {str(listing)[:200]}")
         items: list[JSON] = []
         kind = o.kind
-        for item in listing.get("items") or []:
-            if not isinstance(item, dict):
-                raise JSONError(f"list {o.kind}: an item is not a JSON object: {str(item)[:200]}")
+        for item in field_list(listing, f"list {o.kind}", "items"):
             # As in the dynamic client, set apiVersion and kind of each item from the list.
             item.setdefault("apiVersion", listing.get("apiVersion", o.api_version))
             item.setdefault("kind", kind)
@@ -481,10 +482,7 @@ class Client:
         if path not in NODE_PROXY_PATHS:
             raise InvalidValue(f"{path!r} is not a proxy path of ktest-api: give one of {', '.join(NODE_PROXY_PATHS)}")
         m = self._mapping(deadline, "v1", "Node")
-        found = self.request(deadline, "GET", self._url(m, None, node, path))
-        if found is None:
-            raise JSONError(f"GET {path} of the node {node}: the answer is empty")
-        return found
+        return self.request(deadline, "GET", self._url(m, None, node, path))
 
     def health(self, deadline: Deadline, endpoint: str) -> tuple[bool, str]:
         """Returns the answer of a health endpoint of the API server: GET /<endpoint>?verbose. The bool is
@@ -500,10 +498,12 @@ class Client:
         return healthy, data.decode(errors="replace")
 
     def server_version(self, deadline: Deadline) -> str:
-        """Returns the gitVersion of the API server, or "" if the answer has none. Raises StatusError,
-        Unreachable, WaitTimeout and JSONError as request() does."""
-        info = self.request(deadline, "GET", "/version") or {}
-        return str(info.get("gitVersion") or "")
+        """Returns the gitVersion of the API server. Raises StatusError, Unreachable, WaitTimeout and JSONError
+        as request() does, and JSONError if the answer has no gitVersion (a str that is not empty)."""
+        version = self.request(deadline, "GET", "/version").get("gitVersion")
+        if not isinstance(version, str) or not version:
+            raise JSONError(f"GET /version: the answer has no gitVersion: {str(version)[:100]!r}")
+        return version
 
 
 def has_more(listing: JSON) -> bool:

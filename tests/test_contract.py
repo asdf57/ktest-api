@@ -115,6 +115,8 @@ def fails(stderr: str, rc: int = 1, stdout: str = "") -> Result:
 
 DENIED = fails("Permission denied")
 CRI_NOT_FOUND = fails("rpc error: code = NotFound desc = an error occurred when try to find container")
+# The answer of crictl with no items: crictl prints each list, also an empty one.
+CRI_EMPTY = json.dumps({"items": [], "containers": [], "images": [], "stats": []})
 CLOCK = {"date +%s.%N": ok("1000.0\n"), "cat /proc/uptime": ok("10.0 20.0\n")}
 IP_ADDR = json.dumps([{"ifname": "eth0", "mtu": 1500, "flags": ["UP"], "addr_info": []}])
 NO_IPV4 = json.dumps([{"ifname": "lo", "mtu": 65536, "addr_info": []}])
@@ -572,7 +574,8 @@ CONTRACT: dict[str, Entry] = {
     "Kubernetes.version": Entry(
         "question",
         failure=Case(lambda e: e.p.k8s.version(), {"k8s_version": refused()}, StatusError),
-        static="the version always exists",
+        static="the version always exists: an answer with no gitVersion is JSONError below the fake "
+        "(tests/test_kube.py)",
     ),
     "Kubernetes.get": Entry(
         "question",
@@ -1170,7 +1173,7 @@ CONTRACT: dict[str, Entry] = {
     **{
         f"Cri.{q}": Entry(
             "question",
-            missing=Case(lambda e, q=q: getattr(w1(e).cri, q)(), run({"crictl": ok("{}"), **CLOCK}), []),
+            missing=Case(lambda e, q=q: getattr(w1(e).cri, q)(), run({"crictl": ok(CRI_EMPTY), **CLOCK}), []),
             failure=Case(lambda e, q=q: getattr(w1(e).cri, q)(), run({"crictl": DENIED}), CommandFailed),
             corrupt=Case(lambda e, q=q: getattr(w1(e).cri, q)(), run({"crictl": ok("x"), **CLOCK}), JSONError),
         )

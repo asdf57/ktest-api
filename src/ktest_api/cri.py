@@ -26,8 +26,8 @@ import shlex
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from . import _values
-from ._json import dig, loads_dict
+from . import _stderr, _values
+from ._json import field_dict, field_int, field_list, field_values, loads_dict
 from ._util import Duration, raw_data, seconds
 from .errors import CommandFailed, InvalidValue, JSONError, NotFound
 from .kubernetes import Pod
@@ -188,7 +188,7 @@ class Cri:
         _values.optional_filter(state, "state")
         _values.boolean(raw, "raw")
         boot, out = self._crictl(["pods", "-o", "json"])
-        found = parse_sandboxes(out or "{}", boot, raw)
+        found = parse_sandboxes(out or "", boot, raw)
         return [s for s in found if namespace in (None, s.namespace) and state in (None, s.state)]
 
     def sandbox(self, pod: Pod, raw: bool = False) -> Sandbox | None:
@@ -236,7 +236,7 @@ class Cri:
         _values.optional_filter(state, "state")
         _values.boolean(raw, "raw")
         boot, out = self._crictl(["ps", "-a", "-o", "json"])
-        found = parse_containers(out or "{}", boot, raw)
+        found = parse_containers(out or "", boot, raw)
         return [c for c in found if uid in (None, c.pod_uid) and state in (None, c.state)]
 
     def status(self, container: "Container | str", raw: bool = False) -> ContainerStatus | None:
@@ -296,11 +296,12 @@ class Cri:
         tail gives only the last lines. crictl runs under sudo, with --timestamps: the method puts the
         lines of the two streams in order and removes the times.
 
-        max_bytes: crictl sends at most this many bytes, from the start of the lines that tail selects.
-        The text has at most max_bytes bytes. It is usually shorter, because the bytes of crictl include the
-        time of each line. crictl
-        sends one byte more (--limit-bytes <max_bytes + 1>), so that .truncated tells if the log is longer.
-        .truncated tells only the byte cut: tail is a selection of lines, not a cut.
+        max_bytes: the text has at most this many bytes of the log, from the start of the lines that tail
+        selects. It counts only the text of the log, as k8s.logs() does, not the times of crictl. Thus the
+        method does not give --limit-bytes to crictl (that limit counts the times): crictl sends the current
+        log file, which the kubelet rotates (containerLogMaxSize, 10 MiB by default), and the method cuts the
+        text. .truncated is True if the text of the log is longer than max_bytes. .truncated tells only the
+        byte cut: tail is a selection of lines, not a cut.
 
         Returns:
             The LogText (text "" if the container wrote nothing), or None if the runtime has no container
@@ -319,17 +320,14 @@ class Cri:
         argv = ["crictl", "logs", "--timestamps"]
         if tail is not None:
             argv += ["--tail", str(tail)]
-        if max_bytes is not None:
-            argv += ["--limit-bytes", str(max_bytes + 1)]
         argv.append(cid)
         res = self.node.run(argv, check=False, sudo=True)
         if res.rc == 0:
-            text = merge_logs(res.stdout, res.stderr)
-            if max_bytes is None:
-                return LogText(text, False)
-            truncated = len(res.stdout.encode()) + len(res.stderr.encode()) > max_bytes
-            return LogText(text.encode()[:max_bytes].decode(errors="ignore"), truncated)
-        if _not_found(res.stderr):
+            data = merge_logs(res.stdout, res.stderr).encode()
+            if max_bytes is None or len(data) <= max_bytes:
+                return LogText(data.decode(), False)
+            return LogText(data[:max_bytes].decode(errors="ignore"), True)
+        if _not_found(res):
             return None
         raise CommandFailed(self.node.name, shlex.join(argv), res)
 
@@ -379,7 +377,7 @@ class Cri:
         if res.rc == 0:
             lines, truncated = log_lines([res.stdout, res.stderr], max_bytes)
             return Items(lines, truncated)
-        if _not_found(res.stderr):
+        if _not_found(res):
             return None
         raise CommandFailed(self.node.name, shlex.join(argv), res)
 
@@ -397,7 +395,7 @@ class Cri:
             WaitTimeout: the command does not end in time.
             TypeError: raw is not a bool. Nothing runs."""
         _values.boolean(raw, "raw")
-        return parse_images(self.node.run(["crictl", "images", "-o", "json"], sudo=True).stdout or "{}", raw)
+        return parse_images(self.node.run(["crictl", "images", "-o", "json"], sudo=True).stdout, raw)
 
     def stats(self, raw: bool = False) -> list[ContainerStats]:
         """The resource use of the running containers. A value is None if the runtime does not give it. For
@@ -415,7 +413,7 @@ class Cri:
             WaitTimeout: the command does not end in time.
             TypeError: raw is not a bool. Nothing runs."""
         _values.boolean(raw, "raw")
-        return parse_stats(self.node.run(["crictl", "stats", "-o", "json"], sudo=True).stdout or "{}", raw)
+        return parse_stats(self.node.run(["crictl", "stats", "-o", "json"], sudo=True).stdout, raw)
 
     def stop(self, container: "Container | str", grace: Duration = 10, ignore_not_found: bool = False) -> None:
         """Stop a container. The runtime sends the stop signal. After the `grace` period, the runtime kills the
@@ -541,7 +539,7 @@ class Cri:
         if res.rc == 0:
             return res
         code, stderr = exec_status(res.stderr)
-        if code is None and _not_found(res.stderr):
+        if code is None and _not_found(res):
             raise NotFound(f"{self.node.name}: crictl exec: no container {cid}")
         if code is None:
             raise CommandFailed(self.node.name, cmd, res)
@@ -582,7 +580,7 @@ class Cri:
         WaitTimeout from node.run."""
         res = self.node.run(["crictl", *args], check=False, sudo=True)
         if res.rc != 0:
-            if missing_ok and _not_found(res.stderr):
+            if missing_ok and _not_found(res):
                 return 0.0, None
             raise CommandFailed(self.node.name, shlex.join(["crictl", *args]), res)
         date = self.node.run(["date", "+%s.%N"]).stdout
@@ -602,7 +600,7 @@ class Cri:
         res = self.node.run(["crictl", *args], check=False, sudo=True)
         if res.ok:
             return True
-        if _not_found(res.stderr):
+        if _not_found(res):
             if ignore_not_found:
                 return False
             raise NotFound(f"{self.node.name}: crictl {args[0]}: no ID {args[-1]}: {res.stderr.strip()[:300]}")
@@ -622,25 +620,35 @@ def merge_logs(stdout: str, stderr: str) -> str:
     return "".join(text for _, text in heapq.merge(timed_lines(stdout), timed_lines(stderr), key=lambda line: line[0]))
 
 
+_CRICTL_VERSION = re.compile(r"v?[0-9]+(\.[0-9]+)*")  # the version of `crictl --version`: "1.11.0" or "v1.37.0"
+_VERSION_FIELDS = ("RuntimeName", "RuntimeVersion", "RuntimeApiVersion")  # each crictl version prints them
+
+
 def parse_version(out: str, raw: bool = False) -> RuntimeVersion:
-    """Read the output of `crictl --version`, then the output of `crictl version`.
+    """Read the output of `crictl --version` ("crictl version 1.11.0"), then the output of `crictl version`.
     raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
-        The RuntimeVersion. A missing field is "".
+        The RuntimeVersion. The crictl version starts with "v".
 
     Raises:
-        Nothing."""
+        JSONError: the first line is not "crictl version <version>", or the output has no RuntimeName,
+            RuntimeVersion or RuntimeApiVersion."""
     lines = out.splitlines()
+    first = lines[0].split() if lines else []
+    if len(first) != 3 or first[:2] != ["crictl", "version"] or not _CRICTL_VERSION.fullmatch(first[2]):
+        raise JSONError(f"crictl --version: not 'crictl version <version>': {out[:200]!r}")
     fields = dict(line.split(":", 1) for line in lines[1:] if ":" in line)
     fields = {k.strip(): v.strip() for k, v in fields.items()}
-    crictl = lines[0].rsplit(" ", 1)[-1] if lines else ""
+    missing = [k for k in _VERSION_FIELDS if not fields.get(k)]
+    if missing:
+        raise JSONError(f"crictl version: the output has no {', '.join(missing)}: {out[:200]!r}")
     return RuntimeVersion(
-        crictl=crictl if crictl.startswith("v") else "v" + crictl,
-        runtime_name=fields.get("RuntimeName", ""),
-        runtime_version=fields.get("RuntimeVersion", ""),
-        cri_api_version=fields.get("RuntimeApiVersion", ""),
-        raw=raw_data(raw, {"crictl --version": lines[0] if lines else "", **fields}),
+        crictl=first[2] if first[2].startswith("v") else "v" + first[2],
+        runtime_name=fields["RuntimeName"],
+        runtime_version=fields["RuntimeVersion"],
+        cri_api_version=fields["RuntimeApiVersion"],
+        raw=raw_data(raw, {"crictl --version": lines[0], **fields}),
     )
 
 
@@ -649,25 +657,26 @@ def parse_sandboxes(out: str, boot: float, raw: bool = False) -> list[Sandbox]:
     raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
-        The sandboxes, oldest first. The list is empty if the output has no items.
+        The sandboxes, oldest first. The list is empty if the list "items" of the output is empty.
 
     Raises:
-        JSONError: the output is not a JSON object, or an item has no id."""
+        JSONError: the output has a wrong form: it is not a JSON object, or it has no list "items", or an
+            item has no id, a state that is not a sandbox state, or a field of a wrong type."""
+    what = "crictl pods"
     found = []
-    for item in _items(out, "items", "pods"):
-        meta = item.get("metadata") or {}
+    for item in _items(out, "items", what):
         found.append(
             Sandbox(
-                id=_id(item, "pods"),
-                name=_str(meta, "name"),
-                namespace=_str(meta, "namespace"),
-                pod_uid=_str(meta, "uid"),
-                state=_state(item.get("state"), "SANDBOX_", _SANDBOX_STATES),
-                created=_since(item.get("createdAt"), boot),
-                attempt=_int(meta.get("attempt")),
-                labels=_strings(item.get("labels")),
-                annotations=_strings(item.get("annotations")),
-                runtime_handler=handler if isinstance(handler := item.get("runtimeHandler"), str) else None,
+                id=_id(item, what),
+                name=_str(item, what, "metadata", "name"),
+                namespace=_str(item, what, "metadata", "namespace"),
+                pod_uid=_str(item, what, "metadata", "uid"),
+                state=_state(item.get("state"), "SANDBOX_", _SANDBOX_STATES, what),
+                created=_since(item.get("createdAt"), boot, what),
+                attempt=field_int(field_dict(item, what, "metadata").get("attempt"), what, "metadata.attempt"),
+                labels=_strings(item, what, "labels"),
+                annotations=_strings(item, what, "annotations"),
+                runtime_handler=_optional_str(item, what, "runtimeHandler"),
                 raw=raw_data(raw, item),
             )
         )
@@ -679,28 +688,30 @@ def parse_containers(out: str, boot: float, raw: bool = False) -> list[Container
     raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
-        The containers, oldest first. The list is empty if the output has no items.
+        The containers, oldest first. The list is empty if the list "containers" of the output is empty.
 
     Raises:
-        JSONError: the output is not a JSON object, or an item has no id."""
+        JSONError: the output has a wrong form: it is not a JSON object, or it has no list "containers",
+            or an item has no id, a state that is not a container state, or a field of a wrong type."""
+    what = "crictl ps"
     found = []
-    for item in _items(out, "containers", "ps"):
-        labels = _strings(item.get("labels"))
+    for item in _items(out, "containers", what):
+        labels = _strings(item, what, "labels")
         found.append(
             Container(
-                id=_id(item, "ps"),
-                name=_str(item, "metadata", "name"),
-                sandbox_id=_str(item, "podSandboxId"),
+                id=_id(item, what),
+                name=_str(item, what, "metadata", "name"),
+                sandbox_id=_str(item, what, "podSandboxId"),
                 pod_name=labels.get("io.kubernetes.pod.name", ""),
                 pod_namespace=labels.get("io.kubernetes.pod.namespace", ""),
                 pod_uid=labels.get("io.kubernetes.pod.uid", ""),
-                image=_str(item, "image", "image"),
-                image_ref=_str(item, "imageRef"),
-                state=_state(item.get("state"), "CONTAINER_", _CONTAINER_STATES),
-                created=_since(item.get("createdAt"), boot),
-                attempt=_int(dig(item, "metadata", "attempt")),
+                image=_str(item, what, "image", "image"),
+                image_ref=_str(item, what, "imageRef"),
+                state=_state(item.get("state"), "CONTAINER_", _CONTAINER_STATES, what),
+                created=_since(item.get("createdAt"), boot, what),
+                attempt=field_int(field_dict(item, what, "metadata").get("attempt"), what, "metadata.attempt"),
                 labels=labels,
-                annotations=_strings(item.get("annotations")),
+                annotations=_strings(item, what, "annotations"),
                 raw=raw_data(raw, item),
             )
         )
@@ -712,21 +723,25 @@ def parse_inspect(out: str, sandbox: bool, raw: bool = False) -> Inspect:
     raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
-        The Inspect. .pid is None if info.pid is not a positive number.
+        The Inspect. .pid is None if info has no pid, or the pid is 0 (no process).
 
     Raises:
-        JSONError: the output is not a JSON object, or the status has no id."""
-    data = loads_dict(out, "crictl inspect")
-    st = data.get("status") or {}
-    pid = dig(data, "info", "pid")
+        JSONError: the output is not a JSON object, the status has no id or a state of a wrong form, or
+            info.pid is not a whole number."""
+    what = "crictl inspectp" if sandbox else "crictl inspect"
+    data = loads_dict(out, what)
+    st = field_dict(data, what, "status")
+    pid = field_dict(data, what, "info").get("pid")
+    if pid is not None and (not isinstance(pid, int) or isinstance(pid, bool)):
+        raise JSONError(f"{what}: info.pid is not a whole number: {str(pid)[:100]!r}")
     if sandbox:
-        state = _state(st.get("state"), "SANDBOX_", _SANDBOX_STATES)
+        state = _state(st.get("state"), "SANDBOX_", _SANDBOX_STATES, what)
     else:
-        state = _state(st.get("state"), "CONTAINER_", _CONTAINER_STATES)
+        state = _state(st.get("state"), "CONTAINER_", _CONTAINER_STATES, what)
     return Inspect(
-        id=_id(st, "inspect"),
+        id=_id(st, what),
         state=state,
-        pid=pid if isinstance(pid, int) and pid > 0 else None,
+        pid=pid if pid is not None and pid > 0 else None,
         raw=raw_data(raw, data),
     )
 
@@ -739,18 +754,20 @@ def parse_status(out: str, boot: float, raw: bool = False) -> ContainerStatus:
         The ContainerStatus. A time that is not set is None.
 
     Raises:
-        JSONError: the output is not a JSON object, or the status has no id."""
-    data = loads_dict(out, "crictl inspect")
-    st = data.get("status") or {}
+        JSONError: the output is not a JSON object, or the status has no id, a state of a wrong form, or a
+            field of a wrong type (for example a time that is not a time)."""
+    what = "crictl inspect"
+    data = loads_dict(out, what)
+    st = field_dict(data, what, "status")
     return ContainerStatus(
-        id=_id(st, "inspect"),
-        state=_state(st.get("state"), "CONTAINER_", _CONTAINER_STATES),
-        exit_code=_int(st.get("exitCode")),
-        reason=_str(st, "reason"),
-        message=_str(st, "message"),
-        created=_since_or_none(st.get("createdAt"), boot),
-        started=_since_or_none(st.get("startedAt"), boot),
-        finished=_since_or_none(st.get("finishedAt"), boot),
+        id=_id(st, what),
+        state=_state(st.get("state"), "CONTAINER_", _CONTAINER_STATES, what),
+        exit_code=field_int(st.get("exitCode"), what, "status.exitCode"),
+        reason=_str(st, what, "reason"),
+        message=_str(st, what, "message"),
+        created=_since_or_none(st.get("createdAt"), boot, what),
+        started=_since_or_none(st.get("startedAt"), boot, what),
+        finished=_since_or_none(st.get("finishedAt"), boot, what),
         raw=raw_data(raw, data),
     )
 
@@ -760,20 +777,22 @@ def parse_images(out: str, raw: bool = False) -> list[Image]:
     raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
-        The images. The list is empty if the output has no items.
+        The images. The list is empty if the list "images" of the output is empty.
 
     Raises:
-        JSONError: the output is not a JSON object, or an item has no id."""
+        JSONError: the output has a wrong form: it is not a JSON object, or it has no list "images", or an
+            item has no id or a field of a wrong type."""
+    what = "crictl images"
     return [
         Image(
-            id=_id(item, "images"),
-            tags=[str(t) for t in item.get("repoTags") or []],
-            digests=[str(d) for d in item.get("repoDigests") or []],
-            size=_int(item.get("size")),
-            pinned=_bool_or_none(item.get("pinned")),
+            id=_id(item, what),
+            tags=[str(t) for t in field_values(item, what, "repoTags")],
+            digests=[str(d) for d in field_values(item, what, "repoDigests")],
+            size=field_int(item.get("size"), what, "size"),
+            pinned=_optional_bool(item, what, "pinned"),
             raw=raw_data(raw, item),
         )
-        for item in _items(out, "images", "images")
+        for item in _items(out, "images", what)
     ]
 
 
@@ -782,19 +801,21 @@ def parse_stats(out: str, raw: bool = False) -> list[ContainerStats]:
     raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
-        One ContainerStats for each item. The list is empty if the output has no items.
+        One ContainerStats for each item. The list is empty if the list "stats" of the output is empty.
 
     Raises:
-        JSONError: the output is not a JSON object, or an item has no attributes.id."""
+        JSONError: the output has a wrong form: it is not a JSON object, or it has no list "stats", or an
+            item has no attributes.id or a value that is not a whole number."""
+    what = "crictl stats"
     return [
         ContainerStats(
-            container_id=_id(item.get("attributes") or {}, "stats"),
-            cpu_ns=_value(item.get("cpu"), "usageCoreNanoSeconds"),
-            memory_bytes=_value(item.get("memory"), "workingSetBytes"),
-            writable_layer_bytes=_value(item.get("writableLayer"), "usedBytes"),
+            container_id=_id(field_dict(item, what, "attributes"), what),
+            cpu_ns=_value(item, what, "cpu", "usageCoreNanoSeconds"),
+            memory_bytes=_value(item, what, "memory", "workingSetBytes"),
+            writable_layer_bytes=_value(item, what, "writableLayer", "usedBytes"),
             raw=raw_data(raw, item),
         )
-        for item in _items(out, "stats", "stats")
+        for item in _items(out, "stats", what)
     ]
 
 
@@ -828,9 +849,13 @@ def _grace(value: Duration) -> str:
     return str(int(found))
 
 
-def _bool_or_none(value: Any) -> bool | None:
-    """Returns the value if it is a bool, or None. Raises nothing."""
-    return value if isinstance(value, bool) else None
+def _optional_bool(item: dict[str, Any], what: str, key: str) -> bool | None:
+    """Returns the bool at key of an item, or None if this crictl version does not print it. Raises JSONError
+    if the value is not a bool."""
+    value = item.get(key)
+    if value is not None and not isinstance(value, bool):
+        raise JSONError(f"{what}: {key} is not a bool: {str(value)[:100]!r}")
+    return value
 
 
 def _cid(item: "Container | Sandbox | str", what: str) -> str:
@@ -844,88 +869,95 @@ def _cid(item: "Container | Sandbox | str", what: str) -> str:
     return _values.runtime_id(item)
 
 
-def _not_found(text: str) -> bool:
-    """Find the gRPC code NotFound in a crictl message. Each version from v1.11 uses it for a missing ID.
-    Returns True if the text has "code = NotFound". It is a text match. Raises nothing."""
-    return "code = NotFound" in text
+def _not_found(res: "Result") -> bool:
+    """Tell if crictl failed with the gRPC code NotFound: each version from v1.11 uses it for a missing ID.
+    Returns True if it did. Raises nothing."""
+    return _stderr.says(res.rc, res.stderr, _stderr.CRI_NOT_FOUND)
 
 
-def _since_or_none(value: Any, boot: float) -> float | None:
-    """Change a CRI time to seconds since the boot. Returns None if the time is not set or has a wrong form.
-    Raises nothing."""
-    epoch = _epoch(value)
+def _since_or_none(value: Any, boot: float, what: str) -> float | None:
+    """Change a CRI time to seconds since the boot. Returns None if the time is not set. Raises JSONError if
+    the time has a wrong form."""
+    epoch = _epoch(value, what)
     return round(epoch - boot, 3) if epoch is not None else None
 
 
-def _value(stats: Any, key: str) -> int | None:
-    """Read a UInt64Value of the CRI stats, for example {"key": {"value": "123"}}. Returns None if the runtime does not
-    give it. A value that is not a number gives 0. Raises nothing."""
-    if not isinstance(stats, dict) or not isinstance(stats.get(key), dict):
-        return None
-    inner = stats[key]
-    return _int(inner.get("value")) if isinstance(inner, dict) and "value" in inner else None
+def _value(item: dict[str, Any], what: str, *path: str) -> int | None:
+    """Read a UInt64Value of the CRI stats, for example {"cpu": {"usageCoreNanoSeconds": {"value": "123"}}}.
+    Returns None if the runtime does not give it. Raises JSONError if a part of the path is not an object, or
+    the value is not a whole number."""
+    inner = field_dict(item, what, *path)
+    return field_int(inner["value"], what, ".".join(path)) if "value" in inner else None
 
 
-def _items(out: str, key: str, command: str) -> list[dict[str, Any]]:
-    """Returns the objects of the list `key` in the JSON output. A missing list gives []. Raises JSONError
-    if the output is not a JSON object."""
-    data = loads_dict(out, f"crictl {command}")
-    return [item for item in data.get(key) or [] if isinstance(item, dict)]
+def _items(out: str, key: str, what: str) -> list[dict[str, Any]]:
+    """Returns the objects of the list `key` in the JSON output. crictl prints each field, also an empty list
+    ("items": []). Thus a missing list is a wrong form. Raises JSONError if the output is not a JSON object,
+    has no list `key`, or an item is not an object."""
+    data = loads_dict(out, what)
+    if key not in data:
+        raise JSONError(f"{what}: the output has no {key}: {out[:200]!r}")
+    return field_list(data, what, key)
 
 
-def _id(raw: dict[str, Any], command: str) -> str:
-    """Returns the id of an item. Raises JSONError if the id is missing or empty."""
-    value = _str(raw, "id")
+def _id(raw: dict[str, Any], what: str) -> str:
+    """Returns the id of an item. Raises JSONError if the id is missing, empty or not a str."""
+    value = _str(raw, what, "id")
     if not value:
-        raise JSONError(f"crictl {command}: an item has no id: {json.dumps(raw)[:300]}")
+        raise JSONError(f"{what}: an item has no id: {json.dumps(raw)[:300]}")
     return value
 
 
-def _str(raw: Any, *path: str) -> str:
-    """Returns the string at the path, or "" if it is missing or not a string. Raises nothing."""
-    value = dig(raw, *path)
-    return value if isinstance(value, str) else ""
+def _str(raw: dict[str, Any], what: str, *path: str) -> str:
+    """Returns the str at the path of keys, or "" if a part is missing or null. Raises JSONError if a part of
+    the path is not an object, or the value is not a str."""
+    value = field_dict(raw, what, *path[:-1]).get(path[-1])
+    if value is not None and not isinstance(value, str):
+        raise JSONError(f"{what}: {'.'.join(path)} is not a str: {str(value)[:100]!r}")
+    return value or ""
 
 
-def _state(value: Any, prefix: str, numbers: dict[int, str]) -> str:
+def _optional_str(raw: dict[str, Any], what: str, key: str) -> str | None:
+    """Returns the str at key, or None if this crictl version does not print it. Raises JSONError if the value
+    is not a str."""
+    value = raw.get(key)
+    return None if value is None else _str(raw, what, key)
+
+
+def _state(value: Any, prefix: str, numbers: dict[int, str], what: str) -> str:
     """Change a CRI state to a short name. "CONTAINER_RUNNING", "RUNNING" and 1 all give "running". Returns
-    the name. An unknown number or a missing value gives "unknown". Raises nothing."""
-    if isinstance(value, int):
-        return numbers.get(value, "unknown")
-    return str(value or "unknown").removeprefix(prefix).lower()
+    the name. Raises JSONError if the value is not a state of `numbers`: a missing state, an unknown number
+    or an unknown name."""
+    if isinstance(value, int) and not isinstance(value, bool) and value in numbers:
+        return numbers[value]
+    name = str(value).removeprefix(prefix).lower() if isinstance(value, str) else ""
+    if name in numbers.values():
+        return name
+    raise JSONError(f"{what}: {str(value)[:100]!r} is not a state of {prefix.lower()[:-1]}")
 
 
-def _int(value: Any) -> int:
-    """Read an int64 of the CRI. The JSON has a string or a number. Returns the int, or 0 if the value is
-    missing or not a number. Raises nothing."""
-    try:
-        return int(value) if isinstance(value, (int, str)) else 0
-    except ValueError:
-        return 0
-
-
-def _epoch(value: Any) -> float | None:
+def _epoch(value: Any, what: str) -> float | None:
     """Change a CRI time to seconds since 1970.
 
     The lists give nanoseconds since 1970, as a string or a number. inspect gives RFC 3339 text. Returns None if the
-    time is not set or has a wrong form. A time that is not set is 0, 1970-01-01 or 0001-01-01. Raises
-    nothing."""
+    time is not set: missing, 0, 1970-01-01 or 0001-01-01. Raises JSONError if the time has a wrong form."""
     if isinstance(value, str) and not value.isdigit():
         try:
             epoch = datetime.datetime.fromisoformat(value).timestamp()
-        except ValueError:
-            return None
+        except ValueError as e:
+            raise JSONError(f"{what}: not a time: {value[:100]!r}") from e
     else:
-        epoch = _int(value) / 1e9
+        epoch = field_int(value, what, "a time") / 1e9
     return epoch if epoch > 0 else None
 
 
-def _since(value: Any, boot: float) -> float:
+def _since(value: Any, boot: float, what: str) -> float:
     """Change a CRI time to seconds since the boot. Returns the seconds. A time that is not set gives
-    -boot. Raises nothing."""
-    return round((_epoch(value) or 0.0) - boot, 3)
+    -boot. Raises JSONError if the time has a wrong form."""
+    return round((_epoch(value, what) or 0.0) - boot, 3)
 
 
-def _strings(value: Any) -> dict[str, str]:
-    """Returns a dict as a dict of strings, or {} if the value is not a dict. Raises nothing."""
-    return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}
+def _strings(raw: dict[str, Any], what: str, key: str) -> dict[str, str]:
+    """Returns the object at key as a dict of strings, or {} if it is missing or null. Raises JSONError if it
+    is not an object."""
+    return {str(k): str(v) for k, v in field_dict(raw, what, key).items()}

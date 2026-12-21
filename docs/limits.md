@@ -46,6 +46,13 @@ One exception:
 - The last line is complete.
 - Thus the lines can have some bytes more than `n`.
 
+`max_bytes` of a text log counts only the text of the log:
+
+- `k8s.logs()` and `node.cri.logs()` count the same bytes.
+- The limit of crictl (`--limit-bytes`) counts the times of the lines too.
+  Thus `node.cri.logs()` reads the current log file (the kubelet rotates it) and cuts the text itself.
+- `k8s.log_lines()` and `node.cri.log_lines()` count the bytes with the time of each line.
+
 ### Limits: what each call can do
 
 The consumer gives one `Limits` object when it builds the client: `Platform(limits=Limits(...))`.
@@ -104,7 +111,7 @@ Why:
 | Call | Result | `truncated` is `True` if |
 |------|--------|--------------------------|
 | `k8s.list()`, `pods()`, `running_pods()`, `nodes()`, `workloads()`, `events()` | `Items` | `limit` cut the list: the API has more objects |
-| `k8s.logs()`, `node.cri.logs()` | `LogText` | the log is longer than `max_bytes` |
+| `k8s.logs()`, `node.cri.logs()` | `LogText` | the text of the log is longer than `max_bytes` (the bytes do not include the times of crictl) |
 | `k8s.log_lines()`, `node.cri.log_lines()` | `Items[LogLine]` | the log is longer than `max_bytes` (the bytes include the time of each line) |
 | `node.file()` | `FileContent` | the file is longer than `max_bytes` |
 | `Shields.shields()`, `Shields.pods()` | `Items` | `limit` cut the list: the API has more objects |

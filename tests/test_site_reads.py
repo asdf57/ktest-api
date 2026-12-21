@@ -338,13 +338,13 @@ class ContainerLogTest(SDKTestCase):
         sent = [(c["cmd"], c["sudo"]) for m, c in self.calls if m == "exec"]
         self.assertEqual(sent, [(["crictl", "logs", "--timestamps", "--tail", "5", "c1"], True)])
 
-    def test_max_bytes_goes_to_crictl(self) -> None:
-        self.answer("exec", ok(self.LINES))
+    def test_max_bytes_counts_only_the_text_of_the_log(self) -> None:
+        self.answer("exec", ok(self.LINES))  # 8 bytes of text, 70 bytes with the times of crictl
         node = self.node_named("w1")
-        self.assertEqual(node.cri.logs("c1", max_bytes=40), LogText("one\ntwo\n", True))  # crictl sent more than 40
-        self.assertEqual(self.calls[-1][1]["cmd"][3:5], ["--limit-bytes", "41"])
-        self.assertEqual(node.cri.logs("c1", max_bytes=200), LogText("one\ntwo\n", False))
-        self.assertEqual(self.calls[-1][1]["cmd"][3:5], ["--limit-bytes", "201"])
+        self.assertEqual(node.cri.logs("c1", max_bytes=40), LogText("one\ntwo\n", False))
+        self.assertEqual(node.cri.logs("c1", max_bytes=8), LogText("one\ntwo\n", False))
+        self.assertEqual(node.cri.logs("c1", max_bytes=7), LogText("one\ntwo", True))
+        self.assertEqual(self.calls[-1][1]["cmd"], ["crictl", "logs", "--timestamps", "c1"])  # no --limit-bytes
 
     def test_a_cut_text_has_at_most_max_bytes(self) -> None:
         self.answer("exec", ok("warning of crictl without a time\n"))

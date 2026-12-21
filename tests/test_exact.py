@@ -59,6 +59,8 @@ def _internal_answer(cmd: Any, **_: object) -> Result:
     """The answer of the node for the internal commands of the methods."""
     if cmd[:2] == ["cat", "--"]:
         return Result(0, STAT, "", 0.0)
+    if cmd[:2] == ["crictl", "version"]:
+        return Result(0, "RuntimeName: containerd\nRuntimeVersion: v2.3.4\nRuntimeApiVersion: v1\n", "", 0.0)
     return Result(0, INTERNAL.get(cmd[0], ""), "", 0.0)
 
 

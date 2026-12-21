@@ -1,9 +1,11 @@
 """Tests for node.cri. The tests read recorded crictl output of v1.11 to v1.37, on containerd 1.7 and 2.3."""
 
+import json
 import pathlib
 import unittest
+from collections.abc import Callable
 
-from ktest_api import Error, Pod
+from ktest_api import Error, JSONError, Pod
 from ktest_api.cri import (
     exec_status,
     merge_logs,
@@ -164,7 +166,7 @@ class TestEncodings(unittest.TestCase):
         self.assertEqual(Pod.from_raw({"status": {"phase": "Pending"}}).ips, [])  # no IP yet
 
     def test_an_empty_list(self) -> None:
-        self.assertEqual(parse_sandboxes("{}", 0.0), [])
+        self.assertEqual(parse_sandboxes('{"items": []}', 0.0), [])
         self.assertEqual(parse_containers('{"containers": null}', 0.0), [])
 
     def test_output_that_is_not_json_raises(self) -> None:
@@ -178,3 +180,62 @@ class TestEncodings(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _one(key: str, **fields: object) -> str:
+    """A crictl list output with one item: a valid item with the fields changed."""
+    item: dict[str, object] = {"id": "a", "state": 1, "createdAt": "1797206804235968330", "metadata": {}, **fields}
+    return json.dumps({key: [item]})
+
+
+# Output of a wrong form for each parser. Each one raises JSONError. The old parsers gave [], 0, "", None,
+# "unknown" or "vgarbage" for it.
+WRONG_FORM: list[tuple[str, Callable[[], object]]] = [
+    ("pods empty", lambda: parse_sandboxes("", 0.0)),
+    ("pods {}", lambda: parse_sandboxes("{}", 0.0)),
+    ("pods no items", lambda: parse_sandboxes('{"foo": 1}', 0.0)),
+    ("pods item str", lambda: parse_sandboxes('{"items": ["x"]}', 0.0)),
+    ("pods attempt", lambda: parse_sandboxes(_one("items", metadata={"attempt": "abc"}), 0.0)),
+    ("pods state None", lambda: parse_sandboxes(_one("items", state=None), 0.0)),
+    ("pods state 7", lambda: parse_sandboxes(_one("items", state=7), 0.0)),
+    ("pods created", lambda: parse_sandboxes(_one("items", createdAt="yesterday"), 0.0)),
+    ("pods name", lambda: parse_sandboxes(_one("items", metadata={"name": 5}), 0.0)),
+    ("pods labels", lambda: parse_sandboxes(_one("items", labels="a=b"), 0.0)),
+    ("pods handler", lambda: parse_sandboxes(_one("items", runtimeHandler=5), 0.0)),
+    ("ps {}", lambda: parse_containers("{}", 0.0)),
+    ("ps state", lambda: parse_containers(_one("containers", state="CONTAINER_BROKEN"), 0.0)),
+    ("ps image", lambda: parse_containers(_one("containers", image="nginx"), 0.0)),
+    ("images {}", lambda: parse_images("{}")),
+    ("images size", lambda: parse_images(_one("images", size="big"))),
+    ("images pinned", lambda: parse_images(_one("images", pinned="yes"))),
+    ("images tags", lambda: parse_images(_one("images", repoTags="nginx"))),
+    ("stats {}", lambda: parse_stats("{}")),
+    (
+        "stats value",
+        lambda: parse_stats(_one("stats", attributes={"id": "a"}, cpu={"usageCoreNanoSeconds": {"value": "x"}})),
+    ),
+    ("stats no id", lambda: parse_stats(_one("stats", attributes=None))),
+    ("inspect exit code", lambda: parse_status('{"status": {"id": "a", "state": 2, "exitCode": "x"}}', 0.0)),
+    ("inspect time", lambda: parse_status('{"status": {"id": "a", "state": 2, "startedAt": "garbage"}}', 0.0)),
+    ("inspect state", lambda: parse_status('{"status": {"id": "a"}}', 0.0)),
+    ("inspect message", lambda: parse_status('{"status": {"id": "a", "state": 2, "message": 5}}', 0.0)),
+    ("inspect pid", lambda: parse_inspect('{"status": {"id": "a", "state": 1}, "info": {"pid": "42"}}', False)),
+    ("inspect status", lambda: parse_inspect('{"status": "x"}', False)),
+    ("version garbage", lambda: parse_version("garbage")),
+    ("version empty", lambda: parse_version("")),
+    ("version fields", lambda: parse_version("crictl version v1.37.0\n")),
+]
+
+
+class TestWrongForm(unittest.TestCase):
+    def test_output_of_a_wrong_form_raises_json_error(self) -> None:
+        for name, call in WRONG_FORM:
+            with self.subTest(name), self.assertRaises(JSONError):
+                call()
+
+    def test_real_empty_answers(self) -> None:
+        self.assertEqual(parse_images('{"images": []}'), [])
+        self.assertEqual(parse_stats('{"stats": null}'), [])
+        unset = parse_status('{"status": {"id": "a", "state": 0, "finishedAt": "0001-01-01T00:00:00Z"}}', 0.0)
+        self.assertEqual((unset.state, unset.finished, unset.exit_code), ("created", None, 0))
+        self.assertIsNone(parse_inspect('{"status": {"id": "a", "state": 2}, "info": {"pid": 0}}', False).pid)

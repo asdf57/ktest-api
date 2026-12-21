@@ -9,7 +9,7 @@ from _fake import SDKTestCase
 
 from ktest_api import Items, JSONError, KubeNotFound, Limits, StatusError, Unreachable, WaitTimeout
 from ktest_api._inventory import Node as SiteNode
-from ktest_api._kube import Client, Ref, _Mapping, _status_error, has_more, pod_state
+from ktest_api._kube import Client, ListOptions, Ref, _Mapping, _status_error, has_more, pod_state
 from ktest_api._proc import Deadline
 
 REF = Ref("v1", "Pod", "x", "n")
@@ -114,3 +114,38 @@ def test_health_takes_each_2xx_code_as_healthy() -> None:
     for code in (301, 403, 503):
         with mock.patch.object(Client, "_send", return_value=(code, b"")), pytest.raises(StatusError):
             c.health(Deadline(), "readyz")
+
+
+@pytest.mark.parametrize(
+    ("call", "body"),
+    [
+        (lambda c: c.get(Deadline(), REF), b""),  # the old code returned None: "not there"
+        (lambda c: c.list(Deadline(), ListOptions("v1", "Pod")), b""),
+        (lambda c: c.list(Deadline(), ListOptions("v1", "Pod")), b"{}"),  # the old code returned []
+        (lambda c: c.list(Deadline(), ListOptions("v1", "Pod")), b'{"items": "x"}'),
+        (lambda c: c.server_version(Deadline()), b"{}"),  # the old code returned ""
+        (lambda c: c.server_version(Deadline()), b'{"gitVersion": 5}'),
+        (lambda c: c.server_version(Deadline()), b""),
+        (lambda c: c.node_proxy(Deadline(), "w1", "proxy/configz"), b""),
+    ],
+)
+def test_an_answer_of_a_wrong_form_is_json_error(call: Any, body: bytes) -> None:
+    c = client()
+    with (
+        mock.patch.object(Client, "_mapping", return_value=PODS),
+        mock.patch.object(Client, "request_bytes", return_value=body),
+        pytest.raises(JSONError),
+    ):
+        call(c)
+
+
+@pytest.mark.parametrize("body", [b'{"items": []}', b'{"items": null}'])
+def test_an_empty_list_is_an_answer(body: bytes) -> None:
+    c = client()
+    with (
+        mock.patch.object(Client, "_mapping", return_value=PODS),
+        mock.patch.object(Client, "request_bytes", return_value=body),
+    ):
+        found = c.list(Deadline(), ListOptions("v1", "Pod"))
+        assert isinstance(found, Items)
+        assert not found

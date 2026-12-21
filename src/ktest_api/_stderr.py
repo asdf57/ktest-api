@@ -47,6 +47,9 @@ JOURNAL_NOTES = _phrases(
     "no persistent journal",
     "boot offset has no effect",
 )
+# crictl: the runtime has no container or sandbox with the ID (the gRPC code NotFound). Each crictl version from
+# v1.11 writes it.
+CRI_NOT_FOUND = _phrases("code = NotFound")
 # A line of df for one mount that it cannot read, for example "df: /run/user/1000/doc: Operation not permitted".
 DF_MOUNT_ERROR = re.compile(r"^df: .+: [^:]+$")
 # The mstconfig errors for a name that the card does not have: a setting, or an item of an array.
