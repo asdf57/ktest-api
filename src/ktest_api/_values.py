@@ -3,7 +3,8 @@ before it runs a command. A bad value raises InvalidValue, and the node gets not
 
 import ipaddress
 import re
-from typing import Literal, cast, get_args
+from collections.abc import Mapping
+from typing import Any, Literal, cast, get_args
 
 from .errors import InvalidValue
 
@@ -73,6 +74,59 @@ def boolean(value: object, what: str) -> bool:
     if not isinstance(value, bool):
         raise TypeError(f"{what} must be a bool, not {type(value).__name__}")
     return value
+
+
+def function[F](value: F, what: str) -> F:
+    """Returns the value if it can be called (a function, a lambda or a method). `what` names the value in the
+    message. Raises TypeError if not."""
+    if not callable(value):
+        raise TypeError(f"{what} must be a function, not {type(value).__name__}")
+    return value
+
+
+def count(value: object, what: str, minimum: int = 1) -> int:
+    """Returns a count or a size of the caller: an int of at least `minimum`. A bool is not a number here.
+    `what` names the value in the message. Raises TypeError if the value is not an int, and InvalidValue if it
+    is less than `minimum`."""
+    number = integer(value, what)
+    if number < minimum:
+        raise InvalidValue(f"{what} {number}: give {minimum} or more")
+    return number
+
+
+def optional_count(value: object, what: str, minimum: int = 1) -> int | None:
+    """Returns None for None, else count(value, what, minimum). Raises TypeError and InvalidValue as count()."""
+    return None if value is None else count(value, what, minimum)
+
+
+def optional_filter(value: object, what: str) -> str | None:
+    """Returns an optional filter of the caller: None (no filter) or a str that is not empty. "" is not "no
+    filter": a call must never drop a filter without a sign. `what` names the value in the message. Raises
+    TypeError if the value is not a str or None, and InvalidValue if it is ""."""
+    found = optional_text(value, what)
+    if found == "":
+        raise InvalidValue(f'{what} is "": give a value, or None for no filter')
+    return found
+
+
+def mapping(value: object, what: str) -> Mapping[Any, Any]:
+    """Returns the value if it is a Mapping (for example a dict). `what` names the value in the message. Raises
+    TypeError if not: a str such as "a=b" is not a mapping."""
+    if not isinstance(value, Mapping):
+        raise TypeError(f"{what} must be a mapping, not {type(value).__name__}")
+    return value
+
+
+def label_map(value: object, what: str, removable: bool = False) -> dict[str, str | None]:
+    """Returns a Mapping of str keys and str values as a new dict. removable=True: a value can also be None
+    (remove the key). `what` names the value in the message. Raises TypeError if the value is not a Mapping,
+    a key is not a str, or a value is not a str (or None with removable=True)."""
+    found: dict[str, str | None] = {}
+    for key, item in mapping(value, what).items():
+        found[text(key, f"a key of {what}")] = (
+            optional_text(item, f"a value of {what}") if removable else text(item, f"a value of {what}")
+        )
+    return found
 
 
 def instance[T](value: object, cls: type[T], what: str) -> T:

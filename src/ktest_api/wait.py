@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from . import _values
 from ._kube import count_states, format_counts, pod_states
-from ._util import PROGRESS_EVERY, Duration, name_of, progress_line, seconds
-from .errors import InvalidValue, JSONError, KubeError, Unreachable, WaitTimeout
+from ._util import PROGRESS_EVERY, Duration, name_of, node_selector, progress_line, seconds
+from .errors import JSONError, KubeError, Unreachable, WaitTimeout
 from .kubernetes import K8sNode, Pod
 from .result import WaitResult
 
@@ -60,11 +60,13 @@ class Wait:
 
         Raises:
             WaitTimeout: the time runs out (check=True).
-            InvalidValue: `timeout` is not a duration, or the node name has a wrong form.
-            TypeError: the node is not a Node or a str, or boot_id is not a str or None.
+            InvalidValue: `timeout` is not a duration, or the node name is not a DNS subdomain.
+            TypeError: the node is not a Node or a str, boot_id is not a str or None, `timeout` is not a str
+                or a number, or check is not a bool.
             Refused: Limits.kinds does not have the kind Node. The wait stops at once."""
-        name, limit = name_of(node), seconds(timeout)
+        name, limit = _values.node_name(name_of(node)), seconds(timeout)
         _values.optional_text(boot_id, "boot_id")
+        _values.boolean(check, "check")
         start = reported = time.monotonic()
         while True:
             status = "the API does not answer"
@@ -106,10 +108,16 @@ class Wait:
 
         Raises:
             WaitTimeout: the time runs out (check=True).
-            InvalidValue: `timeout` or `interval` is not a duration, or the namespace has a wrong form.
-            TypeError: the node is not a Node or a str.
+            InvalidValue: `timeout` or `interval` is not a duration, the namespace has a wrong form, or the node
+                name is not a DNS subdomain.
+            TypeError: the node is not a Node or a str, the namespace is not a str, `timeout` or `interval`
+                is not a str or a number, or check is not a bool.
             Refused: Limits.kinds does not have the kind Pod. The wait stops at once."""
-        name, limit, step = name_of(node), seconds(timeout), seconds(interval)
+        name, fields = name_of(node), node_selector(node)
+        limit, step = seconds(timeout), seconds(interval)
+        _values.boolean(check, "check")
+        if namespace is not None:
+            _values.namespace(namespace)
         start = reported = time.monotonic()
         while True:
             state: dict[str, Any] = {}
@@ -120,7 +128,7 @@ class Wait:
                         "Pod",
                         namespace=namespace,
                         all_namespaces=namespace is None,
-                        field_selector=f"spec.nodeName={name}",
+                        field_selector=fields,
                     )
                 )
             except API_DOWN as e:
@@ -171,14 +179,15 @@ class Wait:
         Raises:
             WaitTimeout: the time runs out (check=True).
             InvalidValue: min_count is less than 0, `timeout` or `interval` is not a duration, the namespace
-                or the node name has a wrong form, the label selector has a lone surrogate, or `name` is not
-                a valid regexp.
-            TypeError: the node is not a Node or a str, or the namespace, the label selector or `name` is not
-                a str.
+                or the node name has a wrong form, the label selector has a lone surrogate, `name` is not
+                a valid regexp, or the node, the label selector or `name` is "".
+            TypeError: the node is not a Node or a str, the namespace, the label selector or `name` is not
+                a str, min_count is not an int, `timeout` or `interval` is not a str or a number, or check is
+                not a bool.
             Refused: Limits.kinds does not have the kind Pod. The wait stops at once."""
-        if min_count < 0:
-            raise InvalidValue(f"min_count {min_count}: give 0 or more")
+        _values.count(min_count, "min_count", minimum=0)
         limit, step = seconds(timeout), seconds(interval)
+        _values.boolean(check, "check")
         what = _pods_ready_what(namespace, label_selector, node, name)
         start = reported = time.monotonic()
         while True:
@@ -228,10 +237,10 @@ class Wait:
 
         Raises:
             WaitTimeout: the time runs out.
-            InvalidValue: `timeout` or `interval` is not a duration, or the node name has a wrong form.
+            InvalidValue: `timeout` or `interval` is not a duration, or the node name is not a DNS subdomain.
             TypeError: the node is not a Node or a str, or old_boot_id is not a str.
             Refused: Limits.kinds does not have the kind Node. The wait stops at once."""
-        name = name_of(node)
+        name = _values.node_name(name_of(node))
         _values.text(old_boot_id, "old_boot_id")
         return (
             self.until(
@@ -307,8 +316,17 @@ class Wait:
             WaitTimeout: the time runs out (check=True). Its result has ok False, the elapsed seconds and
                 the state None.
             InvalidValue: `timeout`, `interval` or `report_every` is not a duration, or it is negative.
-            TypeError: `timeout`, `interval` or `report_every` is not a str, an int or a float."""
+            TypeError: `timeout`, `interval` or `report_every` is not a str, an int or a float, fn is not a
+                function, status is not a function or None, `what` is not a str, check is not a bool, or
+                `stopping` is not a threading.Event or None. The wait calls nothing."""
         limit, step, every = seconds(timeout), seconds(interval), seconds(report_every)
+        _values.function(fn, "fn")
+        _values.text(what, "what")
+        _values.boolean(check, "check")
+        if status is not None:
+            _values.function(status, "status")
+        if stopping is not None:
+            _values.instance(stopping, threading.Event, "stopping")
         started = time.monotonic()
         reported = started
         stop = stopping or threading.Event()

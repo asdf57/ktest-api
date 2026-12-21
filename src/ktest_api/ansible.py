@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from . import _values
 from ._inventory import ansible_command, group_hosts, list_inventory
 from ._json import plain
 from ._proc import Deadline, run_command
@@ -24,20 +25,21 @@ if TYPE_CHECKING:
 log = logging.getLogger("ktest_api.ansible")
 
 
-def _optional_name(node: "Node | str | None") -> str | None:
-    """Returns the name of the node, or None for None or "". Raises TypeError if the value is not a Node, a
-    str or None."""
-    if node is None or node == "":
+def _host_pattern(limit: "Node | str | None") -> str | None:
+    """Returns the host pattern of a play: the name of the node, the str, or None for no pattern. "" is not "no
+    pattern": the play would run on each host. Raises InvalidValue for "", and TypeError if the value is not a
+    Node, a str or None."""
+    if limit is None:
         return None
-    return name_of(node, "limit")
+    return _values.optional_filter(name_of(limit, "limit"), "limit")
 
 
 def _plain_map(m: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """Returns a mapping of JSON-shaped values as a dict of plain JSON values, or None for None. Raises
-    InvalidValue if a value is not JSON-shaped."""
+    TypeError if the value is not a mapping or None, and InvalidValue if a value is not JSON-shaped."""
     if m is None:
         return None
-    return {str(k): plain(v) for k, v in m.items()}
+    return {str(k): plain(v) for k, v in _values.mapping(m, "vars").items()}
 
 
 @dataclass
@@ -60,10 +62,15 @@ class Ansible:
         Default: no limits."""
 
     def __init__(self, inventory: str, *, project_dir: str | None = None, limits: Limits | None = None) -> None:
-        """Keep the paths and the limits. It reads no file and runs nothing. Raises nothing."""
-        self.limits = limits or Limits()
-        self.inventory_path = abs_path(inventory)
-        self.project_dir = abs_path(project_dir) if project_dir else os.path.dirname(self.inventory_path)
+        """Keep the paths and the limits. It reads no file and runs nothing.
+
+        Raises:
+            TypeError: inventory is not a str, project_dir is not a str or None, or limits is not a Limits or
+                None."""
+        self.limits = Limits() if limits is None else _values.instance(limits, Limits, "limits")
+        self.inventory_path = abs_path(_values.text(inventory, "inventory"))
+        project = _values.optional_text(project_dir, "project_dir")
+        self.project_dir = abs_path(project) if project else os.path.dirname(self.inventory_path)
         self._playbook = ansible_command("ansible-playbook")
 
     def play(
@@ -79,28 +86,31 @@ class Ansible:
         -e as JSON. The play has no time limit.
 
         Raises:
-            Refused: Limits.read_only is True. Nothing runs.
-            InvalidValue: a value in vars is not JSON-shaped.
-            TypeError: limit is not a Node, a str or None.
+            Refused: Limits.read_only is True (the first check). Nothing runs.
+            InvalidValue: a value in vars is not JSON-shaped, or limit is "". Nothing runs.
+            TypeError: play is not a str, limit is not a Node, a str or None, vars is not a mapping or None,
+                or env is not a dict of str to str or None. Nothing runs.
             NotFound: the play does not exist.
             AnsibleError: ansible-playbook is not found or cannot start, or the play fails (an exit code
                 that is not 0). The message has the last 20 lines of the output."""
         refuse_write(self.limits, f"ansible {play}", "play()")
+        _values.text(play, "play")
+        name = _host_pattern(limit)
+        extra = _plain_map(vars)
+        environ = dict(os.environ)
+        environ.update({"ANSIBLE_FORCE_COLOR": "0", "PYTHONUNBUFFERED": "1"})
+        if env is not None:
+            environ.update(_values.text_map(env, "env"))
         if shutil.which(self._playbook) is None:
             raise AnsibleError(f"{self._playbook} not found")
         path = play if os.path.isabs(play) else os.path.join(self.project_dir, play)
         if not os.path.exists(path):
             raise NotFound(f"play {play}: {path} does not exist")
         args = [path, "-i", self.inventory_path]
-        name = _optional_name(limit)
-        if name:
+        if name is not None:
             args += ["-l", name]
-        extra = _plain_map(vars)
         if extra:
             args += ["-e", json.dumps(extra)]
-        environ = dict(os.environ)
-        environ.update({"ANSIBLE_FORCE_COLOR": "0", "PYTHONUNBUFFERED": "1"})
-        environ.update(env or {})
         log.info("ansible| %s %s", self._playbook, " ".join(args))
         tail: list[str] = []
         try:

@@ -282,15 +282,16 @@ class KubernetesLimitsTest(unittest.TestCase):
             pass
         self.assertIn("/api/v1/nodes", [p for _, p in self.cluster.api_calls()])
 
-    def test_a_node_name_cannot_add_a_term_to_the_field_selector(self) -> None:
+    def test_a_name_cannot_add_a_term_to_the_field_selector(self) -> None:
         k8s = self.k8s(Limits())
-        k8s.pods("n", node="w1,metadata.name=x")
+        for node in ("w1,metadata.name=x", "a/b", "W1"):  # a node name is a DNS subdomain (R9)
+            with self.subTest(node=node), self.assertRaises(InvalidValue):
+                k8s.pods("n", node=node)
+        k8s.pods("n", node="w1")
         k8s.events("n", object_name="a=b")
         paths = [p for _, p in self.cluster.api_calls() if "fieldSelector" in p]
-        self.assertIn("fieldSelector=spec.nodeName%3Dw1%5C%2Cmetadata.name%5C%3Dx", paths[0])
+        self.assertIn("fieldSelector=spec.nodeName%3Dw1", paths[0])
         self.assertIn("fieldSelector=involvedObject.name%3Da%5C%3Db", paths[1])
-        with self.assertRaises(InvalidValue):
-            k8s.pods("n", node="a/b")
 
 
 class LimitsValuesTest(unittest.TestCase):

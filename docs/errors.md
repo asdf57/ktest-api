@@ -112,6 +112,13 @@ eth.rings()                         # NotFound: eth1 was deleted after the first
 A wrong type raises TypeError.
 For example, a list where the method expects a str, or a str where it expects a list.
 The message names the parameter and the type that it got.
+The rules of each kind of value are in [Checked values](values.md).
+
+The order of the checks of an action:
+
+1. `Limits.read_only` refuses a write action first: `Refused`, also for a bad argument.
+2. The arguments: `TypeError` or `InvalidValue`.
+3. The action runs.
 
 A wrong output never gives a bare `ValueError`, `KeyError`, `TypeError`, `IndexError`, `OSError`, `re.error`
 or `json.JSONDecodeError`.

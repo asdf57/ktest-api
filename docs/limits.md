@@ -214,6 +214,8 @@ The rule: no named call of ktest-api changes the site.
 `read_only` does not cover `node.run()` and `netns.run()`.
 
 With `read_only`, each named write action raises `Refused` as its first step.
+The refusal comes before the checks of the arguments.
+Thus a write with a bad argument also raises `Refused`, not `InvalidValue` or `TypeError`.
 It reads nothing, runs nothing and sends nothing.
 
 The message has the form `<where>: <method>: the limits refuse it (read_only)`.
@@ -224,10 +226,10 @@ These actions are refused:
 
 | Object | Actions |
 |--------|---------|
-| `k8s` | `apply()`, `create_namespace()`, `set_labels()`, `set_annotations()`, `patch()`, `delete()`, `scale()`, `rollout_restart()`, `cordon()`, `uncordon()` |
+| `k8s` | `apply()` (`<where>` is the URL of the API server), `create_namespace()`, `set_labels()`, `set_annotations()`, `patch()`, `delete()`, `scale()`, `rollout_restart()`, `cordon()`, `uncordon()` |
 | `node` | `reboot()`, `replace_file()`, `restore_file()` |
 | `node.cri` | `stop()`, `remove()`, `stop_sandbox()`, `remove_sandbox()`, `exec()`, `pull()` |
-| `Osb` | `cold_boot(node)`: the `read_only` of the node applies |
+| `Osb` | `cold_boot(node)`: the `read_only` of the node applies. The one check before the refusal: the node must be a `Node`, because the limits are on the node. |
 | `Ansible` | `play()`: the message has the form `ansible <play>: play(): the limits refuse it (read_only)` |
 
 The Kubernetes client also checks each request.

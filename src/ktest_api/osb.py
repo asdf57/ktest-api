@@ -46,12 +46,12 @@ class Osb:
         cold_boot_script: the program that cold_boot() runs on this machine.
 
         Raises:
-            Nothing."""
-        self.url = url.rstrip("/")
-        self.cert, self.key, self.ca = cert, key, ca
-        self.cold_boot_script = cold_boot_script
+            TypeError: a value is not a str."""
+        self.url = _values.text(url, "url").rstrip("/")
+        self.cert, self.key, self.ca = _values.text(cert, "cert"), _values.text(key, "key"), _values.text(ca, "ca")
+        self.cold_boot_script = _values.text(cold_boot_script, "cold_boot_script")
 
-    def entry(self, node: Node, timeout: float = 30, raw: bool = False) -> OsbEntry | None:
+    def entry(self, node: Node, timeout: Duration = 30, raw: bool = False) -> OsbEntry | None:
         """The entry of the node: GET <url>/nodes/<node name>.
         raw=True: .raw holds what the source sent. Else .raw is None.
 
@@ -65,9 +65,11 @@ class Osb:
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in `timeout`.
             InvalidValue: the timeout is not a duration, or it is negative. No request goes out.
-            TypeError: the node is not a Node, or the timeout is not a number. No request goes out."""
+            TypeError: the node is not a Node, the timeout is not a str or a number, or raw is not a bool. No
+                request goes out."""
         _values.instance(node, Node, "node")
         limit = seconds(timeout)
+        _values.boolean(raw, "raw")
         url = f"{self.url}/nodes/{urllib.parse.quote(node.name)}"
         what = f"OSB entry of {node.name}: GET {url}"
         try:
@@ -109,7 +111,8 @@ class Osb:
             JSONError: the answer is not a JSON object, or the entry has no lom.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 30 s, or the script does not end in `timeout`.
-            Refused: Limits.read_only of the node is True. No request goes out, and the script does not run."""
+            Refused: Limits.read_only of the node is True (the first check after the type of the node: the
+                limits are on the node). No request goes out, and the script does not run."""
         refuse_write(_values.instance(node, Node, "node").limits, node.name, "cold_boot()")
         limit = seconds(timeout)
         entry = self.entry(node)

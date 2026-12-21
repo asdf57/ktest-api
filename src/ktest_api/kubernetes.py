@@ -19,7 +19,7 @@ from ._json import api_object, field_dict, field_int, field_list, field_values, 
 from ._kube import NODE_CONFIGZ, NODE_STATS, ListOptions, Ref, applyable, decode, is_not_found
 from ._kube import Client as KubeClient
 from ._proc import Deadline
-from ._util import Duration, abs_path, name_of, raw_data, seconds, setting
+from ._util import Duration, abs_path, name_of, node_selector, raw_data, seconds, setting
 from ._values import RestartKind, ScaleKind
 from .errors import InvalidValue, JSONError, KubeNotFound, NotFound, StatusError
 from .limits import Limits, refuse_write
@@ -942,6 +942,7 @@ class Kubernetes:
             JSONError: a check line has a wrong form.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 30 s (at most Limits.max_seconds)."""
+        _values.boolean(raw, "raw")
         deadline = Deadline(30)
         ready, readyz = self._api.health(deadline, "readyz")
         live, livez = self._api.health(deadline, "livez")
@@ -961,23 +962,25 @@ class Kubernetes:
         Raises:
             InvalidValue: the manifest has a value that is not JSON, or is not valid YAML or JSON. Or an
                 object has no apiVersion, kind or metadata.name, or an apiVersion has more than one "/".
+            TypeError: the manifest is not a str, a mapping or a list of mappings. Nothing is sent.
             KubeNotFound: the API answers 404, for example because the namespace of an object does not
                 exist.
             KubeError: the API does not know the kind, or refuses the apply (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: Limits.read_only is True (nothing is sent), or Limits.kinds does not have the kind of
-                an object (the objects before it stay applied).
+            Refused: Limits.read_only is True (the first check: nothing is checked or sent), or Limits.kinds
+                does not have the kind of an object (the objects before it stay applied).
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
-        if isinstance(manifest, Mapping):
-            text = json.dumps(plain(manifest))
-        elif isinstance(manifest, str):
+        refuse_write(self._api.limits, self.host, "apply()")
+        if isinstance(manifest, str):
             text = manifest
+        elif isinstance(manifest, Mapping):
+            text = json.dumps(plain(manifest))
+        elif isinstance(manifest, (builtins.list, tuple)):
+            text = "\n---\n".join(json.dumps(plain(_values.mapping(m, "an item of manifest"))) for m in manifest)
         else:
-            text = "\n---\n".join(json.dumps(plain(m)) for m in manifest)
+            raise TypeError(f"manifest must be a str, a mapping or a list of mappings, not {type(manifest).__name__}")
         objs = decode(text)
-        names = ", ".join(f"{o.get('kind')}/{(o.get('metadata') or {}).get('name')}" for o in objs)
-        refuse_write(self._api.limits, names or "no object", "apply()")
         changes: builtins.list[tuple[Ref, dict[str, Any] | None]] = []
         for obj in objs:
             ref = self._api.ref_of(Deadline(), obj)
@@ -1050,7 +1053,8 @@ class Kubernetes:
             Refused: Limits.kinds does not have the kind Pod. Nothing is sent.
             InvalidValue: a namespace, a pod or a container name has a wrong form, or tail or max_bytes
                 is less than 1.
-            TypeError: the namespace, the pod or the container is not a str.
+            TypeError: the namespace, the pod or the container is not a str, tail or max_bytes is not an
+                int, or previous is not a bool.
             KubeNotFound: the API answers 404, but the pod exists.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
@@ -1059,10 +1063,9 @@ class Kubernetes:
         _values.object_ref("v1", "Pod", pod, _values.namespace(namespace))
         if container is not None:
             _values.container(container)
-        if tail is not None and tail < 1:
-            raise InvalidValue(f"tail {tail}: give 1 or more")
-        if max_bytes is not None and max_bytes < 1:
-            raise InvalidValue(f"max_bytes {max_bytes}: give 1 or more")
+        _values.optional_count(tail, "tail")
+        _values.optional_count(max_bytes, "max_bytes")
+        _values.boolean(previous, "previous")
         query = {
             "container": container or "",
             "tailLines": str(tail) if tail is not None else "",
@@ -1108,7 +1111,8 @@ class Kubernetes:
             Refused: Limits.kinds does not have the kind Pod. Nothing is sent.
             InvalidValue: a namespace, a pod or a container name has a wrong form, or tail or max_bytes
                 is less than 1.
-            TypeError: the namespace, the pod or the container is not a str.
+            TypeError: the namespace, the pod or the container is not a str, tail or max_bytes is not an
+                int, previous is not a bool, or since is not a datetime.
             KubeNotFound: the API answers 404, but the pod exists.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
@@ -1117,10 +1121,11 @@ class Kubernetes:
         _values.object_ref("v1", "Pod", pod, _values.namespace(namespace))
         if container is not None:
             _values.container(container)
-        if tail is not None and tail < 1:
-            raise InvalidValue(f"tail {tail}: give 1 or more")
-        if max_bytes is not None and max_bytes < 1:
-            raise InvalidValue(f"max_bytes {max_bytes}: give 1 or more")
+        _values.optional_count(tail, "tail")
+        _values.optional_count(max_bytes, "max_bytes")
+        _values.boolean(previous, "previous")
+        if since is not None:
+            _values.instance(since, datetime.datetime, "since")
         query = {
             "container": container or "",
             "timestamps": "true",
@@ -1162,20 +1167,21 @@ class Kubernetes:
 
         Raises:
             Refused: Limits.kinds does not have the kind. Nothing is sent.
-            InvalidValue: an apiVersion, a kind or a namespace has a wrong form, a selector has a lone
-                surrogate, or limit is less than 1.
-            TypeError: a namespace or a selector is not a str.
+            InvalidValue: an apiVersion, a kind or a namespace has a wrong form, a selector is "" or has a
+                lone surrogate, or limit is less than 1.
+            TypeError: a namespace or a selector is not a str, limit is not an int, or all_namespaces is
+                not a bool.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.collection_ref(api_version, kind, namespace)
-        if label_selector is not None:
-            _values.no_surrogate(label_selector, "a label selector")
-        if field_selector is not None:
-            _values.no_surrogate(field_selector, "a field selector")
-        if limit is not None and limit < 1:
-            raise InvalidValue(f"limit {limit}: give 1 or more")
+        _values.boolean(all_namespaces, "all_namespaces")
+        for selector, what in ((label_selector, "label_selector"), (field_selector, "field_selector")):
+            found = _values.optional_filter(selector, what)
+            if found is not None:
+                _values.no_surrogate(found, what)
+        _values.optional_count(limit, "limit")
         opts = ListOptions(
             api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector or "", limit or 0
         )
@@ -1191,12 +1197,13 @@ class Kubernetes:
         Raises:
             Refused: Limits.kinds does not have the kind. Nothing is sent.
             InvalidValue: the namespace or the name has a wrong form.
-            TypeError: the namespace or the name is not a str.
+            TypeError: the namespace or the name is not a str, or raw is not a bool.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.namespace(namespace)
+        _values.boolean(raw, "raw")
         obj = self.get("v1", "Pod", name, namespace=namespace)
         return Pod.from_raw(obj, raw) if obj is not None else None
 
@@ -1221,21 +1228,21 @@ class Kubernetes:
         Raises:
             Refused: Limits.kinds does not have the kind Pod. Nothing is sent.
             InvalidValue: the namespace or the node name has a wrong form, the label selector has a lone
-                surrogate, `name` is not a valid regexp, or limit is less than 1.
-            TypeError: the node is not a Node or a str, or the namespace, the label selector or `name` is not
-                a str.
+                surrogate, `name` is not a valid regexp, the node, the label selector or `name` is "", or
+                limit is less than 1.
+            TypeError: the node is not a Node or a str, the namespace, the label selector or `name` is not
+                a str, limit is not an int, or raw is not a bool.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
-        name = _values.optional_text(name, "name")
+        name = _values.optional_filter(name, "name")
+        _values.boolean(raw, "raw")
         try:
-            pattern = re.compile(name) if name else None
+            pattern = re.compile(name) if name is not None else None
         except re.error as e:
             raise InvalidValue(f"pods(name={name!r}): not a valid regexp: {e}") from e
-        fields = None
-        if node:
-            fields = f"spec.nodeName={_values.selector_value(name_of(node))}"
+        fields = node_selector(node) if node is not None else None
         objs = self.list(
             "v1",
             "Pod",
@@ -1270,9 +1277,10 @@ class Kubernetes:
         Raises:
             Refused: Limits.kinds does not have the kind Pod. Nothing is sent.
             InvalidValue: the namespace or the node name has a wrong form, the label selector has a lone
-                surrogate, `name` is not a valid regexp, or limit is less than 1.
-            TypeError: the node is not a Node or a str, or the namespace, the label selector or `name` is not
-                a str.
+                surrogate, `name` is not a valid regexp, the node, the label selector or `name` is "", or
+                limit is less than 1.
+            TypeError: the node is not a Node or a str, the namespace, the label selector or `name` is not
+                a str, limit is not an int, or raw is not a bool.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
@@ -1290,17 +1298,18 @@ class Kubernetes:
 
         Raises:
             InvalidValue: the name is not a namespace name (a DNS label). Nothing is sent.
-            TypeError: the name is not a str. Nothing is sent.
+            TypeError: the name is not a str, or labels is not a mapping of str to str. Nothing is sent.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
+            Refused: Limits.read_only is True (the first check), or Limits.kinds does not have the kind.
+                Nothing is sent.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
-        _values.namespace(name)
         refuse_write(self._api.limits, f"Namespace/{name}", "create_namespace()")
+        _values.namespace(name)
         metadata: dict[str, Any] = {"name": name}
-        if labels:
-            metadata["labels"] = dict(labels)
+        if labels is not None:
+            metadata["labels"] = _values.label_map(labels, "labels")
         return self.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": metadata})
 
     def set_labels(
@@ -1322,15 +1331,17 @@ class Kubernetes:
 
         Raises:
             InvalidValue: an apiVersion, a kind, a name or a namespace has a wrong form.
-            TypeError: a part is not a str, or the name is None.
+            TypeError: a part is not a str, the name is None, the labels are not a mapping of str to str or
+                None, or ignore_not_found is not a bool. Nothing is sent.
             KubeNotFound: the object does not exist. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
+            Refused: Limits.read_only is True (the first check), or Limits.kinds does not have the kind.
+                Nothing is sent.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "set_labels()")
-        patch = {"metadata": {"labels": dict(labels)}}
+        patch = {"metadata": {"labels": _values.label_map(labels, "labels", removable=True)}}
         return self.patch(api_version, kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
 
     def set_annotations(
@@ -1351,15 +1362,17 @@ class Kubernetes:
 
         Raises:
             InvalidValue: an apiVersion, a kind, a name or a namespace has a wrong form.
-            TypeError: a part is not a str, or the name is None.
+            TypeError: a part is not a str, the name is None, the labels are not a mapping of str to str or
+                None, or ignore_not_found is not a bool. Nothing is sent.
             KubeNotFound: the object does not exist. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
+            Refused: Limits.read_only is True (the first check), or Limits.kinds does not have the kind.
+                Nothing is sent.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "set_annotations()")
-        patch = {"metadata": {"annotations": dict(annotations)}}
+        patch = {"metadata": {"annotations": _values.label_map(annotations, "annotations", removable=True)}}
         return self.patch(api_version, kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
 
     def patch(
@@ -1384,19 +1397,22 @@ class Kubernetes:
         Raises:
             InvalidValue: a reference has a wrong form, the type is "json" or another value, or the patch
                 has a value that is not JSON. Nothing is sent.
-            TypeError: a part of the reference is not a str, or the name is None. Nothing is sent.
+            TypeError: a part of the reference is not a str, the name is None, the patch is not a mapping, or
+                ignore_not_found is not a bool. Nothing is sent.
             KubeNotFound: the object does not exist. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
+            Refused: Limits.read_only is True (the first check), or Limits.kinds does not have the kind.
+                Nothing is sent.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "patch()")
         if type == "json":
             raise InvalidValue('a JSON patch cannot be undone; use type="merge" or "strategic"')
         _values.object_ref(api_version, kind, name, namespace)
         _values.one_of(type, ("merge", "strategic"), "patch type")
-        body = plain(patch)
+        _values.boolean(ignore_not_found, "ignore_not_found")
+        body = plain(_values.mapping(patch, "patch"))
         ref = Ref(api_version, kind, name, namespace or "")
         old = self._api.get(Deadline(), ref)
         try:
@@ -1424,18 +1440,22 @@ class Kubernetes:
 
         Raises:
             InvalidValue: an apiVersion, a kind, a name, a namespace or `wait` has a wrong form.
-            TypeError: a part is not a str, or the name is None. Nothing is sent.
+            TypeError: a part is not a str, the name is None, `wait` is not a str or a number, or
+                ignore_not_found is not a bool. Nothing is sent.
             KubeNotFound: the object does not exist. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the delete (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
+            Refused: Limits.read_only is True (the first check), or Limits.kinds does not have the kind.
+                Nothing is sent.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds), or the object is
                 still there after `wait`."""
         refuse_write(self._api.limits, str(Ref(api_version, kind, name, namespace or "")), "delete()")
         _values.object_ref(api_version, kind, name, namespace)
+        _values.boolean(ignore_not_found, "ignore_not_found")
+        limit = seconds(wait)
         try:
-            self._api.delete(Deadline(), Ref(api_version, kind, name, namespace or ""), seconds(wait), log.info)
+            self._api.delete(Deadline(), Ref(api_version, kind, name, namespace or ""), limit, log.info)
         except KubeNotFound:
             if not ignore_not_found:
                 raise
@@ -1452,18 +1472,19 @@ class Kubernetes:
 
         Raises:
             InvalidValue: another kind, a negative count, or a name or namespace of a wrong form.
-            TypeError: the name or the namespace is not a str. Nothing is sent.
+            TypeError: the name or the namespace is not a str, replicas is not an int, or ignore_not_found
+                is not a bool. Nothing is sent.
             KubeNotFound: the object does not exist. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
+            Refused: Limits.read_only is True (the first check), or Limits.kinds does not have the kind.
+                Nothing is sent.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, str(Ref("apps/v1", kind, name, namespace)), "scale()")
         _values.one_of(kind, get_args(ScaleKind), "kind that scale() changes")
         _values.namespace(namespace)
-        if replicas < 0:
-            raise InvalidValue(f"replicas {replicas}: give 0 or more")
+        _values.count(replicas, "replicas", minimum=0)
         patch = {"spec": {"replicas": replicas}}
         return self.patch("apps/v1", kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
 
@@ -1474,12 +1495,14 @@ class Kubernetes:
 
         Raises:
             InvalidValue: another kind, or a name or namespace of a wrong form.
-            TypeError: the name or the namespace is not a str. Nothing is sent.
+            TypeError: the name or the namespace is not a str, or ignore_not_found is not a bool. Nothing is
+                sent.
             KubeNotFound: the object does not exist. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
+            Refused: Limits.read_only is True (the first check), or Limits.kinds does not have the kind.
+                Nothing is sent.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, str(Ref("apps/v1", kind, name, namespace)), "rollout_restart()")
         _values.one_of(kind, get_args(RestartKind), "kind that rollout_restart() restarts")
@@ -1499,13 +1522,15 @@ class Kubernetes:
 
         Raises:
             Refused: Limits.kinds does not have the kind. Nothing is sent.
-            InvalidValue: the node name has a wrong form.
-            TypeError: the node is not a Node or a str. Nothing is sent.
+            InvalidValue: the node name is not a DNS subdomain. Nothing is sent.
+            TypeError: the node is not a Node or a str, or raw is not a bool. Nothing is sent.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
-        obj = self.get("v1", "Node", name_of(node))
+        name = _values.node_name(name_of(node))
+        _values.boolean(raw, "raw")
+        obj = self.get("v1", "Node", name)
         return K8sNode.from_raw(obj, raw) if obj is not None else None
 
     def usage(self, node: "Node | str", raw: bool = False) -> NodeUsage | None:
@@ -1524,14 +1549,16 @@ class Kubernetes:
         Raises:
             Refused: Limits.kinds does not have the kind Node. Nothing is sent.
             InvalidValue: the node name is not a DNS subdomain, for example it has a ":".
-            TypeError: the node is not a Node or a str. Nothing is sent.
+            TypeError: the node is not a Node or a str, or raw is not a bool. Nothing is sent.
             KubeNotFound: the API answers 404, but the node exists.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code), for
                 example 503 when the kubelet does not answer.
             JSONError: the answer is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
-        found = self._node_proxy(_values.node_name(name_of(node)), NODE_STATS)
+        name = _values.node_name(name_of(node))
+        _values.boolean(raw, "raw")
+        found = self._node_proxy(name, NODE_STATS)
         return NodeUsage.from_raw(found, raw) if found is not None else None
 
     def kubelet_config(self, node: "Node | str", raw: bool = False) -> KubeletConfig | None:
@@ -1551,7 +1578,7 @@ class Kubernetes:
         Raises:
             Refused: Limits.kinds does not have the kind Node. Nothing is sent.
             InvalidValue: the node name is not a DNS subdomain, for example it has a ":".
-            TypeError: the node is not a Node or a str. Nothing is sent.
+            TypeError: the node is not a Node or a str, or raw is not a bool. Nothing is sent.
             KubeNotFound: the API answers 404, but the node exists.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code), for
                 example 503 when the kubelet does not answer.
@@ -1559,6 +1586,7 @@ class Kubernetes:
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         name = _values.node_name(name_of(node))
+        _values.boolean(raw, "raw")
         found = self._node_proxy(name, NODE_CONFIGZ)
         return KubeletConfig.from_raw(name, found, raw) if found is not None else None
 
@@ -1584,10 +1612,12 @@ class Kubernetes:
         Raises:
             Refused: Limits.kinds does not have the kind. Nothing is sent.
             InvalidValue: limit is less than 1.
+            TypeError: limit is not an int, or raw is not a bool. Nothing is sent.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
+        _values.boolean(raw, "raw")
         objs = self.list("v1", "Node", limit=limit)
         return Items((K8sNode.from_raw(o, raw) for o in objs), objs.truncated)
 
@@ -1600,17 +1630,19 @@ class Kubernetes:
             With ignore_not_found=True and no node in the API, a Handle whose undo() does nothing.
 
         Raises:
-            InvalidValue: the node name has a wrong form.
-            TypeError: the node is not a Node or a str. Nothing is sent.
+            InvalidValue: the node name is not a DNS subdomain. Nothing is sent.
+            TypeError: the node is not a Node or a str, or ignore_not_found is not a bool. Nothing is sent.
             KubeNotFound: the node is not in the API. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
+            Refused: Limits.read_only is True (the first check), or Limits.kinds does not have the kind.
+                Nothing is sent.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
-        refuse_write(self._api.limits, f"Node/{name_of(node)}", "cordon()")
+        refuse_write(self._api.limits, f"Node/{getattr(node, 'name', node)}", "cordon()")
+        name = _values.node_name(name_of(node))
         patch = {"spec": {"unschedulable": True}}
-        return self.patch("v1", "Node", name_of(node), patch, ignore_not_found=ignore_not_found)
+        return self.patch("v1", "Node", name, patch, ignore_not_found=ignore_not_found)
 
     def uncordon(self, node: "Node | str", ignore_not_found: bool = False) -> Handle:
         """Let new pods run on the node again. A node that is not cordoned stays as it is. Thus a cleanup
@@ -1622,17 +1654,19 @@ class Kubernetes:
             With ignore_not_found=True and no node in the API, a Handle whose undo() does nothing.
 
         Raises:
-            InvalidValue: the node name has a wrong form.
-            TypeError: the node is not a Node or a str. Nothing is sent.
+            InvalidValue: the node name is not a DNS subdomain. Nothing is sent.
+            TypeError: the node is not a Node or a str, or ignore_not_found is not a bool. Nothing is sent.
             KubeNotFound: the node is not in the API. ignore_not_found=True skips only this error.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
-            Refused: Limits.read_only is True, or Limits.kinds does not have the kind. Nothing is sent.
+            Refused: Limits.read_only is True (the first check), or Limits.kinds does not have the kind.
+                Nothing is sent.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
-        refuse_write(self._api.limits, f"Node/{name_of(node)}", "uncordon()")
+        refuse_write(self._api.limits, f"Node/{getattr(node, 'name', node)}", "uncordon()")
+        name = _values.node_name(name_of(node))
         patch = {"spec": {"unschedulable": False}}
-        return self.patch("v1", "Node", name_of(node), patch, ignore_not_found=ignore_not_found)
+        return self.patch("v1", "Node", name, patch, ignore_not_found=ignore_not_found)
 
     def service_endpoints(self, namespace: str, name: str, raw: bool = False) -> ServiceEndpoints | None:
         """A Service and the endpoints of its EndpointSlices: the addresses with their conditions, nodes,
@@ -1649,13 +1683,14 @@ class Kubernetes:
             Refused: Limits.kinds does not have the kind Service (nothing is sent), or EndpointSlice (the
                 method sent only the read of the Service).
             InvalidValue: the namespace or the name has a wrong form. The name must be a DNS label.
-            TypeError: the namespace or the name is not a str.
+            TypeError: the namespace or the name is not a str, or raw is not a bool.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.namespace(namespace)
         _values.service_name(name)
+        _values.boolean(raw, "raw")
         service = self.get("v1", "Service", name, namespace=namespace)
         if service is None:
             return None
@@ -1674,13 +1709,14 @@ class Kubernetes:
         Raises:
             Refused: Limits.kinds does not have the kind. Nothing is sent.
             InvalidValue: another kind, or a name or namespace of a wrong form.
-            TypeError: the name or the namespace is not a str.
+            TypeError: the name or the namespace is not a str, or raw is not a bool.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.one_of(kind, get_args(RestartKind), "kind of workload")
         _values.namespace(namespace)
+        _values.boolean(raw, "raw")
         obj = self.get("apps/v1", kind, name, namespace=namespace)
         return Workload.from_raw(obj, raw) if obj is not None else None
 
@@ -1701,13 +1737,16 @@ class Kubernetes:
 
         Raises:
             Refused: Limits.kinds does not have the kind. Nothing is sent.
-            InvalidValue: another kind, a namespace of a wrong form, or limit is less than 1.
-            TypeError: the namespace or the label selector is not a str.
+            InvalidValue: another kind, a namespace of a wrong form, the label selector is "", or limit is
+                less than 1.
+            TypeError: the namespace or the label selector is not a str, limit is not an int, or raw is not
+                a bool.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         _values.one_of(kind, get_args(RestartKind), "kind of workload")
+        _values.boolean(raw, "raw")
         objs = self.list(
             "apps/v1",
             kind,
@@ -1737,16 +1776,20 @@ class Kubernetes:
 
         Raises:
             Refused: Limits.kinds does not have the kind. Nothing is sent.
-            InvalidValue: the namespace or the object name has a wrong form, or limit is less than 1.
-            TypeError: the namespace or the object name is not a str.
+            InvalidValue: the namespace or the object name has a wrong form (also ""), or limit is less than
+                1.
+            TypeError: the namespace or the object name is not a str, limit is not an int, or
+                warnings_only or raw is not a bool.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         selectors = []
-        if object_name:
-            selectors.append(f"involvedObject.name={_values.selector_value(object_name)}")
-        if warnings_only:
+        involved = _values.optional_filter(object_name, "object_name")
+        if involved is not None:
+            selectors.append(f"involvedObject.name={_values.selector_value(involved)}")
+        _values.boolean(raw, "raw")
+        if _values.boolean(warnings_only, "warnings_only"):
             selectors.append("type=Warning")
         objs = self.list(
             "v1",

@@ -3,15 +3,18 @@ type raises TypeError that names the parameter, and nothing runs. A wrong value 
 
 import math
 import unittest
+from collections.abc import Callable
 from typing import Any, override
 
-from _fake import SDKTestCase
+from _fake import Fake, SDKTestCase, fake_platform
 
-from ktest_api import InvalidValue, Limits, _values, seconds
+from ktest_api import Ansible, InvalidValue, Limits, Platform, Pod, Refused, _values, seconds
 from ktest_api._inventory import Node as SiteNode
 from ktest_api._json import plain
+from ktest_api.concourse import Concourse
 from ktest_api.osb import Osb
 from ktest_api.registry import Image
+from ktest_api.shields import Shields
 
 NODES = [SiteNode("w1", "10.0.0.1", in_cluster=True)]
 
@@ -177,3 +180,258 @@ class BooleanAndPathTest(unittest.TestCase):
                 _values.absolute_path(value, "the path")
         with self.assertRaisesRegex(TypeError, "the path must be a str, not int"):
             _values.absolute_path(5, "the path")
+
+
+# The table of the values of the caller that are not str: bools, counts, datetimes, mappings, functions and
+# optional filters. Each row is (the name, the call on a Platform with the fake clients, the exception, a part
+# of its message). The call must raise before a fake client gets a call. The rows pin the rules of
+# docs/values.md: a bool is a bool, a count is an int, "" is not "no filter", and a node name is a DNS subdomain.
+Row = tuple[str, Callable[[Any], object], type[Exception], str]  # Any: the rows give values of wrong types
+
+POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "spec": {"nodeName": "w1"}})
+
+
+def untyped(value: object) -> Any:
+    """Returns the value as Any: a row calls it with values of wrong types."""
+    return value
+
+
+def _w1(p: Platform) -> Any:
+    node = p.node("w1")
+    assert node is not None
+    return node
+
+
+CALLER_VALUES: list[Row] = [
+    # bool parameters (4c)
+    ("k8s.health raw", lambda p: p.k8s.health(raw=1), TypeError, "raw must be a bool"),
+    ("k8s.logs previous", lambda p: p.k8s.logs("n", "a", previous="no"), TypeError, "previous must be a bool"),
+    ("k8s.list all_namespaces", lambda p: p.k8s.list("v1", "Pod", all_namespaces=1), TypeError, "all_namespaces"),
+    ("k8s.pod raw", lambda p: p.k8s.pod("n", "a", raw="yes"), TypeError, "raw must be a bool"),
+    ("k8s.pods raw", lambda p: p.k8s.pods(raw=1), TypeError, "raw must be a bool"),
+    ("k8s.node raw", lambda p: p.k8s.node("w1", raw=1), TypeError, "raw must be a bool"),
+    ("k8s.nodes raw", lambda p: p.k8s.nodes(raw=1), TypeError, "raw must be a bool"),
+    ("k8s.usage raw", lambda p: p.k8s.usage("w1", raw=1), TypeError, "raw must be a bool"),
+    ("k8s.events warnings_only", lambda p: p.k8s.events(warnings_only="no"), TypeError, "warnings_only must be"),
+    ("k8s.workloads raw", lambda p: p.k8s.workloads("Deployment", raw=1), TypeError, "raw must be a bool"),
+    (
+        "k8s.delete ignore_not_found",
+        lambda p: p.k8s.delete("v1", "Pod", "a", "n", ignore_not_found=1),
+        TypeError,
+        "ignore_not_found",
+    ),
+    (
+        "k8s.patch ignore_not_found",
+        lambda p: p.k8s.patch("v1", "Pod", "a", {}, "n", ignore_not_found="x"),
+        TypeError,
+        "ignore_not_found",
+    ),
+    (
+        "wait.node_ready check",
+        lambda p: p.wait.node_ready("w1", timeout=0, check="no"),
+        TypeError,
+        "check must be a bool",
+    ),
+    (
+        "wait.pods_settled check",
+        lambda p: p.wait.pods_settled("w1", timeout=0, check=0),
+        TypeError,
+        "check must be a bool",
+    ),
+    ("wait.pods_ready check", lambda p: p.wait.pods_ready(timeout=0, check=0), TypeError, "check must be a bool"),
+    ("wait.until check", lambda p: p.wait.until(lambda: 1, check=0), TypeError, "check must be a bool"),
+    ("cri.sandboxes raw", lambda p: _w1(p).cri.sandboxes(raw=1), TypeError, "raw must be a bool"),
+    ("cri.inspect sandbox", lambda p: _w1(p).cri.inspect("c1", sandbox="no"), TypeError, "sandbox must be a bool"),
+    ("cri.images raw", lambda p: _w1(p).cri.images(raw=1), TypeError, "raw must be a bool"),
+    ("cri.exec check", lambda p: _w1(p).cri.exec("c1", ["ls"], check=0), TypeError, "check must be a bool"),
+    (
+        "cri.remove ignore_not_found",
+        lambda p: _w1(p).cri.remove("c1", ignore_not_found=1),
+        TypeError,
+        "ignore_not_found",
+    ),
+    # counts (4a)
+    ("k8s.logs tail str", lambda p: p.k8s.logs("n", "a", tail="10"), TypeError, "tail must be an int"),
+    ("k8s.logs max_bytes bool", lambda p: p.k8s.logs("n", "a", max_bytes=True), TypeError, "max_bytes must be an int"),
+    ("k8s.log_lines tail float", lambda p: p.k8s.log_lines("n", "a", tail=1.5), TypeError, "tail must be an int"),
+    ("k8s.list limit", lambda p: p.k8s.list("v1", "Pod", limit="5"), TypeError, "limit must be an int"),
+    ("k8s.list limit 0", lambda p: p.k8s.list("v1", "Pod", limit=0), InvalidValue, "limit 0"),
+    ("k8s.pods limit", lambda p: p.k8s.pods(limit=True), TypeError, "limit must be an int"),
+    ("k8s.nodes limit", lambda p: p.k8s.nodes(limit="1"), TypeError, "limit must be an int"),
+    ("k8s.events limit", lambda p: p.k8s.events(limit=2.0), TypeError, "limit must be an int"),
+    ("k8s.scale replicas", lambda p: p.k8s.scale("Deployment", "a", "n", "3"), TypeError, "replicas must be"),
+    ("k8s.scale replicas -1", lambda p: p.k8s.scale("Deployment", "a", "n", -1), InvalidValue, "replicas -1"),
+    (
+        "wait.pods_ready min_count",
+        lambda p: p.wait.pods_ready(min_count="1", timeout=0),
+        TypeError,
+        "min_count must be",
+    ),
+    ("cri.logs tail", lambda p: _w1(p).cri.logs("c1", tail="5"), TypeError, "tail must be an int"),
+    ("cri.log_lines max_bytes", lambda p: _w1(p).cri.log_lines("c1", max_bytes=True), TypeError, "max_bytes"),
+    # datetimes (4f)
+    ("k8s.log_lines since", lambda p: p.k8s.log_lines("n", "a", since="2026"), TypeError, "since must be a datetime"),
+    ("cri.log_lines since", lambda p: _w1(p).cri.log_lines("c1", since="2026"), TypeError, "since must be a datetime"),
+    # mappings and bodies (4g)
+    (
+        "k8s.set_labels str",
+        lambda p: p.k8s.set_labels("v1", "Node", "w1", "a=b"),
+        TypeError,
+        "labels must be a mapping",
+    ),
+    ("k8s.set_labels value", lambda p: p.k8s.set_labels("v1", "Node", "w1", {"a": 1}), TypeError, "a value of labels"),
+    ("k8s.set_annotations str", lambda p: p.k8s.set_annotations("v1", "Node", "w1", "a=b"), TypeError, "annotations"),
+    ("k8s.create_namespace labels", lambda p: p.k8s.create_namespace("n", labels="ab"), TypeError, "labels must be"),
+    (
+        "k8s.create_namespace None value",
+        lambda p: p.k8s.create_namespace("n", labels={"a": None}),
+        TypeError,
+        "a value of labels",
+    ),
+    ("k8s.patch str", lambda p: p.k8s.patch("v1", "Pod", "a", "x", "n"), TypeError, "patch must be a mapping"),
+    ("k8s.apply None", lambda p: p.k8s.apply(None), TypeError, "manifest must be"),
+    ("k8s.apply int", lambda p: p.k8s.apply(5), TypeError, "manifest must be"),
+    ("k8s.apply list of str", lambda p: p.k8s.apply(["kind: Pod"]), TypeError, "an item of manifest"),
+    # functions
+    ("wait.until fn", lambda p: p.wait.until(5), TypeError, "fn must be a function"),
+    ("wait.until status", lambda p: p.wait.until(lambda: 1, status=5), TypeError, "status must be a function"),
+    # "" is not "no filter" (4d)
+    ("k8s.pods node", lambda p: p.k8s.pods(node=""), InvalidValue, "not a node name"),
+    ("k8s.pods name", lambda p: p.k8s.pods(name=""), InvalidValue, 'name is ""'),
+    (
+        "k8s.list label_selector",
+        lambda p: p.k8s.list("v1", "Pod", label_selector=""),
+        InvalidValue,
+        'label_selector is ""',
+    ),
+    (
+        "k8s.list field_selector",
+        lambda p: p.k8s.list("v1", "Pod", field_selector=""),
+        InvalidValue,
+        'field_selector is ""',
+    ),
+    ("k8s.events object_name", lambda p: p.k8s.events(object_name=""), InvalidValue, 'object_name is ""'),
+    (
+        "wait.pods_ready node",
+        lambda p: p.wait.pods_ready(node="", timeout=0, check=False),
+        InvalidValue,
+        "not a node name",
+    ),
+    ("cri.sandboxes namespace", lambda p: _w1(p).cri.sandboxes(namespace=""), InvalidValue, 'namespace is ""'),
+    ("cri.containers state", lambda p: _w1(p).cri.containers(state=""), InvalidValue, 'state is ""'),
+    # one node-name check (R9, 4b)
+    ("k8s.node", lambda p: p.k8s.node("w1:10250"), InvalidValue, "not a node name"),
+    ("k8s.cordon", lambda p: p.k8s.cordon("w1,x"), InvalidValue, "not a node name"),
+    ("k8s.uncordon", lambda p: p.k8s.uncordon("W1"), InvalidValue, "not a node name"),
+    ("wait.node_ready", lambda p: p.wait.node_ready("w1:1", timeout=0), InvalidValue, "not a node name"),
+    ("wait.new_boot", lambda p: p.wait.new_boot("w1/x", "b1", timeout=0), InvalidValue, "not a node name"),
+    (
+        "wait.pods_settled",
+        lambda p: p.wait.pods_settled("w1,metadata.name=x", timeout=0),
+        InvalidValue,
+        "not a node name",
+    ),
+    (
+        "wait.pods_settled namespace",
+        lambda p: p.wait.pods_settled("w1", namespace="N S", timeout=0),
+        InvalidValue,
+        "namespace",
+    ),
+    # durations of the container runtime (R7)
+    ("cri.stop grace", lambda p: _w1(p).cri.stop("c1", grace="1.5s"), InvalidValue, "whole seconds"),
+    ("cri.remove grace", lambda p: _w1(p).cri.remove("c1", grace="x"), InvalidValue, "not a duration"),
+    ("cri.exec timeout", lambda p: _w1(p).cri.exec("c1", ["ls"], timeout="x"), InvalidValue, "not a duration"),
+    # the objects of the caller (4k)
+    ("pod_netns", lambda p: p.pod_netns("web"), TypeError, "pod must be a Pod"),
+]
+
+
+class CallerValueTest(unittest.TestCase):
+    def test_a_wrong_value_raises_before_a_call(self) -> None:
+        for name, call, error, message in CALLER_VALUES:
+            fake = Fake()
+            fake.answers["node_list"] = lambda **_: NODES
+            platform = fake_platform(fake)
+            with self.subTest(name):
+                with self.assertRaisesRegex(error, message):
+                    call(platform)
+                self.assertEqual([m for m, _ in fake.calls if m != "node_list"], [])
+
+    def test_read_only_refuses_a_write_first(self) -> None:
+        writes: list[tuple[str, Callable[[Any], object]]] = [
+            ("apply garbage", lambda p: p.k8s.apply("garbage: [")),
+            ("apply int", lambda p: p.k8s.apply(5)),
+            ("create_namespace", lambda p: p.k8s.create_namespace("BAD!")),
+            ("cordon", lambda p: p.k8s.cordon(5)),
+            ("uncordon", lambda p: p.k8s.uncordon("w1:1")),
+            ("patch", lambda p: p.k8s.patch("v1", "Pod", "a", "x", "n")),
+            ("set_labels", lambda p: p.k8s.set_labels("v1", "Node", "w1", "a=b")),
+            ("delete", lambda p: p.k8s.delete("v1", "Pod", "a", "n", ignore_not_found=1)),
+            ("scale", lambda p: p.k8s.scale("Deployment", "a", "n", "3")),
+            ("rollout_restart", lambda p: p.k8s.rollout_restart("Pod", "a", "n")),
+            ("cri.stop", lambda p: _w1(p).cri.stop("-x", grace="x")),
+            ("cri.exec", lambda p: _w1(p).cri.exec("c1", "ls", timeout="x")),
+            ("ansible.play", lambda p: p.ansible.play("x.yml", limit="", vars="x")),
+        ]
+        for name, call in writes:
+            fake = Fake()
+            fake.answers["node_list"] = lambda **_: NODES
+            platform = fake_platform(fake, Limits(read_only=True))
+            with self.subTest(name):
+                with self.assertRaises(Refused):
+                    call(platform)
+                self.assertEqual([m for m, _ in fake.calls if m != "node_list"], [])
+
+
+class ConstructorTest(unittest.TestCase):
+    def test_a_constructor_checks_its_values(self) -> None:
+        rows: list[tuple[str, Callable[[], object], type[Exception], str]] = [
+            (
+                "Concourse timeout",
+                lambda: untyped(Concourse)("http://ci", "u", "p", timeout="x"),
+                InvalidValue,
+                "duration",
+            ),
+            ("Concourse url", lambda: untyped(Concourse)(5, "u", "p"), TypeError, "url must be a str"),
+            ("Image timeout", lambda: untyped(Image)("tool:1", timeout=-1), InvalidValue, "duration"),
+            ("Image platform", lambda: untyped(Image)("tool:1", platform=None), TypeError, "platform must be a str"),
+            ("Osb cert", lambda: untyped(Osb)("http://osb", cert=None), TypeError, "cert must be a str"),
+            ("Ansible inventory", lambda: untyped(Ansible)(5), TypeError, "inventory must be a str"),
+            ("Ansible limits", lambda: untyped(Ansible)("h.yaml", limits={}), TypeError, "limits must be a Limits"),
+            ("Shields k8s", lambda: untyped(Shields)("k8s"), TypeError, "k8s must be a Kubernetes"),
+        ]
+        for name, call, error, message in rows:
+            with self.subTest(name), self.assertRaisesRegex(error, message):
+                call()
+
+    def test_the_timeout_of_a_constructor_is_a_duration(self) -> None:
+        self.assertEqual(Concourse("http://ci", "u", "p", timeout="1m").timeout, 60.0)
+        self.assertEqual(Image("tool:1", timeout="2s").timeout, 2.0)
+
+    def test_a_build_and_an_attempt_are_counts(self) -> None:
+        ci: Any = Concourse("http://127.0.0.1:1", "u", "p")
+        rows: list[tuple[Callable[[], object], type[Exception], str]] = [
+            (lambda: ci.build_log("p", "j", "12"), TypeError, "build must be an int"),
+            (lambda: ci.build_log("p", "j", 0), InvalidValue, "build 0"),
+            (lambda: ci.build_log_tail("p", "j", 1, attempt=-1), InvalidValue, "attempt -1"),
+            (lambda: ci.build_log_lines("p", "j", 1, attempt="2"), TypeError, "attempt must be an int"),
+            (lambda: ci.builds("p", "j", limit="5"), TypeError, "limit must be an int"),
+            (lambda: ci.builds("p", "j", raw=1), TypeError, "raw must be a bool"),
+        ]
+        for call, error, message in rows:
+            with self.subTest(message), self.assertRaisesRegex(error, message):
+                call()
+
+
+class AnsiblePlayTest(unittest.TestCase):
+    def test_play_checks_its_values_before_it_runs(self) -> None:
+        ansible: Any = Ansible("/nonexistent/hosts.yaml")
+        rows: list[tuple[Callable[[], object], type[Exception], str]] = [
+            (lambda: ansible.play("x.yml", limit=""), InvalidValue, 'limit is ""'),
+            (lambda: ansible.play("x.yml", vars="x"), TypeError, "vars must be a mapping"),
+            (lambda: ansible.play("x.yml", env={"A": 1}), TypeError, "a value of env must be a str"),
+            (lambda: ansible.play(5), TypeError, "play must be a str"),
+        ]
+        for call, error, message in rows:
+            with self.subTest(message), self.assertRaisesRegex(error, message):
+                call()

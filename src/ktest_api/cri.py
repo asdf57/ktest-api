@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import _values
 from ._json import dig, loads_dict
-from ._util import raw_data
+from ._util import Duration, raw_data, seconds
 from .errors import CommandFailed, InvalidValue, JSONError, NotFound
 from .kubernetes import Pod
 from .limits import refuse_write
@@ -160,7 +160,9 @@ class Cri:
         Raises:
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: a command does not end in time."""
+            WaitTimeout: a command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         client = self.node.run(["crictl", "--version"], check=True, sudo=True).stdout
         runtime = self.node.run(["crictl", "version"], check=True, sudo=True).stdout
         return parse_version(client + runtime, raw)
@@ -180,9 +182,11 @@ class Cri:
                 node gives no time and uptime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time.
-            TypeError: namespace or state is not a str or None. Nothing runs."""
-        _values.optional_text(namespace, "namespace")
-        _values.optional_text(state, "state")
+            InvalidValue: namespace or state is "". Nothing runs.
+            TypeError: namespace or state is not a str or None, or raw is not a bool. Nothing runs."""
+        _values.optional_filter(namespace, "namespace")
+        _values.optional_filter(state, "state")
+        _values.boolean(raw, "raw")
         boot, out = self._crictl(["pods", "-o", "json"])
         found = parse_sandboxes(out or "{}", boot, raw)
         return [s for s in found if namespace in (None, s.namespace) and state in (None, s.state)]
@@ -203,8 +207,9 @@ class Cri:
                 node gives no time and uptime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time.
-            TypeError: pod is not a Pod. Nothing runs."""
+            TypeError: pod is not a Pod, or raw is not a bool. Nothing runs."""
         uid = _values.instance(pod, Pod, "pod").runtime_uid
+        _values.boolean(raw, "raw")
         mine = [s for s in self.sandboxes(raw=raw) if s.pod_uid == uid]
         ready = [s for s in mine if s.state == "ready"]
         return (ready or mine)[-1] if mine else None
@@ -224,9 +229,12 @@ class Cri:
                 node gives no time and uptime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time.
-            TypeError: pod is not a Pod or None, or state is not a str or None. Nothing runs."""
+            InvalidValue: state is "". Nothing runs.
+            TypeError: pod is not a Pod or None, state is not a str or None, or raw is not a bool. Nothing
+                runs."""
         uid = None if pod is None else _values.instance(pod, Pod, "pod").runtime_uid
-        _values.optional_text(state, "state")
+        _values.optional_filter(state, "state")
+        _values.boolean(raw, "raw")
         boot, out = self._crictl(["ps", "-a", "-o", "json"])
         found = parse_containers(out or "{}", boot, raw)
         return [c for c in found if uid in (None, c.pod_uid) and state in (None, c.state)]
@@ -242,7 +250,7 @@ class Cri:
 
         Raises:
             InvalidValue: the ID has a wrong form. Nothing runs.
-            TypeError: the container is not a Container or a str. Nothing runs.
+            TypeError: the container is not a Container or a str, or raw is not a bool. Nothing runs.
             CommandFailed: crictl fails, for example when it cannot reach the runtime, or the command that
                 reads the clock of the node fails.
             JSONError: the output of crictl is not a JSON object or has no status ID, or the clock of the
@@ -250,6 +258,7 @@ class Cri:
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""
         cid = _cid(container, "container")
+        _values.boolean(raw, "raw")
         boot, out = self._crictl(["inspect", "-o", "json", cid], missing_ok=True)
         return parse_status(out, boot, raw) if out is not None else None
 
@@ -265,15 +274,18 @@ class Cri:
 
         Raises:
             InvalidValue: the ID has a wrong form. Nothing runs.
-            TypeError: the item is not a Container, a Sandbox or a str. Nothing runs.
+            TypeError: the item is not a Container, a Sandbox or a str, or sandbox or raw is not a bool.
+                Nothing runs.
             CommandFailed: crictl fails, for example when it cannot reach the runtime, or the command that
                 reads the clock of the node fails.
             JSONError: the output of crictl is not a JSON object or has no status ID, or the clock of the
                 node gives no time and uptime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""
-        command = "inspectp" if sandbox or isinstance(item, Sandbox) else "inspect"
-        _, out = self._crictl([command, "-o", "json", _cid(item, "item")], missing_ok=True)
+        cid = _cid(item, "item")
+        _values.boolean(raw, "raw")
+        command = "inspectp" if _values.boolean(sandbox, "sandbox") or isinstance(item, Sandbox) else "inspect"
+        _, out = self._crictl([command, "-o", "json", cid], missing_ok=True)
         return parse_inspect(out, command == "inspectp", raw) if out is not None else None
 
     def logs(
@@ -296,15 +308,14 @@ class Cri:
 
         Raises:
             InvalidValue: the ID has a wrong form, or tail or max_bytes is less than 1. Nothing runs.
-            TypeError: the container is not a Container or a str. Nothing runs.
+            TypeError: the container is not a Container or a str, or tail or max_bytes is not an int.
+                Nothing runs.
             CommandFailed: crictl fails for another cause.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cid = _cid(container, "container")
-        if tail is not None and tail < 1:
-            raise InvalidValue(f"tail {tail}: give 1 or more")
-        if max_bytes is not None and max_bytes < 1:
-            raise InvalidValue(f"max_bytes {max_bytes}: give 1 or more")
+        _values.optional_count(tail, "tail")
+        _values.optional_count(max_bytes, "max_bytes")
         argv = ["crictl", "logs", "--timestamps"]
         if tail is not None:
             argv += ["--tail", str(tail)]
@@ -346,15 +357,16 @@ class Cri:
 
         Raises:
             InvalidValue: the ID has a wrong form, or tail or max_bytes is less than 1. Nothing runs.
-            TypeError: the container is not a Container or a str. Nothing runs.
+            TypeError: the container is not a Container or a str, tail or max_bytes is not an int, or since
+                is not a datetime. Nothing runs.
             CommandFailed: crictl fails for another cause.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cid = _cid(container, "container")
-        if tail is not None and tail < 1:
-            raise InvalidValue(f"tail {tail}: give 1 or more")
-        if max_bytes is not None and max_bytes < 1:
-            raise InvalidValue(f"max_bytes {max_bytes}: give 1 or more")
+        _values.optional_count(tail, "tail")
+        _values.optional_count(max_bytes, "max_bytes")
+        if since is not None:
+            _values.instance(since, datetime.datetime, "since")
         argv = ["crictl", "logs", "--timestamps"]
         if since is not None:
             argv += ["--since", log_since(since)]
@@ -382,7 +394,9 @@ class Cri:
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             JSONError: the output of crictl is not JSON or has an item with no ID.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         return parse_images(self.node.run(["crictl", "images", "-o", "json"], sudo=True).stdout or "{}", raw)
 
     def stats(self, raw: bool = False) -> list[ContainerStats]:
@@ -398,16 +412,21 @@ class Cri:
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             JSONError: the output of crictl is not JSON or has an item with no ID.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
         return parse_stats(self.node.run(["crictl", "stats", "-o", "json"], sudo=True).stdout or "{}", raw)
 
-    def stop(self, container: "Container | str", timeout: int = 10, ignore_not_found: bool = False) -> None:
-        """Stop a container. The runtime sends the stop signal. After `timeout` seconds, the runtime kills the
+    def stop(self, container: "Container | str", grace: Duration = 10, ignore_not_found: bool = False) -> None:
+        """Stop a container. The runtime sends the stop signal. After the `grace` period, the runtime kills the
         container. The kubelet can start the container again. crictl runs under sudo.
+        grace: a duration of whole seconds ("30s", 30), 0 or more: crictl stop --timeout <seconds>. It is not
+        the time that ktest-api waits: the command has the fixed timeout of node.run().
 
         Raises:
-            InvalidValue: the ID has a wrong form. Nothing runs.
-            TypeError: the container is not a Container or a str. Nothing runs.
+            InvalidValue: the ID has a wrong form, or `grace` is not a duration of whole seconds. Nothing runs.
+            TypeError: the container is not a Container or a str, `grace` is not a str or a number, or
+                ignore_not_found is not a bool. Nothing runs.
             NotFound: the runtime has no container with that ID (containerd 1.x). A newer runtime (for
                 example containerd 2) stops a missing ID with success: then the call raises nothing. Use
                 remove() to get NotFound. With ignore_not_found=True, the call skips only this case and
@@ -415,26 +434,33 @@ class Cri:
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time.
-            Refused: Limits.read_only of the node is True. Nothing runs."""
+            Refused: Limits.read_only of the node is True (the first check). Nothing runs."""
         refuse_write(self.node.limits, self.node.name, "cri.stop()")
-        self._act(["stop", "--timeout", str(int(timeout)), _cid(container, "container")], ignore_not_found)
+        cid = _cid(container, "container")
+        period = _grace(grace)
+        _values.boolean(ignore_not_found, "ignore_not_found")
+        self._act(["stop", "--timeout", period, cid], ignore_not_found)
 
-    def remove(self, container: "Container | str", timeout: int = 10, ignore_not_found: bool = False) -> None:
+    def remove(self, container: "Container | str", grace: Duration = 10, ignore_not_found: bool = False) -> None:
         """Stop a container, then remove it. The method runs crictl stop, then crictl rm, under sudo. If the
         stop finds no container and ignore_not_found=True, the method does not run crictl rm.
+        grace: the grace period of the stop, as in stop().
 
         Raises:
-            InvalidValue: the ID has a wrong form. Nothing runs.
-            TypeError: the container is not a Container or a str. Nothing runs.
+            InvalidValue: the ID has a wrong form, or `grace` is not a duration of whole seconds. Nothing runs.
+            TypeError: the container is not a Container or a str, `grace` is not a str or a number, or
+                ignore_not_found is not a bool. Nothing runs.
             NotFound: the runtime has no container with that ID. With ignore_not_found=True, the call skips
                 only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time.
-            Refused: Limits.read_only of the node is True. Nothing runs."""
+            Refused: Limits.read_only of the node is True (the first check). Nothing runs."""
         refuse_write(self.node.limits, self.node.name, "cri.remove()")
         cid = _cid(container, "container")
-        if self._act(["stop", "--timeout", str(int(timeout)), cid], ignore_not_found):
+        period = _grace(grace)
+        _values.boolean(ignore_not_found, "ignore_not_found")
+        if self._act(["stop", "--timeout", period, cid], ignore_not_found):
             self._act(["rm", cid], ignore_not_found)
 
     def stop_sandbox(self, sandbox: "Sandbox | str", ignore_not_found: bool = False) -> None:
@@ -442,7 +468,8 @@ class Cri:
 
         Raises:
             InvalidValue: the ID has a wrong form. Nothing runs.
-            TypeError: the sandbox is not a Sandbox or a str. Nothing runs.
+            TypeError: the sandbox is not a Sandbox or a str, or ignore_not_found is not a bool. Nothing
+                runs.
             NotFound: the runtime has no sandbox with that ID (containerd 1.x). A newer runtime (for
                 example containerd 2) stops a missing ID with success: then the call raises nothing. Use
                 remove_sandbox() to get NotFound. With ignore_not_found=True, the call skips only this case
@@ -450,9 +477,11 @@ class Cri:
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time.
-            Refused: Limits.read_only of the node is True. Nothing runs."""
+            Refused: Limits.read_only of the node is True (the first check). Nothing runs."""
         refuse_write(self.node.limits, self.node.name, "cri.stop_sandbox()")
-        self._act(["stopp", _cid(sandbox, "sandbox")], ignore_not_found)
+        sid = _cid(sandbox, "sandbox")
+        _values.boolean(ignore_not_found, "ignore_not_found")
+        self._act(["stopp", sid], ignore_not_found)
 
     def remove_sandbox(self, sandbox: "Sandbox | str", ignore_not_found: bool = False) -> None:
         """Stop a pod sandbox, then remove it with its containers. The method runs crictl stopp, then crictl
@@ -461,20 +490,25 @@ class Cri:
 
         Raises:
             InvalidValue: the ID has a wrong form. Nothing runs.
-            TypeError: the sandbox is not a Sandbox or a str. Nothing runs.
+            TypeError: the sandbox is not a Sandbox or a str, or ignore_not_found is not a bool. Nothing
+                runs.
             NotFound: the runtime has no sandbox with that ID. With ignore_not_found=True, the call skips
                 only this case and returns None.
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time.
-            Refused: Limits.read_only of the node is True. Nothing runs."""
+            Refused: Limits.read_only of the node is True (the first check). Nothing runs."""
         refuse_write(self.node.limits, self.node.name, "cri.remove_sandbox()")
         sid = _cid(sandbox, "sandbox")
+        _values.boolean(ignore_not_found, "ignore_not_found")
         if self._act(["stopp", sid], ignore_not_found):
             self._act(["rmp", sid], ignore_not_found)
 
-    def exec(self, container: "Container | str", argv: list[str], timeout: int = 60, check: bool = True) -> "Result":
-        """Run argv in a running container, with no shell. crictl runs under sudo.
+    def exec(
+        self, container: "Container | str", argv: list[str], timeout: Duration = 60, check: bool = True
+    ) -> "Result":
+        """Run argv in a running container, with no shell. crictl runs under sudo. timeout: the time that
+        ktest-api waits for the command, as in node.run().
 
         The method runs crictl exec without --sync. This form gives the same result in each crictl
         version. The --sync form differs between versions:
@@ -487,18 +521,21 @@ class Cri:
             command that exits with a code other than 0 also gives the Result.
 
         Raises:
-            InvalidValue: the ID has a wrong form. Nothing runs.
-            TypeError: the container is not a Container or a str, or argv is not a list of str. Nothing runs.
+            InvalidValue: the ID has a wrong form, or `timeout` is not a duration. Nothing runs.
+            TypeError: the container is not a Container or a str, argv is not a list of str, `timeout` is not
+                a str or a number, or check is not a bool. Nothing runs.
             NotFound: the runtime has no container with that ID (crictl reports "code = NotFound"). Also
                 with check=False.
             CommandFailed: crictl cannot run the command (also with check=False), or check=True and the
                 exit code is not 0.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time.
-            Refused: Limits.read_only of the node is True. Nothing runs."""
+            Refused: Limits.read_only of the node is True (the first check). Nothing runs."""
         refuse_write(self.node.limits, self.node.name, "cri.exec()")
         cid = _cid(container, "container")
         full = ["crictl", "exec", cid, *_values.texts(argv, "argv")]
+        seconds(timeout)
+        _values.boolean(check, "check")
         cmd = shlex.join(full)
         res = self.node.run(full, check=False, sudo=True, timeout=timeout)
         if res.rc == 0:
@@ -526,7 +563,7 @@ class Cri:
             JSONError: crictl prints no image ID.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time.
-            Refused: Limits.read_only of the node is True. Nothing runs."""
+            Refused: Limits.read_only of the node is True (the first check). Nothing runs."""
         refuse_write(self.node.limits, self.node.name, "cri.pull()")
         out = self.node.run(["crictl", "pull", _values.image_ref(image)], check=True, sudo=True).stdout
         if not out.split():
@@ -782,6 +819,15 @@ def exec_status(stderr: str) -> tuple[int | None, str]:
     return int(match.group(1)), rest + "\n" if rest else ""
 
 
+def _grace(value: Duration) -> str:
+    """Returns a grace period of the caller as whole seconds, for crictl stop --timeout. Raises InvalidValue if
+    the value is not a duration of whole seconds, and TypeError if it is not a str or a number."""
+    found = seconds(value)
+    if not found.is_integer():
+        raise InvalidValue(f"grace {value!r}: give whole seconds, for example 10 or '30s'")
+    return str(int(found))
+
+
 def _bool_or_none(value: Any) -> bool | None:
     """Returns the value if it is a bool, or None. Raises nothing."""
     return value if isinstance(value, bool) else None
@@ -807,8 +853,8 @@ def _not_found(text: str) -> bool:
 def _since_or_none(value: Any, boot: float) -> float | None:
     """Change a CRI time to seconds since the boot. Returns None if the time is not set or has a wrong form.
     Raises nothing."""
-    seconds = _epoch(value)
-    return round(seconds - boot, 3) if seconds is not None else None
+    epoch = _epoch(value)
+    return round(epoch - boot, 3) if epoch is not None else None
 
 
 def _value(stats: Any, key: str) -> int | None:
@@ -866,12 +912,12 @@ def _epoch(value: Any) -> float | None:
     nothing."""
     if isinstance(value, str) and not value.isdigit():
         try:
-            seconds = datetime.datetime.fromisoformat(value).timestamp()
+            epoch = datetime.datetime.fromisoformat(value).timestamp()
         except ValueError:
             return None
     else:
-        seconds = _int(value) / 1e9
-    return seconds if seconds > 0 else None
+        epoch = _int(value) / 1e9
+    return epoch if epoch > 0 else None
 
 
 def _since(value: Any, boot: float) -> float:

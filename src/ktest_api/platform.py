@@ -15,6 +15,7 @@ close() stops the local SSH master processes. It changes nothing on the site."""
 from collections.abc import Sequence
 from types import TracebackType
 
+from . import _values
 from ._util import setting
 from .ansible import Ansible
 from .errors import InvalidValue, NotFound
@@ -114,7 +115,9 @@ class Platform:
             The NetNS of the pod.
 
         Raises:
-            NotFound: the pod is not on a node yet, or its node is not in the inventory."""
+            NotFound: the pod is not on a node yet, or its node is not in the inventory.
+            TypeError: the pod is not a Pod."""
+        _values.instance(pod, Pod, "pod")
         if not pod.node:
             raise NotFound(f"pod {pod.label} is not scheduled on a node")
         node = self.nodes.get(pod.node)

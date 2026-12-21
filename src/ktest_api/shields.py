@@ -17,7 +17,7 @@ The product is not a part of ktest-api. In ktest, make kind installs it on the k
 from dataclasses import dataclass, field
 from typing import Any
 
-from ktest_api import Expectation, Items, JSONError, Kubernetes, Pod
+from ktest_api import Expectation, Items, JSONError, Kubernetes, Pod, _values
 from ktest_api._util import raw_data
 
 API_VERSION = "shields.ktest.io/v1"
@@ -96,8 +96,11 @@ class Shields:
     Platform, or t.k8s in a ktest test). The scope (the namespace) is a keyword of each call."""
 
     def __init__(self, k8s: Kubernetes) -> None:
-        """Keep the Kubernetes client. The constructor sends no request. Raises nothing."""
-        self.k8s = k8s
+        """Keep the Kubernetes client. The constructor sends no request.
+
+        Raises:
+            TypeError: k8s is not a Kubernetes."""
+        self.k8s = _values.instance(k8s, Kubernetes, "k8s")
 
     def shields(self, namespace: str | None = None, limit: int | None = None, raw: bool = False) -> Items[Shield]:
         """The Shield objects of the namespace (None: all namespaces). limit is as in k8s.list(): the API
@@ -110,12 +113,13 @@ class Shields:
         Raises:
             InvalidValue: the namespace has a wrong form, or limit is less than 1.
             Refused: Limits.kinds does not have the kind Shield. Nothing is sent.
-            TypeError: the namespace is not a str. Nothing is sent.
+            TypeError: the namespace is not a str, limit is not an int, or raw is not a bool. Nothing is sent.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             Unreachable: the API does not answer.
             JSONError: the answer of the API is not a JSON object, or a Shield has a field of a wrong type
                 (Shield.from_raw).
             WaitTimeout: the API does not answer in 60 s."""
+        _values.boolean(raw, "raw")
         found = self.k8s.list(API_VERSION, KIND, namespace=namespace, all_namespaces=namespace is None, limit=limit)
         return Items((Shield.from_raw(o, raw) for o in found), found.truncated)
 
@@ -129,6 +133,7 @@ class Shields:
 
         Raises:
             InvalidValue: limit is less than 1.
+            TypeError: limit is not an int, or raw is not a bool. Nothing is sent.
             Refused: Limits.kinds does not have the kind Pod. Nothing is sent.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             Unreachable: the API does not answer.

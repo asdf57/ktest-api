@@ -7,6 +7,7 @@ import os
 import re
 from typing import TYPE_CHECKING, TypeAlias
 
+from . import _values
 from .errors import InvalidValue, JSONError
 
 if TYPE_CHECKING:
@@ -59,6 +60,19 @@ def name_of(node: "Node | str", what: str = "the node") -> str:
     if not isinstance(name, str):
         raise TypeError(f"{what} must be a Node or a str, not {type(node).__name__}")
     return name
+
+
+def node_selector(node: "Node | str") -> str:
+    """The field selector of the pods on a node. node_name() checks the name: a DNS subdomain has no "," or
+    "=", so it cannot add a term to the selector.
+
+    Returns:
+        "spec.nodeName=<name>".
+
+    Raises:
+        InvalidValue: the node name is not a DNS subdomain, for example "".
+        TypeError: the node is not a Node or a str."""
+    return f"spec.nodeName={_values.node_name(name_of(node))}"
 
 
 def setting(value: str | None, env: str) -> str | None:

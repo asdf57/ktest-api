@@ -45,4 +45,49 @@ A value of a wrong form raises `InvalidValue`.
 A value of a wrong type raises `TypeError`: the message names the parameter and the type.
 Then nothing goes out.
 
+## One node name
+
+Each call that takes a node name checks it in the same way: the name is a DNS subdomain (RFC 1123).
+Examples: `k8s.node()`, `cordon()`, `uncordon()`, `usage()`, `kubelet_config()`, `pods(node=...)`,
+`wait.node_ready()`, `wait.new_boot()`, `wait.pods_settled()` and `wait.pods_ready(node=...)`.
+Thus `"w1,metadata.name=x"`, `"W1"` and `"w1:10250"` raise `InvalidValue`.
+
+## Values that are not text
+
+The same rules apply to each parameter of each public method:
+
+- A bool parameter (`raw`, `check`, `sudo`, `ignore_not_found`, `previous`, `all_namespaces`,
+  `warnings_only`, ...) must be a bool. `1`, `"no"` and `None` raise `TypeError`.
+- A count or a size (`limit`, `tail`, `max_bytes`, `replicas`, `min_count`, `build`, `attempt`) must be an
+  int. A bool, a float and a str raise `TypeError`. A value below the minimum raises `InvalidValue`.
+- A time (`since`) must be a `datetime.datetime`. A str such as `"2026"` raises `TypeError`.
+- A mapping (`labels`, `annotations`, the `patch` of `k8s.patch()`, `vars` of `Ansible.play()`) must be a
+  mapping. A str such as `"a=b"` raises `TypeError`. The keys and the values of labels and annotations
+  must be str (`None` removes a key in `set_labels()` and `set_annotations()`). The `env` of
+  `Ansible.play()` must be a dict of str to str.
+- The manifest of `k8s.apply()` must be a str, a mapping or a list of mappings.
+- A function (`fn` and `status` of `wait.until()`) must be callable.
+- A duration (`timeout`, `interval`, `grace`, `wait`) is a str such as `"1m"` or a number of seconds.
+  See [Durations](#durations).
+- The constructors check their values in the same way: `Concourse`, `Image`, `Osb`, `Ansible`, `Shields`.
+
+## An empty filter
+
+`None` is "no filter".
+`""` is not "no filter": an optional filter of `""` raises `InvalidValue`.
+A call never drops a filter without a sign.
+Examples: `pods(node="")`, `pods(name="")`, `list(label_selector="")`, `events(object_name="")`,
+`node.cri.sandboxes(namespace="")` and `Ansible.play(limit="")` (else the play runs on each host).
+
+## Durations
+
+A `timeout` is the time that ktest-api waits.
+Each duration parameter has one form: a str such as `"1m"`, `"90s"` or `"250ms"`, or a number of seconds.
+`ktest_api.seconds()` checks it before anything runs.
+
+`grace` is not a time that ktest-api waits.
+It is the time that the container runtime gives a container to stop: `node.cri.stop(grace=...)` and
+`node.cri.remove(grace=...)`.
+It is sent as whole seconds (`crictl stop --timeout <seconds>`): `"1.5s"` raises `InvalidValue`.
+
 A value goes to the node as one argument of an exact command.

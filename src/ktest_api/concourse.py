@@ -33,7 +33,7 @@ import httpx
 
 from ktest_api import ConcourseError, InvalidValue, Items, JSONError, _http, _values
 from ktest_api._json import field_int
-from ktest_api._util import raw_data
+from ktest_api._util import Duration, raw_data, seconds
 
 # The client ID and secret of fly. Concourse accepts them for the password grant. They are public.
 _FLY_CLIENT = ("fly", "Zmx5")
@@ -85,14 +85,18 @@ class Build:
 class Concourse:
     """A client for one Concourse team. The client logs in at its first call."""
 
-    def __init__(self, url: str, username: str, password: str, team: str = "main", timeout: float = 60) -> None:
-        """Keep the settings. timeout: the seconds for one read. The constructor sends no request. Raises
-        nothing."""
-        self.url = url.rstrip("/")
-        self.username = username
-        self.password = password
-        self.team = team
-        self.timeout = timeout
+    def __init__(self, url: str, username: str, password: str, team: str = "main", timeout: Duration = 60) -> None:
+        """Keep the settings. timeout: the time for one read, a duration ("1m" or seconds). The constructor
+        sends no request.
+
+        Raises:
+            InvalidValue: timeout is not a duration.
+            TypeError: url, username, password or team is not a str, or timeout is not a str or a number."""
+        self.url = _values.text(url, "url").rstrip("/")
+        self.username = _values.text(username, "username")
+        self.password = _values.text(password, "password")
+        self.team = _values.text(team, "team")
+        self.timeout = seconds(timeout)
         self._token = ""
 
     def builds(self, pipeline: str, job: str, limit: int | None = None, raw: bool = False) -> "Items[Build] | None":
@@ -109,14 +113,15 @@ class Concourse:
         Raises:
             InvalidValue: limit is less than 1, or the pipeline or the job name is empty, ".", "..", longer than
                 MAX_NAME, or has a NUL or a lone surrogate. Nothing is sent.
-            TypeError: the pipeline or the job is not a str. Nothing is sent.
+            TypeError: the pipeline or the job is not a str, limit is not an int, or raw is not a bool. Nothing
+                is sent.
             ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code).
             JSONError: an answer is not JSON, the list has a wrong form, a build has no id or a number of a
                 wrong type, or the login answer has no token.
             Unreachable: Concourse does not answer.
             WaitTimeout: Concourse does not answer in time."""
-        if limit is not None and limit < 1:
-            raise InvalidValue(f"builds: limit must be 1 or more, not {limit}")
+        _values.optional_count(limit, "limit")
+        _values.boolean(raw, "raw")
         pipeline, job = _segment(pipeline, "pipeline"), _segment(job, "job")
         team = urllib.parse.quote(self.team, safe="")
         path = f"/api/v1/teams/{team}/pipelines/{pipeline}/jobs/{job}/builds"
@@ -139,9 +144,11 @@ class Concourse:
             for its events). A build with no log lines gives "".
 
         Raises:
-            InvalidValue: the pipeline or the job name is empty, ".", "..", longer than
-                MAX_NAME, or has a NUL or a lone surrogate. Nothing is sent.
-            TypeError: the pipeline or the job is not a str. Nothing is sent.
+            InvalidValue: the pipeline or the job name is empty, ".", "..", longer than MAX_NAME, or has a
+                NUL or a lone surrogate, the build is less than 1, or the attempt is less than 0. Nothing is
+                sent.
+            TypeError: the pipeline or the job is not a str, or the build or the attempt is not an int.
+                Nothing is sent.
             ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code), or the
                 event stream has a wrong form.
             JSONError: an answer or the data of a log event is not JSON, or an answer has no build id or
@@ -167,17 +174,18 @@ class Concourse:
             its events). The call reads the build and opens the stream before it returns.
 
         Raises:
-            InvalidValue: max_bytes is less than 1, or the pipeline or the job name is empty, ".", "..", longer than
-                MAX_NAME, or has a NUL or a lone surrogate. Nothing is sent.
-            TypeError: the pipeline or the job is not a str. Nothing is sent.
+            InvalidValue: max_bytes is less than 1, the pipeline or the job name is empty, ".", "..", longer
+                than MAX_NAME, or has a NUL or a lone surrogate, the build is less than 1, or the attempt is
+                less than 0. Nothing is sent.
+            TypeError: the pipeline or the job is not a str, or the build, the attempt or max_bytes is not
+                an int. Nothing is sent.
             ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code), or the
                 event stream has a wrong form. Also during the loop.
             JSONError: an answer or the data of a log event is not JSON, or an answer has no build id or
                 token. Also during the loop.
             Unreachable: Concourse does not answer. Also during the loop, if the connection breaks.
             WaitTimeout: Concourse does not answer in time. Also during the loop."""
-        if max_bytes is not None and max_bytes < 1:
-            raise InvalidValue(f"build_log_lines: max_bytes must be 1 or more, not {max_bytes}")
+        _values.optional_count(max_bytes, "max_bytes")
         events = self._events(pipeline, job, build, attempt)
         return LogLines(events, self.timeout, max_bytes) if events is not None else None
 
@@ -192,17 +200,18 @@ class Concourse:
             for the build or for its events).
 
         Raises:
-            InvalidValue: tail is less than 1, or the pipeline or the job name is empty, ".", "..", longer than
-                MAX_NAME, or has a NUL or a lone surrogate. Nothing is sent.
-            TypeError: the pipeline or the job is not a str. Nothing is sent.
+            InvalidValue: tail is less than 1, the pipeline or the job name is empty, ".", "..", longer than
+                MAX_NAME, or has a NUL or a lone surrogate, the build is less than 1, or the attempt is less
+                than 0. Nothing is sent.
+            TypeError: the pipeline or the job is not a str, or the build, the attempt or tail is not an int.
+                Nothing is sent.
             ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code), or the
                 event stream has a wrong form.
             JSONError: an answer or the data of a log event is not JSON, or an answer has no build id or
                 token.
             Unreachable: Concourse does not answer, or the connection breaks.
             WaitTimeout: Concourse does not answer in time."""
-        if tail is not None and tail < 1:
-            raise InvalidValue(f"build_log_tail: tail {tail}: give 1 or more")
+        _values.optional_count(tail, "tail")
         found = self.build_log_lines(pipeline, job, build, attempt)
         return list(collections.deque(found, maxlen=tail)) if found is not None else None
 
@@ -213,11 +222,14 @@ class Concourse:
 
     def _events(self, pipeline: str, job: str, build: int, attempt: int) -> httpx.Response | None:
         """Returns the open event stream of a build, or None if Concourse answers 404 for the build or for
-        its events. Raises InvalidValue or TypeError as _segment() does, before a request. Raises
+        its events. Raises InvalidValue or TypeError as _segment() does, and for a build or an attempt that is not
+        an int or is too small, before a request. Raises
         ConcourseError if Concourse refuses the login or a call (not 404); JSONError if an answer is not JSON
         or has no build id or token; Unreachable if Concourse does not answer or the connection breaks;
         WaitTimeout if an answer does not come in time."""
         pipeline, job = _segment(pipeline, "pipeline"), _segment(job, "job")
+        _values.count(build, "build")
+        _values.count(attempt, "attempt", minimum=0)
         name = str(build) if attempt == 0 else f"{build}.{attempt}"
         team, name = (urllib.parse.quote(p, safe="") for p in (self.team, name))
         path = f"/api/v1/teams/{team}/pipelines/{pipeline}/jobs/{job}/builds/{name}"

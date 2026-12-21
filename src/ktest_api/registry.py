@@ -32,6 +32,7 @@ import httpx
 
 from . import _http, _values
 from ._json import dig, items
+from ._util import Duration, seconds
 from .errors import Error, NotFound, RegistryError
 
 DOCKER_HUB = "docker.io"
@@ -75,13 +76,17 @@ class Reference:
 class Image:
     """An image in a registry, for one platform ("os/arch" or "os/arch/variant")."""
 
-    def __init__(self, name: str, platform: str = "linux/amd64", timeout: float = 60) -> None:
-        """Parse the name. timeout: the seconds for one request. The constructor sends no request. A
-        method that reads the image raises NotFound if the registry has no such image. Raises nothing."""
-        self.name = name
+    def __init__(self, name: str, platform: str = "linux/amd64", timeout: Duration = 60) -> None:
+        """Parse the name. timeout: the time for one request, a duration ("1m" or seconds). The constructor
+        sends no request. A method that reads the image raises NotFound if the registry has no such image.
+
+        Raises:
+            InvalidValue: timeout is not a duration.
+            TypeError: the name or the platform is not a str, or timeout is not a str or a number."""
+        self.name = _values.text(name, "name")
         self.ref = Reference.parse(name)
-        self.platform = platform
-        self.timeout = timeout
+        self.platform = _values.text(platform, "platform")
+        self.timeout = seconds(timeout)
         host = _DOCKER_HUB_API if self.ref.registry == DOCKER_HUB else self.ref.registry
         local = host.split(":", maxsplit=1)[0] in ("localhost", "127.0.0.1")
         self._base = f"{'http' if local else 'https'}://{host}/v2/{self.ref.repository}"
