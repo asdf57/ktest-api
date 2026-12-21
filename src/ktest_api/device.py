@@ -304,7 +304,9 @@ class Device:
         return parse_devlink_info(info, raw)
 
     def devlink_params(self, raw: bool = False) -> list[DevlinkParam]:
-        """The devlink parameters of the device (devlink -j dev param show).
+        """The devlink parameters of the device. It reads the parameters of all devices
+        (devlink -j dev param show, with no device: an older kernel refuses a selected device) and keeps
+        the ones of this device.
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
@@ -321,11 +323,15 @@ class Device:
         handle = self._devlink_handle()
         if handle is None:
             return []
-        res = run_on_device(
-            self.node, ["devlink", "-j", "dev", "param", "show", handle], self._path(), f"the device {self.address}"
-        )
-        found = items(res.json(), "param", handle)
-        return [parse_devlink_param(p, raw) for p in found]
+        # All the devices: a kernel older than iproute2 refuses `param show <handle>` ("Dump selectors are
+        # not supported by kernel for this command"). The dump has the same form, by handle.
+        argv = ["devlink", "-j", "dev", "param", "show"]
+        res = run_on_device(self.node, argv, self._path(), f"the device {self.address}")
+        params = res.json().get("param")
+        if not isinstance(params, dict) or handle not in params:
+            raise_if_gone(self.node, self._path(), f"the device {self.address}")
+            return []
+        return [parse_devlink_param(p, raw) for p in items(params, handle)]
 
     def mlx(self) -> "Mlx | None":
         """The Mellanox questions of the device.

@@ -236,6 +236,32 @@ class NicTest(SDKTestCase):
         with self.assertRaisesRegex(CommandFailed, "Permission denied"):
             self.node.devices()
 
+    def test_devlink_params_reads_all_devices_and_keeps_its_own(self) -> None:
+        # An older kernel refuses `param show <handle>`, so ktest-api reads the dump of all devices.
+        dump = {
+            "param": {
+                "pci/0000:3b:00.0": [
+                    {"name": "enable_sriov", "type": "generic", "values": [{"cmode": "permanent", "value": True}]}
+                ],
+                "pci/0000:99:00.0": [
+                    {"name": "max_macs", "type": "generic", "values": [{"cmode": "driverinit", "value": 1}]}
+                ],
+            }
+        }
+        self.exec.table["devlink -j dev param show"] = ok(json.dumps(dump))
+        pf = self.node.devices()[0]
+        self.assertEqual([p.name for p in pf.devlink_params()], ["enable_sriov"])
+        self.assertTrue(any(c.endswith("devlink -j dev param show") for c in self.exec.commands))  # no device named
+
+    def test_devlink_params_of_a_device_that_is_not_in_the_dump(self) -> None:
+        self.exec.table["devlink -j dev param show"] = ok(json.dumps({"param": {}}))
+        self.exec.table["stat -L"] = ok("")
+        pf = self.node.devices()[0]
+        self.assertEqual(pf.devlink_params(), [])  # the device exists: it has no parameters
+        self.exec.table["stat -L"] = Result(1, "", "stat: cannot statx: No such file or directory", 0.0)
+        with self.assertRaisesRegex(NotFound, "does not exist any more"):
+            pf.devlink_params()
+
     def test_devices_and_roles(self) -> None:
         devices = self.node.devices()
         self.assertEqual(
