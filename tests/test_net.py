@@ -31,8 +31,8 @@ class _Cri:
     def sandbox(self, _pod: object) -> Sandbox | None:
         return self._sandbox
 
-    def inspect(self, _item: object) -> Inspect:
-        return Inspect("sb", "ready", self._pid, raw={})
+    def inspect(self, _item: object, raw: bool = False) -> Inspect:
+        return Inspect("sb", "ready", self._pid, raw={} if raw else None)
 
 
 class _Node:

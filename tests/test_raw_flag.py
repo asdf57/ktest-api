@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from _fake import Fake
 from test_contract import CLOCK, HEAD, IP_ADDR, NODES, Env, device, fake_platform, fixture_url, ok, osb, run, w1
 from test_docs import public_functions
@@ -81,6 +82,7 @@ CONFIGZ = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "configz-1.23
 USAGE = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "stats-summary-1.23.json").read_text())
 SERVICE = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "service-kube-dns-1.23.json").read_text())
 SLICES = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "endpointslices-kube-dns-1.23.json").read_text())
+DIG = (Path(__file__).parent / "fixtures" / "node" / "dig-a-kind.yaml").read_text()
 SHIELD = {"metadata": {"name": "s", "namespace": "n"}, "spec": {"protect": True}, "status": {"protected": True}}
 LINK = json.loads(IP_ADDR)[0]
 ENTRY = {"MESSAGE": "Oops: x", "__MONOTONIC_TIMESTAMP": "2000000", "__REALTIME_TIMESTAMP": "5000000"}
@@ -312,6 +314,11 @@ CASES: dict[str, RawCase] = {
         lambda e, raw: w1(e).netns.neighbors(raw=raw),
         run({"ip -j neigh": ok(beelink("neigh.json"))}),
         beelink_first("neigh.json"),
+    ),
+    "NetNS.dns": RawCase(
+        lambda e, raw: w1(e).netns.dns("kubernetes.default.svc.cluster.local", raw=raw),
+        run({"dig": ok(DIG)}),
+        yaml.safe_load(DIG)[-1],
     ),
     "Concourse.builds": RawCase(
         lambda e, raw: Concourse(f"http://{e.url}/found", "u", "p", timeout=5).builds("p", "j", raw=raw)

@@ -343,6 +343,20 @@ A `Pod` is data: it has no link to the nodes.
 - `api.pod_netns(pod)` is the namespace of a pod.
 - `a.probe(b).run()` (two `NetNS`) pings from one namespace to a different namespace.
 - `b.at("eth0.100")` selects one interface of `b` as the target.
+- `netns.dns(name, type="A", server=None)` sends one DNS query from the namespace and gives a `DnsAnswer`.
+  - The node needs dig: the Debian package `bind9-dnsutils`.
+    Without dig, the call raises `CommandFailed` with "dig is not installed on <node>: install bind9-dnsutils".
+  - It runs one exact command: `dig +yaml +time=2 +tries=2 -t <type> @<server> <name>`.
+    In a pod, nsenter runs it under sudo.
+  - `type` is `A`, `AAAA`, `SRV` or `PTR`. For `PTR`, give the name in `in-addr.arpa` or `ip6.arpa`.
+  - `server=None` in a pod: the first DNS server that kubelet gives the pod (`crictl inspectp`,
+    `info.config.dns_config.servers`).
+    In the host namespace, dig uses `/etc/resolv.conf` of the node.
+  - A `DnsAnswer` has `name`, `type`, `server`, `rcode`, `answers` and `time_ms`.
+  - `rcode` is the status of the reply, for example `NOERROR` or `NXDOMAIN`.
+    It is `timeout` if no server replies. A timeout is an answer, not an exception.
+  - `answers` has the data of each answer record of the type, for example `10.96.0.1`.
+    A CNAME record is not in `answers`.
 - When the target is a namespace, tcpdump in the target sees the interface where the pings arrive.
   Each version of tcpdump works.
 - If a part of the probe cannot see its data (for example, tcpdump is not installed),

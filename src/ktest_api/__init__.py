@@ -74,6 +74,7 @@ from .kubernetes import (
 )
 from .limits import Limits
 from .net import (
+    DnsAnswer,
     DriverInfo,
     Expectation,
     FdbEntry,
@@ -134,6 +135,7 @@ __all__ = [
     "Device",
     "DevlinkInfo",
     "DevlinkParam",
+    "DnsAnswer",
     "Dpkg",
     "DriverInfo",
     "Duration",

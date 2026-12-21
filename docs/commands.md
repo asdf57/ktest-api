@@ -170,6 +170,7 @@ Each needs root for its data, and its docstring tells this.
 
 These questions read as the SSH user: `netns.tc()`, `netns.fdb()`, `Interface.stats()`, `node.systemd.unit()`,
 `node.systemd.unit_timeline()`, `node.processes()`, `node.conntrack()`, `node.kernel_modules()`, `node.sysctl()`.
+`netns.dns()` runs dig as the SSH user in the host namespace, and under sudo (nsenter) in a pod.
 
 ### Actions
 

@@ -1,6 +1,7 @@
 """The checks of the values that a method sends to a node. A method calls the check of each value
 before it runs a command. A bad value raises InvalidValue, and the node gets nothing."""
 
+import ipaddress
 import re
 from typing import Literal, cast, get_args
 
@@ -9,7 +10,9 @@ from .errors import InvalidValue
 Table = Literal["filter", "nat", "mangle", "raw", "security"]  # the tables of iptables
 ScaleKind = Literal["Deployment", "StatefulSet", "ReplicaSet"]  # the kinds that k8s.scale() changes
 RestartKind = Literal["Deployment", "StatefulSet", "DaemonSet"]  # the kinds that k8s.rollout_restart() restarts
+DnsType = Literal["A", "AAAA", "SRV", "PTR"]  # the record types of NetNS.dns()
 TABLES = tuple(str(t) for t in get_args(Table))
+DNS_TYPES = tuple(str(t) for t in get_args(DnsType))
 
 UNIT = re.compile(r"[A-Za-z0-9:_.\\@*?\[\]-]{1,255}")  # a systemd unit name, or a glob of names
 PRIORITY = ("emerg", "alert", "crit", "err", "warning", "notice", "info", "debug", *"01234567")
@@ -27,6 +30,10 @@ MLX_SETTING = re.compile(r"[A-Z][A-Z0-9_]{0,127}(\[[0-9]{1,4}(\.\.[0-9]{1,4})?\]
 FILE_MODE = re.compile(r"[0-7]{3,4}")  # an octal file mode for chmod: "644", "0644", "4755"
 SYSCTL_DOTTED = re.compile(r"[A-Za-z0-9_-]{1,64}(\.[A-Za-z0-9_-]{1,64}){0,15}")  # "net.ipv4.ip_forward"
 SYSCTL_SLASHED = re.compile(r"[A-Za-z0-9_.-]{1,64}(/[A-Za-z0-9_.-]{1,64}){0,15}")  # "net/ipv4/conf/eth0.100/mtu"
+# A DNS name: labels of letters, digits, "-" and "_" ("_https._tcp" of SRV), with an optional root dot.
+DNS_NAME = re.compile(
+    r"(?=.{1,253}\.?$)([A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.)*[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.?"
+)
 RUNTIME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")  # a container or sandbox ID of crictl, or its prefix
 
 
@@ -201,3 +208,24 @@ def sysctl_path(name: str) -> str:
     if SYSCTL_SLASHED.fullmatch(name) and "/" in name and not any(p in (".", "..") for p in name.split("/")):
         return "/proc/sys/" + name
     raise InvalidValue(f"{name!r} is not a sysctl name, for example net.ipv4.ip_forward")
+
+
+def dns_name(name: str) -> str:
+    """Returns the name if it is a DNS name, for example "kubernetes.default.svc.cluster.local". Raises
+    InvalidValue if not."""
+    if not DNS_NAME.fullmatch(name):
+        raise InvalidValue(f"{name!r} is not a DNS name")
+    return name
+
+
+def dns_type(value: str) -> DnsType:
+    """Returns the value if it is a record type of NetNS.dns(). Raises InvalidValue if not."""
+    return cast(DnsType, one_of(value, DNS_TYPES, "DNS record type"))
+
+
+def ip_address(value: str) -> str:
+    """Returns the value if it is an IPv4 or an IPv6 address, in its normal form. Raises InvalidValue if not."""
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError as e:
+        raise InvalidValue(f"{value!r} is not an IP address") from e

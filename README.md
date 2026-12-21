@@ -98,6 +98,7 @@ These questions give the state that a diagnosis reads first:
 - `node.conntrack()`: the connection tracking table: the count, the most entries and the drop counters.
 - `node.kernel_modules()`: the loaded kernel modules.
 - `interface.stats()`: the counters of an interface, from the kernel and from the driver (`ethtool -S`).
+- `api.pod_netns(pod).dns(name)`: one DNS query from a pod, with dig of the node (the package `bind9-dnsutils`).
 - `node.netns.nftables()`: the nftables tables, chains and rules, with the counters of the rules.
 - `node.sysctl(names)`: the values of sysctls, for example `net.ipv4.ip_forward`.
 - `api.k8s.service_endpoints(namespace, name)`: a Service and its endpoints, with their conditions, nodes and pods.

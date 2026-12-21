@@ -1,0 +1,33 @@
+- type: MESSAGE
+  message:
+    type: AUTH_RESPONSE
+    query_time: !!timestamp 2026-12-21T04:35:04.705Z
+    response_time: !!timestamp 2026-12-21T04:35:04.705Z
+    message_size: 129b
+    socket_family: INET
+    socket_protocol: UDP
+    response_address: "10.96.0.10"
+    response_port: 53
+    query_address: "0.0.0.0"
+    query_port: 0
+    response_message_data:
+      opcode: QUERY
+      status: NOERROR
+      id: 55703
+      flags: qr aa rd
+      QUESTION: 1
+      ANSWER: 1
+      AUTHORITY: 0
+      ADDITIONAL: 1
+      OPT_PSEUDOSECTION:
+        EDNS:
+          version: 0
+          flags:
+          udp: 1232
+          COOKIE:
+            CLIENT: 260e3f91006e6344
+            STATUS: echoed
+      QUESTION_SECTION:
+        - 'kubernetes.default.svc.cluster.local. IN A'
+      ANSWER_SECTION:
+        - 'kubernetes.default.svc.cluster.local. 30 IN A 10.96.0.1'

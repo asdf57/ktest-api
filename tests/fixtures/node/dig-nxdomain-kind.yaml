@@ -1,0 +1,33 @@
+- type: MESSAGE
+  message:
+    type: AUTH_RESPONSE
+    query_time: !!timestamp 2026-12-21T04:35:04.784Z
+    response_time: !!timestamp 2026-12-21T04:35:04.784Z
+    message_size: 167b
+    socket_family: INET
+    socket_protocol: UDP
+    response_address: "10.96.0.10"
+    response_port: 53
+    query_address: "0.0.0.0"
+    query_port: 0
+    response_message_data:
+      opcode: QUERY
+      status: NXDOMAIN
+      id: 2118
+      flags: qr aa rd
+      QUESTION: 1
+      ANSWER: 0
+      AUTHORITY: 1
+      ADDITIONAL: 1
+      OPT_PSEUDOSECTION:
+        EDNS:
+          version: 0
+          flags:
+          udp: 1232
+          COOKIE:
+            CLIENT: c9937f035f06d2b5
+            STATUS: echoed
+      QUESTION_SECTION:
+        - 'nothere.default.svc.cluster.local. IN A'
+      AUTHORITY_SECTION:
+        - 'cluster.local. 30 IN SOA ns.dns.cluster.local. hostmaster.cluster.local. 1797629842 7200 1800 86400 30'

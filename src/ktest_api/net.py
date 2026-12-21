@@ -6,9 +6,10 @@ has one network namespace (Platform.pod_netns(pod)), which ktest-api enters from
     a.netns.probe(b.netns).run().expect_path(arrives_on="eth0")     # seen arriving on b's eth0
     node.netns.probe(other.netns.at("eth0.100")).via("eth0.100").run().expect_unreachable()
     node.netns.tc("eth0").expect_filter("ingress", kind="flower", match={"keys": {"ip_proto": "icmp"}}, offloaded=False)
+    api.pod_netns(pod).dns("kubernetes.default.svc.cluster.local").rcode  # "NOERROR"
 
 Commands run with
-the node's own tools (ip, ping, tcpdump, tc), so they work in any pod, even one
+the node's own tools (ip, ping, tcpdump, tc, dig), so they work in any pod, even one
 whose image has no shell.
 """
 
@@ -20,8 +21,11 @@ import shlex
 import threading
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, override
+
+import yaml
 
 from . import _values
 from ._json import dig, field_dict, field_int, field_list, items, plain
@@ -31,6 +35,7 @@ from .errors import CommandFailed, Error, InvalidValue, JSONError, NotFound
 
 if TYPE_CHECKING:
     from ._util import Duration
+    from .cri import Inspect
     from .kubernetes import Pod
     from .node import Node
     from .result import Result
@@ -817,6 +822,53 @@ class NetNS:
             Nothing."""
         return Probe(self, _target(destination))
 
+    def dns(self, name: str, type: _values.DnsType = "A", server: str | None = None, raw: bool = False) -> "DnsAnswer":
+        """Send one DNS query from this namespace, with dig of the node. The node needs dig (the Debian package
+        bind9-dnsutils). dig waits 2 s for a reply and sends the query at most two times (+time=2 +tries=2).
+        A measurement: a reply of NXDOMAIN or no reply is data in the answer.
+
+        The server: with server=None, the first DNS server that kubelet gives the pod (crictl inspectp,
+        info.config.dns_config.servers). In the host namespace, server=None lets dig use /etc/resolv.conf of
+        the node. In a pod, dig runs under sudo (nsenter). In the host namespace, it runs as the SSH user.
+        raw=True: .raw holds what the source sent (the last YAML document of dig). Else .raw is None.
+
+        Returns:
+            The DnsAnswer. Its rcode is the status of the reply ("NOERROR", "NXDOMAIN", "SERVFAIL", ...), or
+            "timeout" if no server replies (dig exits 9).
+
+        Raises:
+            InvalidValue: name is not a DNS name, type is not A, AAAA, SRV or PTR, or server is not an IP
+                address: nothing runs. Also: kubelet gives the pod a DNS server that is not an IP address.
+            NotFound: the namespace is of a pod that has no ready sandbox now, crictl inspectp gives no pid
+                for the sandbox, or (with server=None) kubelet gives the pod no DNS server.
+            CommandFailed: dig is not installed on the node, dig fails for another cause (an exit code that
+                is not 0 or 9), or (in a pod) crictl fails.
+            JSONError: the output of dig is not YAML or (with exit code 0) has no reply, or (in a pod) the
+                output of crictl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: dig does not end in time."""
+        name = _values.dns_name(name)
+        type = _values.dns_type(type)
+        if server is not None:
+            server = _values.ip_address(server)
+        argv = ["dig", "+yaml", "+time=2", "+tries=2", "-t", type]
+        if self.pod is None:
+            cmd = [*argv, *([f"@{server}"] if server else []), name]
+        else:
+            sandbox = _ready_sandbox(self.node, self.pod, raw=server is None)
+            server = server or _pod_dns_server(sandbox, self.label)
+            cmd = _nsenter_argv(sandbox, [*argv, f"@{server}", name])
+        res = self.node.run(cmd, sudo=self.pod is not None, timeout=30, check=False)
+        if res.rc == 127:
+            why = f"dig is not installed on {self.node.name}: install bind9-dnsutils ({_why(res)})"
+            raise CommandFailed(self.label, shlex.join(cmd), replace(res, stderr=why))
+        if res.rc not in (0, 9):  # 9: no server replies
+            raise CommandFailed(self.label, shlex.join(cmd), res)
+        doc = _dig_document(res.stdout, self.label)
+        if res.rc == 9:
+            return DnsAnswer(name, type, server or "", "timeout", [], None, raw=raw_data(raw, doc))
+        return _dig_answer(name, type, server or "", doc, self.label, raw)
+
     def tc(self, dev: str, raw: bool = False) -> "TcState | None":
         """The tc qdiscs and filters on one device in this namespace (tc -j -s -d). In the host namespace, tc
         runs as the SSH user: it reads and needs no root. In a pod, it runs under sudo (nsenter).
@@ -1211,6 +1263,19 @@ def _parse_ping(output: str) -> tuple[int, int, float | None, float | None]:
 class Arrival:
     interface: str
     source_address: str
+
+
+@dataclass
+class DnsAnswer:
+    """The answer to one DNS query of NetNS.dns()."""
+
+    name: str  # the name of the query
+    type: str  # "A", "AAAA", "SRV" or "PTR"
+    server: str  # the address of the server; "" if dig used /etc/resolv.conf of the node and no server replied
+    rcode: str  # the status of the reply: "NOERROR", "NXDOMAIN", "SERVFAIL", ...; "timeout" if no server replied
+    answers: list[str]  # the data of each answer record of the type: "10.96.0.1", "0 100 443 kubernetes.default."
+    time_ms: float | None  # the time from the query to the reply; None if no server replied
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the last YAML document of dig
 
 
 @dataclass
@@ -1657,14 +1722,71 @@ def _nsenter(node: "Node", pod: "Pod", argv: list[str]) -> list[str]:
     Raises NotFound if the pod has no ready sandbox (for example the pod is deleted), or if the runtime
     gives no pid. Raises CommandFailed if crictl fails, JSONError if its output has a wrong form, and
     Unreachable or WaitTimeout from SSH."""
+    return _nsenter_argv(_ready_sandbox(node, pod), argv)
+
+
+def _ready_sandbox(node: "Node", pod: "Pod", raw: bool = False) -> "Inspect":
+    """Returns the crictl inspectp of the ready sandbox of the pod, with a pid (.raw with raw=True). crictl
+    runs under sudo.
+
+    Raises NotFound if the pod has no ready sandbox (for example the pod is deleted), or if the runtime
+    gives no pid. Raises CommandFailed if crictl fails, JSONError if its output has a wrong form, and
+    Unreachable or WaitTimeout from SSH."""
     sandbox = node.cri.sandbox(pod)
     if sandbox is None or sandbox.state != "ready":
         raise NotFound(f"pod {pod.label}: no ready sandbox on {node.name}")
-    found = node.cri.inspect(sandbox)
-    pid = found.pid if found is not None else None
-    if pid is None:
+    found = node.cri.inspect(sandbox, raw=raw)
+    if found is None or found.pid is None:
         raise NotFound(f"pod {pod.label}: crictl inspectp gives no pid for sandbox {sandbox.id} on {node.name}")
-    return ["nsenter", f"--net=/proc/{pid}/ns/net", "--", *argv]
+    return found
+
+
+def _nsenter_argv(sandbox: "Inspect", argv: list[str]) -> list[str]:
+    """Returns the nsenter command for argv in the network namespace of the sandbox (its pid). Raises nothing."""
+    return ["nsenter", f"--net=/proc/{sandbox.pid}/ns/net", "--", *argv]
+
+
+def _pod_dns_server(sandbox: "Inspect", label: str) -> str:
+    """Returns the first DNS server that kubelet gives the pod: info.config.dns_config.servers of crictl
+    inspectp (sandbox.raw). Raises NotFound if the sandbox has no DNS server, and InvalidValue if the
+    server is not an IP address."""
+    servers = dig(sandbox.raw or {}, "info", "config", "dns_config", "servers")
+    if not isinstance(servers, list) or not servers or not isinstance(servers[0], str):
+        raise NotFound(f"{label}: crictl inspectp gives no DNS server for sandbox {sandbox.id}")
+    return _values.ip_address(servers[0])
+
+
+def _dig_document(out: str, label: str) -> dict[str, Any]:
+    """Returns the last YAML document of the output of dig +yaml: the reply (type MESSAGE), or the error
+    (type DIG_ERROR). Raises JSONError if the output is not YAML, or its last document is not a mapping."""
+    try:
+        docs = yaml.safe_load(out)
+    except yaml.YAMLError as e:
+        raise JSONError(f"{label}: dig: the output is not YAML: {e}") from e
+    if not isinstance(docs, list) or not docs or not isinstance(docs[-1], dict):
+        raise JSONError(f"{label}: dig: the output is not a list of YAML documents: {out[:200]!r}")
+    return docs[-1]
+
+
+def _dig_answer(name: str, type_: str, server: str, doc: dict[str, Any], label: str, raw: bool) -> "DnsAnswer":
+    """Returns the DnsAnswer of the last YAML document of dig +yaml. answers has the data of each answer record
+    of the type of the query. time_ms is the time from the query to the reply (dig gives milliseconds).
+    Raises JSONError if the document is not a reply."""
+    reply = doc.get("message")
+    data = reply.get("response_message_data") if isinstance(reply, dict) else None
+    if not isinstance(reply, dict) or not isinstance(data, dict) or not isinstance(data.get("status"), str):
+        raise JSONError(f"{label}: dig: the output has no reply: {str(doc)[:200]}")
+    answers = []
+    for record in data.get("ANSWER_SECTION") or []:
+        fields = str(record).split()  # "<name> <ttl> IN <type> <data>"
+        if len(fields) > 4 and fields[3] == type_:
+            answers.append(" ".join(fields[4:]))
+    sent, received = reply.get("query_time"), reply.get("response_time")
+    time_ms = None
+    if isinstance(sent, datetime) and isinstance(received, datetime):
+        time_ms = (received - sent).total_seconds() * 1000
+    address = str(reply.get("response_address") or server)
+    return DnsAnswer(name, type_, address, data["status"], answers, time_ms, raw=raw_data(raw, doc))
 
 
 # A process in the last column of ss: ("name",pid=123,fd=4).

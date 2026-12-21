@@ -1113,6 +1113,14 @@ CONTRACT: dict[str, Entry] = {
         failure=Case(lambda e: w1(e).netns.neighbors(), run({"ip -j neigh": DENIED}), CommandFailed),
         corrupt=Case(lambda e: w1(e).netns.neighbors(), run({"ip -j neigh": ok("not json")}), JSONError),
     ),
+    "NetNS.dns": Entry(
+        "question",
+        gone=Case(lambda e: pod_netns(e).dns("kubernetes.default"), NO_SANDBOX, NotFound),
+        failure=Case(lambda e: w1(e).netns.dns("kubernetes.default"), run({"dig": DENIED}), CommandFailed),
+        corrupt=Case(lambda e: w1(e).netns.dns("kubernetes.default"), run({"dig": ok("- type: DIG_ERROR")}), JSONError),
+        bad=Case(lambda e: w1(e).netns.dns("a;b"), expect=InvalidValue),
+        static="a measurement: NXDOMAIN and no reply are data in the DnsAnswer",
+    ),
     "Probe.run": Entry(
         "action",
         gone=Case(lambda e: w1(e).netns.probe(w1(e).netns.at("lo")).run(), run({"ip -j -d": ok(NO_IPV4)}), NotFound),
