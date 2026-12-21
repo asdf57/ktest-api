@@ -34,6 +34,9 @@ COMPUTED = {
     "ContainerUsage",  # a part of NodeUsage: NodeUsage.raw is the stats summary
     "PodUsage",
     "InterfaceUsage",
+    "ServicePort",  # a part of ServiceEndpoints: ServiceEndpoints.raw is the Service and its slices
+    "Endpoint",
+    "EndpointPort",
     "Target",
     "TcState",
     "VfCount",

@@ -29,6 +29,8 @@ from ._util import Duration, seconds
 from .ansible import Ansible, InventoryEntry
 from .kubernetes import (
     ContainerUsage,
+    Endpoint,
+    EndpointPort,
     Event,
     InterfaceUsage,
     K8sNode,
@@ -37,6 +39,8 @@ from .kubernetes import (
     NodeUsage,
     Pod,
     PodUsage,
+    ServiceEndpoints,
+    ServicePort,
     Taint,
     Workload,
 )
@@ -120,6 +124,8 @@ __all__ = [
     "Dpkg",
     "DriverInfo",
     "Duration",
+    "Endpoint",
+    "EndpointPort",
     "Error",
     "Event",
     "Expectation",
@@ -173,6 +179,8 @@ __all__ = [
     "RouteRule",
     "ScaleKind",
     "seconds",
+    "ServiceEndpoints",
+    "ServicePort",
     "Socket",
     "SocketProcess",
     "StatusError",

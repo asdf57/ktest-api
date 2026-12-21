@@ -33,6 +33,7 @@ log = logging.getLogger("ktest_api")
 # The messages of the API (code 400) for a log that is not there: a container that the pod does not have,
 # and no earlier container (previous=True).
 LOG_NOT_THERE = ("is not valid for pod", "not found")
+SERVICE_NAME_LABEL = "kubernetes.io/service-name"  # the label of an EndpointSlice that names its Service
 RESTORE_DELETE_WAIT = 600.0  # seconds: the longest time that an undo waits until a deleted object is gone
 
 
@@ -256,6 +257,122 @@ def _bytes(stats: dict[str, Any], what: str, *path: str) -> int | None:
     JSONError if a part of the path is not an object, or the value is not a whole number."""
     value = field_dict(stats, what, *path[:-1]).get(path[-1])
     return field_int(value, what, ".".join(path)) if value is not None else None
+
+
+@dataclass(frozen=True)
+class ServicePort:
+    """A port of a Service."""
+
+    name: str  # "" for the one port of a Service
+    protocol: str  # "TCP", "UDP" or "SCTP"
+    port: int
+    target_port: str  # the port of the pods: a number or the name of a port, as text; "" if not set
+    node_port: int | None  # None: the port has no node port
+
+
+@dataclass(frozen=True)
+class EndpointPort:
+    """A port of the endpoints of an EndpointSlice."""
+
+    name: str
+    protocol: str
+    port: int | None  # None: the slice does not set the port
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    """One address of an EndpointSlice of a Service, with its conditions. The conditions follow the API:
+    a missing ready or serving is True, a missing terminating is False."""
+
+    ip: str
+    ready: bool
+    serving: bool
+    terminating: bool
+    node: str  # nodeName; "" if the slice does not tell it
+    pod: str  # the name of the pod (targetRef of the kind Pod); "" for another target
+    ports: list[EndpointPort]  # the ports of the slice of this endpoint
+
+
+@dataclass(frozen=True)
+class ServiceEndpoints:
+    """A Service and the endpoints of its EndpointSlices (discovery.k8s.io/v1)."""
+
+    namespace: str
+    name: str
+    type: str  # "ClusterIP", "NodePort", "LoadBalancer" or "ExternalName"
+    cluster_ip: str  # "None" for a headless Service; "" if not set
+    ports: list[ServicePort]
+    selector: dict[str, str]  # {} for a Service with no selector
+    endpoints: list[Endpoint]  # in the order of the slices and of their addresses
+    raw: dict[str, Any] | None = field(
+        default=None, compare=False, repr=False
+    )  # {"service": ..., "endpointslices": [...]}
+
+    @classmethod
+    def from_raw(
+        cls, service: dict[str, Any], slices: Sequence[dict[str, Any]], raw: bool = False
+    ) -> "ServiceEndpoints":
+        """The Service and its EndpointSlices, as the API sends them.
+        raw=True: .raw holds {"service": <the Service>, "endpointslices": [<each slice>]}. Else .raw is None.
+
+        Returns:
+            The ServiceEndpoints. A missing field gets its empty value.
+
+        Raises:
+            JSONError: a field has a wrong type, for example a port that is not a number."""
+        service, what = api_object(service, "Service")
+        meta, spec = field_dict(service, what, "metadata"), field_dict(service, what, "spec")
+        return cls(
+            namespace=str(meta.get("namespace") or ""),
+            name=str(meta.get("name") or ""),
+            type=str(spec.get("type") or ""),
+            cluster_ip=str(spec.get("clusterIP") or ""),
+            ports=[
+                ServicePort(
+                    name=str(p.get("name") or ""),
+                    protocol=str(p.get("protocol") or ""),
+                    port=field_int(p.get("port"), what, "port"),
+                    target_port=str(p.get("targetPort") or ""),
+                    node_port=field_int(p.get("nodePort"), what, "nodePort") if p.get("nodePort") else None,
+                )
+                for p in field_list(service, what, "spec", "ports")
+            ],
+            selector={str(k): str(v) for k, v in field_dict(service, what, "spec", "selector").items()},
+            endpoints=[e for s in slices for e in _slice_endpoints(s)],
+            raw=raw_data(raw, {"service": service, "endpointslices": list(slices)}),
+        )
+
+
+def _slice_endpoints(obj: dict[str, Any]) -> list[Endpoint]:
+    """Returns one Endpoint for each address of an EndpointSlice. Raises JSONError if a field has a wrong
+    type."""
+    obj, what = api_object(obj, "EndpointSlice")
+    ports = [
+        EndpointPort(
+            str(p.get("name") or ""),
+            str(p.get("protocol") or ""),
+            field_int(p.get("port"), what, "port") if p.get("port") is not None else None,
+        )
+        for p in field_list(obj, what, "ports")
+    ]
+    found = []
+    for e in field_list(obj, what, "endpoints"):
+        conditions = field_dict(e, what, "conditions")
+        ready = conditions.get("ready") is not False
+        target = field_dict(e, what, "targetRef")
+        for address in field_values(e, what, "addresses"):
+            found.append(
+                Endpoint(
+                    ip=str(address),
+                    ready=ready,
+                    serving=ready if conditions.get("serving") is None else conditions.get("serving") is True,
+                    terminating=conditions.get("terminating") is True,
+                    node=str(e.get("nodeName") or ""),
+                    pod=str(target.get("name") or "") if target.get("kind") == "Pod" else "",
+                    ports=ports,
+                )
+            )
+    return found
 
 
 @dataclass
@@ -1035,6 +1152,34 @@ class Kubernetes:
         refuse_write(self._api.limits, f"Node/{name_of(node)}", "uncordon()")
         patch = {"spec": {"unschedulable": False}}
         return self.patch("v1", "Node", name_of(node), patch, ignore_not_found=ignore_not_found)
+
+    def service_endpoints(self, namespace: str, name: str, raw: bool = False) -> ServiceEndpoints | None:
+        """A Service and the endpoints of its EndpointSlices: the addresses with their conditions, nodes,
+        pods and ports. The method reads the Service (v1), then lists the EndpointSlices
+        (discovery.k8s.io/v1, since Kubernetes 1.21) with the label kubernetes.io/service-name=<name>.
+        Limits.kinds must have the kinds Service and EndpointSlice.
+        raw=True: .raw holds the Service and the slices. Else .raw is None.
+
+        Returns:
+            The ServiceEndpoints, or None if the Service does not exist. endpoints is empty if the
+            Service has no endpoints.
+
+        Raises:
+            Refused: Limits.kinds does not have the kind Service or EndpointSlice. Nothing is sent then.
+            InvalidValue: the namespace or the name has a wrong form. The name must be a DNS label.
+            KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
+            Unreachable: the API does not answer.
+            WaitTimeout: the API does not answer in 60 s."""
+        _values.namespace(namespace)
+        _values.service_name(name)
+        service = self.get("v1", "Service", name, namespace=namespace)
+        if service is None:
+            return None
+        slices = self.list(
+            "discovery.k8s.io/v1", "EndpointSlice", namespace=namespace, label_selector=f"{SERVICE_NAME_LABEL}={name}"
+        )
+        return ServiceEndpoints.from_raw(service, slices, raw)
 
     def workload(self, kind: RestartKind, name: str, namespace: str, raw: bool = False) -> Workload | None:
         """A Deployment, StatefulSet or DaemonSet (apps/v1).

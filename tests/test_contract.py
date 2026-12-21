@@ -47,7 +47,7 @@ from ktest_api import (
 )
 from ktest_api import errors, shields
 from ktest_api.node import parse_cmdline
-from ktest_api.kubernetes import Event, K8sNode, NodeUsage, Workload
+from ktest_api.kubernetes import Event, K8sNode, NodeUsage, ServiceEndpoints, Workload
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.ansible import Ansible, InventoryEntry
 from ktest_api.concourse import Concourse, LogLines
@@ -292,6 +292,10 @@ CONTRACT: dict[str, Entry] = {
         "other", corrupt=Case(lambda e: K8sNode.from_raw({"spec": {"taints": "x"}}), expect=JSONError)
     ),
     "K8sNode.to_json": OTHER,
+    "ServiceEndpoints.from_raw": Entry(
+        "other",
+        corrupt=Case(lambda e: ServiceEndpoints.from_raw({}, [{"endpoints": [{"addresses": "x"}]}]), expect=JSONError),
+    ),
     "NodeUsage.from_raw": Entry(
         "other",
         corrupt=Case(lambda e: NodeUsage.from_raw({"node": {"cpu": {"usageNanoCores": "x"}}}), expect=JSONError),
@@ -578,6 +582,13 @@ CONTRACT: dict[str, Entry] = {
         failure=Case(lambda e: e.p.k8s.usage("w1"), {"k8s_node_stats": refused(503)}, StatusError),
         corrupt=Case(lambda e: e.p.k8s.usage("w1"), {"k8s_node_stats": {"pods": "x"}}, JSONError),
         bad=Case(lambda e: e.p.k8s.usage("a/b"), expect=InvalidValue),
+    ),
+    "Kubernetes.service_endpoints": Entry(
+        "question",
+        missing=Case(lambda e: e.p.k8s.service_endpoints("n", "x"), expect=None),
+        failure=Case(lambda e: e.p.k8s.service_endpoints("n", "x"), {"k8s_get": refused()}, StatusError),
+        corrupt=Case(lambda e: e.p.k8s.service_endpoints("n", "x"), {"k8s_get": {"spec": {"ports": "x"}}}, JSONError),
+        bad=Case(lambda e: e.p.k8s.service_endpoints("n", "x,y"), expect=InvalidValue),
     ),
     "Kubernetes.nodes": Entry(
         "question",

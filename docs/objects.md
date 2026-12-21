@@ -154,7 +154,7 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 
 `api.k8s` has these calls: `version`, `apply`, `get`, `list`, `pods`, `running_pods`, `logs`,
 `namespace`, `label`, `annotate`, `patch`, `delete`, `scale`, `rollout_restart`, `cordon`,
-`uncordon`, `node`, `nodes`, `usage`, `workload`, `workloads`, `events`.
+`uncordon`, `node`, `nodes`, `usage`, `service_endpoints`, `workload`, `workloads`, `events`.
 
 `api.k8s.node(node)` and `api.k8s.nodes()` give the Node object of the API as a typed `K8sNode`.
 
@@ -181,6 +181,17 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 - Each `InterfaceUsage` has `name`, `rx_bytes` and `tx_bytes`.
 - Each `PodUsage` has `namespace`, `name`, `cpu_cores`, `memory_bytes` and `containers` (`ContainerUsage`).
 - A value is `None` when the kubelet has no value yet.
+
+`api.k8s.service_endpoints(namespace, name)` gives a Service and its endpoints as a `ServiceEndpoints`.
+
+- It reads the Service, then the EndpointSlices with the label `kubernetes.io/service-name=<name>`.
+- The slices are of `discovery.k8s.io/v1`. Kubernetes has it since 1.21.
+- `kinds` must have the kinds `Service` and `EndpointSlice`.
+- It returns `None` if the Service does not exist.
+- A `ServiceEndpoints` has `namespace`, `name`, `type`, `cluster_ip`, `ports` (`ServicePort`), `selector` and
+  `endpoints`.
+- Each `Endpoint` is one address: `ip`, `ready`, `serving`, `terminating`, `node`, `pod` and `ports`.
+- The conditions follow the API: a missing `ready` or `serving` is `True`, a missing `terminating` is `False`.
 
 `api.k8s.pods(node=node)` gives the pods on a node.
 

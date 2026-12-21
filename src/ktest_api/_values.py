@@ -87,6 +87,14 @@ def namespace(name: str) -> str:
     return name
 
 
+def service_name(name: str) -> str:
+    """Returns the name if it is a Service name (a DNS label). It is also a label value, so it cannot add a term
+    to a label selector. Raises InvalidValue if not."""
+    if not DNS_LABEL.fullmatch(name):
+        raise InvalidValue(f"{name!r} is not a Kubernetes Service name")
+    return name
+
+
 def container(name: str) -> str:
     """Returns the name if it is a container name (a DNS label). Raises InvalidValue if not."""
     if not DNS_LABEL.fullmatch(name):

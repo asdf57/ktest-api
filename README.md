@@ -90,6 +90,7 @@ These questions give the state that a diagnosis reads first:
 
 - `api.k8s.usage(node)`: the CPU, the memory, the disk and the network of a node and of its pods.
   The kubelet measures them. No metrics-server is necessary.
+- `api.k8s.service_endpoints(namespace, name)`: a Service and its endpoints, with their conditions, nodes and pods.
 
 [The objects](docs/objects.md) tells the fields.
 

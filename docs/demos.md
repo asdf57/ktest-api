@@ -47,6 +47,7 @@ These demos change nothing:
 | `unit_timeline.py` | each unit that started in this boot, in the order of its start |
 | `node_facts.py` | the facts of each node (`node.facts()`: the OS, the CPUs, the memory, the clock), the API and the journal |
 | `node_usage.py` | the CPU and the memory of each node and its busiest pods (`k8s.usage()`), with the allocatable values of the API |
+| `service_endpoints.py` | the Services of a namespace and their endpoints that are not ready (`k8s.service_endpoints()`) |
 | `vxlan.py` | the VXLAN interfaces of each node, their FDB and their neighbor entries |
 | `nic.py` | the interfaces and devices of a node: ethtool, SR-IOV, devlink, Mellanox |
 | `mellanox.py` | each Mellanox device of each node: PCI, SR-IOV, devlink, firmware, mlxconfig, and the count of cards, PFs and VFs (`Nodes`; mlxconfig takes about 4 s for each card) |
