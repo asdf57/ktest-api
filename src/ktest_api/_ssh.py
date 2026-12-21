@@ -66,7 +66,9 @@ class Client:
         It runs nothing now. Raises nothing."""
         self.control_dir = directory
 
-    def run(self, deadline: Deadline, n: Node, cmd: str | list[str], sudo: bool, stdin: str | bytes = "") -> Result:
+    def run(
+        self, deadline: Deadline, n: Node, cmd: str | list[str], sudo: bool, stdin: str | bytes = "", grace: float = 0
+    ) -> Result:
         """Run cmd on the node, under sudo if sudo is true. A node with the user root needs no sudo.
         A str runs with sh -c. A list is an exact command: the program and its arguments, with no
         shell, so that a sudoers rule can allow exactly that command. PATH_PREFIX comes before each
@@ -76,9 +78,10 @@ class Client:
         signal stopped the ssh client. Raises Unreachable if ssh does not reach the node, if the ssh
         program cannot start, or if the exit code is 255: ssh gives 255 for its own failure, and a
         remote command with the exit code 255 looks the same. Raises WaitTimeout if the deadline ends
-        before the command: the command is killed. The deadline is at most max_seconds: each node
-        command comes here, so this is the one cap of Limits.max_seconds for the nodes."""
-        deadline = deadline.capped(self.max_seconds)
+        before the command: the command is killed. The deadline is at most max_seconds + grace: each
+        node command comes here, so this is the one cap of Limits.max_seconds for the nodes. grace is for
+        a command that ends itself on the node at max_seconds (`timeout`): the local end comes later."""
+        deadline = deadline.capped(None if self.max_seconds is None else self.max_seconds + grace)
         exact = isinstance(cmd, list)
         remote = shlex.join(cmd) if isinstance(cmd, list) else "sh -c " + quote(cmd)
         if sudo and n.user != "root":

@@ -36,13 +36,14 @@ class Platform:
             lab.pod_netns(pod).interfaces()
 
     It is Kubernetes(kubeconfig, context=context, limits=limits), Nodes(inventory, ...,
-    k8s_nodes=k8s.nodes(), limits=limits), Wait(k8s) and Ansible(inventory). See Nodes and Kubernetes for the keywords.
+    k8s_nodes=k8s.nodes(), limits=limits), Wait(k8s) and Ansible(inventory, limits=limits). See Nodes and Kubernetes for
+    the keywords.
     A program can open one Platform for each site.
 
-    limits (ktest_api.Limits) go to the Kubernetes client and to the nodes. A refused call raises Refused
-    and does not send the refused request. On a node, only max_seconds applies to node.run(). The limits
-    have no effect on Ansible. With Limits.kinds, the kinds must include Node: the Platform lists the
-    nodes at its start.
+    limits (ktest_api.Limits) go to the Kubernetes client, to the nodes and to Ansible. A refused call raises
+    Refused and does not send the refused request. On a node, only max_seconds applies to node.run().
+    read_only refuses Ansible.play(). With Limits.kinds, the kinds must include Node: the Platform lists
+    the nodes at its start. The node list is complete: Limits has no size cap.
 
     The inventory, the SSH key and the kubeconfig come from the keywords, else from $KTEST_INVENTORY,
     $KTEST_SSH_KEY and $KTEST_KUBECONFIG. The constructors read no other environment variable.
@@ -91,7 +92,7 @@ class Platform:
             limits=limits,
         )
         self.wait = Wait(self.k8s)
-        self.ansible = Ansible(given, project_dir=project_dir)
+        self.ansible = Ansible(given, project_dir=project_dir, limits=limits)
 
     def node(self, name: str) -> Node | None:
         """The node by its Kubernetes name, its inventory name or its address. It sends nothing.

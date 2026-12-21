@@ -1,10 +1,14 @@
 """The limits of a client: the guards that a caller turns on. ktest-api has no guards by itself.
 The caller selects the values. The clients enforce them before they send a request or run a command.
 
-    limits = ktest_api.Limits(read_only=True, kinds=frozenset({"Pod", "Node"}), max_items=500)
+    limits = ktest_api.Limits(read_only=True, kinds=frozenset({"Pod", "Node"}), max_seconds=30)
     k8s = ktest_api.Kubernetes("~/.kube/lab", limits=limits)
 
-Limits() is no limit: each field is off.
+By default nothing is limited: Limits() turns each field off. A call has a fixed timeout or its own
+timeout= parameter. A call that can return much data has its own size parameter (limit=, tail=,
+max_bytes=).
+
+The rule of read_only: no named call of ktest-api changes the site. node.run() and netns.run() are outside.
 
 Limits does not make node.run() or netns.run() safe. ktest-api cannot judge an arbitrary command. A
 consumer that must be safe does not give node.run() or netns.run() to its users."""
@@ -26,26 +30,18 @@ class Limits:
 
     read_only: each named write action raises Refused before it reads, runs or sends anything: the
         actions of Kubernetes (apply, patch, delete, cordon, ...), node.reboot(), node.replace_file(),
-        node.restore_file(), the actions of node.cri, and Osb.cold_boot(). The Kubernetes client also
-        refuses each request other than GET, and a GET of the subresources exec, attach, portforward and
-        proxy. node.run() and netns.run() run any command: read_only does not cover them.
+        node.restore_file(), the actions of node.cri, Osb.cold_boot() and Ansible.play(). The Kubernetes
+        client also refuses each request other than GET, and a GET of the subresources exec, attach,
+        portforward and proxy. node.run() and netns.run() run any command: read_only does not cover them.
     kinds: the Kubernetes client sends a request only for an object of these kinds. Logs are of the kind Pod.
     allowed_file_paths: node.file() reads only a path that matches one of these patterns. Each pattern is
         an fnmatch glob: "*" also matches "/". The match is case-sensitive. None: no file limit. (): no file.
         node.pull() copies only a directory that matches, and only the files in it that match.
     allowed_certificate_paths: node.certificate() reads only a path that matches one of these patterns. The
         patterns are as in allowed_file_paths. None: no certificate limit. (): no certificate.
-    max_file_bytes: node.file() reads at most this many bytes. FileContent.truncated tells if the file
-        is longer.
-    max_items: each Kubernetes list holds at most this many objects (the API limit). Items.truncated
-        tells if the API has more.
-    max_entries: node.journal.entries() holds at most this many entries. It is the ceiling of the limit
-        of entries(). It does not change keep of entries(). Journal.truncated tells if the journal has
-        more.
-    max_log_bytes: k8s.logs() and node.cri.logs() hold at most this many bytes of a container log.
-        LogText.truncated tells if the log is longer.
     max_seconds: each node command and each Kubernetes request ends in at most this many seconds. The
-        timeout of a call is the smaller of its own timeout and max_seconds.
+        timeout of a call is the smaller of its own timeout and max_seconds. It covers only the node
+        commands and the Kubernetes requests: not Concourse, Osb, Registry, Deb or Ansible.
 
     With a path limit, ktest-api also resolves the path on the node (realpath). The given path and the real
     path must both match a pattern.
@@ -59,10 +55,6 @@ class Limits:
     kinds: frozenset[str] | None = None
     allowed_file_paths: tuple[str, ...] | None = None
     allowed_certificate_paths: tuple[str, ...] | None = None
-    max_file_bytes: int | None = None
-    max_items: int | None = None
-    max_entries: int | None = None
-    max_log_bytes: int | None = None
     max_seconds: float | None = None
 
     def __post_init__(self) -> None:
@@ -70,15 +62,11 @@ class Limits:
 
         Raises:
             InvalidValue: a pattern of allowed_file_paths or allowed_certificate_paths does not start with
-                "/", or a max_ value is less than 1."""
+                "/", or max_seconds is 0 or less."""
         for field in get_args(PathField):
             for pattern in self.path_patterns(field) or ():
                 if not pattern.startswith("/"):
                     raise InvalidValue(f"{field}: {pattern!r} is not an absolute path pattern")
-        for name in ("max_file_bytes", "max_items", "max_entries", "max_log_bytes"):
-            value = getattr(self, name)
-            if value is not None and value < 1:
-                raise InvalidValue(f"{name} {value}: give 1 or more, or None for no limit")
         if self.max_seconds is not None and self.max_seconds <= 0:
             raise InvalidValue(f"max_seconds {self.max_seconds}: give more than 0, or None for no limit")
 

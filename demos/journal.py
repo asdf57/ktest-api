@@ -34,8 +34,8 @@ def main() -> None:
         errors = node.journal.entries(priority="0..3", since="-1h")
         log.info("errors in the last hour: %d", errors.matched)
 
-        # limit: journalctl sends only the newest 20 entries. The other entries do not come over SSH.
-        newest = node.journal.entries(units=["kubelet.service"], limit=20)
+        # tail: journalctl sends only the newest 20 entries. The other entries do not come over SSH.
+        newest = node.journal.entries(units=["kubelet.service"], tail=20)
         log.info("the newest kubelet entries: %d", newest.matched)
 
         # grep is a regular expression. group counts the entries by the first capture group.

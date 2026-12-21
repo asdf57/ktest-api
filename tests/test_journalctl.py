@@ -1,6 +1,5 @@
 """The journalctl command that node.journal.entries() runs: the filters go to the node, not to Python."""
 
-import dataclasses
 import datetime
 import unittest
 from typing import Any, override
@@ -43,7 +42,7 @@ class JournalctlTest(unittest.TestCase):
             self.assertIn(arg, cmd)
 
     def test_limit_becomes_n(self) -> None:
-        cmd = journalctl_args(limit=50)
+        cmd = journalctl_args(tail=50)
         self.assertEqual(cmd[cmd.index("-n") :], ["-n", "50"])
         self.assertNotIn("-n", journalctl_args())
 
@@ -84,22 +83,22 @@ class JournalLimitsTest(SDKTestCase):
     def commands(self) -> list[list[str]]:
         return [params["cmd"] for m, params in self.calls if m == "exec"]
 
-    def test_max_entries_is_the_limit_of_n(self) -> None:
+    def test_tail_is_the_n_of_journalctl(self) -> None:
         node = self.node_named("w1")
-        node.limits = dataclasses.replace(node.limits, max_entries=10)
         node.journal.entries()
-        node.journal.entries(limit=5)
-        node.journal.entries(limit=50)
+        node.journal.entries(tail=5)
+        node.journal.kernel_problems(tail=50)
         node.journal.kernel_problems()
-        self.assertEqual([c[c.index("-n") + 1] for c in self.commands()], ["11", "6", "11", "11"])
+        sent = [c[c.index("-n") + 1] if "-n" in c else None for c in self.commands()]
+        self.assertEqual(sent, [None, "6", "51", None])
 
     def test_one_entry_more_tells_truncated(self) -> None:
         lines = "".join(f'{{"MESSAGE": "m{i}", "__MONOTONIC_TIMESTAMP": "{i}"}}\n' for i in range(4))
         self.answer("exec", Result(0, lines, "", 0.0))
         node = self.node_named("w1")
-        cut = node.journal.entries(limit=3)
+        cut = node.journal.entries(tail=3)
         self.assertEqual(([e.message for e in cut.entries], cut.matched, cut.truncated), (["m1", "m2", "m3"], 3, True))
-        whole = node.journal.entries(limit=4)
+        whole = node.journal.entries(tail=4)
         self.assertEqual((len(whole.entries), whole.truncated), (4, False))
         self.assertFalse(node.journal.entries().truncated)
 

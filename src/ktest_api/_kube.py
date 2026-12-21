@@ -31,7 +31,7 @@ from .errors import (
     WaitTimeout,
 )
 from ._json import loads_dict
-from .limits import Limits, at_most
+from .limits import Limits
 from .result import Items, WaitResult
 from ._proc import Deadline
 
@@ -127,8 +127,7 @@ class Client:
     def __init__(self, kubeconfig: str, context: str = "", limits: Limits | None = None) -> None:
         """Read the kubeconfig. Sends no request. The client enforces the limits: with read_only,
         request_bytes() refuses each request that refused_read_only() names; with kinds, _mapping()
-        refuses each other kind; with max_items, list() asks for at most max_items; with max_log_bytes,
-        pod_log() asks for at most max_log_bytes; with max_seconds, each request ends in max_seconds.
+        refuses each other kind; with max_seconds, each request ends in max_seconds.
         Raises KubeError if the kubeconfig cannot be read, is not valid, or has no such context."""
         try:
             self._api = kube_config.new_client_from_config(config_file=kubeconfig, context=context or None)
@@ -340,8 +339,8 @@ class Client:
 
     def list(self, deadline: Deadline, o: ListOptions) -> Items[JSON]:
         """Returns the objects of a kind, each with apiVersion and kind. [] if there is none. A
-        namespace that does not exist has no objects: []. The API limit is the smaller of o.limit and
-        Limits.max_items. Items.truncated is True if the answer has a metadata.continue, or a
+        namespace that does not exist has no objects: []. The API limit is o.limit (0: no limit).
+        Items.truncated is True if the answer has a metadata.continue, or a
         metadata.remainingItemCount above 0: the API has more objects. Raises Refused as _mapping() does.
         Raises InvalidValue or KubeError (an unknown kind, no discovery retry) as _mapping() does. Raises
         StatusError if the API refuses the list, Unreachable, WaitTimeout and JSONError as request()
@@ -353,9 +352,8 @@ class Client:
             query["labelSelector"] = o.label_selector
         if o.field_selector:
             query["fieldSelector"] = o.field_selector
-        limit = at_most(o.limit or None, self.limits.max_items)
-        if limit is not None:
-            query["limit"] = str(limit)
+        if o.limit:
+            query["limit"] = str(o.limit)
         try:
             listing = self.request(deadline, "GET", self._url(m, namespace), query) or {}
         except (KubeError, Unreachable) as e:
@@ -433,13 +431,13 @@ class Client:
     def pod_log(self, deadline: Deadline, namespace: str, pod: str, query: dict[str, str]) -> tuple[bytes, bool]:
         """Returns the log of a pod as the API sends it, and True if the byte limit cut it. The query has
         the options of the API (container, tailLines, limitBytes, previous). The byte limit is the
-        smaller of the query value and Limits.max_log_bytes. The client asks for one byte more
+        limitBytes value of the query. The client asks for one byte more
         (limitBytes = limit + 1): if that byte comes, the log is longer, and the client removes it.
         Raises Refused, InvalidValue or KubeError as _mapping() does. Raises StatusError, KubeNotFound,
         Unreachable and WaitTimeout as request_bytes() does."""
         m = self._mapping(deadline, "v1", "Pod")
         given = query.get("limitBytes")
-        limit = at_most(int(given) if given else None, self.limits.max_log_bytes)
+        limit = int(given) if given else None
         sent = dict(query)
         if limit is not None:
             sent["limitBytes"] = str(limit + 1)

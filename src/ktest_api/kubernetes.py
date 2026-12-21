@@ -346,9 +346,8 @@ class Kubernetes:
     kubeconfig: the kubeconfig file. Default: $KTEST_KUBECONFIG. ktest-api does not read $KUBECONFIG
         or ~/.kube/config.
     context: the context of the kubeconfig to use. Default: its current-context.
-    limits: the guards that the client enforces (ktest_api.Limits): read_only, kinds, max_items,
-        max_log_bytes and max_seconds. A refused request raises Refused, and the client does not send it.
-        Default: no limits.
+    limits: the guards that the client enforces (ktest_api.Limits): read_only, kinds and max_seconds. A
+        refused request raises Refused, and the client does not send it. Default: no limits.
 
     Raises InvalidValue if no kubeconfig is given, NotFound if the file does not exist, and KubeError if
     it is not valid."""
@@ -460,15 +459,14 @@ class Kubernetes:
         container: str | None = None,
         tail: int | None = None,
         previous: bool = False,
-        limit_bytes: int | None = None,
+        max_bytes: int | None = None,
     ) -> LogText | None:
         """The log of a container of a pod, from the API: the stdout and the stderr in order. container is
         needed for a pod with more than one container. tail gives only the last lines. previous=True gives
-        the log of the last container that ended, for example before a restart. limit_bytes: the text has
-        at most this many bytes of the log, from the start of the lines that tail selects. With
-        Limits.max_log_bytes, the byte limit is the smaller of the two. The API sends one byte more
-        (limitBytes = limit + 1), so that .truncated tells if the log is longer. .truncated tells only
-        the byte limit: tail is a selection of lines, not a cut.
+        the log of the last container that ended, for example before a restart. max_bytes: the text has
+        at most this many bytes of the log, from the start of the lines that tail selects. The API sends
+        one byte more (limitBytes = max_bytes + 1), so that .truncated tells if the log is longer.
+        .truncated tells only the byte cut: tail is a selection of lines, not a cut.
 
         Returns:
             The LogText (text "" if the container wrote nothing), or None in these cases:
@@ -480,8 +478,8 @@ class Kubernetes:
 
         Raises:
             Refused: Limits.kinds does not have the kind. Nothing is sent.
-            InvalidValue: a namespace, a pod or a container name has a wrong form, or limit_bytes is less
-                than 1.
+            InvalidValue: a namespace, a pod or a container name has a wrong form, or tail or max_bytes
+                is less than 1.
             KubeNotFound: the API answers 404, but the pod exists.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
@@ -490,12 +488,14 @@ class Kubernetes:
         _values.object_ref("v1", "Pod", pod, namespace)
         if container is not None:
             _values.container(container)
-        if limit_bytes is not None and limit_bytes < 1:
-            raise InvalidValue(f"limit_bytes {limit_bytes}: give 1 or more")
+        if tail is not None and tail < 1:
+            raise InvalidValue(f"tail {tail}: give 1 or more")
+        if max_bytes is not None and max_bytes < 1:
+            raise InvalidValue(f"max_bytes {max_bytes}: give 1 or more")
         query = {
             "container": container or "",
             "tailLines": str(tail) if tail is not None else "",
-            "limitBytes": str(limit_bytes) if limit_bytes is not None else "",
+            "limitBytes": str(max_bytes) if max_bytes is not None else "",
         }
         if previous:
             query["previous"] = "true"
@@ -520,8 +520,8 @@ class Kubernetes:
         limit: int | None = None,
     ) -> Items[dict[str, Any]]:
         """The objects of a kind, in one namespace or in all namespaces. With limit, the API sends at most
-        limit objects: the first page of the list. The call does not read the other pages. With
-        Limits.max_items, the limit is the smaller of limit and max_items (max_items if limit is None).
+        limit objects: the first page of the list. The call does not read the other pages. Without limit,
+        the list holds each object.
 
         Returns:
             The objects, as Items. The list is empty if there is none, also if the namespace does not
@@ -553,7 +553,7 @@ class Kubernetes:
     ) -> Items[Pod]:
         """The pods by namespace (None: all namespaces), label selector, node, and name regexp. With limit,
         the API sends at most limit pods: the first page of the list. The name regexp then selects from
-        this page. Limits.max_items applies as in list().
+        this page.
         raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
@@ -595,10 +595,12 @@ class Kubernetes:
         selector: str | None = None,
         node: "Node | str | None" = None,
         name: str | None = None,
+        limit: int | None = None,
         raw: bool = False,
     ) -> Items[Pod]:
         """The pods() that run: the phase is Running, each container is ready, and the pod is not being
-        deleted. Limits.max_items applies as in list().
+        deleted. limit is as in pods(): the API sends at most limit pods, and the method then selects the
+        running pods from this page.
         raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
@@ -606,12 +608,13 @@ class Kubernetes:
 
         Raises:
             Refused: Limits.kinds does not have the kind. Nothing is sent.
-            InvalidValue: the namespace has a wrong form, or `name` is not a valid regexp.
+            InvalidValue: the namespace has a wrong form, `name` is not a valid regexp, or limit is less
+                than 1.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
-        pods = self.pods(namespace, selector, node, name, raw=raw)
+        pods = self.pods(namespace, selector, node, name, limit=limit, raw=raw)
         return Items((p for p in pods if p.running), pods.truncated)
 
     def namespace(self, name: str, labels: Mapping[str, str] | None = None) -> Handle:
@@ -832,7 +835,7 @@ class Kubernetes:
 
     def nodes(self, limit: int | None = None, raw: bool = False) -> Items[K8sNode]:
         """The Node objects of each node in the API. With limit, the API sends at most limit nodes: the
-        first page of the list. Limits.max_items applies as in list().
+        first page of the list.
         raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
@@ -909,10 +912,15 @@ class Kubernetes:
         return Workload.from_raw(obj, raw) if obj is not None else None
 
     def workloads(
-        self, kind: RestartKind, namespace: str | None = None, selector: str | None = None, raw: bool = False
+        self,
+        kind: RestartKind,
+        namespace: str | None = None,
+        selector: str | None = None,
+        limit: int | None = None,
+        raw: bool = False,
     ) -> Items[Workload]:
         """The Deployments, StatefulSets or DaemonSets (apps/v1) by namespace (None: all namespaces) and label
-        selector. Limits.max_items applies as in list().
+        selector. With limit, the API sends at most limit workloads: the first page of the list.
         raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
@@ -920,14 +928,14 @@ class Kubernetes:
 
         Raises:
             Refused: Limits.kinds does not have the kind. Nothing is sent.
-            InvalidValue: another kind, or a namespace of a wrong form.
+            InvalidValue: another kind, a namespace of a wrong form, or limit is less than 1.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
         _values.one_of(kind, get_args(RestartKind), "kind of workload")
         objs = self.list(
-            "apps/v1", kind, namespace=namespace, all_namespaces=namespace is None, label_selector=selector
+            "apps/v1", kind, namespace=namespace, all_namespaces=namespace is None, label_selector=selector, limit=limit
         )
         return Items((Workload.from_raw(o, raw) for o in objs), objs.truncated)
 
@@ -942,7 +950,7 @@ class Kubernetes:
         """The events, oldest first. namespace None: all namespaces. object_name: only the events of that
         object. warnings_only: only the events of type Warning. With limit, the API sends at most limit
         events: the first page of the list, in the order of the API, not the oldest. The method then sorts
-        this page. Limits.max_items applies as in list().
+        this page.
         raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:

@@ -91,8 +91,8 @@ class Filesystem:
 @dataclass(frozen=True)
 class FileContent:
     path: str  # the path that the caller gave
-    text: str  # the content: at most Limits.max_file_bytes bytes, if the limits set it
-    truncated: bool  # True if the file is longer than Limits.max_file_bytes
+    text: str  # the content: at most max_bytes bytes, if the call gives max_bytes
+    truncated: bool  # True if the file is longer than max_bytes
 
 
 @dataclass(frozen=True)
@@ -684,7 +684,6 @@ class Node:
           `realpath -e -- <remote>` resolves it on the node, and the real path must also match a pattern.
         - Each regular file in the archive (below the real path) must also match a pattern. Else pull writes
           no local file.
-        - max_file_bytes does not apply.
 
         Raises:
             InvalidValue: `timeout` is not a duration. Nothing runs then.
@@ -842,52 +841,52 @@ class Node:
             raise Refused(f"{self.name}: {path} is {real}: {why}")
         return real
 
-    def file(self, path: str, sudo: bool = False, timeout: Duration = 60) -> FileContent | None:
+    def file(
+        self, path: str, sudo: bool = False, timeout: Duration = 60, max_bytes: int | None = None
+    ) -> FileContent | None:
         """Read a file. It changes nothing. A sysctl is also a file:
         node.file("/proc/sys/net/ipv4/ip_forward"). It reads as the SSH user. With sudo=True, it reads
-        under sudo. Without limits, it runs `cat -- <path>`.
-        timeout: the time for the read, at most Limits.max_seconds. With max_file_bytes, `timeout` on the node
-        also ends the read then.
-        The `-k 2` of `timeout` is the grace between SIGTERM and SIGKILL on the node.
+        under sudo.
+
+        The read is one of these commands:
+        - Without max_bytes: `timeout -k 2 <timeout> cat -- <path>`.
+        - With max_bytes: `timeout -k 2 <timeout> head -c <max_bytes + 1> -- <path>`. The content has at
+          most max_bytes bytes. .truncated tells if the file is longer.
+        timeout: the time for the read, at most Limits.max_seconds. `timeout` on the node ends a read that
+        blocks (a FIFO). `-k 2` is the time between SIGTERM and SIGKILL on the node.
 
         The Limits of Nodes apply:
         - With allowed_file_paths, the path must be absolute and normalized, and match a pattern. Then
           `realpath -e -- <path>` resolves the path on the node, and the real path must also match a
           pattern. Thus a symlink cannot lead to a path that the limits refuse.
-        - With max_file_bytes, it runs `timeout -k 2 <timeout> head -c <max_file_bytes + 1> -- <path>`.
-          The content has at most max_file_bytes bytes. .truncated tells if the file is longer. The node
-          ends a read that blocks (a FIFO).
 
         Returns:
             The FileContent, or None if the file does not exist: the read fails and `test -e` exits
             with 1 (or realpath tells "No such file").
 
         Raises:
+            InvalidValue: timeout is not a duration, or max_bytes is less than 1. Nothing runs then.
             Refused: the limits refuse the path or its real path. The node reads nothing then.
             CommandFailed: the file exists but ktest-api cannot read it (for example, it is a directory or
                 access is denied), or realpath fails.
             Unreachable: SSH does not reach the node.
-            InvalidValue: timeout is not a duration. Nothing runs then.
             WaitTimeout: the read does not end in `timeout` (for example, a FIFO blocks it)."""
         limit_s = at_most(seconds(timeout), self.limits.max_seconds)
         assert limit_s is not None  # seconds() gives a float
+        if max_bytes is not None and max_bytes < 1:
+            raise InvalidValue(f"max_bytes {max_bytes}: give 1 or more")
         if self._checked_path(path, "allowed_file_paths", sudo) is None:
             return None
-        size = self.limits.max_file_bytes
-        if size is None:
-            cmd = ["cat", "--", path]
-            res = self._ssh.run(Deadline(limit_s), self._spec, cmd, sudo)
-        else:
-            cmd = ["timeout", "-k", "2", f"{limit_s:.3f}", "head", "-c", str(size + 1), "--", path]
-            res = self._ssh.run(Deadline(limit_s + 5), self._spec, cmd, sudo)  # the node ends the read first
-            if res.rc in (124, 137):  # timeout ended the read: 124 for TERM, 137 for KILL
-                raise WaitTimeout(
-                    f"{self.name}: the end of the read of {path}", WaitResult(False, res.duration, "blocked")
-                )
+        read = ["cat"] if max_bytes is None else ["head", "-c", str(max_bytes + 1)]
+        cmd = ["timeout", "-k", "2", f"{limit_s:.3f}", *read, "--", path]
+        # The node ends the read at limit_s. The local deadline is 5 s later, also over max_seconds.
+        res = self._ssh.run(Deadline(limit_s + 5), self._spec, cmd, sudo, grace=5)
+        if res.rc in (124, 137):  # timeout ended the read: 124 for TERM, 137 for KILL
+            raise WaitTimeout(f"{self.name}: the end of the read of {path}", WaitResult(False, res.duration, "blocked"))
         if res.rc == 0:
             data = res.raw_stdout
-            limit = size if size is not None else len(data)
-            return FileContent(path, data[:limit].decode(errors="replace"), len(data) > limit)
+            size = max_bytes if max_bytes is not None else len(data)
+            return FileContent(path, data[:size].decode(errors="replace"), len(data) > size)
         if self.run(["test", "-e", path], check=False, sudo=sudo).rc == 1:
             return None
         raise CommandFailed(self.name, shlex.join(cmd), Result(res.rc, res.stdout, res.stderr, res.duration))
@@ -1059,9 +1058,9 @@ class Nodes:
         by name or address gets its Kubernetes name. The inventory name stays in node.inventory_name.
         Nodes keeps no link to the cluster: the Kubernetes calls are on Kubernetes.
     limits: the guards that the nodes enforce (ktest_api.Limits): read_only in the write actions
-        (node.reboot(), node.replace_file(), node.restore_file(), node.cri actions), allowed_file_paths and
-        max_file_bytes in node.file(), allowed_file_paths in node.pull(), allowed_certificate_paths in
-        node.certificate(), max_entries in node.journal, and max_seconds for each node command
+        (node.reboot(), node.replace_file(), node.restore_file(), node.cri actions), allowed_file_paths in
+        node.file() and node.pull(), allowed_certificate_paths in node.certificate(), and max_seconds for
+        each node command
         (also node.run()). Default: no limits. The limits do not make node.run() or netns.run() safe:
         ktest-api cannot judge an arbitrary command.
 

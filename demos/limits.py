@@ -1,7 +1,9 @@
 """A client with limits. The questions work. These calls raise Refused, and nothing is sent:
 - a Kubernetes action and a node action (reboot);
 - a kind that the limits do not have;
-- a file or a certificate outside the allowed paths.
+- a file or a certificate outside the allowed paths;
+- an Ansible play.
+Limits has no size cap: each call gives its own size parameter (limit=, tail=, max_bytes=).
 The demo changes nothing.
 
     python demos/limits.py
@@ -19,10 +21,7 @@ LIMITS = ktest_api.Limits(
     kinds=frozenset({"Node", "Pod"}),
     allowed_file_paths=("/etc/hostname", "/etc/hosts", "/proc/sys/net/*"),
     allowed_certificate_paths=("/etc/kubernetes/pki/*.crt",),
-    max_file_bytes=4096,
-    max_items=50,
-    max_entries=100,
-    max_log_bytes=65536,
+    max_seconds=30,
 )
 
 log = logging.getLogger("limits")
@@ -37,10 +36,10 @@ def main() -> None:
         node = api.node(NODE)
         if node is None:
             raise SystemExit(f"no node {NODE} in the inventory")
-        hostname = node.file("/etc/hostname")
+        hostname = node.file("/etc/hostname", max_bytes=4096)
         log.info("hostname: %s", hostname.text.strip() if hostname else "missing")
-        journal = node.journal.entries()
-        log.info("journal: %d entries (at most 100, truncated: %s)", journal.matched, journal.truncated)
+        journal = node.journal.entries(tail=100)
+        log.info("journal: %d entries (the newest 100, truncated: %s)", journal.matched, journal.truncated)
         ca = node.certificate("/etc/kubernetes/pki/ca.crt")
         log.info("ca.crt: %s", f"ends {ca.not_after:.0f}" if ca else "missing")
         refused = [
@@ -51,6 +50,7 @@ def main() -> None:
             lambda: node.file("/root/.bashrc"),
             lambda: node.file("/etc/kubernetes/pki/ca.crt"),  # a certificate path is not a file path
             lambda: node.certificate("/etc/kubernetes/pki/ca.key"),
+            lambda: api.ansible.play("site.yml"),  # read_only: refused before ansible-playbook runs
         ]
         for call in refused:
             try:

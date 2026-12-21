@@ -7,6 +7,10 @@ A caller turns guards on with `ktest_api.Limits`.
 The caller selects the values.
 ktest-api enforces them.
 
+By default nothing is limited.
+`Limits()` turns each field off.
+A call has a fixed timeout or its own `timeout=` parameter.
+
 ## Limits and call parameters
 
 ktest-api has two ways to bound a call.
@@ -14,12 +18,34 @@ ktest-api has two ways to bound a call.
 ### Call parameters: what one call asks for
 
 The caller gives a parameter on each call.
-Examples: `pods(limit=50)`, `logs(tail=100)`, `file(path, timeout=10)`, `entries(keep=20)`.
+Examples: `pods(limit=50)`, `logs(tail=100)`, `file(path, max_bytes=4096)`, `entries(keep=20)`.
 
 - With no size parameter, the call returns the full result.
 - ktest-api adds no hidden cap.
-- A parameter is for convenience and speed.
+- A size parameter is for convenience and speed.
 - `raw=True` is also a call parameter. `.raw` is None unless you pass raw=True; then it holds what the source sent.
+
+### The size parameters
+
+Each name has one meaning.
+
+| Name | Meaning | Calls |
+|------|---------|-------|
+| `limit` | the first N items that the source sends | `k8s.list()`, `pods()`, `running_pods()`, `nodes()`, `events()`, `workloads()`, `Shields.objects()`, `Shields.pods()` |
+| `tail` | the last (newest) N lines or entries | `k8s.logs()`, `node.cri.logs()`, `node.journal.entries()`, `kernel_problems()`, `Concourse.build_log_tail()` |
+| `max_bytes` | at most N bytes | `k8s.logs()`, `node.cri.logs()`, `node.file()`, `Concourse.build_log_lines()` |
+| `keep` | count each match, hold the first N | `node.journal.entries()`, `kernel_problems()` |
+
+One exception:
+
+- `Ansible.play(limit=)` is the host pattern of Ansible (`-l`).
+- It keeps the term of Ansible. It does not count items.
+
+`max_bytes` is an exact byte cut, with one exception:
+
+- `Concourse.build_log_lines(max_bytes=n)` stops after the line that reaches `n` bytes.
+- The last line is complete.
+- Thus the lines can have some bytes more than `n`.
 
 ### Limits: what every call may do
 
@@ -35,47 +61,54 @@ The consumer gives one `Limits` object when it builds the client: `Platform(limi
 | Kind | Fields | When a call goes over it |
 |------|--------|--------------------------|
 | Access rules | `read_only`, `kinds`, `allowed_file_paths`, `allowed_certificate_paths` | The call raises `Refused`. The request does not go out. |
-| Size and time caps | `max_items`, `max_entries`, `max_log_bytes`, `max_file_bytes`, `max_seconds` | The call runs with the smaller value. |
+| Time cap | `max_seconds` | The call runs with the smaller timeout. |
 
-`read_only` also refuses the write actions of a node.
-Examples: `node.reboot()`, `node.replace_file()`, `node.cri.stop()`.
+Limits has no size cap.
+Thus Limits cuts no list, no log and no file.
+A consumer that needs a size bound gives the size parameter on each call.
+
+The rule of `read_only`: no named call of ktest-api changes the site.
+`node.run()` and `netns.run()` are outside Limits.
 See [Read-only](#read-only).
 
 A call that runs longer than `max_seconds` raises `WaitTimeout`.
 
-### How a parameter and a cap combine
+`max_seconds` covers only the node commands and the Kubernetes requests.
+It does not cover Concourse, Osb, Registry, Deb or Ansible.
+
+### How a timeout and the cap combine
 
 The call uses the smaller of the two.
-A parameter can lower a cap.
-A parameter can never raise a cap.
+A parameter can lower the cap.
+A parameter can never raise the cap.
 
 | Call | Cap | The call gets |
 |------|-----|---------------|
-| `pods()` | `max_items=500` | 500 |
-| `pods(limit=50)` | `max_items=500` | 50 |
-| `pods(limit=5000)` | `max_items=500` | 500 |
+| `file(path, timeout=10)` | `max_seconds=30` | 10 s |
 | `file(path, timeout=60)` | `max_seconds=30` | 30 s |
 
 ### A cut result
 
-A result that a parameter or a cap can cut has the field `truncated`.
-`truncated` is `True` if the source had more than the result holds.
+A result that a size parameter can cut has the field `truncated`.
+`truncated` reports only a cut that the call asked for.
 
 | Call | Result | `truncated` is `True` if |
 |------|--------|--------------------------|
-| `k8s.list()`, `pods()`, `running_pods()`, `nodes()`, `workloads()`, `events()` | `Items` | the API has more objects |
-| `node.journal.entries()`, `kernel_problems()` | `Journal` | the journal has more matches, or `keep` dropped entries |
-| `k8s.logs()`, `node.cri.logs()` | `LogText` | the log is longer than the byte limit |
-| `node.file()` | `FileContent` | the file is longer than `max_file_bytes` |
+| `k8s.list()`, `pods()`, `running_pods()`, `nodes()`, `workloads()`, `events()` | `Items` | `limit` cut the list: the API has more objects |
+| `node.journal.entries()`, `kernel_problems()` | `Journal` | `tail` cut the matches, or `keep` dropped entries |
+| `k8s.logs()`, `node.cri.logs()` | `LogText` | the log is longer than `max_bytes` |
+| `node.file()` | `FileContent` | the file is longer than `max_bytes` |
+| `Concourse.build_log_lines()` | `LogLines` | `max_bytes` stopped the lines and the log has more |
 
 ktest-api finds a cut without a guess:
 
 - An API list sends `metadata.continue` (or `remainingItemCount`) when the API has more.
-- For the journal, ktest-api asks journalctl for one entry more (`-n limit+1`).
+- For the journal, ktest-api asks journalctl for one entry more (`-n tail+1`).
   If that entry comes, ktest-api drops it and sets `truncated`.
-- For a pod log, ktest-api asks for one byte more (`limitBytes = limit + 1`).
-- For a container log of crictl, ktest-api asks for one byte more (`--limit-bytes <limit + 1>`).
-- For a file, ktest-api reads one byte more (`head -c <max_file_bytes + 1>`).
+- For a pod log, ktest-api asks for one byte more (`limitBytes = max_bytes + 1`).
+- For a container log of crictl, ktest-api asks for one byte more (`--limit-bytes <max_bytes + 1>`).
+- For a file, ktest-api reads one byte more (`head -c <max_bytes + 1>`).
+- For a Concourse log, ktest-api reads the stream up to the next text or the end.
 
 `Items` is a list.
 A slice, a copy or `sorted()` of it is a plain list without `truncated`.
@@ -86,8 +119,8 @@ A slice, a copy or `sorted()` of it is a plain list without `truncated`.
 
 ktest-api enforces each limit at one place for each kind of request:
 
-- the Kubernetes request: `read_only`, `kinds`, `max_items`, `max_log_bytes`, `max_seconds`;
-- the node command: `max_seconds`, and `max_log_bytes` of `node.cri.logs()`;
+- the Kubernetes request: `read_only`, `kinds`, `max_seconds`;
+- the node command: `max_seconds`;
 - the path check: `allowed_file_paths`, `allowed_certificate_paths`;
 - the write check, the first step of each named write action: `read_only`.
 
@@ -99,7 +132,6 @@ It does not enforce them.
 - `node.run()` and `netns.run()` run any command.
   Limits cannot make them safe.
 - A read-only consumer such as ktest-mcp never exposes them.
-- Limits has no effect on Ansible.
 
 ## The fields
 
@@ -113,10 +145,6 @@ limits = ktest_api.Limits(
     kinds=frozenset({"Pod", "Node", "Event"}),
     allowed_file_paths=("/etc/hosts", "/var/log/*", "/proc/meminfo"),
     allowed_certificate_paths=("/etc/kubernetes/pki/*.crt",),
-    max_file_bytes=65536,
-    max_items=500,
-    max_entries=1000,
-    max_log_bytes=1 << 20,
     max_seconds=30,
 )
 api = ktest_api.Platform(limits=limits)
@@ -124,29 +152,27 @@ api = ktest_api.Platform(limits=limits)
 
 | Field | Where | Effect |
 |-------|-------|--------|
-| `read_only` | each named write action; each Kubernetes request | Refuses each write action of Kubernetes and of a node (see [Read-only](#read-only)). Refuses each Kubernetes request other than GET, and a GET of `exec`, `attach`, `portforward` and `proxy`. |
+| `read_only` | each named write action; each Kubernetes request | Refuses each write action of Kubernetes, of a node and of Ansible (see [Read-only](#read-only)). Refuses each Kubernetes request other than GET, and a GET of `exec`, `attach`, `portforward` and `proxy`. |
 | `kinds` | each Kubernetes request for an object | Refuses each other kind. A pod log is of the kind `Pod`. |
 | `allowed_file_paths` | `node.file()`, `node.pull()` | Reads only a path that matches a pattern (see below). |
 | `allowed_certificate_paths` | `node.certificate()` | Reads only a path that matches a pattern (see below). |
-| `max_file_bytes` | `node.file()` | Reads at most this many bytes. `.truncated` tells if the file is longer. |
-| `max_items` | each Kubernetes list (`list`, `pods`, `nodes`, `events`, ...) | The API limit is the smaller of the `limit` of the call and `max_items`. `.truncated` tells if the API has more. |
-| `max_entries` | `node.journal.entries()`, `kernel_problems()` | The journal limit is the smaller of the `limit` of `entries()` and `max_entries`. It does not change `keep`. `.truncated` tells if the journal has more. |
-| `max_log_bytes` | `k8s.logs()`, `node.cri.logs()` | The byte limit is the smaller of `limit_bytes` and `max_log_bytes`. `.truncated` tells if the log is longer. For `node.cri.logs()`, the bytes include the time of each line. |
 | `max_seconds` | each node command (also `node.run()`), each Kubernetes request | The timeout is the smaller of the timeout of the call and `max_seconds`. |
 
 The constructor checks the values:
 
 - Each pattern of `allowed_file_paths` and `allowed_certificate_paths` must start with `/`.
-- Each `max_` value must be 1 or more (`max_seconds`: more than 0).
+- `max_seconds` must be more than 0.
 - A wrong value raises `InvalidValue`.
 
 ## Which client
 
-`Kubernetes(limits=...)` enforces `read_only`, `kinds`, `max_items`, `max_log_bytes` and `max_seconds`.
+`Kubernetes(limits=...)` enforces `read_only`, `kinds` and `max_seconds`.
 
-`Nodes(limits=...)` enforces `read_only`, `allowed_file_paths`, `allowed_certificate_paths`, `max_file_bytes`, `max_entries` and `max_seconds`.
+`Nodes(limits=...)` enforces `read_only`, `allowed_file_paths`, `allowed_certificate_paths` and `max_seconds`.
 
-`Platform(limits=...)` gives the limits to both.
+`Ansible(limits=...)` enforces `read_only`.
+
+`Platform(limits=...)` gives the limits to all three.
 
 `Platform` lists the nodes of the API at its start.
 Thus with `kinds`, a `Platform` needs the kind `Node`.
@@ -157,10 +183,13 @@ Without it, `Platform()` raises `Refused`.
 A refused call raises `Refused`.
 The refused request does not go out.
 
-A value of the caller over a limit is not an error.
-ktest-api uses the limit.
+A timeout of the caller over `max_seconds` is not an error.
+ktest-api uses `max_seconds`.
 
 ## Read-only
+
+The rule: no named call of ktest-api changes the site.
+`node.run()` and `netns.run()` are outside Limits.
 
 With `read_only`, each named write action raises `Refused` as its first step.
 It reads nothing, runs nothing and sends nothing.
@@ -177,6 +206,7 @@ These actions are refused:
 | `node` | `reboot()`, `replace_file()`, `restore_file()` |
 | `node.cri` | `stop()`, `remove()`, `stop_sandbox()`, `remove_sandbox()`, `exec()`, `pull()` |
 | `Osb` | `cold_boot(node)`: the `read_only` of the node applies |
+| `Ansible` | `play()`: the message has the form `ansible <play>: play(): the limits refuse it (read_only)` |
 
 The Kubernetes client also checks each request.
 It refuses each method other than GET.
@@ -187,7 +217,12 @@ These calls are not covered:
 
 - `node.run()` and `netns.run()` run any command.
   `read_only` cannot make them safe.
-- `Ansible.play()`: Limits has no effect on Ansible.
+
+These calls still work with `read_only`. They change no state of the site:
+
+- `probe(...).run()`: it sends test packets. It runs ping, ip and tcpdump under sudo.
+- `node.pull()`: it reads the node and writes local files only.
+- `Package.extract()` and `Image.extract()`: they read a package or a registry and write local files only.
 
 The questions and the waits work with `read_only`.
 
@@ -219,8 +254,6 @@ With `allowed_file_paths`, it does these steps:
 Example: `/var/log/pods*` allows `node.pull("/var/log/pods", ...)`.
 `/var/log/pods/*` does not allow it: `/var/log/pods` does not match.
 
-`max_file_bytes` does not apply to `node.pull()`.
-
 ## Certificate paths
 
 An entry of `allowed_certificate_paths` is a pattern as in `allowed_file_paths`.
@@ -247,10 +280,12 @@ A symlink needs a pattern for its real path too.
 Example: `kubelet-client-current.pem` is a symlink to `kubelet-client-<date>.pem`.
 `/var/lib/kubelet/pki/kubelet-client-*.pem` allows both.
 
-## Sizes and time
+## Time
 
-With `max_file_bytes`, the read is `timeout -k 2 <timeout> head -c <max_file_bytes + 1> -- <path>`.
+`node.file()` always wraps the read in `timeout` on the node:
 
+- Without `max_bytes`: `timeout -k 2 <timeout> cat -- <path>`.
+- With `max_bytes`: `timeout -k 2 <timeout> head -c <max_bytes + 1> -- <path>`.
 - `<timeout>` is the `timeout` of `node.file()`, at most `max_seconds`.
 - `-k 2` is the time between SIGTERM and SIGKILL on the node.
 - Thus the node ends a read that blocks, for example a FIFO.
@@ -262,8 +297,8 @@ The readers of the output stop at most 2 s later, also if the SSH master holds t
 
 ## The line between ktest-api and a consumer
 
-- ktest-api guards the Kubernetes requests, the write actions, the file reads, the sizes and the time.
-- The consumer decides which methods its users can call.
+- ktest-api guards the Kubernetes requests, the write actions, the file reads and the time.
+- The consumer decides which methods its users can call, and the size parameter of each call.
 
 On a node, only `max_seconds` applies to the other methods (for example `node.has_file()`).
 Each of them runs a fixed command.

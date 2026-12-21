@@ -52,7 +52,8 @@ These are the methods of a node:
 
 - `node.run(cmd, sudo=..., cwd=...)`: a command. See [Commands on a node](commands.md).
 - `node.reboot(via=...)`: a reboot. See [Reboots](reboots.md).
-- `node.file(path)`: a `FileContent` (`.path`, `.text`, `.truncated`), or `None`.
+- `node.file(path, max_bytes=None)`: a `FileContent` (`.path`, `.text`, `.truncated`), or `None`.
+  With `max_bytes`, the text has at most that many bytes, and `.truncated` tells if the file is longer.
   - It reads as the SSH user. `sudo=True` reads under sudo.
   - The [Limits](limits.md) of `Nodes` apply.
 - `node.has_file(path)`: `True` if the path exists.
@@ -98,16 +99,15 @@ The commands run as the SSH user.
 ## The journal and systemd
 
 - `node.journal.entries()`: the journal entries, with filters.
-  `limit=n` makes journalctl send only the newest `n` entries that match (`-n`).
+  `tail=n` makes journalctl send only the newest `n` entries that match (`-n`).
   Thus less data comes over SSH.
   `keep=n` makes the result hold only the first `n` entries.
   `matched` and `groups` still count each match.
   The default of `keep` is `None`: the result holds each entry.
-  `Limits.max_entries` is the ceiling of `limit` (see [limits.md](limits.md)).
-  `truncated` is `True` if `limit` or `keep` cut the result (see [A cut result](limits.md#a-cut-result)).
+  `truncated` is `True` if `tail` or `keep` cut the result (see [A cut result](limits.md#a-cut-result)).
 - `node.journal.boots()`: the boots in the journal, for `entries(boot=...)`.
 - `node.journal.kernel_problems(boot)`: a short form of `entries()` for common kernel problems
-  (hung tasks, OOM kills, Oops). It takes `keep` as `entries()` does.
+  (hung tasks, OOM kills, Oops). It takes `tail` and `keep` as `entries()` does.
 - `node.systemd.boot_timeline()`: the milestones of a boot.
 - `node.systemd.unit_timeline()`: each unit that started in this boot, in order, as
   `systemd-analyze plot`.
@@ -138,10 +138,10 @@ See [Installed packages on a node](packages.md).
 - It also works when the API server is down.
 
 Questions: `version()`, `sandboxes()`, `sandbox(pod)`, `containers(pod=...)`, `status(c)`,
-`inspect(c)`, `logs(c, tail=..., limit_bytes=...)`, `images()`, `stats()`.
+`inspect(c)`, `logs(c, tail=..., max_bytes=...)`, `images()`, `stats()`.
 
 - `logs()` gives a `LogText`, as `k8s.logs()` does.
-  With `limit_bytes` or `Limits.max_log_bytes`, crictl sends at most that many bytes.
+  With `max_bytes`, crictl sends at most that many bytes.
   These bytes include the time of each line.
   `.truncated` is `True` if the log is longer.
 
@@ -173,13 +173,13 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 
 `api.k8s.cordon(node)` and `uncordon(node)` return a `Handle`.
 
-`api.k8s.logs(namespace, pod, container=None, tail=None, previous=False, limit_bytes=None)` gives the
+`api.k8s.logs(namespace, pod, container=None, tail=None, previous=False, max_bytes=None)` gives the
 log of a container from the API, as a `LogText`.
 
 - `.text` is the log.
 - `previous=True` gives the log before a restart.
-- With `limit_bytes`, the text has at most that many bytes.
-- `.truncated` is `True` if the log is longer than `limit_bytes` (or `Limits.max_log_bytes`).
+- With `max_bytes`, the text has at most that many bytes.
+- `.truncated` is `True` if the log is longer than `max_bytes`.
 
 `api.k8s.list(api_version, kind, ..., limit=None)`: with `limit`, the API sends at most `limit`
 objects (the first page of the list).

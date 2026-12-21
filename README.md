@@ -87,12 +87,16 @@ For example: `k8s.pods("n", raw=True)[0].raw`.
 ## Limits
 
 ktest-api has no guards unless the caller turns them on with `ktest_api.Limits`.
+By default nothing is limited.
+A call has a fixed timeout or its own `timeout=` parameter.
 The caller selects the values.
 ktest-api enforces them.
 A refused call raises `Refused`, and the refused request does not go out.
 
-`read_only` refuses each named write action: the Kubernetes actions, `node.reboot()`, `node.replace_file()`,
-`node.restore_file()` and the `node.cri` actions.
+The rule of `read_only`: no named call of ktest-api changes the site.
+It refuses the Kubernetes actions, `node.reboot()`,
+`node.replace_file()`, `node.restore_file()`, the `node.cri` actions, `Osb.cold_boot()` and `Ansible.play()`.
+`node.run()` and `netns.run()` are outside Limits.
 
 `allowed_file_paths` limits `node.file()` and `node.pull()`.
 `allowed_certificate_paths` limits `node.certificate()`.
@@ -102,8 +106,20 @@ Limits does not make `node.run()` or `netns.run()` safe.
 ktest-api cannot judge an arbitrary command.
 A consumer that must be safe never gives `node.run()` or `netns.run()` to its users.
 
-A result that a limit can cut tells it with `truncated`:
-a Kubernetes list (`Items`), `k8s.logs()` and `node.cri.logs()` (`LogText`), `node.journal.entries()` (`Journal`) and `node.file()` (`FileContent`).
+Limits has no size cap.
+A call that can return much data has its own size parameter.
+Each name has one meaning:
+
+- `limit`: the first N items that the source sends (the Kubernetes lists).
+- `tail`: the last N lines or entries (the logs, the journal).
+- `max_bytes`: at most N bytes (the logs, `node.file()`).
+- `keep`: count each match, hold the first N (the journal).
+
+`Ansible.play(limit=)` is the one exception: it is the host pattern of Ansible.
+
+A result that a size parameter can cut tells it with `truncated`:
+a Kubernetes list (`Items`), `k8s.logs()` and `node.cri.logs()` (`LogText`), `node.journal.entries()` (`Journal`),
+`node.file()` (`FileContent`) and `Concourse.build_log_lines()` (`LogLines`).
 
 [Limits](docs/limits.md) tells each field.
 

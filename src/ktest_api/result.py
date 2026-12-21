@@ -12,16 +12,16 @@ from ._json import loads_dict, loads_list
 class LogText:
     """The log of a container, from k8s.logs() or node.cri.logs()."""
 
-    text: str  # the log: at most the byte limit (limit_bytes, Limits.max_log_bytes), if one is set
-    truncated: bool  # True if the log is longer than the byte limit
+    text: str  # the log: at most max_bytes bytes, if the call gives max_bytes
+    truncated: bool  # True if the log is longer than max_bytes
 
 
 class Items[T](builtins.list[T]):
     """A list that tells if the source had more items than the list holds. A Kubernetes list returns it:
     k8s.list(), pods(), running_pods(), nodes(), workloads(), events().
 
-    truncated is True if a limit cut the list: the limit of the call or Limits.max_items. The API then
-    sends metadata.continue (or metadata.remainingItemCount above 0). Without a limit, it is False.
+    truncated is True if the limit of the call cut the list. The API then sends metadata.continue (or
+    metadata.remainingItemCount above 0). Without a limit, it is False.
 
     Items is a list: len(), iteration, == and the index work. A slice, a copy or sorted() of it is a
     plain list without truncated."""

@@ -160,48 +160,28 @@ class KubernetesLimitsTest(unittest.TestCase):
         with self.assertRaises(Refused):
             Platform(**self.cluster.config(), limits=Limits(kinds=frozenset({"Pod"})))
 
-    def test_max_items_is_the_limit_of_each_list(self) -> None:
-        k8s = self.k8s(Limits(max_items=5))
+    def test_the_limits_cut_no_list_and_no_log(self) -> None:
+        k8s = self.k8s(Limits(read_only=True, kinds=frozenset({"Pod", "Node", "Event"}), max_seconds=30))
         k8s.pods("n")
-        k8s.pods("n", limit=3)
         k8s.pods("n", limit=50)
-        k8s.events("n", limit=7)
         k8s.nodes()
-        lists = [p for _, p in self.cluster.api_calls() if "?" in p]
-        self.assertEqual(
-            lists,
-            [
-                "/api/v1/namespaces/n/pods?limit=5",
-                "/api/v1/namespaces/n/pods?limit=3",
-                "/api/v1/namespaces/n/pods?limit=5",
-                "/api/v1/namespaces/n/events?limit=5",
-                "/api/v1/nodes?limit=5",
-            ],
-        )
-
-    def test_no_max_items_sends_the_limit_of_the_caller(self) -> None:
-        k8s = self.k8s(Limits())
-        k8s.pods("n")
-        k8s.pods("n", limit=50)
-        self.assertEqual(
-            [p for _, p in self.cluster.api_calls() if "pods" in p],
-            ["/api/v1/namespaces/n/pods", "/api/v1/namespaces/n/pods?limit=50"],
-        )
-
-    def test_max_log_bytes_is_the_limit_of_a_log(self) -> None:
-        k8s = self.k8s(Limits(max_log_bytes=100))
+        k8s.events("n")
         k8s.logs("n", "x")
-        k8s.logs("n", "x", limit_bytes=10)
-        k8s.logs("n", "x", limit_bytes=1000)
-        logs = [p for _, p in self.cluster.api_calls() if "/log" in p]
         self.assertEqual(
-            logs,
+            [p for _, p in self.cluster.api_calls() if p != "/api/v1"],  # /api/v1: the discovery of the kinds
             [
-                "/api/v1/namespaces/n/pods/x/log?limitBytes=101",
-                "/api/v1/namespaces/n/pods/x/log?limitBytes=11",
-                "/api/v1/namespaces/n/pods/x/log?limitBytes=101",
+                "/api/v1/namespaces/n/pods",
+                "/api/v1/namespaces/n/pods?limit=50",
+                "/api/v1/nodes",
+                "/api/v1/namespaces/n/events",
+                "/api/v1/namespaces/n/pods/x/log",
             ],
         )
+
+    def test_the_platform_lists_each_node(self) -> None:
+        with Platform(**self.cluster.config(), limits=Limits(read_only=True, max_seconds=30)):
+            pass
+        self.assertIn("/api/v1/nodes", [p for _, p in self.cluster.api_calls()])
 
     def test_a_node_name_cannot_add_a_term_to_the_field_selector(self) -> None:
         k8s = self.k8s(Limits())
@@ -217,9 +197,8 @@ class KubernetesLimitsTest(unittest.TestCase):
 class LimitsValuesTest(unittest.TestCase):
     def test_wrong_values_are_refused(self) -> None:
         for bad in (
-            lambda: Limits(max_items=0),
-            lambda: Limits(max_file_bytes=-1),
             lambda: Limits(max_seconds=0),
+            lambda: Limits(max_seconds=-1),
             lambda: Limits(allowed_file_paths=("etc/*",)),
             lambda: Limits(allowed_file_paths=("*",)),
             lambda: Limits(allowed_certificate_paths=("etc/*.crt",)),
@@ -279,7 +258,7 @@ class FileLimitsTest(unittest.TestCase):
         assert node is not None
         return node
 
-    def limits(self, max_file_bytes: int | None = 10) -> Limits:
+    def limits(self) -> Limits:
         return Limits(
             allowed_file_paths=(
                 f"{self.dir}/ok",
@@ -288,18 +267,28 @@ class FileLimitsTest(unittest.TestCase):
                 f"{self.dir}/link",
                 f"{self.dir}/n*",
             ),
-            max_file_bytes=max_file_bytes,
         )
 
     def test_an_allowed_file(self) -> None:
-        found = self.node(self.limits()).file(f"{self.dir}/ok")
+        found = self.node(self.limits()).file(f"{self.dir}/ok", max_bytes=10)
         assert found is not None
         self.assertEqual((found.text, found.truncated), ("hello", False))
 
-    def test_a_long_file_is_truncated(self) -> None:
-        found = self.node(self.limits()).file(f"{self.dir}/big")
+    def test_max_bytes_cuts_a_long_file(self) -> None:
+        node = self.node(self.limits())
+        found = node.file(f"{self.dir}/big", max_bytes=10)
         assert found is not None
         self.assertEqual((found.text, found.truncated), ("x" * 10, True))
+        whole = node.file(f"{self.dir}/big")
+        assert whole is not None
+        self.assertEqual((whole.text, whole.truncated), ("x" * 100, False))
+        exact = node.file(f"{self.dir}/big", max_bytes=100)
+        assert exact is not None
+        self.assertEqual((len(exact.text), exact.truncated), (100, False))
+
+    def test_max_bytes_less_than_1_is_refused(self) -> None:
+        with self.assertRaises(InvalidValue):
+            self.node(self.limits()).file(f"{self.dir}/ok", max_bytes=0)
 
     def test_a_missing_file(self) -> None:
         self.assertIsNone(self.node(self.limits()).file(f"{self.dir}/nothing"))
@@ -316,10 +305,25 @@ class FileLimitsTest(unittest.TestCase):
         self.assertIn(f"is {self.outside}/x", str(caught.exception))
 
     def test_a_blocking_read_ends_at_the_timeout(self) -> None:
-        started = time.monotonic()
-        with self.assertRaises(WaitTimeout):
-            self.node(self.limits()).file(f"{self.dir}/fifo", timeout=1)
-        self.assertLess(time.monotonic() - started, 10)
+        for max_bytes in (10, None):
+            started = time.monotonic()
+            with self.assertRaises(WaitTimeout):
+                self.node(self.limits()).file(f"{self.dir}/fifo", timeout=1, max_bytes=max_bytes)
+            self.assertLess(time.monotonic() - started, 10)
+
+    def test_the_node_ends_the_read_at_max_seconds(self) -> None:
+        limits = Limits(allowed_file_paths=(f"{self.dir}/fifo",), max_seconds=1)
+        with self.assertRaisesRegex(WaitTimeout, "the end of the read of"):
+            self.node(limits).file(f"{self.dir}/fifo", timeout=60)
+
+    def test_the_read_always_runs_in_timeout(self) -> None:
+        node = self.node(Limits())
+        with mock.patch.object(node._ssh, "run", wraps=node._ssh.run) as run:  # pylint: disable=protected-access
+            node.file(f"{self.dir}/ok")
+            node.file(f"{self.dir}/ok", max_bytes=3)
+        sent = [c.args[2] for c in run.call_args_list]
+        self.assertEqual(sent[0], ["timeout", "-k", "2", "60.000", "cat", "--", f"{self.dir}/ok"])
+        self.assertEqual(sent[1], ["timeout", "-k", "2", "60.000", "head", "-c", "4", "--", f"{self.dir}/ok"])
 
     def test_without_limits_the_file_is_read_whole(self) -> None:
         node = self.node(Limits())

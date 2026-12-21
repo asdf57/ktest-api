@@ -5,9 +5,9 @@ import json
 from pathlib import Path
 from typing import Any, override
 
-from _fake import Fake, SDKTestCase, fake_platform
+from _fake import SDKTestCase
 
-from ktest_api import CommandFailed, InvalidValue, Limits, LogText, Result
+from ktest_api import CommandFailed, InvalidValue, LogText, Result
 from ktest_api._inventory import Node as SiteNode
 
 NODES = [SiteNode("w1", "10.0.0.1", in_cluster=True)]
@@ -209,31 +209,23 @@ class ContainerLogTest(SDKTestCase):
         sent = [(c["cmd"], c["sudo"]) for m, c in self.calls if m == "exec"]
         self.assertEqual(sent, [(["crictl", "logs", "--timestamps", "--tail", "5", "c1"], True)])
 
-    def test_the_byte_limit_of_the_limits_and_of_the_call(self) -> None:
-        fake = Fake()
-        fake.answers["node_list"] = lambda **_: NODES
-        fake.answers["exec"] = lambda **_: ok(self.LINES)
-        node = fake_platform(fake, Limits(max_log_bytes=40)).node("w1")
-        assert node is not None
-        self.assertEqual(node.cri.logs("c1"), LogText("one\ntwo\n", True))  # crictl sent more than 40 bytes
-        self.assertEqual(fake.calls[-1][1]["cmd"][3:5], ["--limit-bytes", "41"])
-        node.cri.logs("c1", limit_bytes=10)
-        self.assertEqual(fake.calls[-1][1]["cmd"][3:5], ["--limit-bytes", "11"])
-        self.assertEqual(node.cri.logs("c1", limit_bytes=200), LogText("one\ntwo\n", True))
-        self.assertEqual(fake.calls[-1][1]["cmd"][3:5], ["--limit-bytes", "41"])  # the smaller of the two
+    def test_max_bytes_goes_to_crictl(self) -> None:
+        self.answer("exec", ok(self.LINES))
+        node = self.node_named("w1")
+        self.assertEqual(node.cri.logs("c1", max_bytes=40), LogText("one\ntwo\n", True))  # crictl sent more than 40
+        self.assertEqual(self.calls[-1][1]["cmd"][3:5], ["--limit-bytes", "41"])
+        self.assertEqual(node.cri.logs("c1", max_bytes=200), LogText("one\ntwo\n", False))
+        self.assertEqual(self.calls[-1][1]["cmd"][3:5], ["--limit-bytes", "201"])
 
-    def test_a_cut_text_has_at_most_the_limit(self) -> None:
-        fake = Fake()
-        fake.answers["node_list"] = lambda **_: NODES
-        fake.answers["exec"] = lambda **_: ok("warning of crictl without a time\n")
-        node = fake_platform(fake, Limits(max_log_bytes=7)).node("w1")
-        assert node is not None
-        self.assertEqual(node.cri.logs("c1"), LogText("warning", True))
+    def test_a_cut_text_has_at_most_max_bytes(self) -> None:
+        self.answer("exec", ok("warning of crictl without a time\n"))
+        self.assertEqual(self.node_named("w1").cri.logs("c1", max_bytes=7), LogText("warning", True))
 
     def test_values_of_a_wrong_form(self) -> None:
         for call in (
             lambda: self.node_named("w1").cri.logs("-x"),
-            lambda: self.node_named("w1").cri.logs("c1", limit_bytes=0),
+            lambda: self.node_named("w1").cri.logs("c1", max_bytes=0),
+            lambda: self.node_named("w1").cri.logs("c1", tail=0),
         ):
             with self.assertRaises(InvalidValue):
                 call()

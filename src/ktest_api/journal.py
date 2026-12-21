@@ -12,7 +12,6 @@ from typing import Any, TypeAlias, TYPE_CHECKING
 from . import _values
 from .errors import CommandFailed, InvalidValue, JSONError
 from ._json import loads_dict
-from .limits import at_most
 from ._util import raw_data, utc_seconds
 
 if TYPE_CHECKING:
@@ -95,7 +94,7 @@ def journalctl_args(
     fields: dict[str, str] | None = None,
     boot_wall: float | None = None,
     raw: bool = False,
-    limit: int | None = None,
+    tail: int | None = None,
 ) -> list[str]:
     """Make the journalctl command for node.journal.entries(). Seconds since the boot need boot_wall.
 
@@ -119,8 +118,8 @@ def journalctl_args(
         cmd += ["-p", _values.priority(priority)]
     if grep:
         cmd += ["--case-sensitive=true", "-g", grep]
-    if limit is not None:
-        cmd += ["-n", str(limit)]
+    if tail is not None:
+        cmd += ["-n", str(tail)]
     for flag, value, margin in (("--since", since, -CLOCK_MARGIN), ("--until", until, CLOCK_MARGIN)):
         if isinstance(value, str):
             cmd.append(f"{flag}={_values.journal_time(value)}")
@@ -140,7 +139,7 @@ class Journal:
     """The matching journal entries of one boot.
 
     truncated is True if the source had more matches than `entries` holds. Two cuts set it:
-    - limit (-n, or Limits.max_entries) cut the matches on the node: journalctl had older matches.
+    - tail (-n) cut the matches on the node: journalctl had older matches.
     - keep dropped matches: `matched` is more than len(entries).
     `matched` and `groups` count only the matches that came from the node."""
 
@@ -194,7 +193,7 @@ class NodeJournal:
         keep: int | None = None,
         sudo: bool = True,
         raw: bool = False,
-        limit: int | None = None,
+        tail: int | None = None,
     ) -> Journal:
         """The journal entries of a boot (0: the current boot, -1: the previous boot, None: all boots). The
         times are in seconds since that boot. journalctl runs under sudo. With sudo=False, it runs as the
@@ -212,14 +211,13 @@ class NodeJournal:
         - A journalctl time string ("-5m", "2026-12-08 10:00:00"). It is the local time of the node,
           unless it ends in UTC.
         Two values limit the entries:
-        - limit: the entries that journalctl sends. journalctl sends only the newest `limit` entries
+        - tail: the entries that journalctl sends. journalctl sends only the newest `tail` entries
           that match. Use it to limit the data that comes over SSH. ktest-api asks for one entry more
-          (-n limit+1): if it comes, the journal has more, and ktest-api drops that oldest entry.
+          (-n tail+1): if it comes, the journal has more, and ktest-api drops that oldest entry.
         - keep: the entries that the result holds. `entries` holds the first `keep` (None: each entry).
           `matched` and `groups` count each match that came, also a match that keep drops.
-        Limits.max_entries of the node is the ceiling of limit: the limit is the smaller of limit and
-        Limits.max_entries (Limits.max_entries if limit is None).
-        Journal.truncated is True if limit or keep cut the result.
+        Without tail, journalctl sends each match.
+        Journal.truncated is True if tail or keep cut the result.
         `group` counts the matches by the first capture group. raw=True: journalctl sends all fields (more
         data), and .raw of each entry holds the JSON entry. Else .raw is None.
 
@@ -229,7 +227,7 @@ class NodeJournal:
 
         Raises:
             InvalidValue: since/until is in seconds and boot is None; grep or group is not a valid regexp;
-                a unit name, a priority or a time string has a wrong form; or limit is less than 1. Nothing
+                a unit name, a priority or a time string has a wrong form; or tail is less than 1. Nothing
                 runs then.
             CommandFailed: journalctl fails, and its stderr has a line that is not in JOURNAL_NOTES.
             JSONError: the output of journalctl has a wrong form.
@@ -240,9 +238,8 @@ class NodeJournal:
             grouping = re.compile(group) if group else None
         except re.error as e:
             raise InvalidValue(f"{self._node.name}: not a valid regexp: {e}") from e
-        if limit is not None and limit < 1:
-            raise InvalidValue(f"limit {limit}: give 1 or more")
-        limit = at_most(limit, self._node.limits.max_entries)
+        if tail is not None and tail < 1:
+            raise InvalidValue(f"tail {tail}: give 1 or more")
         for unit in units or []:
             _values.unit_name(unit)
         if priority:
@@ -269,7 +266,7 @@ class NodeJournal:
             fields=fields,
             boot_wall=base,
             raw=raw,
-            limit=None if limit is None else limit + 1,
+            tail=None if tail is None else tail + 1,
         )
         res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
         if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # a journalctl without PCRE2
@@ -285,7 +282,7 @@ class NodeJournal:
                 fields=fields,
                 boot_wall=base,
                 raw=raw,
-                limit=None if limit is None else limit + 1,
+                tail=None if tail is None else tail + 1,
             )
             res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
         # journalctl --grep exits 1 if nothing matches. A boot that is not in the journal is also not a
@@ -297,9 +294,9 @@ class NodeJournal:
         wall_lo = since.timestamp() if isinstance(since, datetime.datetime) else None
         wall_hi = until.timestamp() if isinstance(until, datetime.datetime) else None
         lines = res.stdout.splitlines()
-        cut = limit is not None and len(lines) > limit
-        if limit is not None and cut:
-            lines = lines[len(lines) - limit :]  # journalctl sends the oldest first: drop the extra oldest entry
+        cut = tail is not None and len(lines) > tail
+        if tail is not None and cut:
+            lines = lines[len(lines) - tail :]  # journalctl sends the oldest first: drop the extra oldest entry
         out = Journal()
         for line in lines:
             e = loads_dict(line, f"{self._node.name}: journalctl -o json")
@@ -352,22 +349,29 @@ class NodeJournal:
         return parse_journal_boots(self._node.run(cmd, sudo=sudo).stdout, raw)
 
     def kernel_problems(
-        self, boot: int | None = 0, keep: int | None = None, sudo: bool = True, raw: bool = False
+        self,
+        boot: int | None = 0,
+        keep: int | None = None,
+        sudo: bool = True,
+        raw: bool = False,
+        tail: int | None = None,
     ) -> "Journal":
         """The kernel messages that match KERNEL_PROBLEMS. It is a short form of
-        entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, keep=keep). keep and Limits.max_entries
-        apply as in entries(). Journal.truncated and raw are as in entries(). Use entries() for other messages or
-        for a time range around a problem. journalctl runs under sudo, as in entries().
+        entries(kernel=True, grep=KERNEL_PROBLEMS, boot=boot, keep=keep, tail=tail). keep and tail
+        apply as in entries(): tail gives the newest `tail` matches (journalctl -n). Journal.truncated
+        and raw are as in entries(). Use entries() for other messages or for a time range around a
+        problem. journalctl runs under sudo, as in entries().
 
         Returns:
             The Journal. It is empty if nothing matches or the boot is not in the journal.
 
         Raises:
+            InvalidValue: tail is less than 1. Nothing runs.
             CommandFailed: journalctl fails, and its stderr has a line that is not in JOURNAL_NOTES.
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        return self.entries(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, keep=keep, sudo=sudo, raw=raw)
+        return self.entries(grep=KERNEL_PROBLEMS, boot=boot, kernel=True, keep=keep, sudo=sudo, raw=raw, tail=tail)
 
     def _boot_wall(self, boot: int, sudo: bool) -> float | None:
         """Returns the wall time (Unix seconds) at the start of a boot, from one of its journal entries, or

@@ -275,6 +275,7 @@ CONTRACT: dict[str, Entry] = {
     "Ansible.play": Entry(
         "action",
         missing=Case(lambda e: Ansible("/nonexistent/hosts.yaml").play("nosuch.yml"), expect=NotFound),
+        refused=Case(lambda e: e.p.ansible.play("nosuch.yml"), expect=Refused),
         static="a failed play needs ansible-playbook and a play: tests/test_inventory.py",
     ),
     "Ansible.inventory": Entry("question", static="runs ansible-inventory on a file: tests/test_inventory.py"),
@@ -1116,7 +1117,6 @@ CONTRACT: dict[str, Entry] = {
 
 # The actions that Limits.read_only does not refuse, and why. Each other action has a refused case.
 NOT_WRITE_ACTIONS = {
-    "Ansible.play": "Limits has no effect on Ansible",
     "Handle.undo": "it undoes a change that the client made: a read-only client makes no change",
     "Node.run": "it runs any command: Limits cannot judge it",
     "NetNS.run": "it runs any command: Limits cannot judge it",

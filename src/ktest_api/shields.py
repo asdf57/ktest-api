@@ -99,25 +99,25 @@ class Shields:
         """Keep the Kubernetes client. The constructor sends no request. Raises nothing."""
         self.k8s = k8s
 
-    def objects(self, namespace: str | None = None, raw: bool = False) -> Items[Shield]:
-        """The Shield objects of the namespace (None: all namespaces). Limits.max_items of the Kubernetes
-        client applies as in k8s.list().
+    def objects(self, namespace: str | None = None, limit: int | None = None, raw: bool = False) -> Items[Shield]:
+        """The Shield objects of the namespace (None: all namespaces). limit is as in k8s.list(): the API
+        sends at most limit objects.
         raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
             The objects, as Items. The list is empty if there is none. .truncated is as in k8s.list().
 
         Raises:
-            InvalidValue: the namespace has a wrong form.
+            InvalidValue: the namespace has a wrong form, or limit is less than 1.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             Unreachable: the API does not answer.
             JSONError: the answer of the API is not JSON.
             WaitTimeout: the API does not answer in time."""
-        found = self.k8s.list(API_VERSION, KIND, namespace=namespace, all_namespaces=namespace is None)
+        found = self.k8s.list(API_VERSION, KIND, namespace=namespace, all_namespaces=namespace is None, limit=limit)
         return Items((Shield.from_raw(o, raw) for o in found), found.truncated)
 
-    def pods(self, raw: bool = False) -> Items[Pod]:
-        """The controller pods. Limits.max_items of the Kubernetes client applies as in k8s.pods().
+    def pods(self, limit: int | None = None, raw: bool = False) -> Items[Pod]:
+        """The controller pods. limit is as in k8s.pods(): the API sends at most limit pods.
         raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
@@ -125,11 +125,12 @@ class Shields:
             k8s.pods().
 
         Raises:
+            InvalidValue: limit is less than 1.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
             Unreachable: the API does not answer.
             JSONError: the answer of the API is not JSON.
             WaitTimeout: the API does not answer in time."""
-        return self.k8s.pods(namespace=NAMESPACE, selector=POD_SELECTOR, raw=raw)
+        return self.k8s.pods(namespace=NAMESPACE, selector=POD_SELECTOR, limit=limit, raw=raw)
 
     def installed(self) -> bool:
         """Tells if the Shield CRD exists.

@@ -65,11 +65,13 @@ Example: a consumer that must not have two nodes down checks the other nodes bef
 
 **Limits are a mechanism.**
 
-- A caller can turn on guards with `Limits`: read-only Kubernetes, the kinds, the file paths, the
-  sizes and the time.
+- A caller can turn on guards with `Limits`: read-only, the kinds, the file paths and the time.
+- By default nothing is limited.
 - The caller selects the values.
-- ktest-api enforces them at its choke points: the Kubernetes request, the kind mapping, the list,
-  the pod log, `node.file()`, the journal, the SSH command, and each named write action.
+- ktest-api enforces them at its choke points: the Kubernetes request, the kind mapping, the path
+  check, the SSH command, and each named write action.
+- Limits has no size cap. A size cap at a distance cuts a list that an internal step must see whole.
+- A call that can return much data has its own size parameter: `limit`, `tail` or `max_bytes`.
 - ktest-api never adds a guard by itself.
 - Limits does not make `node.run()` or `netns.run()` safe: an arbitrary command cannot be judged.
 

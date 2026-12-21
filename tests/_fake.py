@@ -37,7 +37,10 @@ class FakeSSH:
     def __init__(self, fake: Fake) -> None:
         self.fake = fake
 
-    def run(self, _deadline: Deadline, n: Any, cmd: str | list[str], sudo: bool, stdin: str | bytes = "") -> SSHResult:
+    def run(
+        self, _deadline: Deadline, n: Any, cmd: str | list[str], sudo: bool, stdin: str | bytes = "", grace: float = 0
+    ) -> SSHResult:
+        del grace  # the fake has no deadline
         r = self.fake.handle("exec", Result(0, "", "", 0.0), node=n.name, cmd=cmd, sudo=sudo, stdin=stdin or None)
         return SSHResult(r.rc, r.stdout, r.stderr, r.duration, r.stdout.encode())
 
@@ -138,7 +141,7 @@ def fake_platform(fake: Fake, limits: Limits | None = None) -> Platform:
     nodes._nodes = [Node(spec, nodes, nodes._ssh) for spec in fake.handle("node_list", [])]
     p = Platform.__new__(Platform)
     p.k8s, p.nodes, p.wait = k8s, nodes, Wait(k8s)
-    p.ansible = Ansible.__new__(Ansible)
+    p.ansible = Ansible("/nonexistent/hosts.yaml", limits=limits)
     return p
 
 

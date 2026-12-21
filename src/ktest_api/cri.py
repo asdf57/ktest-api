@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import _values
 from .errors import CommandFailed, InvalidValue, JSONError, NotFound
-from .limits import at_most, refuse_write
+from .limits import refuse_write
 from .result import LogText
 from ._json import dig, loads_dict
 from ._util import raw_data
@@ -263,44 +263,45 @@ class Cri:
         return parse_inspect(out, command == "inspectp", raw) if out is not None else None
 
     def logs(
-        self, container: "Container | str", tail: int | None = None, limit_bytes: int | None = None
+        self, container: "Container | str", tail: int | None = None, max_bytes: int | None = None
     ) -> LogText | None:
         """The log of a container. The method also works for an exited container and when the API server is
         down. The text includes the stdout and the stderr of the container, in the order of their times.
         tail gives only the last lines. crictl runs under sudo, with --timestamps: the method puts the
         lines of the two streams in order and removes the times.
 
-        limit_bytes: crictl sends at most this many bytes, from the start of the lines that tail selects.
-        With Limits.max_log_bytes, the byte limit is the smaller of the two. The bytes of crictl include
-        the time of each line, so the text is shorter than the limit. crictl sends one byte more
-        (--limit-bytes <limit + 1>), so that .truncated tells if the log is longer.
+        max_bytes: crictl sends at most this many bytes, from the start of the lines that tail selects.
+        The bytes of crictl include the time of each line, so the text is shorter than max_bytes. crictl
+        sends one byte more (--limit-bytes <max_bytes + 1>), so that .truncated tells if the log is longer.
+        .truncated tells only the byte cut: tail is a selection of lines, not a cut.
 
         Returns:
             The LogText (text "" if the container wrote nothing), or None if the runtime has no container
             with that ID (crictl reports "code = NotFound").
 
         Raises:
-            InvalidValue: the ID has a wrong form, or limit_bytes is less than 1. Nothing runs.
+            InvalidValue: the ID has a wrong form, or tail or max_bytes is less than 1. Nothing runs.
             CommandFailed: crictl fails for another reason.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         cid = _cid(container)
-        if limit_bytes is not None and limit_bytes < 1:
-            raise InvalidValue(f"limit_bytes {limit_bytes}: give 1 or more")
-        limit = at_most(limit_bytes, self.node.limits.max_log_bytes)
+        if tail is not None and tail < 1:
+            raise InvalidValue(f"tail {tail}: give 1 or more")
+        if max_bytes is not None and max_bytes < 1:
+            raise InvalidValue(f"max_bytes {max_bytes}: give 1 or more")
         argv = ["crictl", "logs", "--timestamps"]
         if tail is not None:
-            argv += ["--tail", str(int(tail))]
-        if limit is not None:
-            argv += ["--limit-bytes", str(limit + 1)]
+            argv += ["--tail", str(tail)]
+        if max_bytes is not None:
+            argv += ["--limit-bytes", str(max_bytes + 1)]
         argv.append(cid)
         res = self.node.run(argv, check=False, sudo=True)
         if res.rc == 0:
             text = merge_logs(res.stdout, res.stderr)
-            if limit is None:
+            if max_bytes is None:
                 return LogText(text, False)
-            truncated = len(res.stdout.encode()) + len(res.stderr.encode()) > limit
-            return LogText(text.encode()[:limit].decode(errors="ignore"), truncated)
+            truncated = len(res.stdout.encode()) + len(res.stderr.encode()) > max_bytes
+            return LogText(text.encode()[:max_bytes].decode(errors="ignore"), truncated)
         if _not_found(res.stderr):
             return None
         raise CommandFailed(self.node.name, shlex.join(argv), res)

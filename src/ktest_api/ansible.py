@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from .errors import AnsibleError, NotFound
 from ._inventory import ansible_command, group_hosts, list_inventory
+from .limits import Limits, refuse_write
 from ._proc import Deadline, run_command
 from ._json import plain
 from ._util import abs_path, name_of
@@ -53,10 +54,13 @@ class Ansible:
 
     inventory: the Ansible inventory file.
     project_dir: the directory of the plays, where ansible-playbook and ansible-inventory run. A relative
-        play path is relative to it. Default: the directory of the inventory."""
+        play path is relative to it. Default: the directory of the inventory.
+    limits: the guards (ktest_api.Limits). With read_only, play() raises Refused before it runs anything.
+        Default: no limits."""
 
-    def __init__(self, inventory: str, *, project_dir: str | None = None) -> None:
-        """Keep the paths. It reads no file and runs nothing. Raises nothing."""
+    def __init__(self, inventory: str, *, project_dir: str | None = None, limits: Limits | None = None) -> None:
+        """Keep the paths and the limits. It reads no file and runs nothing. Raises nothing."""
+        self.limits = limits or Limits()
         self.inventory_path = abs_path(inventory)
         self.project_dir = abs_path(project_dir) if project_dir else os.path.dirname(self.inventory_path)
         self._playbook = ansible_command("ansible-playbook")
@@ -69,13 +73,17 @@ class Ansible:
         env: dict[str, str] | None = None,
     ) -> None:
         """Run an Ansible play. A relative path is relative to project_dir. A play has no undo: to undo a play,
-        run a play that undoes it. limit gives -l, and vars gives -e as JSON. The play has no time limit.
+        run a play that undoes it. limit gives -l: the Ansible host pattern. It is the one parameter of
+        ktest-api with the name `limit` that does not count items: it keeps the term of Ansible. vars gives
+        -e as JSON. The play has no time limit.
 
         Raises:
+            Refused: Limits.read_only is True. Nothing runs.
             InvalidValue: a value in vars is not JSON-shaped.
             NotFound: the play does not exist.
             AnsibleError: ansible-playbook is not found or cannot start, or the play fails (an exit code
                 that is not 0). The message has the last 20 lines of the output."""
+        refuse_write(self.limits, f"ansible {play}", "play()")
         if shutil.which(self._playbook) is None:
             raise AnsibleError(f"{self._playbook} not found")
         path = play if os.path.isabs(play) else os.path.join(self.project_dir, play)
