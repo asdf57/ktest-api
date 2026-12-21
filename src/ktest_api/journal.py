@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class JournalBoot:
+    """A boot in the journal of a node: one line of journalctl --list-boots."""
+
     index: int  # the value for entries(boot=...): 0 is the current boot, -1 the boot before, ...
     boot_id: str
     first_entry: float  # the Unix time in seconds of the first journal entry of the boot
@@ -36,7 +38,7 @@ def parse_journal_boots(text: str, raw: bool = False) -> "list[JournalBoot]":
     raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
-        The boots, in the order of the output. A line that does not have 10 columns is left out.
+        The boots, in the order of the output. The parser skips a line that does not have 10 columns.
 
     Raises:
         JSONError: a line of 10 columns has an index that is not a number, or a time of a wrong form."""
@@ -221,17 +223,15 @@ class NodeJournal:
         - units (-u), kernel (-k), identifiers (-t).
         - priority (-p), for example "err" or "0..3".
         - fields: {"_PID": "1234"} gives the match FIELD=value.
-        - match (-g). Python checks the regexp again. A journalctl without pattern support returns all
-          entries, and Python applies the filter.
+        - match (-g). Python checks the regexp again. If journalctl has no pattern support (it fails with
+          "pattern" in its stderr), ktest-api runs it again without -g. Python then applies the filter.
         since/until is one of these:
         - The seconds since that boot. The cut is exact. It needs a boot.
         - A datetime. The cut is exact. A datetime without a time zone is the local time of this machine.
         - A journalctl time string ("-5m", "2026-12-08 10:00:00"). It is the local time of the node,
           unless it ends in UTC.
-        Two values limit the entries:
-        - tail: the entries that journalctl sends. journalctl sends only the newest `tail` entries
-          that match (-n tail). Use it to limit the data that comes over SSH.
-        Without tail, journalctl sends each match.
+        tail limits the entries: journalctl sends only the newest `tail` entries that match (-n tail).
+        Use it to limit the data that comes over SSH. Without tail, journalctl sends each match.
         `group` counts the matches by the first capture group. raw=True: journalctl sends all fields (more
         data), and .raw of each entry holds the JSON entry. Else .raw is None.
 
@@ -242,9 +242,9 @@ class NodeJournal:
         Raises:
             InvalidValue: since/until is in seconds and boot is None; match or group is not a valid regexp;
                 a unit name, a priority or a time string has a wrong form; or tail is less than 1. Nothing
-                runs then.
+                runs.
             TypeError: units or identifiers is not a list of str; fields is not a dict of str; priority is
-                not a str; or since or until is not a str, a number, a datetime or None. Nothing runs then.
+                not a str; or since or until is not a str, a number, a datetime or None. Nothing runs.
             CommandFailed: journalctl fails, and its stderr has a line that is not in JOURNAL_NOTES.
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
@@ -344,15 +344,17 @@ class NodeJournal:
         return out
 
     def boots(self, sudo: bool = True, raw: bool = False) -> "builtins.list[JournalBoot]":
-        """The boots in the journal of the node, oldest first, as `journalctl --list-boots`. The index 0 is
-        the current boot. journalctl runs under sudo. With sudo=False, it runs as the SSH user.
+        """The boots in the journal of the node, oldest first. The index 0 is the current boot. It runs the
+        exact command `env TZ=UTC journalctl --list-boots --no-pager` under sudo. With sudo=False,
+        journalctl runs as the SSH user.
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
             The boots. The list is empty if the journal has none.
 
         Raises:
-            CommandFailed: journalctl exits with a code other than 0.
+            CommandFailed: journalctl exits with a code other than 0, also for a journal with no boots.
+                boots() does not accept the notes of JOURNAL_NOTES, as entries() does.
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""

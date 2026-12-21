@@ -81,7 +81,10 @@ def path_not_there(rc: int, stderr: str) -> bool:
     the path. Each function that reads a path of a node uses this test.
 
     Returns:
-        True if the path does not exist, else False. Raises nothing."""
+        True if the path does not exist, else False.
+
+    Raises:
+        Nothing."""
     return rc != 127 and any(m in stderr for m in NOT_THERE)
 
 
@@ -99,5 +102,8 @@ def raw_data[T](raw: bool, data: T) -> T | None:
     without. Each parse function and each from_raw() uses it.
 
     Returns:
-        data if raw is True, else None. Raises nothing."""
+        data if raw is True, else None.
+
+    Raises:
+        Nothing."""
     return data if raw else None

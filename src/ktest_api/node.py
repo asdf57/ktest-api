@@ -67,6 +67,8 @@ def _is_local(path: str) -> bool:
 
 @dataclass(frozen=True)
 class Process:
+    """A process of a node: one line of ps."""
+
     pid: int
     ppid: int
     age: float  # the seconds since the process started
@@ -78,6 +80,8 @@ class Process:
 
 @dataclass(frozen=True)
 class Filesystem:
+    """A mounted filesystem of a node: one line of df."""
+
     source: str  # the device, for example /dev/sda1
     kind: str  # the filesystem type, for example ext4
     size: int  # bytes
@@ -91,6 +95,8 @@ class Filesystem:
 
 @dataclass(frozen=True)
 class FileContent:
+    """The content of a file of a node."""
+
     path: str  # the path that the caller gave
     text: str  # the content: at most max_bytes bytes, if the call gives max_bytes
     truncated: bool  # True if max_bytes cut the file: the file is longer
@@ -98,6 +104,8 @@ class FileContent:
 
 @dataclass(frozen=True)
 class Certificate:
+    """An X.509 certificate in a file of a node."""
+
     path: str
     subject: str
     issuer: str
@@ -407,8 +415,8 @@ def _write_member(tar: tarfile.TarFile, member: tarfile.TarInfo, local: str) -> 
         out.write(f.read())
 
 
-# The default start of node.reboot(): systemctl reboot over SSH. The reboot starts two seconds later,
-# so that the SSH session ends first.
+# The default start of node.reboot(): systemd-run starts `systemctl reboot` two seconds later, under sudo
+# over SSH. Thus the SSH session ends first.
 SSH_REBOOT = ["systemd-run", "--quiet", "--on-active=2", "--timer-property=AccuracySec=1s", "systemctl", "reboot"]
 
 
@@ -439,7 +447,7 @@ class InventoryHost:
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
             JSONError: the output of ansible-inventory has a wrong form.
-            WaitTimeout: ansible-inventory does not end in 300 seconds."""
+            WaitTimeout: ansible-inventory does not end in 300 s."""
         hosts = self._nodes.inventory_data()
         for key in (self._node.inventory_name, self._node.name, self._node.address):
             if key in hosts:
@@ -459,7 +467,7 @@ class InventoryHost:
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
             JSONError: the output of ansible-inventory has a wrong form.
-            WaitTimeout: ansible-inventory does not end in 300 seconds."""
+            WaitTimeout: ansible-inventory does not end in 300 s."""
         host = self.host
         return list(self._nodes.inventory_data()[host].groups) if host else []
 
@@ -475,7 +483,7 @@ class InventoryHost:
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
             JSONError: the output of ansible-inventory has a wrong form.
-            WaitTimeout: ansible-inventory does not end in 300 seconds."""
+            WaitTimeout: ansible-inventory does not end in 300 s."""
         host = self.host
         if host is None:
             return {}
@@ -593,7 +601,7 @@ class Node:
             loaded. A counter is None if the kernel does not count it.
 
         Raises:
-            CommandFailed: grep fails for another cause than a missing file, for example "Permission denied".
+            CommandFailed: grep fails for a cause other than a missing file, for example "Permission denied".
             JSONError: a value is not a number, or the stat file has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -609,7 +617,7 @@ class Node:
             /proc/modules (a kernel without modules).
 
         Raises:
-            CommandFailed: cat fails for another cause than a missing file ("No such file" or "Not a
+            CommandFailed: cat fails for a cause other than a missing file ("No such file" or "Not a
                 directory").
             JSONError: a line has a wrong form.
             Unreachable: SSH does not reach the node.
@@ -637,9 +645,9 @@ class Node:
             lines. The value is None if the kernel has no such sysctl. No names give {}, and nothing runs.
 
         Raises:
-            InvalidValue: a name has a wrong form. Nothing runs then.
-            Refused: the limits refuse the file of a name. Nothing runs then.
-            CommandFailed: grep fails for another cause than a missing file, for example "Permission denied"
+            InvalidValue: a name has a wrong form. Nothing runs.
+            Refused: the limits refuse the file of a name. Nothing runs.
+            CommandFailed: grep fails for a cause other than a missing file, for example "Permission denied"
                 or "Is a directory" (the name of a group of sysctls).
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -688,8 +696,8 @@ class Node:
         raise JSONError(f"{self.name}: stat -f /sys/fs/cgroup: an unexpected filesystem type {fstype!r}")
 
     def mlnx_ofed_version(self) -> str | None:
-        """The version of the installed Mellanox OFED (ofed_info -s), for example
-        "MLNX_OFED_LINUX-5.8-1.1.2.1".
+        """The version of the installed Mellanox OFED, for example "MLNX_OFED_LINUX-5.8-1.1.2.1". It runs the
+        exact command `ofed_info -s` as the SSH user.
 
         Returns:
             The version, or None if OFED is not installed: the exit code is 127 (command not found).
@@ -725,8 +733,9 @@ class Node:
             not 0. The rc is -1 if a signal stopped the ssh client.
 
         Raises:
-            InvalidValue: cmd is a list and cwd is given, or `timeout` is not a duration. Nothing runs then.
-            TypeError: cwd is not a str. Nothing runs then.
+            InvalidValue: cmd is a list and cwd is given, cmd or cwd has a NUL or a lone surrogate, or
+                `timeout` is not a duration. Nothing runs.
+            TypeError: cwd, or a part of cmd, is not a str. Nothing runs.
             CommandFailed: check=True and the exit code is not 0 (and not 255).
             NotFound: cwd is not a directory on the node, also with check=False.
             Unreachable: SSH does not reach the node, or the exit code is 255. ssh gives 255 for its own
@@ -766,10 +775,10 @@ class Node:
             The boot ID.
 
         Raises:
-            CommandFailed: the boot ID cannot be read.
+            CommandFailed: cat fails.
             JSONError: the boot ID is empty.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in 30 seconds."""
+            WaitTimeout: the command does not end in 30 s."""
         return self._ssh.boot_id(Deadline(30), self._spec)
 
     def reachable(self, timeout: Duration = 30) -> bool:
@@ -790,7 +799,8 @@ class Node:
         """Reboot the node in three steps:
         1. ktest-api reads the boot ID.
         2. via() starts the reboot. It returns when the reboot is started, and raises an exception if
-           the reboot did not start. Default: systemctl reboot over SSH, under sudo.
+           the reboot did not start. Default: the exact command `systemd-run --quiet --on-active=2
+           --timer-property=AccuracySec=1s systemctl reboot` under sudo. The reboot starts 2 s later.
         3. ktest-api waits for a new boot ID.
         It does not ask for a confirmation, and it does not check the other nodes. For example:
             node.reboot(via=lambda: osb.cold_boot(node))
@@ -806,8 +816,8 @@ class Node:
             WaitTimeout: the node does not come back with a new boot ID in `timeout`. .result.state
                 tells the old boot ID and if the node was seen down. Also: the read of the boot ID before
                 the reboot, or the default start, does not end in time.
-            CommandFailed: the boot ID cannot be read before the reboot, or the default start
-                (systemctl reboot) fails.
+            CommandFailed: cat of the boot ID fails before the reboot, or the default start (systemd-run)
+                fails.
             JSONError: the boot ID before the reboot is empty.
             Refused: Limits.read_only is True. Nothing runs, and via() is not called.
             An exception of via() goes to the caller as it is. While ktest-api waits for the new boot
@@ -845,7 +855,7 @@ class Node:
 
     def pull(self, remote: str, local: str, timeout: Duration = 300) -> None:
         """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH, under
-        sudo). Only regular files inside `remote` are copied.
+        sudo). pull() copies only the regular files inside `remote`.
 
         The Limits of Nodes apply:
         - With allowed_file_paths, `remote` must be absolute and normalized, and match a pattern. Then
@@ -854,16 +864,15 @@ class Node:
           no local file.
 
         Raises:
-            InvalidValue: `timeout` is not a duration, or `local` has a NUL or a lone surrogate. Nothing runs
-                then.
-            TypeError: `remote` or `local` is not a str. Nothing runs then.
-            Refused: the limits refuse `remote`, its real path, or a file in it. No local file is written.
+            InvalidValue: `timeout` is not a duration, or `local` has a NUL or a lone surrogate. Nothing runs.
+            TypeError: `remote` or `local` is not a str. Nothing runs.
+            Refused: the limits refuse `remote`, its real path, or a file in it. pull() writes no local file.
             NotFound: `remote` does not exist on the node: realpath tells it, or tar fails and then
                 `stat -L -- <remote>` under sudo tells that the directory is not there.
-            CommandFailed: tar fails on the node and the directory exists (for example, a file is removed
-                while tar reads it), or stat fails.
+            CommandFailed: tar fails on the node and the directory exists (for example, a program removes
+                a file while tar reads it), or stat fails.
             JSONError: the output of tar is not a tar archive.
-            Error: a local file or directory cannot be written. Files that are written stay.
+            Error: ktest-api cannot write a local file or directory. The files that it wrote before stay.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in `timeout` (at most Limits.max_seconds)."""
         _values.text(remote, "remote")
@@ -917,13 +926,14 @@ class Node:
             undo() tries again.
 
         Raises:
-            InvalidValue: `mode` is not an octal file mode, for example "0644". Nothing runs.
+            InvalidValue: `mode` is not an octal file mode, for example "0644", or `path` has a NUL or a
+                lone surrogate. Nothing runs.
             NotFound: `path` does not exist. Nothing changes.
             CommandFailed: a file is mounted over `path`, the original of an earlier replace_file is still
-                there (call restore_file first), or a write, check, link or rename fails. The new file is
-                removed in each case.
+                there (call restore_file first), or a write, check, link or rename fails. ktest-api removes
+                the new file in each case.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: a command does not end in time (60 seconds; 300 seconds for the write).
+            WaitTimeout: a command does not end in time (60 s; 300 s for the write).
             Refused: Limits.read_only is True. Nothing runs."""
         refuse_write(self.limits, self.name, "replace_file()")
         _values.file_mode(mode)
@@ -1003,7 +1013,7 @@ class Node:
 
         Raises:
             Refused: the limit refuses the path or its real path.
-            CommandFailed: realpath fails for another reason than "No such file" or "Not a directory".
+            CommandFailed: realpath fails for a cause other than "No such file" or "Not a directory".
             Unreachable: SSH does not reach the node.
             WaitTimeout: realpath does not end in time."""
         if self.limits.path_patterns(limit) is None:
@@ -1048,10 +1058,10 @@ class Node:
 
         Raises:
             InvalidValue: timeout is not a duration, or max_bytes is less than 1. Without limits, also a path
-                with a NUL or a lone surrogate (from the SSH client). Nothing runs then.
-            TypeError: the path is not a str. Nothing runs then.
+                with a NUL or a lone surrogate (from the SSH client). Nothing runs.
+            TypeError: the path is not a str. Nothing runs.
             Refused: the limits refuse the path or its real path (also for a NUL or a lone surrogate). The
-                node reads nothing then.
+                node reads nothing.
             CommandFailed: the file exists but ktest-api cannot read it (for example, it is a directory or
                 access is denied), or realpath fails.
             Unreachable: SSH does not reach the node.
@@ -1085,8 +1095,8 @@ class Node:
             directory" (a text match, for example /etc/hostname/x).
 
         Raises:
-            InvalidValue: the path has a NUL or a lone surrogate. Nothing runs then.
-            TypeError: the path is not a str. Nothing runs then.
+            InvalidValue: the path has a NUL or a lone surrogate. Nothing runs.
+            TypeError: the path is not a str. Nothing runs.
             CommandFailed: stat fails for another cause, for example "Permission denied" (the SSH user cannot
                 search a directory of the path: use sudo=True), or sudo needs a password.
             Unreachable: SSH does not reach the node.
@@ -1103,9 +1113,9 @@ class Node:
             "No such file" or "Not a directory".
 
         Raises:
-            InvalidValue: the path has a NUL or a lone surrogate. Nothing runs then.
-            TypeError: the path is not a str. Nothing runs then.
-            CommandFailed: realpath fails for another reason, for example no access.
+            InvalidValue: the path has a NUL or a lone surrogate. Nothing runs.
+            TypeError: the path is not a str. Nothing runs.
+            CommandFailed: realpath fails for another cause, for example no access.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         res = self.run(["realpath", "-e", "--", _values.plain_text(path, "the path")], check=False, sudo=sudo)
@@ -1118,7 +1128,7 @@ class Node:
     def processes(self, comm: str, raw: bool = False) -> "builtins.list[Process]":
         """The processes whose command name (comm, at most 15 characters) matches the regexp `comm`. For
         example: node.processes(r"^(iptables|ip6tables|portmap)$"). It runs the exact command
-        `ps -eo pid=,ppid=,etimes=,stat=,comm:15=,args=` with no sudo and no shell. For a zombie, ps
+        `ps -eo pid=,ppid=,etimes=,stat=,comm:15=,args=` as the SSH user, with no shell. For a zombie, ps
         shows "<comm> <defunct>": the comm comes from the args "[<comm>] <defunct>".
         raw=True: .raw holds what the source sent. Else .raw is None.
 
@@ -1126,7 +1136,7 @@ class Node:
             The matching processes. The list is empty if no process matches.
 
         Raises:
-            InvalidValue: `comm` is not a valid regexp. Nothing runs then.
+            InvalidValue: `comm` is not a valid regexp. Nothing runs.
             CommandFailed: ps fails.
             JSONError: a line of ps has a wrong form.
             Unreachable: SSH does not reach the node.
@@ -1153,7 +1163,8 @@ class Node:
         return found
 
     def filesystems(self, raw: bool = False) -> "builtins.list[Filesystem]":
-        """The mounted filesystems of the node, with their size and inodes (GNU df). Needs no sudo.
+        """The mounted filesystems of the node, with their size and inodes. It runs the exact command
+        `env LC_CTYPE=C.UTF-8 df -B1 --output=<DF_FIELDS>` (GNU df) as the SSH user.
         df exits with 1 if it cannot read a mount, for example "df: /run/user/1000/doc: Operation not
         permitted". It still writes the other mounts. Then the result has the other mounts.
         raw=True: .raw holds what the source sent. Else .raw is None.
@@ -1162,7 +1173,8 @@ class Node:
             One Filesystem for each mount that df can read.
 
         Raises:
-            CommandFailed: df fails, and it writes no mount, or a stderr line that is not about one mount.
+            CommandFailed: df exits with a code other than 0. The one exception is the exit code 1 with at
+                least one mount, when each stderr line is about one mount.
             JSONError: a line of df has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time, for example if a mount does not answer."""
@@ -1175,13 +1187,14 @@ class Node:
 
     def certificate(self, path: str, sudo: bool = True, raw: bool = False) -> Certificate | None:
         """The X.509 certificate in the file at path (PEM). It runs the exact command
-        `openssl x509 -noout -subject -issuer -enddate -in <path>`. It reads under sudo. With
-        sudo=False, it reads as the SSH user.
+        `openssl x509 -noout -subject -issuer -enddate -in <path>` under sudo. With sudo=False, openssl
+        runs as the SSH user.
 
         The Limits of Nodes apply:
         - With allowed_certificate_paths, the path must be absolute and normalized, and match a pattern.
           Then `realpath -e -- <path>` resolves the path on the node, and the real path must also match a
-          pattern. Thus a symlink cannot lead to a path that the limits refuse. openssl runs only then.
+          pattern. openssl runs only then.
+        - openssl reads the given path. A symlink that changes after the check is not checked again.
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
@@ -1190,11 +1203,11 @@ class Node:
 
         Raises:
             InvalidValue: without limits, the path has a NUL or a lone surrogate (from the SSH client).
-                Nothing runs then.
-            TypeError: the path is not a str. Nothing runs then.
+                Nothing runs.
+            TypeError: the path is not a str. Nothing runs.
             Refused: the limits refuse the path or its real path (also for a NUL or a lone surrogate).
-                openssl does not run then.
-            CommandFailed: openssl fails for another reason, for example no read access or no openssl on the
+                openssl does not run.
+            CommandFailed: openssl fails for another cause, for example no read access or no openssl on the
                 node (exit code 127), or realpath fails.
             JSONError: the output of openssl has no subject, issuer or end date.
             Unreachable: SSH does not reach the node.
@@ -1249,8 +1262,8 @@ class SharedConnectionConfig:
 
     do_preconnect: start the master process of each node in the constructor, for all nodes at the same
         time. Then the first command to a node is fast too. Default: False: a master process starts at the
-        first command to its node. A node that is not reachable does not make the constructor fail: its
-        first command connects directly and reports the failure."""
+        first command to its node. If SSH does not reach a node, the constructor does not fail: the first
+        command to the node connects directly and reports the failure."""
 
     do_preconnect: bool = False
 
@@ -1284,17 +1297,17 @@ class Nodes:
     k8s_nodes: the nodes of a cluster (Kubernetes.nodes()). Then a host that matches a Kubernetes node
         by name or address gets its Kubernetes name. The inventory name stays in node.inventory_name.
         Nodes keeps no link to the cluster: the Kubernetes calls are on Kubernetes.
-    limits: the guards that the nodes enforce (ktest_api.Limits): read_only in the write actions
-        (node.reboot(), node.replace_file(), node.restore_file(), node.cri actions), allowed_file_paths in
-        node.file() and node.pull(), allowed_certificate_paths in node.certificate(), and max_seconds for
-        each node command
-        (also node.run()). Default: no limits. The limits do not make node.run() or netns.run() safe:
-        ktest-api cannot judge an arbitrary command.
+    limits: the guards that the nodes enforce (ktest_api.Limits). Default: no limits.
+        - read_only refuses the write actions: node.reboot(), node.replace_file(), node.restore_file() and
+          the node.cri actions.
+        - allowed_file_paths limits node.file(), node.pull() and node.sysctl().
+        - allowed_certificate_paths limits node.certificate().
+        - max_seconds caps each node command, also node.run().
+        The limits do not make node.run() or netns.run() safe: ktest-api cannot judge an arbitrary command.
 
     A node command runs as the SSH user. With sudo=True, it runs under sudo (not for the user root).
 
-    Raises InvalidValue if no inventory is given, NotFound if the inventory does not exist. Raises
-    AnsibleError if ansible-inventory cannot read it (see __init__)."""
+    __init__ tells the exceptions of the constructor."""
 
     def __init__(
         self,
@@ -1309,14 +1322,18 @@ class Nodes:
         limits: Limits | None = None,
     ) -> None:
         """Read the hosts of the inventory with ansible-inventory. It connects to no node, unless
-        share_connections has do_preconnect=True.
+        share_connections has do_preconnect=True. If SSH does not reach a node, a preconnect does not fail:
+        the first command to the node reports the failure.
 
-        Raises InvalidValue if inventory is None and KTEST_INVENTORY is not set, NotFound if the inventory
-        file does not exist. Raises AnsibleError if ansible-inventory is not found or fails, WaitTimeout if
-        it does not end in 300 seconds, and JSONError if its output has a wrong form or has no group
-        "all". Raises TypeError if share_connections is not a SharedConnectionConfig or None. Raises Error if
-        share_connections cannot make its local directory, or if the system has no /proc (not Linux).
-        An unreachable node does not make a preconnect fail: its first command reports the failure."""
+        Raises:
+            InvalidValue: inventory is None and KTEST_INVENTORY is not set.
+            NotFound: the inventory file does not exist.
+            TypeError: share_connections is not a SharedConnectionConfig or None.
+            AnsibleError: ansible-inventory is not found or fails.
+            JSONError: the output of ansible-inventory has a wrong form or has no group "all".
+            WaitTimeout: ansible-inventory does not end in 300 s.
+            Error: share_connections cannot make its local directory, or the system has no /proc (not
+                Linux)."""
         if share_connections is not None and not isinstance(share_connections, SharedConnectionConfig):
             raise TypeError(
                 f"share_connections must be a SharedConnectionConfig or None, not {type(share_connections).__name__}"
@@ -1364,7 +1381,7 @@ class Nodes:
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
             JSONError: the output of ansible-inventory has a wrong form.
-            WaitTimeout: ansible-inventory does not end in 300 seconds."""
+            WaitTimeout: ansible-inventory does not end in 300 s."""
         with self._lock:  # the nodes can ask from many threads at the same time
             if self._inventory_data is None:
                 self._inventory_data = self._ansible.inventory()
@@ -1452,7 +1469,7 @@ class Nodes:
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
             JSONError: the output of ansible-inventory has a wrong form.
-            WaitTimeout: ansible-inventory does not end in 300 seconds."""
+            WaitTimeout: ansible-inventory does not end in 300 s."""
         with self._lock:
             if self._group_vars is None:
                 self._group_vars = self._ansible.group_vars()
@@ -1468,5 +1485,5 @@ class Nodes:
         Raises:
             AnsibleError: ansible-inventory cannot read the inventory.
             JSONError: the output of ansible-inventory has a wrong form.
-            WaitTimeout: ansible-inventory does not end in 300 seconds."""
+            WaitTimeout: ansible-inventory does not end in 300 s."""
         return NodeGroup(sorted((n for n in self._nodes if name in n.inventory.groups), key=lambda n: n.name))

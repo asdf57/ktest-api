@@ -1,7 +1,7 @@
 """The state of the kernel of a node, from /proc: connection tracking, the loaded modules and the sysctls.
 
 The methods are on the node: node.conntrack(), node.kernel_modules(), node.sysctl(). They read as the SSH user.
-The files of this module are readable by each user."""
+Each user can read the conntrack files and /proc/modules. Some sysctl files are readable only by root."""
 
 from __future__ import annotations
 
@@ -26,12 +26,12 @@ class Conntrack:
 
     count: int  # the entries in the table now
     max: int  # the most entries: nf_conntrack_max
-    found: int | None
+    found: int | None  # searches of the table that found an entry
     invalid: int | None  # packets that connection tracking could not track
     insert_failed: int | None  # entries that the kernel could not insert, for example two at the same time
     drop: int | None  # packets that the kernel dropped because the table was full
     early_drop: int | None  # entries that the kernel removed to make space in a full table
-    search_restart: int | None
+    search_restart: int | None  # searches that the kernel started again, for example after a resize
     raw: dict[str, list[str]] | None = field(default=None, compare=False, repr=False)  # the lines of each file
 
 
@@ -57,7 +57,7 @@ def parse_conntrack(files: dict[str, list[str] | None], raw: bool = False) -> Co
 
     Raises:
         JSONError: a value is not a number, nf_conntrack_max is missing, or a line of the stat file has
-            another count of columns than its header."""
+            a count of columns other than the count of its header."""
     count, top = files.get(CONNTRACK_COUNT), files.get(CONNTRACK_MAX)
     if count is None:
         return None

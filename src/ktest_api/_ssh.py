@@ -143,16 +143,20 @@ class Client:
         SIGKILL. sudo cannot send SIGKILL on: a command under sudo that ignores SIGTERM continues. The local
         deadline is NODE_GRACE seconds after the end on the node, so the node ends the command first.
 
-        Returns the Result with the exit code of the command, also when it is not 0. The rc is -1 if a
-        signal stopped the ssh client. Raises Unreachable if ssh does not reach the node, if the ssh
-        program cannot start, or if the exit code is 255: ssh gives 255 for its own failure, and a
-        remote command with the exit code 255 looks the same. Raises InvalidValue if cmd has a NUL
-        character or a lone surrogate: no program can get it. Raises TypeError if a part of cmd is not a
-        str. Nothing runs then. Raises WaitTimeout if
-        the deadline ends before the command: the command is killed. Raises WaitTimeout also if the node
-        ended the command: the exit code is 124, 137 or 255 and the command ran for the full time. Each
-        node command comes here,
-        so this is the one cap of Limits.max_seconds for the nodes."""
+        Each node command comes here. Thus this is the one cap of Limits.max_seconds for the nodes.
+
+        Returns:
+            The Result with the exit code of the command, also when it is not 0. The rc is -1 if a signal
+            stopped the ssh client.
+
+        Raises:
+            InvalidValue: cmd has a NUL character or a lone surrogate: no program can get it. Nothing runs.
+            TypeError: a part of cmd is not a str. Nothing runs.
+            Unreachable: SSH does not reach the node, the ssh program cannot start, or the exit code is
+                255. ssh gives 255 for its own failure, and a remote command with the exit code 255 looks
+                the same.
+            WaitTimeout: the deadline ends before the command, and the client kills the command. Also: the
+                node ended the command (the exit code is 124, 137 or 255 after the full time)."""
         for part in [cmd] if isinstance(cmd, str) else cmd:
             _values.plain_text(part, f"{n.name}: the command")
         end = node_end(deadline, self.max_seconds, end_on_node)

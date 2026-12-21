@@ -23,15 +23,15 @@ class Unit:
 
     name: str
     load_state: str  # "loaded", "masked", "error", ...
-    active_state: str
-    sub_state: str
-    result: str
-    restarts: int
+    active_state: str  # "active", "inactive", "failed", "activating", ...
+    sub_state: str  # the state of the unit type, for example "running" or "exited"
+    result: str  # the result of the last run: "success", "exit-code", "timeout", ...
+    restarts: int  # NRestarts: the automatic restarts of the unit
     activating: float | None  # the start of the activation
-    main_started: float | None
-    active: float | None
+    main_started: float | None  # the start of the main process
+    active: float | None  # the entry to the active state
     deactivating: float | None  # the start of the stop
-    inactive: float | None
+    inactive: float | None  # the entry to the inactive state
     main_pid: int | None  # the main process; None: no main process now
     exec_main_code: int  # how the last main process ended: 0 not yet, 1 exited, 2 killed, 3 dumped (CLD_*)
     exec_main_status: int  # its exit code, or its signal number
@@ -46,13 +46,13 @@ class BootTimeline:
     """The milestones of the current boot of the node, all in seconds since the boot."""
 
     boot_id: str
-    uptime: float
-    userspace: float | None
-    boot_finished: float | None
+    uptime: float  # the seconds since the boot when the call read /proc/uptime
+    userspace: float | None  # the start of userspace; None if systemd does not tell it
+    boot_finished: float | None  # the end of the boot; None if the boot is not finished
     units: dict[str, Unit | None]  # by the name that systemd gives (kubelet.service); None: no such unit
-    failed: list[str]
-    files: dict[str, float | None]
-    processes: dict[str, float | None]
+    failed: list[str]  # the names of the failed units
+    files: dict[str, float | None]  # the mtime of each file; None: no such file
+    processes: dict[str, float | None]  # the start of the oldest process of each name; None: no process
 
     def since(self, start: float | None, end: float | None) -> float | None:
         """The time from `start` to `end`, in seconds.
@@ -68,7 +68,7 @@ class BootTimeline:
 
 
 def _props(text: str) -> dict[str, str]:
-    """Returns the Key=value lines of systemctl show as a dict. Lines with no "=" are left out. Raises
+    """Returns the Key=value lines of systemctl show as a dict. It skips the lines with no "=". Raises
     nothing."""
     out: dict[str, str] = {}
     for line in text.splitlines():
@@ -88,8 +88,8 @@ _UNIT_PROPS = (
 
 def _units(out: str, raw: bool) -> dict[str, Unit | None]:
     """Returns the units in the output of `systemctl show -p _UNIT_PROPS`, by their Id. A unit that is not
-    found has None. A block with no Id is left out. .raw holds the properties with raw=True. Raises
-    JSONError for a number of a wrong form."""
+    found has None. It skips a block with no Id. raw=True: .raw holds the properties. Else .raw is None.
+    Raises JSONError for a number of a wrong form."""
     found: dict[str, Unit | None] = {}
     for block in out.split("\n\n"):
         p = _props(block)
@@ -167,8 +167,9 @@ class Systemd:
         time when a file appeared (mtime), and the start of the oldest process for each name. A process name
         is the kernel comm, as `pgrep -x` matches it: at most 15 characters. systemctl, pgrep and the
         reads of /proc run as the SSH user. stat of each file in `files` runs as the SSH user,
-        or under sudo with sudo=True: use it for a file in a directory that only root can read. With
-        raw=True, each unit has all its properties in .raw.
+        or under sudo with sudo=True: use it for a file in a directory that only root can read.
+        raw=True: systemctl sends all properties, also Environment, which can hold a secret. .raw of each
+        unit holds them. Else .raw is None.
 
         Returns:
             The BootTimeline. A unit, a file or a process that is not there has None. A unit has the name
@@ -177,14 +178,14 @@ class Systemd:
 
         Raises:
             InvalidValue: a unit name has a wrong form, or a process name is longer than 15 characters.
-                Nothing runs then.
-            TypeError: units is not a list of str. Nothing runs then.
+                Nothing runs.
+            TypeError: units is not a list of str. Nothing runs.
             CommandFailed: systemctl, stat, pgrep or the read of /proc fails, for example "Permission
                 denied" for stat (use sudo=True). A file that does not exist and a process that is not there
                 are not failures.
             JSONError: a value of systemctl or /proc has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: a command does not end in time."""
         names = [_values.unit_name(u) for u in _values.texts(units, "units")] if units is not None else []
         for name in processes or []:
             if len(name) > COMM_MAX:
@@ -278,7 +279,7 @@ class Systemd:
             The Unit, or None if systemd has no such unit (LoadState=not-found).
 
         Raises:
-            InvalidValue: the name is not a unit name, or it is a glob. Nothing runs then.
+            InvalidValue: the name is not a unit name, or it is a glob. Nothing runs.
             CommandFailed: systemctl fails.
             JSONError: systemctl gives no Id, or a number of a wrong form.
             Unreachable: SSH does not reach the node.
@@ -295,19 +296,20 @@ class Systemd:
         start of its activation. These are the units of `systemd-analyze plot`, also the units that started
         after the boot finished (the plot stops there). Also the units that ran and stopped. The times are
         seconds since the boot. A unit that started more than one time shows its last start. systemd
-        forgets a stopped unit that nothing needs, so that unit is not in the list. It needs no root.
-        raw=True: systemctl sends all properties, and .raw of each unit holds them (about 10 KB for each
-        unit). Else .raw is None.
+        forgets a stopped unit that nothing needs, so that unit is not in the list. systemctl runs as the
+        SSH user.
+        raw=True: systemctl sends all properties, also Environment, which can hold a secret. .raw of each
+        unit holds them (about 10 KB for each unit). Else .raw is None.
 
         Returns:
-            The units that started, sorted by their start, then by name. Units that are not found are
-            left out.
+            The units that started, sorted by their start, then by name. The list does not have a unit
+            that systemd does not find.
 
         Raises:
             CommandFailed: systemctl fails.
             JSONError: a value of systemctl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: a command does not end in time."""
         listed = self._node.run(["systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager"]).lines()
         names = [line.split()[0] for line in listed if line.strip()]
         out = self._node.run(["systemctl", "show", *_props_args(raw), "--", *names]).stdout

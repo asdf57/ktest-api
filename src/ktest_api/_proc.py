@@ -1,4 +1,4 @@
-"""Deadlines and child processes. A command that is still running at its deadline is killed."""
+"""Deadlines and child processes. run_command kills a command that still runs at its deadline."""
 
 import datetime
 import os
@@ -116,7 +116,7 @@ def run_command(
     on_line: Callable[[str], None] | None = None,
     merge_stderr: bool = False,
 ) -> Completed:
-    """Run a command until it ends. The command is killed at the deadline. With on_line, each line of
+    """Run a command until it ends. run_command kills the command at the deadline. With on_line, each line of
     stdout and stderr goes to on_line when it arrives. The result also contains the lines.
 
     The readers wait at most OUTPUT_GRACE seconds for the end of the output after the command ends.

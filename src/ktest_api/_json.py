@@ -62,7 +62,7 @@ def dig(value: Any, *path: str | int, default: Any = None) -> Any:
 
 def items(value: Any, *path: str | int) -> list[dict[str, Any]]:
     """Returns the objects of the list at the path. A missing path, null or a value that is not a list
-    gives []. Items that are not objects are left out. Raises nothing."""
+    gives []. It skips the items that are not objects. Raises nothing."""
     found = dig(value, *path, default=[])
     return [v for v in found if isinstance(v, dict)] if isinstance(found, list) else []
 
