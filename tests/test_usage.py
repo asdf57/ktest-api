@@ -7,7 +7,7 @@ from typing import Any
 
 from _fake import SDKTestCase
 
-from ktest_api import KubeNotFound, NodeUsage
+from ktest_api import InvalidValue, KubeNotFound, NodeUsage
 from ktest_api._inventory import Node as SiteNode
 
 FIXTURES = Path(__file__).parent / "fixtures" / "k8s"
@@ -52,6 +52,14 @@ class UsageRequestTest(SDKTestCase):
         usage = self.t.k8s.usage(self.node_named("w1"))
         assert usage is not None
         self.assertEqual(self.calls[-1], ("k8s_node_proxy", {"node": "w1", "path": "proxy/stats/summary"}))
+
+    def test_a_node_name_with_a_port_is_refused(self) -> None:
+        for name in ("w1:10255", "w1:", "W1", "w1/x", "https:w1:10250"):
+            with self.assertRaises(InvalidValue, msg=name):
+                self.t.k8s.usage(name)
+            with self.assertRaises(InvalidValue, msg=name):
+                self.t.k8s.kubelet_config(name)
+        self.assertNotIn("k8s_node_proxy", [m for m, _ in self.calls])
 
     def test_a_404_with_a_node_raises(self) -> None:
         self.answer("k8s_get", {"metadata": {"name": "w1"}})

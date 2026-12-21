@@ -34,6 +34,8 @@ SYSCTL_SLASHED = re.compile(r"[A-Za-z0-9_.-]{1,64}(/[A-Za-z0-9_.-]{1,64}){0,15}"
 DNS_NAME = re.compile(
     r"(?=.{1,253}\.?$)([A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.)*[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.?"
 )
+# A DNS subdomain of Kubernetes (RFC 1123): the name of a Node. Labels of a-z, 0-9 and "-", with "." between them.
+DNS_SUBDOMAIN = re.compile(r"(?=.{1,253}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
 RUNTIME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")  # a container or sandbox ID of crictl, or its prefix
 
 
@@ -124,6 +126,14 @@ def object_name(name: str) -> str:
     not "." or "..". The API checks the rules of each kind. Raises InvalidValue if not."""
     if not 1 <= len(name) <= 253 or "/" in name or "%" in name or name in (".", ".."):
         raise InvalidValue(f"{name!r} is not a Kubernetes object name")
+    return name
+
+
+def node_name(name: str) -> str:
+    """Returns the name if it is the name of a Kubernetes Node: a DNS subdomain (RFC 1123). Thus a name has
+    no ":", and a proxy request cannot go to another port of the node. Raises InvalidValue if not."""
+    if not DNS_SUBDOMAIN.fullmatch(name):
+        raise InvalidValue(f"{name!r} is not a node name (a DNS subdomain)")
     return name
 
 

@@ -1461,14 +1461,14 @@ class Kubernetes:
 
         Raises:
             Refused: Limits.kinds does not have the kind Node. Nothing is sent.
-            InvalidValue: the node name has a wrong form.
+            InvalidValue: the node name is not a DNS subdomain, for example it has a ":".
             KubeNotFound: the API answers 404, but the node exists.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code), for
                 example 503 when the kubelet does not answer.
             JSONError: the answer is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
-        found = self._node_proxy(_values.object_name(name_of(node)), NODE_STATS)
+        found = self._node_proxy(_values.node_name(name_of(node)), NODE_STATS)
         return NodeUsage.from_raw(found, raw) if found is not None else None
 
     def kubelet_config(self, node: "Node | str", raw: bool = False) -> KubeletConfig | None:
@@ -1487,14 +1487,14 @@ class Kubernetes:
 
         Raises:
             Refused: Limits.kinds does not have the kind Node. Nothing is sent.
-            InvalidValue: the node name has a wrong form.
+            InvalidValue: the node name is not a DNS subdomain, for example it has a ":".
             KubeNotFound: the API answers 404, but the node exists.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code), for
                 example 503 when the kubelet does not answer.
             JSONError: the answer is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s."""
-        name = _values.object_name(name_of(node))
+        name = _values.node_name(name_of(node))
         found = self._node_proxy(name, NODE_CONFIGZ)
         return KubeletConfig.from_raw(name, found, raw) if found is not None else None
 
