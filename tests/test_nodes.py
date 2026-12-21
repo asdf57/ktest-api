@@ -21,6 +21,7 @@ from ktest_api import (
     WaitTimeout,
 )
 from ktest_api._inventory import Node as SiteNode
+from ktest_api._proc import Deadline
 from ktest_api.ansible import InventoryEntry
 
 NODES = [
@@ -336,6 +337,30 @@ class RebootTest(SDKTestCase):
         self.answer("boot_id", "boot-1")
         with self.assertRaisesRegex(WaitTimeout, 'a new boot ID not reached .*"boot_id": "boot-1"'):
             self.node.reboot(via=_fail_never, timeout=0.01)
+
+    def test_the_read_of_the_boot_id_ends_by_the_timeout(self) -> None:
+        limits: list[float | None] = []
+        with (
+            mock.patch.object(self.node._ssh, "boot_id", side_effect=_BootIds(limits)),  # noqa: SLF001  # the SSH client
+            self.assertRaises(WaitTimeout),
+        ):
+            self.node.reboot(via=_fail_never, timeout=0.5)
+        self.assertGreater(len(limits), 1)
+        self.assertTrue(all(r is not None and r <= 0.5 for r in limits[1:]), limits)
+
+
+class _BootIds:
+    """The boot_id of the SSH client in a reboot: the first read gives "boot-1". Each next read records the
+    seconds of its deadline and fails: the node is down."""
+
+    def __init__(self, limits: list[float | None]) -> None:
+        self.limits = limits
+
+    def __call__(self, deadline: Deadline, _node: object) -> str:
+        self.limits.append(deadline.remaining())
+        if len(self.limits) == 1:
+            return "boot-1"
+        raise Unreachable("ssh: connect to host w1: Connection refused")
 
 
 def _run_here(cmd: str | list[str], **_: object) -> Result:

@@ -802,7 +802,8 @@ class Node:
         2. via() starts the reboot. It returns when the reboot is started, and raises an exception if
            the reboot did not start. Default: the exact command `systemd-run --quiet --on-active=2
            --timer-property=AccuracySec=1s systemctl reboot` under sudo. The reboot starts 2 s later.
-        3. ktest-api waits for a new boot ID.
+        3. ktest-api waits for a new boot ID. It reads the boot ID each 3 s. Each read ends by `timeout`, so
+           the wait does not run past `timeout`.
         It does not ask for a confirmation, and it does not check the other nodes. For example:
             node.reboot(via=lambda: osb.cold_boot(node))
             node.reboot(via=lambda: subprocess.run(["./bmc-cycle.sh", node.address], check=True))
@@ -828,7 +829,7 @@ class Node:
         name = _start_name(via) if via else "ssh"
         old = self.boot_id()
         requested = time.time()
-        deadline = time.monotonic() + seconds(timeout)
+        wait = Deadline(seconds(timeout))
         log.info("rebooting %s via %s (boot_id %s)", self.name, name, old)
         if via is None:
             self.run(SSH_REBOOT, timeout=60, sudo=True)
@@ -838,7 +839,7 @@ class Node:
         down: str | None = None
         while True:
             try:
-                new = self.boot_id()
+                new = self._ssh.boot_id(wait.capped(30), self._spec)  # a read ends by `timeout`
             except Error:
                 if down is None:
                     down = timestamp()
@@ -848,12 +849,12 @@ class Node:
                     after = time.time() - requested
                     log.info("%s is back with boot_id %s, %.0fs after the request", self.name, new, after)
                     return Boot(self.name, old, new, issued, down, timestamp())
-            if time.monotonic() > deadline:
+            if wait.expired():
                 state = {"boot_id": old, "down_seen": down is not None}
                 raise WaitTimeout(
                     f"reboot of {self.name}: a new boot ID", WaitResult(False, time.time() - requested, state)
                 )
-            time.sleep(3)
+            wait.sleep(3)
 
     def pull(self, remote: str, local: str, timeout: Duration = 300) -> None:
         """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH, under
