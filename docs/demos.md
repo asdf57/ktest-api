@@ -53,6 +53,7 @@ These demos change nothing:
 | `nic.py` | the interfaces and devices of a node: ethtool, SR-IOV, devlink, Mellanox |
 | `mellanox.py` | each Mellanox device of each node: PCI, SR-IOV, devlink, firmware, mlxconfig, and the count of cards, PFs and VFs (`Nodes`; mlxconfig takes about 4 s for each card) |
 | `kernel_state.py` | the connection tracking table, the loaded modules and some sysctls of each node (`node.conntrack()`, `node.kernel_modules()`, `node.sysctl()`) |
+| `nftables.py` | the nftables tables, the base chains and the busiest rules of each node (`netns.nftables()`) |
 | `kernel_cmdline.py` | the kernel command line, its iommu parameters and the cgroup version of each node (`Nodes`) |
 | `log_lines.py` | the log lines of the last 10 minutes of the pods of a selector, with their times, from the API and from crictl (`k8s.log_lines()`, `node.cri.log_lines()`) |
 | `pod_detail.py` | the owner, the node selector and the tolerations of each pod, the containers that fail (`Pod.containers`), and the node selector of each Deployment |

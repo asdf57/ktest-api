@@ -74,6 +74,7 @@ RUNNING = {**POD_OBJ, "status": {"phase": "Running", "containerStatuses": [{"rea
 NODE_OBJ = {"metadata": {"name": "w1"}, "spec": {}, "status": {}}
 DEPLOY = {"kind": "Deployment", "metadata": {"name": "web", "namespace": "n"}, "spec": {"replicas": 1}}
 EVENT = {"metadata": {"name": "e", "namespace": "n"}, "type": "Normal", "involvedObject": {"kind": "Pod"}}
+NFT = json.loads((Path(__file__).parent / "fixtures" / "node" / "nft-kind-1.37.json").read_text())
 USAGE = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "stats-summary-1.23.json").read_text())
 SERVICE = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "service-kube-dns-1.23.json").read_text())
 SLICES = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "endpointslices-kube-dns-1.23.json").read_text())
@@ -299,6 +300,8 @@ CASES: dict[str, RawCase] = {
         run({"ip -j neigh": ok(beelink("neigh.json"))}),
         beelink_first("neigh.json"),
     ),
+    "NetNS.nftables": RawCase(lambda e, raw: w1(e).netns.nftables(raw=raw), run({"nft -j": ok(json.dumps(NFT))}), NFT),
+    "NftRuleset.from_raw": RawCase(lambda e, raw: net.NftRuleset.from_raw(NFT, raw), {}, NFT),
     "NetNS.tc": RawCase(
         lambda e, raw: w1(e).netns.tc("eth0", raw=raw),
         run({"qdisc show": ok(json.dumps([QDISC])), "filter show": ok(json.dumps([FILTER]))}),

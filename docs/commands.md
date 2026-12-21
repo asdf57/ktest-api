@@ -162,6 +162,7 @@ Each needs root for its data, and its docstring tells this.
 
 - all the `node.cri` questions: crictl needs the socket of the runtime.
 - `netns.iptables()`: iptables-save needs root.
+- `netns.nftables()`: nft needs root to read the ruleset.
 - `netns.sockets()`: `ss -p` shows the processes only for root.
 - `Interface.module()`: `ethtool -m` reads the module EEPROM.
 - `Mlx.firmware()`, `Mlx.config()`: the tools of the card need root.

@@ -322,6 +322,18 @@ A `Pod` is data: it has no link to the nodes.
 - If a part of the probe cannot see its data (for example, tcpdump is not installed),
   `result.errors` and the evidence of `expect_path` tell the cause.
 - `netns.iptables(table)` gives the rules by chain.
+- `netns.nftables()` gives the nftables ruleset as an `NftRuleset`.
+  - It runs `nft -j list ruleset` under sudo.
+  - `tables` has each `NftTable`: `family`, `name` and `handle`.
+  - `chains` has each `NftChain`: `family`, `table`, `name`, `handle`, `type`, `hook`, `priority`, `policy`
+    and `rule_count`.
+    A regular chain has no type, hook, priority and policy: `""` and `None`.
+  - `rules` has each `NftRule`: `family`, `table`, `chain`, `handle`, `expr`, `packets`, `bytes` and `comment`.
+  - `expr` is a short text of the expressions, for example `ip daddr 172.22.0.1 counter jump DOCKER_OUTPUT`.
+    It is not the exact syntax of nft.
+  - `packets` and `bytes` come from the counter of the rule. A rule with no counter has `None`.
+  - A rule of iptables-nft has `xt` expressions. nft shows only their names, for example `xt match comment`.
+  - A namespace with no nftables rules gives empty lists.
 - `netns.tc(dev)` gives a `TcState`, or `None` if the device does not exist.
   A `TcState` has the `Qdisc`s and the `TcFilter`s of a device (with their `TcAction`s and counters).
   `expect_qdisc()`, `expect_filter()` and `packets()` read it.

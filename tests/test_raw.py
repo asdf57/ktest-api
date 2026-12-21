@@ -40,6 +40,9 @@ COMPUTED = {
     "Endpoint",
     "EndpointPort",
     "AptChange",  # a part of AptEvent: AptEvent.raw is the stanza
+    "NftTable",  # a part of NftRuleset: NftRuleset.raw is the output of nft
+    "NftChain",
+    "NftRule",
     "Target",
     "TcState",
     "VfCount",

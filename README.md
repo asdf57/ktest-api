@@ -94,6 +94,7 @@ These questions give the state that a diagnosis reads first:
   the main process.
 - `node.conntrack()`: the connection tracking table: the count, the most entries and the drop counters.
 - `node.kernel_modules()`: the loaded kernel modules.
+- `node.netns.nftables()`: the nftables tables, chains and rules, with the counters of the rules.
 - `node.sysctl(names)`: the values of sysctls, for example `net.ipv4.ip_forward`.
 - `api.k8s.service_endpoints(namespace, name)`: a Service and its endpoints, with their conditions, nodes and pods.
 - `api.k8s.log_lines()` and `node.cri.log_lines()`: the lines of a container log, each with its time, from a time on.

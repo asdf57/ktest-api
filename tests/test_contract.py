@@ -52,7 +52,7 @@ from ktest_api.concourse import Concourse, LogLines
 from ktest_api.deb import Package, Repository
 from ktest_api.device import Device, Mlx
 from ktest_api.kubernetes import Event, K8sNode, NodeUsage, ServiceEndpoints, Workload
-from ktest_api.net import NetNS, TcState
+from ktest_api.net import NetNS, NftRuleset, TcState
 from ktest_api.node import parse_cmdline
 from ktest_api.osb import Osb
 from ktest_api.registry import Image
@@ -1001,6 +1001,17 @@ CONTRACT: dict[str, Entry] = {
         failure=Case(lambda e: w1(e).netns.iptables(), run({"iptables-save": DENIED}), CommandFailed),
         bad=Case(lambda e: w1(e).netns.iptables("x"), expect=InvalidValue),  # ty: ignore[invalid-argument-type]
         static="each namespace has each table: an empty table has no chains",
+    ),
+    "NetNS.nftables": Entry(
+        "question",
+        gone=Case(lambda e: pod_netns(e).nftables(), NO_SANDBOX, NotFound),
+        failure=Case(lambda e: w1(e).netns.nftables(), run({"nft -j": DENIED}), CommandFailed),
+        corrupt=Case(lambda e: w1(e).netns.nftables(), run({"nft -j": ok("not json")}), JSONError),
+        static="each namespace has a ruleset: an empty ruleset gives empty lists",
+    ),
+    "NftRuleset.from_raw": Entry(
+        "other",
+        corrupt=Case(lambda e: NftRuleset.from_raw({"nftables": [{"rule": {"handle": "x"}}]}), expect=JSONError),
     ),
     "NetNS.interfaces": Entry(
         "question",
