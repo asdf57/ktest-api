@@ -2,13 +2,18 @@
 probe reads its capture."""
 
 import json
+import os
+import shutil
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from typing import override
 
 from ktest_api import CommandFailed, Error, NotFound, Result, Unreachable
 from ktest_api.cri import Inspect, Sandbox
-from ktest_api.net import NetNS, Probe, ProbeResult, Target
+from ktest_api.net import TCPDUMP_EACH, NetNS, Probe, ProbeResult, Target
 
 IP_ADDR = [
     {
@@ -183,3 +188,31 @@ class FailureTest(unittest.TestCase):
     def test_output_that_is_not_json_is_an_error(self) -> None:
         with self.assertRaises(Error):
             _netns("w1", Result(0, "not json", "", 0.0)).interfaces()
+
+
+# A tcpdump that writes one line and its arguments.
+FAKE_TCPDUMP = "#!/bin/sh\necho 'IP 10.0.0.1 > 10.0.0.2: ICMP echo request'\necho \"args: $*\"\n"
+# Makes the interfaces in the new network namespace, then runs TCPDUMP_EACH ("$0" is the script).
+EACH_IN_NETNS = (
+    'ip link add "a@b*\\\\x" type dummy && ip link set "a@b*\\\\x" up && ip link add down0 type dummy && '
+    'sh -c "$0" sh 5 1 icmp'
+)
+
+
+class TcpdumpEachTest(unittest.TestCase):
+    def test_each_interface_that_is_up_gets_its_exact_name(self) -> None:
+        if shutil.which("unshare") is None or shutil.which("ip") is None:
+            self.skipTest("unshare or ip is not installed")
+        if subprocess.run(["unshare", "-rn", "true"], capture_output=True, check=False).returncode != 0:
+            self.skipTest("no user namespaces")
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "tcpdump").write_text(FAKE_TCPDUMP, encoding="utf-8")
+            Path(tmp, "tcpdump").chmod(0o755)
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ.get('PATH', '')}"}
+            argv = ["unshare", "-rn", "sh", "-c", EACH_IN_NETNS, TCPDUMP_EACH]
+            done = subprocess.run(argv, capture_output=True, text=True, env=env, check=False, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(
+            sorted(done.stdout.splitlines()),
+            ["a@b*\\x IP 10.0.0.1 > 10.0.0.2: ICMP echo request", "a@b*\\x args: -i a@b*\\x -nn -l -q -s 96 -c 1 icmp"],
+        )

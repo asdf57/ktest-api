@@ -22,7 +22,10 @@ DNS_LABEL = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")  # a namespace or 
 API_VERSION = re.compile(r"([a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?/)?v[0-9]+((alpha|beta)[0-9]+)?")  # "v1", "apps/v1"
 KIND = re.compile(r"[A-Z][A-Za-z0-9]{0,62}")  # "Pod", "Deployment"
 PACKAGE_PATTERN = re.compile(r"[a-z0-9.+*?\[\]:-]{1,128}")  # a dpkg name with glob characters
-IFNAME = re.compile(r"[A-Za-z0-9_.@+-]{1,15}")  # a Linux interface name: "eth0", "eth0.100", "flannel.1"
+# The bytes that a Linux interface name must not have (dev_valid_name): NUL, "/", ":" and each byte for which
+# the isspace() of the kernel is true. That isspace() is also true for 0xA0.
+IFNAME_BAD_BYTES = frozenset(b"\x00/: \t\n\v\f\r\xa0")
+IFNAME_MAX_BYTES = 15  # IFNAMSIZ - 1
 DEVICE_ADDRESS = re.compile(r"[A-Za-z0-9:._-]{1,64}")  # a sysfs device name: "0000:3b:00.0", "virtio0"
 # A firmware setting of mstconfig: "SRIOV_EN", "NUM_OF_VFS", one item of an array "ESWITCH_HAIRPIN_DESCRIPTORS[1]" or a
 # range of items "ESWITCH_HAIRPIN_DESCRIPTORS[0..2]".
@@ -241,9 +244,22 @@ def mlx_setting(name: str) -> str:
 
 
 def ifname(name: str) -> str:
-    """Returns the name if it is a Linux interface name. Raises InvalidValue if not, and TypeError if the name
-    is not a str."""
-    if not IFNAME.fullmatch(text(name, "the interface name")) or name.startswith("-") or name in (".", ".."):
+    """Check a Linux interface name with the rules of the kernel (dev_valid_name): 1 to 15 bytes in UTF-8,
+    not "." or "..", and no NUL, "/", ":" or space byte. A name that starts with "-" is also refused: a
+    program can read it as an option.
+
+    Returns:
+        The name.
+
+    Raises:
+        InvalidValue: the name is not a Linux interface name, or it starts with "-".
+        TypeError: the name is not a str."""
+    try:
+        data = text(name, "the interface name").encode()
+    except UnicodeEncodeError as e:  # a lone surrogate
+        raise InvalidValue(f"{name!r} is not an interface name") from e
+    bad = not 1 <= len(data) <= IFNAME_MAX_BYTES or not IFNAME_BAD_BYTES.isdisjoint(data)
+    if bad or name in (".", "..") or name.startswith("-"):
         raise InvalidValue(f"{name!r} is not an interface name")
     return name
 

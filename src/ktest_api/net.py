@@ -47,10 +47,15 @@ REPLY_WAIT = 2
 # the one command of ktest-api that needs a shell: the listeners must run in parallel, and one SSH
 # session for each interface can go over the MaxSessions limit of sshd. The text is fixed: the values
 # are arguments, not parts of the script. tcpdump captures only the first 96 bytes of a packet (-s 96):
-# the headers. It needs no more for its line.
+# the headers. It needs no more for its line. The names come from /proc/net/dev (the interfaces of the
+# namespace of the shell): a name can have "@", "*" or "\", but no ":" and no space. `ip -o link` adds
+# "@<parent>" to a name, so it does not give the exact name. set -f stops the expansion of "*" in a name.
 TCPDUMP_EACH = r"""command -v tcpdump > /dev/null || { echo 'tcpdump is not installed'; exit 0; }
-for i in $(ip -o link show up | awk -F': ' '{print $2}' | cut -d@ -f1); do
-  timeout "$1" tcpdump -i "$i" -nn -l -q -s 96 -c "$2" "$3" 2>&1 | sed -u "s/^/$i /" &
+set -f
+for i in $(awk -F: 'NR > 2 {gsub(/[ \t]/, "", $1); print $1}' /proc/net/dev); do
+  [ -n "$(ip -o link show dev "$i" up 2> /dev/null)" ] || continue
+  timeout "$1" tcpdump -i "$i" -nn -l -q -s 96 -c "$2" "$3" 2>&1 |
+    while IFS= read -r line; do printf '%s %s\n' "$i" "$line"; done &
 done
 wait"""
 

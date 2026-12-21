@@ -67,6 +67,19 @@ class CheckTest(unittest.TestCase):
             with self.assertRaises(InvalidValue, msg=f"{check.__name__}({value!r})"):
                 check(value)
 
+    def test_an_interface_name_follows_the_rules_of_the_kernel(self) -> None:
+        # Linux permits each name of 1 to 15 bytes with no NUL, "/", ":" or space, except "." and "..".
+        # "à" is the bytes C3 A0, and the isspace() of the kernel is true for A0.
+        for name in ("eth0", "eth0.100", "veth@if5", "a*b", "a$b", "x" * 15, "é" * 7, "br-[x]", "a\x01b", "..."):
+            self.assertEqual(_values.ifname(name), name)
+        bad = ["", ".", "..", "x" * 16, "é" * 8, "a/b", "a:1", "a b", "a\tb", "a\nb", "a\x00b", "à", "a\ud800"]
+        bad += ["-x", "--help"]  # a program can read it as an option
+        for name in bad:
+            with self.assertRaises(InvalidValue, msg=repr(name)):
+                _values.ifname(name)
+        with self.assertRaises(TypeError):
+            _values.ifname(1)  # ty: ignore[invalid-argument-type]
+
     def test_a_lone_surrogate_is_refused(self) -> None:
         _values.no_surrogate("ok text", "a value")  # valid Unicode passes
         with self.assertRaisesRegex(InvalidValue, "surrogate"):

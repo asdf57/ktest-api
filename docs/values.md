@@ -17,8 +17,10 @@ ktest-api checks these values:
 - dpkg package names (`dpkg.package`, `dpkg.files`) and globs (`dpkg.packages`);
 - iptables tables (`Table`: filter, nat, mangle, raw, security);
 - file modes (`node.replace_file(..., mode=...)`);
-- interface names (the `Interface` questions, `netns.fdb()`) and device addresses (the `Device` and `Mlx`
-  questions);
+- interface names (the `Interface` questions, `netns.fdb()`, `probe.via()`) with the rules of Linux:
+  1 to 15 bytes in UTF-8, not `.` or `..`, and no NUL, `/`, `:` or space.
+  A name that starts with `-` is also refused;
+- device addresses (the `Device` and `Mlx` questions);
 - container and sandbox IDs (the `node.cri` methods): letters, digits, `_`, `.` and `-`, not `-` first;
 - firmware setting names of mstconfig (`mlx.config(names)`).
 
