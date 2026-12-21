@@ -7,6 +7,98 @@ A caller turns guards on with `ktest_api.Limits`.
 The caller selects the values.
 ktest-api enforces them.
 
+## Limits and call parameters
+
+ktest-api has two ways to bound a call.
+
+### Call parameters: what one call asks for
+
+The caller gives a parameter on each call.
+Examples: `pods(limit=50)`, `logs(tail=100)`, `file(path, timeout=10)`, `entries(keep=20)`.
+
+- With no size parameter, the call returns the full result.
+- ktest-api adds no hidden cap.
+- A parameter is for convenience and speed.
+
+### Limits: what every call may do
+
+The consumer gives one `Limits` object when it builds the client: `Platform(limits=Limits(...))`.
+
+- The limits apply to each call through that client.
+- A parameter cannot change them.
+- `Limits()` is the default. It turns each limit off.
+- Limits are for safety. Example: ktest-mcp bounds an agent with them.
+
+### Two kinds of limit
+
+| Kind | Fields | When a call goes over it |
+|------|--------|--------------------------|
+| Access rules | `read_only`, `kinds`, `allowed_file_paths`, `allowed_certificate_paths` | The call raises `Refused`. The request does not go out. |
+| Size and time caps | `max_items`, `max_entries`, `max_log_bytes`, `max_file_bytes`, `max_seconds` | The call runs with the smaller value. |
+
+`read_only` also refuses the write actions of a node.
+Examples: `node.reboot()`, `node.replace_file()`, `node.cri.stop()`.
+See [Read-only](#read-only).
+
+A call that runs longer than `max_seconds` raises `WaitTimeout`.
+
+### How a parameter and a cap combine
+
+The call uses the smaller of the two.
+A parameter can lower a cap.
+A parameter can never raise a cap.
+
+| Call | Cap | The call gets |
+|------|-----|---------------|
+| `pods()` | `max_items=500` | 500 |
+| `pods(limit=50)` | `max_items=500` | 50 |
+| `pods(limit=5000)` | `max_items=500` | 500 |
+| `file(path, timeout=60)` | `max_seconds=30` | 30 s |
+
+### A cut result
+
+A result that a parameter or a cap can cut has the field `truncated`.
+`truncated` is `True` if the source had more than the result holds.
+
+| Call | Result | `truncated` is `True` if |
+|------|--------|--------------------------|
+| `k8s.list()`, `pods()`, `running_pods()`, `nodes()`, `workloads()`, `events()` | `Items` | the API has more objects |
+| `node.journal.entries()`, `kernel_problems()` | `Journal` | the journal has more matches, or `keep` dropped entries |
+| `k8s.logs()` | `LogText` | the log is longer than the byte limit |
+| `node.file()` | `FileContent` | the file is longer than `max_file_bytes` |
+
+ktest-api finds a cut without a guess:
+
+- An API list sends `metadata.continue` (or `remainingItemCount`) when the API has more.
+- For the journal, ktest-api asks journalctl for one entry more (`-n limit+1`).
+  If that entry comes, ktest-api drops it and sets `truncated`.
+- For a pod log, ktest-api asks for one byte more (`limitBytes = limit + 1`).
+- For a file, ktest-api reads one byte more (`head -c <max_file_bytes + 1>`).
+
+`Items` is a list.
+A slice, a copy or `sorted()` of it is a plain list without `truncated`.
+
+`tail` of `k8s.logs()` selects lines. `truncated` does not report it.
+
+### Where each limit is enforced
+
+ktest-api enforces each limit at one place for each kind of request:
+
+- the Kubernetes request: `read_only`, `kinds`, `max_items`, `max_log_bytes`, `max_seconds`;
+- the node command: `max_seconds`;
+- the path check: `allowed_file_paths`, `allowed_certificate_paths`;
+- the write check, the first step of each named write action: `read_only`.
+
+A consumer states its limits.
+It does not enforce them.
+
+### What Limits do not cover
+
+- `node.run()` and `netns.run()` run any command.
+  Limits cannot make them safe.
+- A read-only consumer such as ktest-mcp never exposes them.
+- Limits has no effect on Ansible.
+
 ## The fields
 
 `Limits()` is no limit: each field is off.
@@ -166,18 +258,10 @@ ktest-api does not wrap them in `timeout` on the node.
 When the local timeout ends, ktest-api kills the local ssh client.
 The readers of the output stop at most 2 s later, also if the SSH master holds the pipe open.
 
-## What Limits does not do
+## The line between ktest-api and a consumer
 
-Limits does not make `node.run()` or `netns.run()` safe.
-ktest-api cannot judge an arbitrary command.
-A consumer that must be safe never gives `node.run()` or `netns.run()` to its users.
-
-This is the line between ktest-api and a consumer such as ktest-mcp:
-
-- ktest-api guards the Kubernetes requests, the file reads, the sizes and the time.
+- ktest-api guards the Kubernetes requests, the write actions, the file reads, the sizes and the time.
 - The consumer decides which methods its users can call.
-
-Limits has no effect on Ansible.
 
 On a node, only `max_seconds` applies to the other methods (for example `node.has_file()`).
 Each of them runs a fixed command.
