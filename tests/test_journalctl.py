@@ -2,6 +2,7 @@
 
 import dataclasses
 import datetime
+import json
 import unittest
 from typing import Any, override
 
@@ -109,6 +110,28 @@ class JournalLimitsTest(SDKTestCase):
         found = node.journal.entries(group=r"port \d+ (up)")
         self.assertEqual((found.groups, len(found.entries)), ({"up": 5}, 5))
         self.assertNotIn("-n", self.commands()[0])
+
+    def test_a_field_with_more_than_one_value_is_an_array(self) -> None:
+        # journalctl -o json gives an array for a field with more than one value, and an array of bytes for
+        # binary data.
+        entries = [
+            {"MESSAGE": ["first", "second"], "_SYSTEMD_UNIT": ["a.service", "b.service"], "SYSLOG_IDENTIFIER": "x"},
+            {"MESSAGE": [104, 105, 255], "SYSLOG_IDENTIFIER": ["k", "l"]},
+            {"MESSAGE": [[104, 105], "there"], "_SYSTEMD_UNIT": None},
+            {"MESSAGE": None, "_SYSTEMD_UNIT": 7},
+        ]
+        lines = "".join(json.dumps({**e, "__MONOTONIC_TIMESTAMP": "1"}) + "\n" for e in entries)
+        self.answer("exec", Result(0, lines, "", 0.0))
+        found = self.node_named("w1").journal.entries().entries
+        self.assertEqual(
+            [(e.message, e.unit, e.identifier) for e in found],
+            [
+                ("first\nsecond", "a.service", "x"),
+                ("hi\ufffd", "", "k"),
+                ("hi\nthere", "", ""),
+                ("", "", ""),
+            ],
+        )
 
     def test_without_pattern_support_the_command_has_no_grep_option(self) -> None:
         # A unit name can be the same text as the pattern: only the -g option goes away.

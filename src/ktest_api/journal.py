@@ -62,9 +62,12 @@ def parse_journal_boots(text: str, raw: bool = False) -> "list[JournalBoot]":
 
 @dataclass
 class JournalEntry:
+    """One entry of the journal. A field with more than one value gives its first value; MESSAGE gives all
+    of its values, one on each line. A binary field is decoded as UTF-8."""
+
     t: float  # the seconds since the boot
-    unit: str
-    message: str
+    unit: str  # _SYSTEMD_UNIT; "" if the entry has none
+    message: str  # MESSAGE; "" if the entry has none
     wall: float = 0.0  # the Unix time in seconds
     identifier: str = ""  # SYSLOG_IDENTIFIER
     raw: dict[str, Any] | None = field(
@@ -313,9 +316,7 @@ class NodeJournal:
         out = Journal()
         for line in lines:
             e = loads_dict(line, f"{self._node.name}: journalctl -o json")
-            msg = e.get("MESSAGE", "")
-            if isinstance(msg, list):
-                msg = bytes(msg).decode(errors="replace")
+            msg = "\n".join(field_values(e.get("MESSAGE")))
             t, wall = _times(e, self._node.name)
             if (lo is not None and t < lo) or (hi is not None and t > hi):
                 continue
@@ -333,10 +334,10 @@ class NodeJournal:
             out.entries.append(
                 JournalEntry(
                     t=round(t, 3),
-                    unit=e.get("_SYSTEMD_UNIT", ""),
+                    unit=next(iter(field_values(e.get("_SYSTEMD_UNIT"))), ""),
                     message=msg,
                     wall=wall,
-                    identifier=e.get("SYSLOG_IDENTIFIER", ""),
+                    identifier=next(iter(field_values(e.get("SYSLOG_IDENTIFIER"))), ""),
                     raw=raw_data(raw, e),
                 )
             )
@@ -403,6 +404,26 @@ class NodeJournal:
             raise JSONError(f"{self._node.name}: journalctl --boot={boot} gives an entry with no timestamps")
         mono, wall = _times(e, self._node.name)
         return wall - mono
+
+
+def field_values(value: object) -> list[str]:
+    """Read one field of journalctl -o json. A field is a string, or an array of bytes for binary data. A
+    field with more than one value is an array of these. journalctl gives null for a field that is too
+    large.
+
+    Returns:
+        The values as text, in their order. Bytes are UTF-8, and a wrong byte becomes U+FFFD. The list is
+        empty for null or for a value of another form.
+
+    Raises:
+        Nothing."""
+    if isinstance(value, str):
+        return [value]
+    if not isinstance(value, list):
+        return []
+    if value and all(isinstance(b, int) and 0 <= b <= 255 for b in value):
+        return [bytes(value).decode(errors="replace")]
+    return [text for item in value for text in field_values(item) if isinstance(item, (str, list))]
 
 
 def _times(entry: dict[str, Any], node: str) -> tuple[float, float]:
