@@ -97,6 +97,7 @@ These questions give the state that a diagnosis reads first:
   the main process.
 - `node.conntrack()`: the connection tracking table: the count, the most entries and the drop counters.
 - `node.kernel_modules()`: the loaded kernel modules.
+- `node.mounts()`: the mounts of the node, from `/proc/self/mountinfo`.
 - `interface.stats()`: the counters of an interface, from the kernel and from the driver (`ethtool -S`).
 - `api.pod_netns(pod).dns(name)`: one DNS query from a pod, with dig of the node (the package `bind9-dnsutils`).
 - `node.netns.nftables()`: the nftables tables, chains and rules, with the counters of the rules.

@@ -94,6 +94,7 @@ DEVLINK_PARAM = {"name": "flow_steering_mode", "type": "driver-specific", "value
 QDISC = {"kind": "clsact", "handle": "ffff:", "parent": "ffff:fff1"}
 ACTION = {"kind": "gact", "stats": {"bytes": 1}}
 FILTER = {"kind": "flower", "protocol": "ip", "pref": 1, "options": {"handle": 1, "actions": [ACTION]}}
+MOUNTINFO = "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw,errors=remount-ro\n"
 DF = "Type 1B-blocks Used Avail Inodes IUsed Mounted on Filesystem\next4 10 5 5 100 1 / /dev/sda1\n"
 X509 = "subject=CN = a\nissuer=CN = ca\nnotAfter=Jan  1 00:00:00 2030 GMT\n"
 PS = "  10     1   500 Ss   kubelet         /usr/bin/kubelet --v=2\n"
@@ -415,6 +416,7 @@ CASES: dict[str, RawCase] = {
         lambda e, raw: w1(e).kernel_cmdline(raw=raw), run({"/proc/cmdline": ok("ro quiet\n")}), "ro quiet"
     ),
     "Node.processes": RawCase(lambda e, raw: w1(e).processes("kubelet", raw=raw), run({"ps -eo": ok(PS)})),
+    "Node.mounts": RawCase(lambda e, raw: w1(e).mounts(raw=raw), run({"mountinfo": ok(MOUNTINFO)})),
     "Node.filesystems": RawCase(lambda e, raw: w1(e).filesystems(raw=raw), run({"df -B1": ok(DF)})),
     "Node.certificate": RawCase(
         lambda e, raw: w1(e).certificate("/c", raw=raw),

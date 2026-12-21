@@ -360,6 +360,7 @@ CALLER_VALUES: list[Row] = [
     ("node.has_file sudo", lambda p: _w1(p).has_file("/etc/x", sudo="yes"), TypeError, "sudo must be a bool"),
     ("node.real_path sudo", lambda p: _w1(p).real_path("/etc/x", sudo=1), TypeError, "sudo must be a bool"),
     ("node.processes raw", lambda p: _w1(p).processes("kubelet", raw=1), TypeError, "raw must be a bool"),
+    ("node.mounts raw", lambda p: _w1(p).mounts(raw=1), TypeError, "raw must be a bool"),
     ("node.filesystems raw", lambda p: _w1(p).filesystems(raw=1), TypeError, "raw must be a bool"),
     ("node.certificate raw", lambda p: _w1(p).certificate("/etc/a.crt", raw=1), TypeError, "raw must be a bool"),
     (

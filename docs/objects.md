@@ -88,6 +88,15 @@ if others is not None:
 - `node.real_path(path)`: the path after the symlinks, or `None`.
 - `node.replace_file(path, content)` and `node.restore_file(path)`: see [Changes and undo](changes.md).
 - `node.processes(comm)`: the processes, with the state and the command line.
+- `node.mounts()`: each line of `/proc/self/mountinfo` as a `Mount`. It reads as the SSH user.
+  - The fields: `mount_id`, `parent_id`, `major_minor`, `root`, `mount_point`, `options`, `fstype`, `source` and
+    `super_options`.
+  - `root` is the path in the filesystem that is the root of the mount. A bind mount of a file has the path of
+    the file.
+  - The paths and the source have the octal escapes of the kernel decoded: `\040` is a space.
+  - The mounts are of the mount namespace of the SSH session: the host.
+  - The caller filters the list, for example `[m for m in node.mounts() if m.mount_point == "/opt/cni/bin/portmap"]`.
+  - A line of a wrong form, and an empty file, raise `JSONError`.
 - `node.filesystems()`: the size, the use and the inodes, as `df`.
   A mount that `df` cannot read (for example "Operation not permitted") is not in the list.
 - `node.certificate(path)`: the subject, the issuer and the end date, or `None`. openssl runs as the SSH user;

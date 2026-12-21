@@ -440,3 +440,47 @@ class AptHistoryTest(SDKTestCase):
         self.assertEqual(parse_apt_history(""), [])
         with self.assertRaises(JSONError):
             parse_apt_history("Start-Date: yesterday\n", "w1")
+
+
+# Lines of /proc/self/mountinfo: the root, a bind mount of a file (with a space in the root), and a tmpfs.
+MOUNTINFO = (
+    "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw,errors=remount-ro\n"
+    "1234 22 8:1 /root/hold\\040dir/portmap /opt/cni/bin/portmap rw,relatime shared:1 - ext4 /dev/sda1 rw\n"
+    "30 22 0:25 / /run rw,nosuid,nodev - tmpfs tmpfs rw,size=1024k,mode=755\n"
+)
+
+
+class MountsTest(SDKTestCase):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.answer("node_list", NODES)
+
+    def test_the_mounts_and_the_exact_command(self) -> None:
+        self.answer("exec", ok(MOUNTINFO))
+        mounts = self.node_named("w1").mounts()
+        self.assertEqual([m.mount_point for m in mounts], ["/", "/opt/cni/bin/portmap", "/run"])
+        bind = mounts[1]
+        self.assertEqual((bind.mount_id, bind.parent_id, bind.major_minor), (1234, 22, "8:1"))
+        self.assertEqual((bind.root, bind.fstype, bind.source), ("/root/hold dir/portmap", "ext4", "/dev/sda1"))
+        self.assertEqual((mounts[2].options, mounts[2].super_options), ("rw,nosuid,nodev", "rw,size=1024k,mode=755"))
+        self.assertIsNone(bind.raw)
+        self.assertEqual(
+            [(c["cmd"], c["sudo"]) for m, c in self.calls if m == "exec"], [(["cat", "/proc/self/mountinfo"], False)]
+        )
+
+    def test_raw_keeps_the_fields_as_the_kernel_wrote_them(self) -> None:
+        self.answer("exec", ok(MOUNTINFO))
+        raw = self.node_named("w1").mounts(raw=True)[1].raw
+        assert raw is not None
+        self.assertEqual((raw["root"], raw["optional"]), ("/root/hold\\040dir/portmap", "shared:1"))
+
+    def test_the_escapes_are_decoded(self) -> None:
+        self.answer("exec", ok("40 22 0:30 / /mnt/a\\011b\\012c\\134d rw - tmpfs tmpfs rw\n"))
+        self.assertEqual(self.node_named("w1").mounts()[0].mount_point, "/mnt/a\tb\nc\\d")
+
+    def test_a_wrong_form_raises(self) -> None:
+        for wrong in ("", "22 1 8:1 / / rw\n", "x 1 8:1 / / rw - ext4 /dev/sda1 rw\n", "22 1 81 / / rw - ext4 a rw\n"):
+            self.answer("exec", ok(wrong))
+            with self.subTest(text=wrong), self.assertRaises(JSONError):
+                self.node_named("w1").mounts()

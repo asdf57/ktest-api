@@ -1024,6 +1024,12 @@ CONTRACT: dict[str, Entry] = {
         corrupt=Case(lambda e: w1(e).processes("x"), run({"ps -eo": ok("x y\n")}), JSONError),
         bad=Case(lambda e: w1(e).processes("("), expect=InvalidValue),
     ),
+    "Node.mounts": Entry(
+        "question",
+        failure=Case(lambda e: w1(e).mounts(), run({"mountinfo": DENIED}), CommandFailed),
+        corrupt=Case(lambda e: w1(e).mounts(), run({"mountinfo": ok("22 1 8:1 / / rw\n")}), JSONError),
+        static="each Linux system has /proc/self/mountinfo and the mount /: there is nothing to miss",
+    ),
     "Node.filesystems": Entry(
         "question",
         missing=Case(

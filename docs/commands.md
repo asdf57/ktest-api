@@ -202,7 +202,7 @@ These questions use no sudo in the host namespace:
 - `netns.tc()` and `netns.fdb()`;
 - `Interface.stats()`;
 - `node.systemd.unit()` and `node.systemd.unit_timeline()`;
-- `node.processes()`;
+- `node.processes()` and `node.mounts()`;
 - `node.conntrack()`, `node.kernel_modules()` and `node.sysctl()`.
 
 `netns.dns()` runs dig as the SSH user in the host namespace.

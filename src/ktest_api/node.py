@@ -95,6 +95,22 @@ class Filesystem:
 
 
 @dataclass(frozen=True)
+class Mount:
+    """A mount of the mount namespace of the SSH session: one line of /proc/self/mountinfo (proc(5))."""
+
+    mount_id: int
+    parent_id: int
+    major_minor: str  # the device of the filesystem, for example "8:1"
+    root: str  # the path in the filesystem that is the root of this mount: "/" or, for a bind mount, a subpath
+    mount_point: str
+    options: str  # the options of the mount, for example "rw,relatime"
+    fstype: str  # the filesystem type, for example "ext4"
+    source: str  # the device or the name, for example "/dev/sda1" or "tmpfs"
+    super_options: str  # the options of the filesystem (the superblock)
+    raw: dict[str, str] | None = field(default=None, compare=False, repr=False)
+
+
+@dataclass(frozen=True)
 class FileContent:
     """The content of a file of a node."""
 
@@ -317,6 +333,59 @@ DF_FIELDS = "fstype,size,used,avail,itotal,iused,target,source"
 # df runs with a UTF-8 LC_CTYPE: then it pads a name with non-ASCII characters to its display width.
 DF_COMMAND = ["env", "LC_CTYPE=C.UTF-8", "df", "-B1", f"--output={DF_FIELDS}"]
 ZOMBIE_ARGS = re.compile(r"\[(.*)\] <defunct>")  # the args column of ps for a zombie
+
+
+MOUNTINFO_FIELDS = ("mount_id", "parent_id", "major_minor", "root", "mount_point", "options")
+MOUNTINFO_ESCAPE = re.compile(r"\\([0-7]{3})")  # the kernel writes a space, a tab, a newline and "\" as \ooo
+
+
+def _unescape(value: str) -> str:
+    """Returns the value with each octal escape of mountinfo (\\040, \\011, \\012, \\134) decoded. Raises nothing."""
+    return MOUNTINFO_ESCAPE.sub(lambda m: chr(int(m.group(1), 8)), value)
+
+
+def _mountinfo(text: str, raw: bool = False) -> "list[Mount]":
+    """Read the lines of /proc/self/mountinfo. A line is: mount ID, parent ID, major:minor, root, mount point,
+    options, optional fields, "-", the filesystem type, the source and the options of the filesystem. The paths
+    and the source have octal escapes: they are decoded.
+    raw=True: .raw holds the fields as the kernel wrote them, and the optional fields ("optional", separated
+    by spaces). Else .raw is None.
+
+    Returns:
+        One Mount for each line, in the order of the file.
+
+    Raises:
+        JSONError: the text has no line (each system has the mount "/"), or a line has a wrong form: fewer
+            fields, no "-", an ID that is not a number, or a device that is not "<major>:<minor>"."""
+    found: list[Mount] = []
+    for line in text.splitlines():
+        head, sep, tail = line.partition(" - ")
+        fields, rest = head.split(" "), tail.split(" ")
+        if not sep or len(fields) < len(MOUNTINFO_FIELDS) or len(rest) != 3:
+            raise JSONError(f"mountinfo: a line of a wrong form: {line!r}")
+        major, colon, minor = fields[2].partition(":")
+        if not (fields[0].isdigit() and fields[1].isdigit() and colon and major.isdigit() and minor.isdigit()):
+            raise JSONError(f"mountinfo: a line of a wrong form: {line!r}")
+        data = dict(zip(MOUNTINFO_FIELDS, fields, strict=False))
+        data |= {"optional": " ".join(fields[len(MOUNTINFO_FIELDS) :]), "fstype": rest[0], "source": rest[1]}
+        data["super_options"] = rest[2]
+        found.append(
+            Mount(
+                mount_id=int(fields[0]),
+                parent_id=int(fields[1]),
+                major_minor=fields[2],
+                root=_unescape(fields[3]),
+                mount_point=_unescape(fields[4]),
+                options=fields[5],
+                fstype=_unescape(rest[0]),
+                source=_unescape(rest[1]),
+                super_options=_unescape(rest[2]),
+                raw=raw_data(raw, data),
+            )
+        )
+    if not found:
+        raise JSONError("mountinfo: no line: each system has the mount /")
+    return found
 
 
 def parse_df(text: str, raw: bool = False) -> "list[Filesystem]":
@@ -1314,6 +1383,25 @@ class Node:
         if not res.ok and not (res.rc == 1 and rows and only(res.rc, res.stderr, DF_MOUNT_ERROR)):
             raise CommandFailed(self.name, shlex.join(DF_COMMAND), res)
         return parse_df(res.stdout, raw)
+
+    def mounts(self, raw: bool = False) -> "builtins.list[Mount]":
+        """The mounts of the node, in the mount namespace of the SSH session (the host). It runs the exact
+        command `cat /proc/self/mountinfo` as the SSH user: each user can read it. The paths and the source
+        have the octal escapes of the kernel decoded: "\\040" is a space. A caller filters the list, for
+        example [m for m in node.mounts() if m.mount_point == "/opt/cni/bin/portmap"].
+        raw=True: .raw holds the fields as the kernel wrote them. Else .raw is None.
+
+        Returns:
+            One Mount for each line of mountinfo, in the order of the file.
+
+        Raises:
+            CommandFailed: cat fails.
+            JSONError: mountinfo has no line, or a line has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time.
+            TypeError: raw is not a bool. Nothing runs."""
+        _values.boolean(raw, "raw")
+        return _mountinfo(self.run(["cat", "/proc/self/mountinfo"], sudo=False).stdout, raw)
 
     def certificate(self, path: str, sudo: bool = False, raw: bool = False) -> Certificate | None:
         """The X.509 certificate in the file at path (PEM). It runs the exact command
