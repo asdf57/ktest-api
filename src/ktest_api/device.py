@@ -33,6 +33,10 @@ MLX_DRIVERS = ("mlx5_core", "mlx4_core")
 # The links and files that read_devices looks for under each sysfs device path.
 DEVICE_PARTS = ("", "/subsystem", "/driver", "/physfn", "/sriov_totalvfs")
 
+# The find errors of a sysfs path that is not there. "Not a directory": a path under a regular file, for
+# example /sys/class/net/bonding_masters/device (the bonding driver makes the file bonding_masters).
+NOT_THERE = ("No such file", "Not a directory")
+
 
 @dataclass(frozen=True)
 class VfCount:
@@ -474,14 +478,15 @@ def device_at(node: "Node", path: str) -> Device | None:
 def read_devices(node: "Node", paths: list[str]) -> list[Device]:
     """Read the devices at sysfs device paths, without duplicates. Two exact commands run as the SSH user:
     find prints each link and file of DEVICE_PARTS that exists, with its target, and grep prints each
-    numa_node. A path that does not exist adds no device.
+    numa_node. A path that does not exist adds no device. A path under a regular file (for example
+    /sys/class/net/bonding_masters/device: "Not a directory") also adds no device.
 
     Returns:
         The devices, in the order of the paths. The list is empty if no path exists.
 
     Raises:
-        CommandFailed: find fails for a cause other than a path that does not exist, or grep fails (an exit
-            code above 2).
+        CommandFailed: find fails for a cause other than a path that does not exist ("No such file" or
+            "Not a directory"), or grep fails (an exit code above 2).
         JSONError: the numa_node of a device is not a number.
         Unreachable: SSH does not reach the node.
         WaitTimeout: a command does not end in time."""
@@ -489,7 +494,7 @@ def read_devices(node: "Node", paths: list[str]) -> list[Device]:
         return []
     argv = ["find", *[p + part for p in paths for part in DEVICE_PARTS], "-maxdepth", "0", "-printf", "%p\t%l\n"]
     links = node.run(argv, check=False)
-    missing_only = all("No such file" in line for line in links.stderr.splitlines())
+    missing_only = all(any(m in line for m in NOT_THERE) for line in links.stderr.splitlines())
     if links.rc not in (0, 1) or not missing_only:
         raise CommandFailed(node.name, f"find <{len(argv) - 4} sysfs paths> -maxdepth 0", links)
     found = [p for p in paths if f"{p}\t" in links.stdout]

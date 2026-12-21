@@ -217,6 +217,25 @@ class NicTest(SDKTestCase):
             with self.assertRaisesRegex(NotFound, "enp59s0f0 does not exist any more"):
                 question()
 
+    def test_devices_with_a_bond(self) -> None:
+        # The bonding driver adds bond0 (no device link) and the regular file bonding_masters.
+        self.exec.table["ls -1 -- /sys/class/net"] = ok("bond0\nbonding_masters\nenp59s0f0\n")
+        stderr = (
+            "".join(
+                f"find: '/sys/class/net/bond0/device{part}': No such file or directory\n"
+                for part in ("", "/subsystem", "/driver", "/physfn", "/sriov_totalvfs")
+            )
+            + "find: '/sys/class/net/bonding_masters/device': Not a directory\n"
+        )
+        self.exec.table["find "] = Result(1, find_output(), stderr, 0.0)
+        self.assertEqual([d.address for d in self.node.devices()], ["0000:3b:00.0"])  # only enp59s0f0 has a device
+
+    def test_devices_raises_for_another_find_error(self) -> None:
+        stderr = "find: '/sys/class/net/eth0/device': Permission denied\n"
+        self.exec.table["find "] = Result(1, find_output(), stderr, 0.0)
+        with self.assertRaisesRegex(CommandFailed, "Permission denied"):
+            self.node.devices()
+
     def test_devices_and_roles(self) -> None:
         devices = self.node.devices()
         self.assertEqual(
