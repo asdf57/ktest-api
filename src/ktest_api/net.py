@@ -113,7 +113,7 @@ class Feature:
 
 
 @dataclass(frozen=True)
-class Limit:
+class Size:
     """A ring size or a queue count of an interface, from ethtool -g or ethtool -l."""
 
     current: int  # the current hardware setting
@@ -272,10 +272,10 @@ class Interface:
                 )
         return found
 
-    def rings(self, raw: bool = False) -> dict[str, Limit] | None:
-        """The ring sizes (ethtool -g), for example {"rx": Limit(current=1024, max=8192)}. A name with spaces
+    def rings(self, raw: bool = False) -> dict[str, Size] | None:
+        """The ring sizes (ethtool -g), for example {"rx": Size(current=1024, max=8192)}. A name with spaces
         gets "-" ("rx-mini").
-        raw=True: .raw of each Limit holds the two values of ethtool as text. Else .raw is None.
+        raw=True: .raw of each Size holds the two values of ethtool as text. Else .raw is None.
 
         Returns:
             The ring sizes, or None if the driver does not support the question: the stderr of ethtool
@@ -292,11 +292,11 @@ class Interface:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-g")
-        return None if out is None else _limits(out, raw) or None
+        return None if out is None else _sizes(out, raw) or None
 
-    def channels(self, raw: bool = False) -> dict[str, Limit] | None:
-        """The queue counts (ethtool -l), for example {"combined": Limit(current=8, max=63)}.
-        raw=True: .raw of each Limit holds the two values of ethtool as text. Else .raw is None.
+    def channels(self, raw: bool = False) -> dict[str, Size] | None:
+        """The queue counts (ethtool -l), for example {"combined": Size(current=8, max=63)}.
+        raw=True: .raw of each Size holds the two values of ethtool as text. Else .raw is None.
 
         Returns:
             The queue counts, or None if the driver does not support the question: the stderr of ethtool
@@ -313,7 +313,7 @@ class Interface:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-l")
-        return None if out is None else _limits(out, raw) or None
+        return None if out is None else _sizes(out, raw) or None
 
     def coalesce(self) -> dict[str, str] | None:
         """The interrupt coalescing settings (ethtool -c), for example {"rx-usecs": "8", "adaptive-rx": "on",
@@ -485,8 +485,8 @@ def _known(value: str) -> str:
     return "" if value == "N/A" else value
 
 
-def _limits(text: str, raw: bool = False) -> dict[str, Limit]:
-    """Returns the Limits in the two sections of ethtool -g and -l: "Pre-set maximums" and "Current
+def _sizes(text: str, raw: bool = False) -> dict[str, Size]:
+    """Returns the Sizes in the two sections of ethtool -g and -l: "Pre-set maximums" and "Current
     hardware settings". The function skips a name with no maximum.
     raw=True: .raw holds the two values. Else .raw is None. Raises nothing."""
     maxes: dict[str, int] = {}
@@ -503,7 +503,7 @@ def _limits(text: str, raw: bool = False) -> dict[str, Limit]:
             if sep and value.strip().isdigit():
                 section[key.strip().lower().replace(" ", "-")] = int(value.strip())
     return {
-        k: Limit(v, maxes[k], raw_data(raw, {"current": str(v), "max": str(maxes[k])}))
+        k: Size(v, maxes[k], raw_data(raw, {"current": str(v), "max": str(maxes[k])}))
         for k, v in current.items()
         if k in maxes
     }

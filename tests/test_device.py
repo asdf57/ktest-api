@@ -7,6 +7,7 @@ from typing import Any, override
 
 from _fake import SDKTestCase
 
+import ktest_api
 from ktest_api import CommandFailed, JSONError, NotFound, Result, VfCount
 from ktest_api._inventory import Node as SiteNode
 from ktest_api.device import Device, Mlx, parse_devlink_param, parse_mstconfig
@@ -184,6 +185,8 @@ class NicTest(SDKTestCase):
         rings = eth.rings()
         assert rings is not None
         self.assertEqual((rings["rx"].current, rings["rx"].max, set(rings)), (1024, 8192, {"rx", "tx"}))
+        self.assertIsInstance(rings["rx"], ktest_api.Size)  # Size, not Limit: Limit clashed with Limits
+        self.assertFalse(hasattr(ktest_api, "Limit"))
         self.assertEqual(
             eth.coalesce(),
             {
