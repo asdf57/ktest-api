@@ -148,7 +148,7 @@ class SiteReadTest(SDKTestCase):
             self.sent(),
             [
                 (["ip", "-j", "link", "show", "dev", "flannel.1"], False),
-                (["bridge", "-j", "fdb", "show", "dev", "flannel.1"], True),
+                (["bridge", "-j", "fdb", "show", "dev", "flannel.1"], False),
             ],
         )
 

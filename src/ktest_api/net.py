@@ -593,7 +593,8 @@ class NetNS:
         return Probe(self, _target(destination))
 
     def tc(self, dev: str, raw: bool = False) -> "TcState | None":
-        """The tc qdiscs and filters on one device in this namespace (tc -j -s -d), under sudo.
+        """The tc qdiscs and filters on one device in this namespace (tc -j -s -d). In the host namespace, tc
+        runs as the SSH user: it reads and needs no root. In a pod, it runs under sudo (nsenter).
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
@@ -609,14 +610,14 @@ class NetNS:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         argv = ["tc", "-j", "-s", "-d", "qdisc", "show", "dev", dev]
-        qdiscs = self.run(argv, timeout=30, sudo=True, check=False)
+        qdiscs = self.run(argv, timeout=30, check=False)
         if not qdiscs.ok and "Cannot find device" in qdiscs.stderr:
             return None
         if not qdiscs.ok:
             raise CommandFailed(self.label, shlex.join(argv), qdiscs)
         filters: dict[str, list[TcFilter]] = {}
         for direction in TC_DIRECTIONS:
-            out = self.run(["tc", "-j", "-s", "-d", "filter", "show", "dev", dev, direction], timeout=30, sudo=True)
+            out = self.run(["tc", "-j", "-s", "-d", "filter", "show", "dev", dev, direction], timeout=30)
             # tc shows a line for each pref with no options; the filter itself is the line with options.
             filters[direction] = [parse_filter(e, direction, raw) for e in out.json_list() if "options" in e]
         return TcState(self, dev, [parse_qdisc(q, raw) for q in qdiscs.json_list()], filters)
@@ -679,11 +680,11 @@ class NetNS:
 
     def fdb(self, device: str, raw: bool = False) -> "list[FdbEntry] | None":
         """The forwarding database of one bridge or vxlan interface. Two exact commands run:
-        - `ip -j link show dev <device>`: it finds out if the device exists. In the host namespace, ip runs
-          as the SSH user.
-        - `bridge -j fdb show dev <device>`, under sudo: bridge is in /usr/sbin, and the PATH of a user that
-          is not root often does not have /usr/sbin (Debian). bridge exits with 255 for a missing device,
-          and SSH gives 255 for its own failure: thus ip checks the device first.
+        - `ip -j link show dev <device>`: it finds out if the device exists.
+        - `bridge -j fdb show dev <device>`. bridge exits with 255 for a missing device, and SSH gives 255
+          for its own failure: thus ip checks the device first.
+        In the host namespace, both run as the SSH user: they read and need no root. bridge is in /usr/sbin:
+        the PATH of each node command has it. In a pod, they run under sudo (nsenter).
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
@@ -706,7 +707,7 @@ class NetNS:
             return None
         if not res.ok:
             raise CommandFailed(self.label, shlex.join(link), res)
-        found = self.run(["bridge", "-j", "fdb", "show", "dev", device], sudo=True, timeout=30).json_list()
+        found = self.run(["bridge", "-j", "fdb", "show", "dev", device], timeout=30).json_list()
         return [_fdb_entry(device, e, raw) for e in found]
 
     def neighbors(self, raw: bool = False) -> "list[Neighbor]":
