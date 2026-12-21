@@ -39,15 +39,49 @@ DNS_SUBDOMAIN = re.compile(r"(?=.{1,253}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-
 RUNTIME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")  # a container or sandbox ID of crictl, or its prefix
 
 
+def text(value: object, what: str) -> str:
+    """Returns the value if it is a str. `what` names the value in the message. Raises TypeError if the
+    value is not a str: the message tells its type."""
+    if not isinstance(value, str):
+        raise TypeError(f"{what} must be a str, not {type(value).__name__}")
+    return value
+
+
+def texts(value: object, what: str) -> list[str]:
+    """Returns the items of a list or a tuple of str, as a list. A str is not a list: each character would
+    become one item. Raises TypeError if the value is not a list or a tuple, or an item is not a str."""
+    if not isinstance(value, (list, tuple)):
+        raise TypeError(f"{what} must be a list of str, not {type(value).__name__}")
+    return [text(item, f"an item of {what}") for item in value]
+
+
+def text_map(value: object, what: str) -> dict[str, str]:
+    """Returns a dict of str keys and str values as a new dict. Raises TypeError if the value is not a dict,
+    or a key or a value is not a str."""
+    if not isinstance(value, dict):
+        raise TypeError(f"{what} must be a dict of str, not {type(value).__name__}")
+    return {text(k, f"a key of {what}"): text(v, f"a value of {what}") for k, v in value.items()}
+
+
 def no_surrogate(value: str, what: str) -> None:
     """Checks a free-text value that becomes a command argument or a request. Returns nothing. Raises
-    InvalidValue if the value has a lone surrogate code point (U+D800 to U+DFFF): a surrogate cannot
-    become UTF-8, so a command or a request with it fails with an encode error. `what` names the value in
-    the message. This check refuses it first, like the NUL check."""
+    TypeError if the value is not a str. Raises InvalidValue if the value has a lone surrogate code point
+    (U+D800 to U+DFFF): a surrogate cannot become UTF-8, so a command or a request with it fails with an
+    encode error. `what` names the value in the message. This check refuses it first, like the NUL check."""
     try:
-        value.encode()
+        text(value, what).encode()
     except UnicodeEncodeError as e:
         raise InvalidValue(f"{what} has a character that is not valid Unicode (a surrogate)") from e
+
+
+def plain_text(value: str, what: str) -> str:
+    """Returns the value if it is a str that a command, a file name or a request can carry: no NUL character
+    and no lone surrogate. Raises TypeError if the value is not a str. Raises InvalidValue if it has a NUL
+    or a lone surrogate."""
+    if "\x00" in text(value, what):
+        raise InvalidValue(f"{what} has a NUL character")
+    no_surrogate(value, what)
+    return value
 
 
 def unit_name(name: str) -> str:
@@ -67,8 +101,8 @@ def exact_unit_name(name: str) -> str:
 
 def priority(value: str) -> str:
     """Returns the value if it is a journal priority ("err", "3") or a range ("0..3"). Raises InvalidValue if
-    not."""
-    if not all(part in PRIORITY for part in value.split("..", 1)):
+    not, and TypeError if the value is not a str."""
+    if not all(part in PRIORITY for part in text(value, "the priority").split("..", 1)):
         raise InvalidValue(
             f"{value!r} is not a journal priority: give one of {', '.join(PRIORITY[:8])}, 0 to 7, or a..b"
         )
@@ -111,8 +145,9 @@ def table(name: str) -> Table:
 
 
 def namespace(name: str) -> str:
-    """Returns the name if it is a Kubernetes namespace name (a DNS label). Raises InvalidValue if not."""
-    if not DNS_LABEL.fullmatch(name):
+    """Returns the name if it is a Kubernetes namespace name (a DNS label). Raises InvalidValue if not, and
+    TypeError if the name is not a str."""
+    if not DNS_LABEL.fullmatch(text(name, "the namespace")):
         raise InvalidValue(f"{name!r} is not a Kubernetes namespace name")
     return name
 
@@ -134,7 +169,8 @@ def container(name: str) -> str:
 
 def object_name(name: str) -> str:
     """Returns the name if it can be the name of a Kubernetes object: 1 to 253 characters, no "/" or "%", and
-    not "." or "..". The API checks the rules of each kind. Raises InvalidValue if not."""
+    not "." or "..". The API checks the rules of each kind. Raises InvalidValue if not, and TypeError if the
+    name is not a str."""
     no_surrogate(name, "a Kubernetes object name")
     if not 1 <= len(name) <= 253 or "/" in name or "%" in name or name in (".", ".."):
         raise InvalidValue(f"{name!r} is not a Kubernetes object name")
@@ -178,16 +214,22 @@ def one_of(value: str, allowed: tuple[str, ...], what: str) -> str:
     return value
 
 
-def object_ref(api: str, kind_: str, name: str | None, ns: str | None) -> None:
-    """Check the parts of a reference to a Kubernetes object. A name or a namespace of None is not
-    checked. Raises InvalidValue for a part of a wrong
-    form."""
+def collection_ref(api: str, kind_: str, ns: str | None) -> None:
+    """Check the parts of a reference to the objects of a kind. A namespace of None is not checked: the kind
+    is cluster-scoped, or the call reads all namespaces. Returns nothing. Raises InvalidValue for a part of a
+    wrong form, and TypeError for a part that is not a str."""
     api_version(api)
     kind(kind_)
-    if name is not None:
-        object_name(name)
     if ns is not None:
         namespace(ns)
+
+
+def object_ref(api: str, kind_: str, name: str, ns: str | None) -> None:
+    """Check the parts of a reference to one Kubernetes object. The name is required: None raises TypeError.
+    A namespace of None is not checked (a cluster-scoped kind). Returns nothing. Raises InvalidValue for a
+    part of a wrong form, and TypeError for a part that is not a str."""
+    collection_ref(api, kind_, ns)
+    object_name(name)
 
 
 def mlx_setting(name: str) -> str:
@@ -199,8 +241,9 @@ def mlx_setting(name: str) -> str:
 
 
 def ifname(name: str) -> str:
-    """Returns the name if it is a Linux interface name. Raises InvalidValue if not."""
-    if not IFNAME.fullmatch(name) or name.startswith("-") or name in (".", ".."):
+    """Returns the name if it is a Linux interface name. Raises InvalidValue if not, and TypeError if the name
+    is not a str."""
+    if not IFNAME.fullmatch(text(name, "the interface name")) or name.startswith("-") or name in (".", ".."):
         raise InvalidValue(f"{name!r} is not an interface name")
     return name
 
@@ -210,6 +253,15 @@ def device_address(address: str) -> str:
     if not DEVICE_ADDRESS.fullmatch(address) or address.startswith("-") or address in (".", ".."):
         raise InvalidValue(f"{address!r} is not a device address")
     return address
+
+
+def image_ref(value: str) -> str:
+    """Returns the value if it can be an image reference for crictl: a str with no NUL and no lone surrogate
+    that does not start with "-" (crictl takes it as an option). The runtime checks the rest of the form.
+    Raises TypeError if the value is not a str. Raises InvalidValue if not."""
+    if plain_text(value, "the image").startswith("-"):
+        raise InvalidValue(f"{value!r} is not an image reference: it starts with '-'")
+    return value
 
 
 def runtime_id(value: str) -> str:

@@ -102,7 +102,9 @@ def journalctl_args(
         The command, as exact arguments.
 
     Raises:
-        InvalidValue: a unit, a priority or a time string has a wrong form."""
+        InvalidValue: a unit, a priority or a time string has a wrong form, or since/until is in seconds and
+            boot_wall is None.
+        TypeError: since or until is not a str, a number, a datetime or None."""
     cmd: list[str] = ["journalctl", "-o", "json", "--no-pager"]
     if not raw:
         cmd.append("--output-fields=MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER")
@@ -121,17 +123,34 @@ def journalctl_args(
     if tail is not None:
         cmd += ["-n", str(tail)]
     for flag, value, margin in (("--since", since, -CLOCK_MARGIN), ("--until", until, CLOCK_MARGIN)):
+        check_time(value, flag.removeprefix("--"))
+        if value is None:
+            continue
         if isinstance(value, str):
-            cmd.append(f"{flag}={_values.journal_time(value)}")
+            cmd.append(f"{flag}={value}")
         elif isinstance(value, datetime.datetime):
             # Unix seconds: the time zone of the node has no effect. Python cuts at the exact time.
             cmd.append(f"{flag}=@{math.floor(value.timestamp()) if margin < 0 else math.ceil(value.timestamp())}")
-        elif value is not None:
-            assert boot_wall is not None
+        elif boot_wall is None:
+            raise InvalidValue(f"{flag} in seconds since the boot needs boot_wall")
+        else:
             cmd.append(f"{flag}=@{max(0, int(boot_wall + value + margin))}")
     for k, v in (fields or {}).items():
         cmd.append(f"{k}={v}")
     return cmd
+
+
+def check_time(value: object, what: str) -> None:
+    """Check a since or an until value of node.journal.entries(): a journalctl time string, the seconds since
+    the boot, a datetime or None. `what` names the value in the message. Returns nothing.
+
+    Raises:
+        InvalidValue: a time string has a wrong form.
+        TypeError: the value is not a str, a number, a datetime or None."""
+    if isinstance(value, str):
+        _values.journal_time(value)
+    elif value is not None and not isinstance(value, (int, float, datetime.datetime)):
+        raise TypeError(f"{what} must be a str, a number or a datetime, not {type(value).__name__}")
 
 
 @dataclass
@@ -221,6 +240,8 @@ class NodeJournal:
             InvalidValue: since/until is in seconds and boot is None; match or group is not a valid regexp;
                 a unit name, a priority or a time string has a wrong form; or tail is less than 1. Nothing
                 runs then.
+            TypeError: units or identifiers is not a list of str; fields is not a dict of str; priority is
+                not a str; or since or until is not a str, a number, a datetime or None. Nothing runs then.
             CommandFailed: journalctl fails, and its stderr has a line that is not in JOURNAL_NOTES.
             JSONError: the output of journalctl has a wrong form.
             Unreachable: SSH does not reach the node.
@@ -232,13 +253,16 @@ class NodeJournal:
             raise InvalidValue(f"{self._node.name}: not a valid regexp: {e}") from e
         if tail is not None and tail < 1:
             raise InvalidValue(f"tail {tail}: give 1 or more")
-        for unit in units or []:
-            _values.unit_name(unit)
-        if priority:
+        if units is not None:
+            units = [_values.unit_name(u) for u in _values.texts(units, "units")]
+        if identifiers is not None:
+            identifiers = _values.texts(identifiers, "identifiers")
+        if fields is not None:
+            fields = _values.text_map(fields, "fields")
+        if priority is not None:
             _values.priority(priority)
-        for value in (since, until):
-            if isinstance(value, str):
-                _values.journal_time(value)
+        check_time(since, "since")
+        check_time(until, "until")
         base = None
         if isinstance(since, (int, float)) or isinstance(until, (int, float)):
             if boot is None:

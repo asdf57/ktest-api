@@ -657,11 +657,13 @@ class Node:
 
         Raises:
             InvalidValue: cmd is a list and cwd is given, or `timeout` is not a duration. Nothing runs then.
+            TypeError: cwd is not a str. Nothing runs then.
             CommandFailed: check=True and the exit code is not 0 (and not 255).
             NotFound: cwd is not a directory on the node, also with check=False.
             Unreachable: SSH does not reach the node, or the exit code is 255. ssh gives 255 for its own
                 failure, so a command that exits with 255 also gives Unreachable.
             WaitTimeout: the command does not end in `timeout`. ktest-api kills the local ssh client."""
+        _values.text(cwd, "cwd")
         if isinstance(cmd, list):
             if cwd:
                 raise InvalidValue(f"{self.name}: an exact command (a list) has no cwd: it runs with no shell")
@@ -783,7 +785,9 @@ class Node:
           no local file.
 
         Raises:
-            InvalidValue: `timeout` is not a duration. Nothing runs then.
+            InvalidValue: `timeout` is not a duration, or `local` has a NUL or a lone surrogate. Nothing runs
+                then.
+            TypeError: `remote` or `local` is not a str. Nothing runs then.
             Refused: the limits refuse `remote`, its real path, or a file in it. No local file is written.
             NotFound: `remote` does not exist on the node: tar fails and its stderr contains "No such file"
                 (or realpath tells "No such file").
@@ -792,6 +796,8 @@ class Node:
             Error: a local file or directory cannot be written. Files that are written stay.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in `timeout` (at most Limits.max_seconds)."""
+        _values.text(remote, "remote")
+        _values.plain_text(local, "local")
         deadline = Deadline(at_most(seconds(timeout), self.limits.max_seconds))
         real = self._checked_path(remote, "allowed_file_paths", True)
         if real is None:
@@ -969,12 +975,16 @@ class Node:
             has "No such file" (a text match). Each other failure raises CommandFailed.
 
         Raises:
-            InvalidValue: timeout is not a duration, or max_bytes is less than 1. Nothing runs then.
-            Refused: the limits refuse the path or its real path. The node reads nothing then.
+            InvalidValue: timeout is not a duration, or max_bytes is less than 1. Without limits, also a path
+                with a NUL or a lone surrogate (from the SSH client). Nothing runs then.
+            TypeError: the path is not a str. Nothing runs then.
+            Refused: the limits refuse the path or its real path (also for a NUL or a lone surrogate). The
+                node reads nothing then.
             CommandFailed: the file exists but ktest-api cannot read it (for example, it is a directory or
                 access is denied), or realpath fails.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the read does not end in `timeout` (for example, a FIFO blocks it)."""
+        _values.text(path, "the path")
         limit_s = at_most(seconds(timeout), self.limits.max_seconds)
         assert limit_s is not None  # seconds() gives a float
         if max_bytes is not None and max_bytes < 1:
@@ -1002,11 +1012,13 @@ class Node:
             True if the path exists. False if not: the stderr of stat has "No such file" (a text match).
 
         Raises:
+            InvalidValue: the path has a NUL or a lone surrogate. Nothing runs then.
+            TypeError: the path is not a str. Nothing runs then.
             CommandFailed: stat fails for another cause, for example "Permission denied" (the SSH user cannot
                 search a directory of the path: use sudo=True), or sudo needs a password.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        return self._exists(path, sudo)
+        return self._exists(_values.plain_text(path, "the path"), sudo)
 
     def real_path(self, path: str, sudo: bool = False) -> str | None:
         """The absolute path with no symlinks, "." or "..". It runs the exact command
@@ -1018,10 +1030,12 @@ class Node:
             "No such file".
 
         Raises:
+            InvalidValue: the path has a NUL or a lone surrogate. Nothing runs then.
+            TypeError: the path is not a str. Nothing runs then.
             CommandFailed: realpath fails for another reason, for example no access.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        res = self.run(["realpath", "-e", "--", path], check=False, sudo=sudo)
+        res = self.run(["realpath", "-e", "--", _values.plain_text(path, "the path")], check=False, sudo=sudo)
         if res.ok:
             return res.stdout.strip()
         if "No such file" in res.stderr:
@@ -1091,11 +1105,16 @@ class Node:
             "No such file" (or realpath tells "No such file").
 
         Raises:
-            Refused: the limits refuse the path or its real path. openssl does not run then.
+            InvalidValue: without limits, the path has a NUL or a lone surrogate (from the SSH client).
+                Nothing runs then.
+            TypeError: the path is not a str. Nothing runs then.
+            Refused: the limits refuse the path or its real path (also for a NUL or a lone surrogate).
+                openssl does not run then.
             CommandFailed: openssl fails for another reason, for example no read access, or realpath fails.
             JSONError: the output of openssl has no subject, issuer or end date.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        _values.text(path, "the path")
         if self._checked_path(path, "allowed_certificate_paths", sudo) is None:
             return None
         cmd = ["openssl", "x509", "-noout", "-subject", "-issuer", "-enddate", "-in", path]
@@ -1297,10 +1316,12 @@ class Nodes:
             The other nodes, as a NodeGroup.
 
         Raises:
-            InvalidValue: no node has the name or the address. The name is a value of the caller."""
-        this = self.get(name_of(node))
+            InvalidValue: no node has the name or the address. The name is a value of the caller.
+            TypeError: the node is not a Node or a str."""
+        name = name_of(node)
+        this = self.get(name)
         if this is None:
-            raise InvalidValue(f"no node {name_of(node)!r}; nodes: {[n.name for n in self._nodes]}")
+            raise InvalidValue(f"no node {name!r}; nodes: {[n.name for n in self._nodes]}")
         return NodeGroup(n for n in self._nodes if n is not this)
 
     def group_vars(self, name: str) -> dict[str, Any] | None:

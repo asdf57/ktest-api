@@ -76,12 +76,17 @@ eth.rings()                         # NotFound: eth1 was deleted after the first
 | The object or the name does not exist | `None`, `[]` or `False` | `NotFound`, unless `ignore_not_found=True` |
 | The object that you call is gone (a pod namespace, an interface, an image) | `NotFound` | `NotFound` |
 | A value of the caller has a wrong form | `InvalidValue`, before anything runs | `InvalidValue`, before anything runs |
+| A value of the caller has a wrong type | `TypeError`, before anything runs | `TypeError`, before anything runs |
 | The `Limits` of the client refuse the call | `Refused`, before the request goes out | `Refused`, before the request goes out |
 | A command fails | `CommandFailed` | `CommandFailed` (`check=False`: the result) |
 | SSH, the API or an HTTP server does not answer | `Unreachable` | `Unreachable` |
 | The time runs out | `WaitTimeout` | `WaitTimeout` (a wait with `check=False`: the result) |
 | The API refuses the call | `StatusError` (`.code`) | `StatusError` (`.code`) |
 | The output has a wrong form | `JSONError`, or the class of the client | `JSONError`, or the class of the client |
+
+A wrong type raises TypeError.
+For example, a list where the method expects a str, or a str where it expects a list.
+The message names the parameter and the type that it got.
 
 A wrong output never gives a bare `ValueError`, `KeyError`, `TypeError` or `IndexError`.
 

@@ -30,7 +30,7 @@ from typing import Any, override
 
 import httpx
 
-from . import _http
+from . import _http, _values
 from ._json import dig, items
 from .errors import Error, NotFound, RegistryError
 
@@ -127,6 +127,8 @@ class Image:
         """Write the file at the path in the image to dest, with the mode of the file in the image.
 
         Raises:
+            InvalidValue: dest has a NUL or a lone surrogate. Nothing is read or written.
+            TypeError: dest is not a str. Nothing is read or written.
             NotFound: the registry has no image with this name and tag or digest (HTTP 404 for the
                 manifest), or the image has no regular file at the path (as file() gives None).
             RegistryError: the registry refuses the image, the manifest, a layer or the token (.code), the
@@ -135,6 +137,7 @@ class Image:
             Unreachable: the registry does not answer, or the connection breaks.
             WaitTimeout: the registry does not answer in time.
             Error: dest cannot be written."""
+        _values.plain_text(dest, "dest")
         found = self._find(path)
         if found is None:
             raise NotFound(f"{self.name} ({self.platform}): no file {path}")

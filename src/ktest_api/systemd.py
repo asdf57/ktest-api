@@ -173,13 +173,14 @@ class Systemd:
 
         Raises:
             InvalidValue: a unit name has a wrong form. Nothing runs then.
+            TypeError: units is not a list of str. Nothing runs then.
             CommandFailed: systemctl, stat, pgrep or the read of /proc fails, for example "Permission
                 denied" for stat (use sudo=True). A file that does not exist and a process that is not there
                 are not failures.
             JSONError: a value of systemctl or /proc has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        names = [_values.unit_name(u) for u in units or []]
+        names = [_values.unit_name(u) for u in _values.texts(units, "units")] if units is not None else []
         head = self._node.run(
             ["cat", "/proc/sys/kernel/random/boot_id", "/proc/uptime", "/proc/stat"], check=True
         ).stdout.splitlines()

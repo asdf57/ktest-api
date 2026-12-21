@@ -25,10 +25,11 @@ log = logging.getLogger("ktest_api.ansible")
 
 
 def _optional_name(node: "Node | str | None") -> str | None:
-    """Returns the name of the node, or None for None or "". Raises nothing."""
-    if not node:
+    """Returns the name of the node, or None for None or "". Raises TypeError if the value is not a Node, a
+    str or None."""
+    if node is None or node == "":
         return None
-    return name_of(node)
+    return name_of(node, "limit")
 
 
 def _plain_map(m: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -80,6 +81,7 @@ class Ansible:
         Raises:
             Refused: Limits.read_only is True. Nothing runs.
             InvalidValue: a value in vars is not JSON-shaped.
+            TypeError: limit is not a Node, a str or None.
             NotFound: the play does not exist.
             AnsibleError: ansible-playbook is not found or cannot start, or the play fails (an exit code
                 that is not 0). The message has the last 20 lines of the output."""

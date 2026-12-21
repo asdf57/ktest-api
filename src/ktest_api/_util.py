@@ -39,11 +39,15 @@ def seconds(value: Duration) -> float:
     return sum(float(n) * _UNIT_SECONDS[u] for n, u in parts)
 
 
-def name_of(node: "Node | str") -> str:
-    """Returns the name of a node: the str as it is, or node.name. Raises nothing."""
+def name_of(node: "Node | str", what: str = "the node") -> str:
+    """Returns the name of a node: the str as it is, or node.name. `what` names the value in the message.
+    Raises TypeError if the value is not a str and has no str attribute "name"."""
     if isinstance(node, str):
         return node
-    return node.name
+    name = getattr(node, "name", None)
+    if not isinstance(name, str):
+        raise TypeError(f"{what} must be a Node or a str, not {type(node).__name__}")
+    return name
 
 
 def setting(value: str | None, env: str) -> str | None:

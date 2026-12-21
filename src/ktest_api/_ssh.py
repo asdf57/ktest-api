@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from . import _values
 from ._inventory import Node
 from ._proc import Deadline, run_command
-from .errors import CommandFailed, InvalidValue, JSONError, Unreachable, WaitTimeout
+from .errors import CommandFailed, JSONError, Unreachable, WaitTimeout
 from .limits import at_most
 from .result import Result as CommandResult
 from .result import WaitResult
@@ -115,15 +115,14 @@ class Client:
         signal stopped the ssh client. Raises Unreachable if ssh does not reach the node, if the ssh
         program cannot start, or if the exit code is 255: ssh gives 255 for its own failure, and a
         remote command with the exit code 255 looks the same. Raises InvalidValue if cmd has a NUL
-        character or a lone surrogate: no program can get it. Nothing runs then. Raises WaitTimeout if
+        character or a lone surrogate: no program can get it. Raises TypeError if a part of cmd is not a
+        str. Nothing runs then. Raises WaitTimeout if
         the deadline ends before the command: the command is killed. Raises WaitTimeout also if the node
         ended the command: the exit code is 124, 137 or 255 and the command ran for the full time. Each
         node command comes here,
         so this is the one cap of Limits.max_seconds for the nodes."""
         for part in [cmd] if isinstance(cmd, str) else cmd:
-            if "\x00" in part:
-                raise InvalidValue(f"{n.name}: the command has a NUL character")
-            _values.no_surrogate(part, f"{n.name}: the command")
+            _values.plain_text(part, f"{n.name}: the command")
         end = node_end(deadline, self.max_seconds, end_on_node)
         if end is not None:
             deadline = Deadline(end + NODE_GRACE)

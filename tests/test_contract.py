@@ -1409,6 +1409,8 @@ def test_raises_names_only_ktest_errors() -> None:
     wrong = []
     for name, fn, _ in public_functions():
         for found in re.findall(r"^\s{4}([A-Z]\w+):", raises_section(fn), re.MULTILINE):
+            if found == "TypeError":
+                continue  # a wrong type raises TypeError (docs/errors.md)
             cls = getattr(ktest_api, found, None)
             if not (inspect.isclass(cls) and issubclass(cls, Error)):
                 wrong.append(f"{name}: {found}")

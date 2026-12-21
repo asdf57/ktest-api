@@ -57,7 +57,8 @@ class Wait:
 
         Raises:
             WaitTimeout: the time runs out (check=True).
-            InvalidValue: `timeout` is not a duration, or the node name has a wrong form."""
+            InvalidValue: `timeout` is not a duration, or the node name has a wrong form.
+            TypeError: the node is not a Node or a str."""
         name, limit = name_of(node), seconds(timeout)
         start = reported = time.monotonic()
         while True:
@@ -79,7 +80,7 @@ class Wait:
                 result = WaitResult(False, time.monotonic() - start, last)
                 break
             time.sleep(2)
-        return self._finish(f"{name_of(node)} Ready", result, check)
+        return self._finish(f"{name} Ready", result, check)
 
     def pods_settled(
         self,
@@ -100,7 +101,8 @@ class Wait:
 
         Raises:
             WaitTimeout: the time runs out (check=True).
-            InvalidValue: `timeout` or `interval` is not a duration, or the namespace has a wrong form."""
+            InvalidValue: `timeout` or `interval` is not a duration, or the namespace has a wrong form.
+            TypeError: the node is not a Node or a str."""
         name, limit, step = name_of(node), seconds(timeout), seconds(interval)
         start = reported = time.monotonic()
         while True:
@@ -137,7 +139,7 @@ class Wait:
                 result = WaitResult(False, time.monotonic() - start, state)
                 break
             time.sleep(step)
-        return self._finish(f"pods settled on {name_of(node)}", result, check)
+        return self._finish(f"pods settled on {name}", result, check)
 
     def new_boot(
         self,
@@ -156,13 +158,15 @@ class Wait:
 
         Raises:
             WaitTimeout: the time runs out.
-            InvalidValue: `timeout` or `interval` is not a duration, or the node name has a wrong form."""
+            InvalidValue: `timeout` or `interval` is not a duration, or the node name has a wrong form.
+            TypeError: the node is not a Node or a str."""
+        name = name_of(node)
         return (
             self.until(
-                lambda: self._boot_changed(node, old_boot_id),
+                lambda: self._boot_changed(name, old_boot_id),
                 timeout=timeout,
                 interval=interval,
-                what=f"{name_of(node)} new boot in the API",
+                what=f"{name} new boot in the API",
                 stopping=stopping,
             )
             is not None

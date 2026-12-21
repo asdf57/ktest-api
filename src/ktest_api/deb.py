@@ -161,13 +161,14 @@ class Package:
             directory, a link to a path that does not exist, or more than 16 links in a row.
 
         Raises:
+            TypeError: the path is not a str. Nothing is read.
             NotFound: the file or the URL of the package does not exist. The package is the object of the
                 call, so this is NotFound also for a question.
             DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
                 correct, or the data is not a .deb file.
             Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time."""
-        path = _path(path)
+        path = _path(_values.text(path, "the path"))
         for _ in range(16):
             member = self._files.get(path)
             if member is None:
@@ -189,6 +190,8 @@ class Package:
         """Write a file of the package to dest, with the mode of the file.
 
         Raises:
+            InvalidValue: dest has a NUL or a lone surrogate. Nothing is read or written.
+            TypeError: the path or dest is not a str. Nothing is read or written.
             NotFound: the file or the URL of the package does not exist, or the package has no regular
                 file at the path (as file() gives None).
             DebError: the package cannot be read: the server refuses the URL (.code), the sha256 is not
@@ -196,6 +199,8 @@ class Package:
             Unreachable: the server does not answer, or the connection breaks.
             WaitTimeout: the server does not answer in time.
             Error: dest cannot be written."""
+        _values.text(path, "the path")
+        _values.plain_text(dest, "dest")
         data = self.file(path)
         if data is None:
             raise NotFound(f"{self.source}: the package has no file {path}")
@@ -617,10 +622,12 @@ class Dpkg:
             the file. A diversion line does not count.
 
         Raises:
+            InvalidValue: the path has a NUL or a lone surrogate. Nothing runs then.
+            TypeError: the path is not a str. Nothing runs then.
             CommandFailed: dpkg-query exits with a code other than 0 and 1 ("no package").
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        cmd = ["dpkg-query", "-S", "--", path]
+        cmd = ["dpkg-query", "-S", "--", _values.plain_text(path, "the path")]
         res = self._node.run(cmd, check=False)
         if res.rc not in (0, 1):
             raise CommandFailed(self._node.name, shlex.join(cmd), res)

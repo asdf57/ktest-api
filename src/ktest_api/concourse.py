@@ -31,13 +31,14 @@ from typing import Any
 
 import httpx
 
-from ktest_api import ConcourseError, InvalidValue, Items, JSONError, _http
+from ktest_api import ConcourseError, InvalidValue, Items, JSONError, _http, _values
 from ktest_api._json import field_int
 from ktest_api._util import raw_data
 
 # The client ID and secret of fly. Concourse accepts them for the password grant. They are public.
 _FLY_CLIENT = ("fly", "Zmx5")
 _SCOPE = "openid profile email federated:id groups"
+MAX_NAME = 1024  # the most characters of a pipeline or a job name: a longer name makes a URL that httpx refuses
 
 
 @dataclass(frozen=True)
@@ -106,14 +107,17 @@ class Concourse:
             at least limit builds), else False.
 
         Raises:
-            InvalidValue: limit is less than 1. Nothing is sent.
+            InvalidValue: limit is less than 1, or the pipeline or the job name is empty, ".", "..", longer than
+                MAX_NAME, or has a NUL or a lone surrogate. Nothing is sent.
+            TypeError: the pipeline or the job is not a str. Nothing is sent.
             ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code).
             JSONError: an answer is not JSON, the list has a wrong form, or the login answer has no token.
             Unreachable: Concourse does not answer.
             WaitTimeout: Concourse does not answer in time."""
         if limit is not None and limit < 1:
             raise InvalidValue(f"builds: limit must be 1 or more, not {limit}")
-        team, pipeline, job = (urllib.parse.quote(p, safe="") for p in (self.team, pipeline, job))
+        pipeline, job = _segment(pipeline, "pipeline"), _segment(job, "job")
+        team = urllib.parse.quote(self.team, safe="")
         path = f"/api/v1/teams/{team}/pipelines/{pipeline}/jobs/{job}/builds"
         res = self._get(path + (f"?limit={limit}" if limit is not None else ""))
         if res is None:
@@ -134,6 +138,9 @@ class Concourse:
             for its events). A build with no log lines gives "".
 
         Raises:
+            InvalidValue: the pipeline or the job name is empty, ".", "..", longer than
+                MAX_NAME, or has a NUL or a lone surrogate. Nothing is sent.
+            TypeError: the pipeline or the job is not a str. Nothing is sent.
             ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code).
             JSONError: an answer is not JSON, or has no build id or token.
             Unreachable: Concourse does not answer, or the connection breaks.
@@ -160,7 +167,9 @@ class Concourse:
             its events). The call reads the build and opens the stream before it returns.
 
         Raises:
-            InvalidValue: max_bytes is less than 1. Nothing is sent.
+            InvalidValue: max_bytes is less than 1, or the pipeline or the job name is empty, ".", "..", longer than
+                MAX_NAME, or has a NUL or a lone surrogate. Nothing is sent.
+            TypeError: the pipeline or the job is not a str. Nothing is sent.
             ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code).
             JSONError: an answer is not JSON, or has no build id or token. Also during the loop.
             Unreachable: Concourse does not answer. Also during the loop, if the connection breaks.
@@ -181,7 +190,9 @@ class Concourse:
             for the build or for its events).
 
         Raises:
-            InvalidValue: tail is less than 1. Nothing is sent.
+            InvalidValue: tail is less than 1, or the pipeline or the job name is empty, ".", "..", longer than
+                MAX_NAME, or has a NUL or a lone surrogate. Nothing is sent.
+            TypeError: the pipeline or the job is not a str. Nothing is sent.
             ConcourseError: Concourse refuses the login or the call with a code other than 404 (.code).
             JSONError: an answer is not JSON, or has no build id or token.
             Unreachable: Concourse does not answer, or the connection breaks.
@@ -198,11 +209,13 @@ class Concourse:
 
     def _events(self, pipeline: str, job: str, build: int, attempt: int) -> httpx.Response | None:
         """Returns the open event stream of a build, or None if Concourse answers 404 for the build or for
-        its events. Raises ConcourseError if Concourse refuses the login or a call (not 404); JSONError if
-        an answer is not JSON or has no build id or token; Unreachable if Concourse does not answer or the
-        connection breaks; WaitTimeout if an answer does not come in time."""
+        its events. Raises InvalidValue or TypeError as _segment() does, before a request. Raises
+        ConcourseError if Concourse refuses the login or a call (not 404); JSONError if an answer is not JSON
+        or has no build id or token; Unreachable if Concourse does not answer or the connection breaks;
+        WaitTimeout if an answer does not come in time."""
+        pipeline, job = _segment(pipeline, "pipeline"), _segment(job, "job")
         name = str(build) if attempt == 0 else f"{build}.{attempt}"
-        team, pipeline, job, name = (urllib.parse.quote(p, safe="") for p in (self.team, pipeline, job, name))
+        team, name = (urllib.parse.quote(p, safe="") for p in (self.team, name))
         path = f"/api/v1/teams/{team}/pipelines/{pipeline}/jobs/{job}/builds/{name}"
         res = self._get(path)
         if res is None:
@@ -323,6 +336,20 @@ class LogLines:
 
 
 __all__ = ["Build", "Concourse", "LogLines"]
+
+
+def _segment(name: str, what: str) -> str:
+    """Returns a pipeline or a job name as one segment of a request path: quote() encodes each "/". `what`
+    names the value in the message.
+
+    Raises:
+        InvalidValue: the name is empty, ".", "..", longer than MAX_NAME, or has a NUL or a lone surrogate.
+            quote() keeps "." and "..", and these change the request path.
+        TypeError: the name is not a str."""
+    _values.plain_text(name, f"the {what}")
+    if name in ("", ".", "..") or len(name) > MAX_NAME:
+        raise InvalidValue(f"{name[:100]!r} is not a {what} name: give 1 to {MAX_NAME} characters, not '.' or '..'")
+    return urllib.parse.quote(name, safe="")
 
 
 def _json(text: str, what: str) -> Any:

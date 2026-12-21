@@ -813,13 +813,14 @@ class NetNS:
 
     def probe(self, destination: "NetNS | Target | str") -> "Probe":
         """Start building a probe from this namespace. Its run() sends it. The destination is a namespace (its
-        first IPv4 address), a Target (other.at(ifname)) or an address. Nothing runs yet.
+        first IPv4 address), a Target (other.at(ifname)) or an IP address. Nothing runs yet.
 
         Returns:
             The Probe. Nothing is sent yet.
 
         Raises:
-            Nothing."""
+            InvalidValue: the destination is a str that is not an IP address.
+            TypeError: the destination is not a NetNS, a Target or a str."""
         return Probe(self, _target(destination))
 
     def dns(self, name: str, type: _values.DnsType = "A", server: str | None = None, raw: bool = False) -> "DnsAnswer":
@@ -879,6 +880,8 @@ class NetNS:
             find device" (a text match).
 
         Raises:
+            InvalidValue: ifname is not an interface name. Nothing runs then.
+            TypeError: ifname is not a str. Nothing runs then.
             NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
                 deleted), or crictl inspectp gives no pid for the sandbox.
             CommandFailed: tc fails for another cause (also tc filter show for a device that is deleted
@@ -886,7 +889,7 @@ class NetNS:
             JSONError: the output of tc is not JSON, or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        argv = ["tc", "-j", "-s", "-d", "qdisc", "show", "dev", ifname]
+        argv = ["tc", "-j", "-s", "-d", "qdisc", "show", "dev", _values.ifname(ifname)]
         qdiscs = self.run(argv, timeout=30, check=False)
         if not qdiscs.ok and "Cannot find device" in qdiscs.stderr:
             return None
@@ -1095,13 +1098,16 @@ class Target:
 
 
 def _target(destination: "NetNS | Target | str") -> Target:
-    """Returns the destination as a Target: a Target as it is, a str as an address, a NetNS with no
-    address yet. Raises nothing."""
+    """Returns the destination as a Target: a Target as it is, a str as an IP address, a NetNS with no
+    address yet. Raises InvalidValue if a str is not an IP address, and TypeError if the destination is not
+    a NetNS, a Target or a str."""
     if isinstance(destination, Target):
         return destination
-    if isinstance(destination, str):
-        return Target(None, destination)
-    return Target(destination, "")
+    if isinstance(destination, NetNS):
+        return Target(destination, "")
+    if not isinstance(destination, str):
+        raise TypeError(f"the destination must be a NetNS, a Target or a str, not {type(destination).__name__}")
+    return Target(None, _values.ip_address(destination))
 
 
 def _resolved(target: Target) -> Target:
@@ -1133,8 +1139,9 @@ class Probe:
             The same Probe.
 
         Raises:
-            Nothing."""
-        self._via = ifname
+            InvalidValue: ifname is not an interface name.
+            TypeError: ifname is not a str."""
+        self._via = _values.ifname(ifname)
         return self
 
     def count(self, n: int) -> "Probe":
