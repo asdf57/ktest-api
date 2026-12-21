@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from . import _values
 from ._json import dig, items
-from ._util import Duration, raw_data
+from ._util import Duration, path_not_there, raw_data
 from .errors import CommandFailed, JSONError, NotFound
 
 if TYPE_CHECKING:
@@ -32,10 +32,6 @@ MLX_DRIVERS = ("mlx5_core", "mlx4_core")
 
 # The links and files that read_devices looks for under each sysfs device path.
 DEVICE_PARTS = ("", "/subsystem", "/driver", "/physfn", "/sriov_totalvfs")
-
-# The find errors of a sysfs path that is not there. "Not a directory": a path under a regular file, for
-# example /sys/class/net/bonding_masters/device (the bonding driver makes the file bonding_masters).
-NOT_THERE = ("No such file", "Not a directory")
 
 
 @dataclass(frozen=True)
@@ -161,7 +157,7 @@ class Device:
 
         Returns:
             The interface names. The list is empty if the device has no interface: the stderr of ls has
-            "No such file" (a text match) and the device exists.
+            "No such file" or "Not a directory" (a text match) and the device exists.
 
         Raises:
             NotFound: the device does not exist any more: its sysfs path is not there.
@@ -173,7 +169,7 @@ class Device:
         res = self.node.run(argv, check=False)
         if res.ok:
             return res.lines()
-        if "No such file" in res.stderr:
+        if path_not_there(res.rc, res.stderr):
             raise_if_gone(self.node, self._path(), f"the device {self.address}")
             return []
         raise CommandFailed(self.node.name, shlex.join(argv), res)
@@ -284,20 +280,26 @@ class Device:
         Returns:
             The DevlinkInfo, or None if the device is not on the PCI bus (nothing runs), or if its driver
             has no devlink instance for it. If devlink shows no info for the device, the fields are empty.
+            The fields are also empty if the driver cannot give the info: devlink fails and its stderr has
+            "not supported" (a text match, case ignored), for example mlx4_core or a kernel before 6.2.
 
         Raises:
             NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
-            CommandFailed: devlink fails or is not installed, or `stat` fails.
+            CommandFailed: devlink fails for another cause or is not installed, or `stat` fails.
             JSONError: the output of devlink has an unexpected form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         handle = self._devlink_handle()
         if handle is None:
             return None
-        res = run_on_device(
-            self.node, ["devlink", "-j", "dev", "info", handle], self._path(), f"the device {self.address}"
-        )
+        argv = ["devlink", "-j", "dev", "info", handle]
+        res = self.node.run(argv, check=False)
+        if not res.ok and "not supported" in res.stderr.lower():
+            return parse_devlink_info({}, raw)
+        if not res.ok:
+            raise_if_gone(self.node, self._path(), f"the device {self.address}")
+            raise CommandFailed(self.node.name, shlex.join(argv), res)
         info = dig(res.json(), "info", handle, default={})
         if not isinstance(info, dict):
             raise JSONError(f"{self.node.name}: devlink dev info: unexpected output for {handle}")
@@ -386,8 +388,10 @@ class Mlx:
         example {"SRIOV_EN": MlxParam("False(0)", "True(1)", "True(1)")}. The query of all settings takes
         about 4 seconds for each card. names reads only these settings. A name can select one item of an
         array ("ESWITCH_HAIRPIN_DESCRIPTORS[1]") or a range of items ("ESWITCH_HAIRPIN_DESCRIPTORS[0..2]").
-        mlxconfig stops at the first name that the card does not have ("Failed to find Param"). Then the
-        method runs mlxconfig again without that name.
+        mlxconfig stops at the first name that the card does not have ("Failed to find Param / TLV with
+        name 'X'", or "Failed to find Param / index out of range: X[1]" for an item of an array). Then the
+        method runs mlxconfig again without that name. For a range, mlxconfig names one item of it
+        ("X[0]" for "X[0..2]"): the method then leaves out the range.
 
         Returns:
             The settings by name (each item of a range by its own name). A name that the card does not have
@@ -410,13 +414,27 @@ class Mlx:
             if res.ok:
                 return parse_mlxconfig(res.stdout)
             unknown = _UNKNOWN_SETTING.search(res.stdout + res.stderr)
-            if wanted is None or unknown is None or unknown.group(1) not in wanted:
+            dropped = _unknown_names(wanted, unknown.group(1) or unknown.group(2)) if wanted and unknown else []
+            if wanted is None or not dropped:
                 raise_if_gone(self.node, pci_path(address), f"the card {address}")
                 raise CommandFailed(self.node.name, shlex.join(argv), res)
-            wanted.remove(unknown.group(1))
+            wanted = [w for w in wanted if w not in dropped]
 
 
-_UNKNOWN_SETTING = re.compile(r"Failed to find Param / TLV with name '([^']*)'")  # an mlxconfig error
+# The mlxconfig errors for a name that the card does not have: a setting, or an item of an array.
+_UNKNOWN_SETTING = re.compile(r"Failed to find Param / (?:TLV with name '([^']*)'|index out of range: (\S+))")
+
+
+def _unknown_names(wanted: list[str], name: str) -> list[str]:
+    """The names of a query that mlxconfig refuses with the error about `name`: the name itself, else each
+    range of wanted with the same base name (before "["), because mlxconfig names one item of a range.
+
+    Returns:
+        The names to leave out. The list is empty if no name of wanted fits. Raises nothing."""
+    if name in wanted:
+        return [name]
+    base = name.partition("[")[0]
+    return [w for w in wanted if ".." in w and w.partition("[")[0] == base]
 
 
 def pci_path(address: str) -> str:
@@ -500,7 +518,7 @@ def read_devices(node: "Node", paths: list[str]) -> list[Device]:
         return []
     argv = ["find", *[p + part for p in paths for part in DEVICE_PARTS], "-maxdepth", "0", "-printf", "%p\t%l\n"]
     links = node.run(argv, check=False)
-    missing_only = all(any(m in line for m in NOT_THERE) for line in links.stderr.splitlines())
+    missing_only = all(path_not_there(links.rc, line) for line in links.stderr.splitlines())
     if links.rc not in (0, 1) or not missing_only:
         raise CommandFailed(node.name, f"find <{len(argv) - 4} sysfs paths> -maxdepth 0", links)
     found = [p for p in paths if f"{p}\t" in links.stdout]

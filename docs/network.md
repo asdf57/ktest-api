@@ -19,9 +19,9 @@ eth = node.netns.interface("enp59s0f0")   # None if there is no such interface
 eth.name, eth.kind, eth.mtu, eth.up       # "enp59s0f0", "" (a plain device), 1500, True
 eth.addresses, eth.mac                    # ["10.1.1.243", "fe80::..."], "e8:ff:1e:d4:03:fa"
 eth.driver()                              # DriverInfo(driver="mlx5_core", version=..., firmware="16.35.2000 (...)", bus="0000:3b:00.0"); None for lo
-eth.link()                                # LinkInfo(speed_mbps=25000, duplex="full", autoneg=True, up=True)
+eth.link()                                # LinkInfo(speed_mbps=25000, duplex="full", autoneg=True, up=True); None for pimreg
 eth.features().get("tcp-segmentation-offload")  # Feature(on=True, fixed=False)      (ethtool -k)
-eth.rings(), eth.channels()               # {"rx": Limit(current=1024, max=8192), ...}  (ethtool -g, -l)
+eth.rings(), eth.channels()               # {"rx": Limit(current=1024, max=8192), ...}  (ethtool -g, -l); None if no number
 eth.coalesce(), eth.pause()               # ethtool -c, -a
 eth.stats()                               # InterfaceStats: the counters of the kernel and of the driver
 eth.module()                              # the transceiver data (ethtool -m, under sudo)

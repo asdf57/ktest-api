@@ -79,8 +79,8 @@ def _expect(name: str, ok: object, node: str | None, evidence: Any) -> Expectati
 class DriverInfo:
     driver: str
     version: str
-    firmware: str  # "" if the driver reports none
-    bus: str  # the device address, for example "0000:3b:00.0"; "" for a virtual interface
+    firmware: str  # "" if the driver reports none (ethtool shows "N/A")
+    bus: str  # the bus-info of ethtool: a device address ("0000:3b:00.0"), "tun", or "" if none ("N/A")
     raw: dict[str, str] | None = field(
         default=None, compare=False, repr=False
     )  # all the "key: value" lines of ethtool -i
@@ -176,7 +176,8 @@ class Interface:
 
         Returns:
             The DriverInfo, or None if the interface has no driver information: the stderr of ethtool
-            has "not supported" (a text match, case ignored), for example for lo.
+            has "not supported" (a text match, case ignored), for example for lo. ethtool shows "N/A"
+            for no firmware or no bus (a bridge): the field is then "".
 
         Raises:
             NotFound: the interface does not exist any more (ethtool says "No such device"), or the
@@ -193,27 +194,35 @@ class Interface:
         return DriverInfo(
             fields.get("driver", ""),
             fields.get("version", ""),
-            fields.get("firmware-version", ""),
-            fields.get("bus-info", ""),
+            _known(fields.get("firmware-version", "")),
+            _known(fields.get("bus-info", "")),
             raw=raw_data(raw, fields),
         )
 
-    def link(self, raw: bool = False) -> LinkInfo:
+    def link(self, raw: bool = False) -> LinkInfo | None:
         """The link state (ethtool).
         raw=True: .raw holds what the source sent. Else .raw is None.
 
         Returns:
-            The LinkInfo. A field is None if ethtool does not report it.
+            The LinkInfo, or None if the interface has no link data: ethtool fails and prints "No data
+            available" (a text match, on stdout or stderr), for example for pimreg. A field is None if ethtool does
+            not report it.
 
         Raises:
             NotFound: the interface does not exist any more (ethtool says "No such device"), or the
                 namespace is of a pod that has no ready sandbox now.
             InvalidValue: the interface name has a wrong form. Nothing runs.
-            CommandFailed: ethtool fails for another cause, or (in a pod) crictl fails.
+            CommandFailed: ethtool fails for a cause other than "No data available", or (in a pod) crictl
+                fails.
             JSONError: (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        fields = colon_pairs(self._ethtool())
+        cmd, res = self._ethtool_run()
+        if not res.ok and "No data available" in res.stdout + res.stderr:
+            return None
+        if not res.ok:
+            raise CommandFailed(self.netns.node.name, cmd, res)
+        fields = colon_pairs(res.stdout)
         speed = re.match(r"(\d+)Mb/s", fields.get("Speed", ""))
         duplex = fields.get("Duplex", "").split(" ")[0].lower()
         autoneg = fields.get("Auto-negotiation")
@@ -257,7 +266,8 @@ class Interface:
 
         Returns:
             The ring sizes, or None if the driver does not support the question: the stderr of ethtool
-            has "not supported" (a text match, case ignored). An interface that is gone raises NotFound.
+            has "not supported" (a text match, case ignored), or ethtool shows no value that is a number
+            (each value is "n/a", for example for mt7921e). An interface that is gone raises NotFound.
 
         Raises:
             NotFound: the interface does not exist any more (ethtool says "No such device"), or the
@@ -269,7 +279,7 @@ class Interface:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-g")
-        return None if out is None else _limits(out, raw)
+        return None if out is None else _limits(out, raw) or None
 
     def channels(self, raw: bool = False) -> dict[str, Limit] | None:
         """The queue counts (ethtool -l), for example {"combined": Limit(current=8, max=63)}.
@@ -277,7 +287,8 @@ class Interface:
 
         Returns:
             The queue counts, or None if the driver does not support the question: the stderr of ethtool
-            has "not supported" (a text match, case ignored). An interface that is gone raises NotFound.
+            has "not supported" (a text match, case ignored), or ethtool shows no value that is a number
+            (each value is "n/a", for example for mt7921e). An interface that is gone raises NotFound.
 
         Raises:
             NotFound: the interface does not exist any more (ethtool says "No such device"), or the
@@ -289,7 +300,7 @@ class Interface:
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         out = self._ethtool_optional("-l")
-        return None if out is None else _limits(out, raw)
+        return None if out is None else _limits(out, raw) or None
 
     def coalesce(self) -> dict[str, str] | None:
         """The interrupt coalescing settings (ethtool -c), for example {"rx-usecs": "8", "adaptive-rx": "on",
@@ -453,6 +464,12 @@ def _kernel_counters(link: dict[str, Any], what: str) -> dict[str, int]:
         for direction in ("rx", "tx")
         for name, value in field_dict(stats, what, direction).items()
     }
+
+
+def _known(value: str) -> str:
+    """Returns the value of an ethtool field, or "" for "N/A" (ethtool shows it for no value). Raises
+    nothing."""
+    return "" if value == "N/A" else value
 
 
 def _limits(text: str, raw: bool = False) -> dict[str, Limit]:

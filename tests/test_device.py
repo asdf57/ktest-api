@@ -175,6 +175,7 @@ class NicTest(SDKTestCase):
         assert driver is not None
         self.assertEqual((driver.driver, driver.bus), ("mlx5_core", "0000:3b:00.0"))
         link = eth.link()
+        assert link is not None
         self.assertEqual((link.speed_mbps, link.duplex, link.autoneg, link.up), (25000, "full", True, True))
         features = eth.features()
         self.assertTrue(features["tcp-segmentation-offload"].on)
@@ -202,6 +203,36 @@ class NicTest(SDKTestCase):
         )
         self.assertIsNone(eth.channels())  # not supported
         self.assertIsNone(eth.module())  # no module
+
+    def test_link_of_an_interface_with_no_link_data_is_none(self) -> None:
+        # pimreg: ethtool exits 75 and prints "No data available" on stdout (ethtool 6.19).
+        self.exec.table["ethtool enp59s0f0"] = Result(75, "No data available\n", "", 0.0)
+        eth = self.node.netns.interface("enp59s0f0")
+        assert eth is not None
+        self.assertIsNone(eth.link())
+
+    def test_driver_n_a_is_empty(self) -> None:
+        # A bridge: ethtool -i shows "N/A" for the firmware and the bus.
+        bridge = "driver: bridge\nversion: 2.3\nfirmware-version: N/A\nexpansion-rom-version: \nbus-info: N/A\n"
+        self.exec.table["ethtool -i "] = ok(bridge)
+        eth = self.node.netns.interface("enp59s0f0")
+        assert eth is not None
+        driver = eth.driver()
+        assert driver is not None
+        self.assertEqual((driver.driver, driver.firmware, driver.bus), ("bridge", "", ""))
+
+    def test_rings_with_no_number_are_none(self) -> None:
+        # mt7921e: ethtool -g exits 0, and each value is "n/a".
+        no_numbers = (
+            "Ring parameters for wlp6s0:\nPre-set maximums:\nRX:\t\tn/a\nTX:\t\tn/a\n"
+            "Current hardware settings:\nRX:\t\tn/a\nTX:\t\tn/a\nTX Push:\toff\n"
+        )
+        self.exec.table["ethtool -g "] = ok(no_numbers)
+        self.exec.table["ethtool -l "] = ok(no_numbers.replace("Ring", "Channel"))
+        eth = self.node.netns.interface("enp59s0f0")
+        assert eth is not None
+        self.assertIsNone(eth.rings())
+        self.assertIsNone(eth.channels())
 
     def test_a_failure_raises(self) -> None:
         self.exec.table = {"ip -j -d addr": ok(IP_ADDR), "ethtool": Result(1, "", "Operation not permitted", 0.0)}
@@ -333,6 +364,25 @@ class NicTest(SDKTestCase):
         self.assertEqual(self.exec.commands[-1].split("query")[-1], " SRIOV_EN")
         self.assertEqual(mlx.config(["NOSUCH"]), {})
         self.assertTrue(self.exec.commands[-1].endswith("query NOSUCH"))  # no query of all settings
+
+    def test_mlxconfig_leaves_out_an_array_that_the_card_does_not_have(self) -> None:
+        # The output of mlxconfig 4.x on a ConnectX-5 for an item, and for a range, of an unknown array.
+        item = Result(3, "-E- Failed to find Param / index out of range: NOPE_X[1]\n", "", 0.0)
+        first = Result(3, "-E- Failed to find Param / index out of range: NOPE_X[0]\n", "", 0.0)
+        self.exec.table = {"query SRIOV_EN 'NOPE_X[1]'": item, "query SRIOV_EN 'NOPE_X[0..2]'": first}
+        self.exec.table["mlxconfig"] = ok(MLXCONFIG)
+        mlx = Mlx(self.node, "0000:3b:00.0")
+        self.assertIn("SRIOV_EN", mlx.config(["SRIOV_EN", "NOPE_X[1]"]))
+        self.assertEqual(self.exec.commands[-1].split("query")[-1], " SRIOV_EN")
+        self.assertIn("SRIOV_EN", mlx.config(["SRIOV_EN", "NOPE_X[0..2]"]))
+        self.assertEqual(self.exec.commands[-1].split("query")[-1], " SRIOV_EN")
+
+    def test_devlink_info_that_the_driver_does_not_support_has_empty_fields(self) -> None:
+        # mlx4_core, or a kernel before 6.2: the driver has a devlink instance but no info_get.
+        self.exec.table["devlink -j dev info"] = Result(1, "", "kernel answers: Operation not supported\n", 0.0)
+        info = self.node.devices()[0].devlink_info()
+        assert info is not None
+        self.assertEqual((info.driver, info.serial_number, info.running), ("", "", {}))
 
     def test_a_device_that_is_gone_raises_not_found(self) -> None:
         no_file = Result(1, "", "No such file or directory", 0.0)
