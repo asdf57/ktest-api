@@ -69,7 +69,7 @@ def write_release(directory: pathlib.Path, paths: list[str], name: str = "InRele
 
 class _Quiet(http.server.SimpleHTTPRequestHandler):
     @override
-    def log_message(self, format: str, *args: object) -> None:  # pylint: disable=redefined-builtin
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
 

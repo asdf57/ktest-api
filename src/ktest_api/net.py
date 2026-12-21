@@ -957,8 +957,8 @@ def _watch(result: "ProbeResult", failures: list[Exception]) -> None:
     """Run result._watch_arrivals() in the thread of Probe.run(). Keep its exception in failures: Probe.run()
     raises it after the join. Raises nothing."""
     try:
-        result._watch_arrivals()  # pylint: disable=protected-access  # one unit with ProbeResult
-    except Exception as e:  # pylint: disable=broad-exception-caught  # Probe.run() raises it again
+        result._watch_arrivals()  # noqa: SLF001  # one unit with ProbeResult
+    except Exception as e:  # noqa: BLE001  # Probe.run() raises it again
         failures.append(e)
 
 
@@ -989,7 +989,7 @@ class Arrival:
 
 
 @dataclass
-class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
+class ProbeResult:
     """What a probe saw: replies and round trips at the source, the route it took out, and (when the target
     is a namespace) the interfaces the echo requests arrived on at the far end."""
 
@@ -1015,11 +1015,12 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
             return
         # The ping sends one packet each 0.2 s and waits REPLY_WAIT for the last reply. An interface that
         # sees no packet listens until the end, so this time sets the duration of the probe.
-        listen = REPLY_WAIT + 1 + math.ceil(self.probe._count * 0.2)
+        count = self.probe._count  # noqa: SLF001  # one unit with Probe
+        listen = REPLY_WAIT + 1 + math.ceil(count * 0.2)
         # One tcpdump on each interface that is up. Thus each line has its interface with each version
         # of tcpdump (only tcpdump 4.99 and later writes the interface with -i any).
         packets = f"icmp[icmptype] = icmp-echo and dst host {target.address}"
-        argv = ["sh", "-c", TCPDUMP_EACH, "sh", str(listen), str(self.probe._count), packets]
+        argv = ["sh", "-c", TCPDUMP_EACH, "sh", str(listen), str(count), packets]
         out = target.netns.run(argv, timeout=listen + 30, check=False, sudo=True)
         if not out.ok:
             self.errors.append(f"tcpdump on {target.netns.node.name}: {_why(out)}")
@@ -1157,7 +1158,7 @@ class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
         """Returns a new ProbeResult with the counts of a ping of `size` bytes with Don't Fragment set.
         Raises each error of Probe._ping."""
         again = ProbeResult(self.probe)
-        again.output = self.probe._ping(size)  # pylint: disable=protected-access
+        again.output = self.probe._ping(size)  # noqa: SLF001  # one unit with Probe
         again.sent, again.received, again.rtt_avg, again.rtt_max = _parse_ping(again.output)
         return again
 

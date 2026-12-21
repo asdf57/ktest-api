@@ -16,8 +16,7 @@ SETTINGS = ("KTEST_INVENTORY", "KTEST_SSH_KEY", "KTEST_KUBECONFIG", "KUBECONFIG"
 
 def identity(nodes: Nodes) -> str:
     """The key file that ssh gets with -i ("" for none)."""
-    # pylint: disable-next=protected-access
-    return nodes._ssh.identity
+    return nodes._ssh.identity  # noqa: SLF001  # the test reads the SSH settings
 
 
 class SettingsTest(unittest.TestCase):

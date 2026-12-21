@@ -120,7 +120,7 @@ class TestInterface(unittest.TestCase):
 
 def capture(result: Result) -> ProbeResult:
     probe = ProbeResult(Probe(_pod(), Target(_netns("w2", result), "10.244.2.7")))
-    probe._watch_arrivals()  # pylint: disable=protected-access
+    probe._watch_arrivals()  # noqa: SLF001  # the unit under test
     return probe
 
 

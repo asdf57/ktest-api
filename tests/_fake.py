@@ -2,7 +2,7 @@
 runner of a Platform send their calls to plain Python functions. Each call has a name (for example
 "exec" or "k8s_get") and keyword parameters."""
 
-# pylint: disable=protected-access  # the fake platform sets the clients of the objects
+# ruff: noqa: SLF001  # the fake platform sets the clients of the objects
 
 import threading
 import unittest

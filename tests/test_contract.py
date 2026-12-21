@@ -209,10 +209,10 @@ class Answers(http.server.BaseHTTPRequestHandler):
     JSON under /corrupt, an OSB entry under /found/nodes/, and a Release file and a Packages index under
     /repo."""
 
-    def do_GET(self) -> None:  # pylint: disable=invalid-name  # the name that http.server calls
+    def do_GET(self) -> None:
         self.answer()
 
-    def do_POST(self) -> None:  # pylint: disable=invalid-name
+    def do_POST(self) -> None:
         self.answer()
 
     def answer(self) -> None:
@@ -240,7 +240,7 @@ class Answers(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     @override
-    def log_message(self, format: str, *args: Any) -> None:  # pylint: disable=redefined-builtin
+    def log_message(self, format: str, *args: Any) -> None:
         pass
 
 

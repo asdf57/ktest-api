@@ -187,6 +187,6 @@ ktest-api follows these Python standards:
 ## Development
 
 ```sh
-make test    # ty, pylint, ruff format, and the unit tests with coverage
+make test    # ty, ruff check, pylint (the checks that ruff and ty do not have), ruff format, unit tests with coverage
 make fmt     # format with ruff format
 ```

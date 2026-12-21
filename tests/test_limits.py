@@ -318,7 +318,7 @@ class FileLimitsTest(unittest.TestCase):
 
     def test_the_read_always_runs_in_timeout(self) -> None:
         node = self.node(Limits())
-        with mock.patch.object(node._ssh, "run", wraps=node._ssh.run) as run:  # pylint: disable=protected-access
+        with mock.patch.object(node._ssh, "run", wraps=node._ssh.run) as run:  # noqa: SLF001  # the test counts the SSH calls
             node.file(f"{self.dir}/ok")
             node.file(f"{self.dir}/ok", max_bytes=3)
         sent = [c.args[2] for c in run.call_args_list]

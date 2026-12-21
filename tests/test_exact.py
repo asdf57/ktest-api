@@ -73,8 +73,7 @@ class ExactCommandTest(unittest.TestCase):
         self.assertEqual(chains["EMPTY"], [])
 
     def test_a_name_cannot_change_the_url(self) -> None:
-        # pylint: disable-next=protected-access
-        url = kube.Client._url(mock.Mock(), kube._Mapping("/api/v1", "pods", True), "a/../secrets", "b/c")
+        url = kube.Client._url(mock.Mock(), kube._Mapping("/api/v1", "pods", True), "a/../secrets", "b/c")  # noqa: SLF001
         self.assertEqual(url, "/api/v1/namespaces/a%2F..%2Fsecrets/pods/b%2Fc")
 
     def test_boots_with_and_without_a_header(self) -> None:

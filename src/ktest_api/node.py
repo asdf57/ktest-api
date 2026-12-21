@@ -44,7 +44,6 @@ from ._util import Duration, abs_path, name_of, raw_data, seconds, setting, utc_
 
 if TYPE_CHECKING:
     from .kubernetes import K8sNode
-    from .wait import Wait
 
 log = logging.getLogger("ktest_api")
 T = TypeVar("T")
@@ -178,11 +177,11 @@ def parse_cmdline(line: str, raw: bool = False) -> KernelCmdline:
 # The files and the lines that Node.facts() reads with one grep -H. Each line of grep starts with its
 # file. "^[0-9]" is the one line of /proc/uptime: no line of the other files starts with a digit.
 FACT_FILES = ("/etc/os-release", "/proc/meminfo", "/proc/stat", "/proc/uptime")
+FACT_LINES = ("-e", "^NAME=", "-e", "^VERSION_ID=", "-e", "^MemTotal:", "-e", "^btime ", "-e", "^[0-9]")
 # The seconds that Node.facts() waits for timedatectl timesync-status, and its exact command. The node stops
 # the command (timeout exits 124). Without it, D-Bus can wait 25 s for a start of systemd-timesyncd.
 TIMESYNC_SECONDS = 5
 TIMESYNC_STATUS = ["timeout", "-k", "1", str(TIMESYNC_SECONDS), "timedatectl", "timesync-status"]
-FACT_LINES = ("-e", "^NAME=", "-e", "^VERSION_ID=", "-e", "^MemTotal:", "-e", "^btime ", "-e", "^[0-9]")
 # The offset of the clock in the output of timedatectl timesync-status: "Offset: -14.453ms".
 _OFFSET = re.compile(r"^\s*Offset:\s*([+-]?[0-9.]+)(ns|us|µs|ms|s|min)\s*$", re.MULTILINE)
 _OFFSET_UNITS = {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1.0, "min": 60.0}

@@ -1,5 +1,5 @@
-# ktest-api: `make test` runs ty (types), pylint (lint), ruff format (format), and the unit tests with
-# coverage. pytest runs the tests in parallel (pytest-xdist): a test must not depend on another.
+# ktest-api: `make test` runs ty (types), ruff check and pylint (lint), ruff format (format), and the unit
+# tests with coverage. pytest runs the tests in parallel (pytest-xdist): a test must not depend on another.
 PYTHON := uv run --python 3.12 python
 TY := uv run --python 3.12 ty
 PY_SRC := src tests demos
@@ -16,8 +16,10 @@ test: typecheck lint
 typecheck:
 	$(TY) check
 
-# pylint, and ruff format in check mode. `make fmt` formats the code.
+# ruff check, pylint, and ruff format in check mode. pylint does only the checks that ruff and ty do not have
+# (pyproject.toml). `make fmt` formats the code.
 lint:
+	$(PYTHON) -m ruff check $(PY_SRC)
 	PYTHONPATH=$(PY_PATH) $(PYTHON) -m pylint $(PY_SRC)
 	$(PYTHON) -m ruff format --check $(PY_SRC)
 
