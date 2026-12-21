@@ -14,8 +14,8 @@ generators make one Case for each target and each attack:
 - "long-*": very long values.
 - "type-*": a value of a wrong type: a list, a dict, an int or None for a str, and the reverse for a list.
 
-A free-form target (the command of Node.run, the manifest of Kubernetes.apply, a patch body) gets only the
-"nul" and "surrogate" cases. ktest-api sends these as the caller gives them (AGENTS.md section 1a).
+A free-form target (the command of Node.run, the argv of a command) gets only the "nul" and "surrogate" cases.
+ktest-api sends these as the caller gives them (AGENTS.md section 1a).
 
 Each case has one of two safe outcomes. The runner tells which (outcome()):
 - The call raises InvalidValue or Refused (TypeError for a wrong type) before a command or a request.
@@ -517,15 +517,6 @@ TABLE: tuple[Target, ...] = (
     ),
     Target(Kubernetes, "cordon", "node", "w1", lambda e, v: e.platform.k8s.cordon(v)),
     Target(Kubernetes, "uncordon", "node", "w1", lambda e, v: e.platform.k8s.uncordon(v)),
-    Target(Kubernetes, "apply", "manifest", "web", lambda e, v: e.platform.k8s.apply(pod_manifest(v)), free_form=True),
-    Target(
-        Kubernetes,
-        "patch",
-        "patch",
-        "web",
-        lambda e, v: e.platform.k8s.patch("v1", "Pod", "p", label(v), "ns"),
-        free_form=True,
-    ),
     Target(Shields, "shields", "namespace", "ns", lambda e, v: e.shields.shields(v)),
     Target(Shields, "expect_all_protected", "namespace", "ns", lambda e, v: e.shields.expect_all_protected(v)),
     # Wait.
@@ -608,6 +599,10 @@ SKIPPED: dict[str, str] = {
     "ProbeResult": "judges data in memory: it sends nothing",
     "KernelCmdline": "reads data in memory: it sends nothing",
     "Limits": "the path check itself: the path targets with [limits] use it",
+    "Kubernetes.apply.manifest": "the manifest of the caller goes out as it is: the JSON encoding escapes a NUL and a "
+    "lone surrogate (owner decision)",
+    "Kubernetes.patch.patch": "the patch body of the caller goes out as it is: the JSON encoding escapes a NUL and a "
+    "lone surrogate (owner decision)",
 }
 
 # The known bugs: an fnmatch pattern of case IDs, and the reason. The runner expects each case that
@@ -733,20 +728,7 @@ BUGS: dict[str, str] = {
     "Node.pull.local:surrogate": "os.makedirs() raises UnicodeEncodeError, not Error",
     "*.extract.dest:nul": "open() raises ValueError, not Error",
     "*.extract.dest:surrogate": "open() raises UnicodeEncodeError, not Error",
-    # The free-form text of the caller: the brief expects InvalidValue for a NUL and a lone surrogate.
-    "Kubernetes.apply.manifest:*": "apply() sends a NUL or a lone surrogate as a JSON escape: no InvalidValue",
-    "Kubernetes.patch.patch:*": "patch() sends a NUL or a lone surrogate as a JSON escape: no InvalidValue",
 }
-
-
-def pod_manifest(name: str) -> dict[str, Any]:
-    """A Pod manifest with the name and a label with the name. Raises nothing."""
-    return {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "p", "namespace": "ns", "labels": label(name)}}
-
-
-def label(value: str) -> dict[str, Any]:
-    """A merge patch that sets the label "x" to the value. Raises nothing."""
-    return {"metadata": {"labels": {"x": value}}}
 
 
 # --- the generators ---
