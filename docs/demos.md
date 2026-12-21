@@ -54,6 +54,7 @@ These demos change nothing:
 | `mellanox.py` | each Mellanox device of each node: PCI, SR-IOV, devlink, firmware, mlxconfig, and the count of cards, PFs and VFs (`Nodes`; mlxconfig takes about 4 s for each card) |
 | `kernel_state.py` | the connection tracking table, the loaded modules and some sysctls of each node (`node.conntrack()`, `node.kernel_modules()`, `node.sysctl()`) |
 | `kernel_cmdline.py` | the kernel command line, its iommu parameters and the cgroup version of each node (`Nodes`) |
+| `log_lines.py` | the log lines of the last 10 minutes of the pods of a selector, with their times, from the API and from crictl (`k8s.log_lines()`, `node.cri.log_lines()`) |
 | `pod_detail.py` | the owner, the node selector and the tolerations of each pod, the containers that fail (`Pod.containers`), and the node selector of each Deployment |
 | `apt_history.py` | the apt runs of the last 30 days on each node, and the last change of one package (`node.dpkg.history()`) |
 | `packages.py` | the Kubernetes packages on each node against the newest in the repository |

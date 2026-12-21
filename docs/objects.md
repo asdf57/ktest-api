@@ -166,12 +166,15 @@ See [Installed packages on a node](packages.md).
 - It also works when the API server is down.
 
 Questions: `version()`, `sandboxes()`, `sandbox(pod)`, `containers(pod=...)`, `status(c)`,
-`inspect(c)`, `logs(c, tail=..., max_bytes=...)`, `images()`, `stats()`.
+`inspect(c)`, `logs(c, tail=..., max_bytes=...)`, `log_lines(c, since=..., tail=..., max_bytes=...)`, `images()`,
+`stats()`.
 
 - `logs()` gives a `LogText`, as `k8s.logs()` does.
   With `max_bytes`, crictl sends at most that many bytes.
   These bytes include the time of each line.
   `.truncated` is `True` if the log is longer.
+- `log_lines()` gives the lines as `Items[LogLine]`, as `k8s.log_lines()` does.
+  The lines of the stdout and the stderr are in the order of their times.
 
 - `status()` gives the exit code, the reason and the times.
 - `inspect()` gives an `Inspect`: the ID, the state and the pid. With raw=True, `.raw` has the
@@ -183,7 +186,7 @@ Actions: `stop(c)`, `remove(c)`, `stop_sandbox(s)`, `remove_sandbox(s)`, `exec(c
 ## Kubernetes
 
 `api.k8s` has these calls: `version`, `apply`, `get`, `list`, `pods`, `running_pods`, `logs`,
-`namespace`, `label`, `annotate`, `patch`, `delete`, `scale`, `rollout_restart`, `cordon`,
+`log_lines`, `namespace`, `label`, `annotate`, `patch`, `delete`, `scale`, `rollout_restart`, `cordon`,
 `uncordon`, `node`, `nodes`, `usage`, `service_endpoints`, `workload`, `workloads`, `events`.
 
 `api.k8s.node(node)` and `api.k8s.nodes()` give the Node object of the API as a typed `K8sNode`.
@@ -234,6 +237,19 @@ log of a container from the API, as a `LogText`.
 - `previous=True` gives the log before a restart.
 - With `max_bytes`, the text has at most that many bytes.
 - `.truncated` is `True` if the log is longer than `max_bytes`.
+
+`api.k8s.log_lines(namespace, pod, container=None, previous=False, since=None, tail=None, max_bytes=None)` gives
+the lines of the log as `Items[LogLine]`.
+
+- Each `LogLine` has `time` (a UTC datetime, to the microsecond) and `text` (without the time and the newline).
+- The API gets `timestamps=true`. The answer is buffered: all lines come at once.
+- `since` is a datetime. A datetime without a time zone is the local time of this machine, as for the journal.
+- The API takes `since` to the second (rounded down). Thus the first lines can be up to 1 second older.
+- `tail` gives the last lines after `since`.
+- With `max_bytes`, the API sends at most that many bytes, with the time of each line.
+  The line that the limit cuts is left out. `.truncated` is `True` if the log is longer.
+- `None` and the exceptions are as for `logs()`.
+- `logs()` stays: it gives the text without the times.
 
 `api.k8s.list(api_version, kind, ..., limit=None)`: with `limit`, the API sends at most `limit`
 objects (the first page of the list).

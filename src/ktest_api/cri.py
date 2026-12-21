@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 from . import _values
 from .errors import CommandFailed, InvalidValue, JSONError, NotFound
 from .limits import refuse_write
-from .result import LogText
+from .result import Items, LogLine, LogText, log_lines, log_since, timed_lines
 from ._json import dig, loads_dict
 from ._util import raw_data
 
@@ -306,6 +306,54 @@ class Cri:
             return None
         raise CommandFailed(self.node.name, shlex.join(argv), res)
 
+    def log_lines(
+        self,
+        container: "Container | str",
+        since: datetime.datetime | None = None,
+        tail: int | None = None,
+        max_bytes: int | None = None,
+    ) -> "Items[LogLine] | None":
+        """The lines of the log of a container, each with its time, in the order of the times. The lines of
+        the stdout and the stderr are merged. The method also works for an exited container and when the API
+        server is down. crictl runs under sudo, with --timestamps. The answer is buffered: all lines come at
+        once.
+        since: only the lines from this time on. crictl gets it to the second (rounded down), so the first
+        lines can be up to 1 s older. A datetime without a time zone is the local time of this machine.
+        tail: only the last lines (after since).
+        max_bytes: crictl sends at most this many bytes, from the start of the lines that tail selects, with
+        the time of each line (--limit-bytes <max_bytes + 1>). The line that goes over the limit is left out.
+        .truncated of the Items tells only the byte cut: tail is a selection of lines, not a cut.
+
+        Returns:
+            The lines as Items (empty if the container wrote nothing), or None if the runtime has no
+            container with that ID (crictl reports "code = NotFound").
+
+        Raises:
+            InvalidValue: the ID has a wrong form, or tail or max_bytes is less than 1. Nothing runs.
+            CommandFailed: crictl fails for another reason.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        cid = _cid(container)
+        if tail is not None and tail < 1:
+            raise InvalidValue(f"tail {tail}: give 1 or more")
+        if max_bytes is not None and max_bytes < 1:
+            raise InvalidValue(f"max_bytes {max_bytes}: give 1 or more")
+        argv = ["crictl", "logs", "--timestamps"]
+        if since is not None:
+            argv += ["--since", log_since(since)]
+        if tail is not None:
+            argv += ["--tail", str(tail)]
+        if max_bytes is not None:
+            argv += ["--limit-bytes", str(max_bytes + 1)]
+        argv.append(cid)
+        res = self.node.run(argv, check=False, sudo=True)
+        if res.rc == 0:
+            lines, truncated = log_lines([res.stdout, res.stderr], max_bytes)
+            return Items(lines, truncated)
+        if _not_found(res.stderr):
+            return None
+        raise CommandFailed(self.node.name, shlex.join(argv), res)
+
     def images(self, raw: bool = False) -> list[Image]:
         """The images on the node. crictl runs under sudo.
         raw=True: .raw holds what the source sent. Else .raw is None.
@@ -503,39 +551,7 @@ def merge_logs(stdout: str, stderr: str) -> str:
 
     Raises:
         Nothing."""
-    return "".join(text for _, text in heapq.merge(_timed(stdout), _timed(stderr), key=lambda line: line[0]))
-
-
-def _timed(stream: str) -> list[tuple[int, str]]:
-    """Returns each line of a stream of `crictl logs --timestamps` with its time in nanoseconds since 1970
-    and its text. A line with no time gets the time of the line before it. Raises nothing."""
-    found: list[tuple[int, str]] = []
-    last = 0
-    for line in stream.splitlines(keepends=True):
-        stamp, _, text = line.partition(" ")
-        nanos = _log_time(stamp)
-        if nanos is None:
-            text = line
-        else:
-            last = nanos
-        found.append((last, text))
-    return found
-
-
-_LOG_TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)")
-
-
-def _log_time(stamp: str) -> int | None:
-    """Returns a RFC 3339 time with up to nine digits of the second (the time of crictl logs) in nanoseconds
-    since 1970, or None if the text is not such a time. Raises nothing."""
-    match = _LOG_TIME.fullmatch(stamp)
-    if match is None:
-        return None
-    try:
-        second = datetime.datetime.fromisoformat(match.group(1) + match.group(3).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return int(second.timestamp()) * 1_000_000_000 + int((match.group(2) or "").ljust(9, "0"))
+    return "".join(text for _, text in heapq.merge(timed_lines(stdout), timed_lines(stderr), key=lambda line: line[0]))
 
 
 def parse_version(out: str, raw: bool = False) -> RuntimeVersion:

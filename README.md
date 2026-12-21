@@ -96,6 +96,7 @@ These questions give the state that a diagnosis reads first:
 - `node.kernel_modules()`: the loaded kernel modules.
 - `node.sysctl(names)`: the values of sysctls, for example `net.ipv4.ip_forward`.
 - `api.k8s.service_endpoints(namespace, name)`: a Service and its endpoints, with their conditions, nodes and pods.
+- `api.k8s.log_lines()` and `node.cri.log_lines()`: the lines of a container log, each with its time, from a time on.
 - `api.k8s.pods()`: each `Pod` has its owner, its node selector, its tolerations, and why the scheduler cannot place it.
   Its `containers` have the state, the reason (for example `CrashLoopBackOff`), the last exit, the requests and the limits.
 
@@ -138,6 +139,7 @@ Each name has one meaning:
 A cut list or text gives a wrong answer if nobody sees the cut.
 Older data after `tail` is expected.
 These results have `truncated`: a Kubernetes list (`Items`), `k8s.logs()` and `node.cri.logs()` (`LogText`),
+`k8s.log_lines()` and `node.cri.log_lines()` (`Items[LogLine]`),
 `node.file()` (`FileContent`) and `Concourse.build_log_lines()` (`LogLines`).
 
 [Limits](docs/limits.md) tells each field.

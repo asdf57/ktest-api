@@ -109,10 +109,15 @@ class FakeKube:
             "tail": int(query["tailLines"]) if "tailLines" in query else None,
             "previous": query.get("previous") == "true",
         }
+        for key, name in (("timestamps", "timestamps"), ("sinceTime", "since"), ("limitBytes", "max_bytes")):
+            if key in query:  # only when the call gives it: the older tests check the exact params
+                params[name] = query[key]
         text = self.fake.handle("k8s_logs", "", **params)
         if text is None:
             raise KubeNotFound(404, "NotFound", f"pods {params['pod']} not found")
-        return str(text).encode(), False
+        data = str(text).encode()
+        limit = int(query["limitBytes"]) if "limitBytes" in query else len(data)
+        return data[:limit], len(data) > limit
 
 
 class FakeRunner:

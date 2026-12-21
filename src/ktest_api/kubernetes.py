@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import copy
+import datetime
 import json
 import logging
 import os
@@ -20,7 +21,7 @@ from ._kube import ListOptions, Ref, applyable, decode, is_not_found
 from .limits import Limits, refuse_write
 from ._proc import Deadline
 from ._json import api_object, field_dict, field_int, field_list, field_values, plain
-from .result import Handle, Items, LogText
+from .result import Handle, Items, LogLine, LogText, log_lines, log_since
 from ._util import Duration, abs_path, name_of, raw_data, seconds, setting
 from ._values import RestartKind, ScaleKind
 
@@ -872,6 +873,67 @@ class Kubernetes:
                 return None
             raise
         return LogText(data.decode(errors="replace"), truncated)
+
+    def log_lines(
+        self,
+        namespace: str,
+        pod: str,
+        container: str | None = None,
+        previous: bool = False,
+        since: datetime.datetime | None = None,
+        tail: int | None = None,
+        max_bytes: int | None = None,
+    ) -> Items[LogLine] | None:
+        """The lines of the log of a container of a pod, from the API, each with its time. The API gets
+        timestamps=true. The answer is buffered: all lines come at once. container and previous are as in
+        logs().
+        since: only the lines from this time on (sinceTime). The API takes it to the second (rounded down), so
+        the first lines can be up to 1 s older. A datetime without a time zone is the local time of this
+        machine.
+        tail: only the last lines (after since).
+        max_bytes: the API sends at most this many bytes, from the start of the lines that tail selects, with
+        the time of each line. The line that the limit cuts is left out. .truncated of the Items tells only
+        the byte cut: tail is a selection of lines, not a cut.
+
+        Returns:
+            The lines as Items (empty if the container wrote nothing), or None in the cases of logs().
+
+        Raises:
+            Refused: Limits.kinds does not have the kind. Nothing is sent.
+            InvalidValue: a namespace, a pod or a container name has a wrong form, or tail or max_bytes
+                is less than 1.
+            KubeNotFound: the API answers 404, but the pod exists.
+            KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
+            JSONError: the answer of the API is not a JSON object.
+            Unreachable: the API does not answer.
+            WaitTimeout: the API does not answer in 60 s."""
+        _values.object_ref("v1", "Pod", pod, namespace)
+        if container is not None:
+            _values.container(container)
+        if tail is not None and tail < 1:
+            raise InvalidValue(f"tail {tail}: give 1 or more")
+        if max_bytes is not None and max_bytes < 1:
+            raise InvalidValue(f"max_bytes {max_bytes}: give 1 or more")
+        query = {
+            "container": container or "",
+            "timestamps": "true",
+            "sinceTime": log_since(since) if since is not None else "",
+            "tailLines": str(tail) if tail is not None else "",
+            "limitBytes": str(max_bytes) if max_bytes is not None else "",
+            "previous": "true" if previous else "",
+        }
+        try:
+            data, truncated = self._api.pod_log(Deadline(), namespace, pod, {k: v for k, v in query.items() if v})
+        except StatusError as e:
+            if is_not_found(e) and self.get("v1", "Pod", pod, namespace) is None:
+                return None
+            if e.code == 400 and any(m in str(e) for m in LOG_NOT_THERE):
+                return None
+            raise
+        if truncated:
+            data = data[: data.rfind(b"\n") + 1]  # the limit cut the last line
+        lines, _ = log_lines([data.decode(errors="replace")])
+        return Items(lines, truncated)
 
     def list(
         self,

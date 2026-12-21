@@ -1,11 +1,113 @@
 """The results of calls: command results, wait results, boots, handles and cut lists."""
 
 import builtins
+import datetime
+import heapq
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
 from ._json import loads_dict, loads_list
+
+
+@dataclass(frozen=True)
+class LogLine:
+    """One line of the log of a container, from k8s.log_lines() or node.cri.log_lines()."""
+
+    time: datetime.datetime  # the time of the line (UTC), as the runtime wrote it, to the microsecond
+    text: str  # the line, without its time and without the newline
+
+
+# The time at the start of a line of a container log: RFC 3339 with up to nine digits of the second.
+_LOG_TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)")
+
+
+def log_time(stamp: str) -> int | None:
+    """Read a RFC 3339 time with up to nine digits of the second: the time of a container log line.
+
+    Returns:
+        The time in nanoseconds since 1970, or None if the text is not such a time.
+
+    Raises:
+        Nothing."""
+    match = _LOG_TIME.fullmatch(stamp)
+    if match is None:
+        return None
+    try:
+        second = datetime.datetime.fromisoformat(match.group(1) + match.group(3).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return int(second.timestamp()) * 1_000_000_000 + int((match.group(2) or "").ljust(9, "0"))
+
+
+def timed_lines(stream: str) -> list[tuple[int, str]]:
+    """Read the lines of a log with times (`crictl logs --timestamps`, or the API with timestamps=true).
+
+    Returns:
+        Each line with its time in nanoseconds since 1970 and its text (with the newline). A line with no
+        time gets the time of the line before it (0 for a first line).
+
+    Raises:
+        Nothing."""
+    found: list[tuple[int, str]] = []
+    last = 0
+    for line in stream.splitlines(keepends=True):
+        stamp, _, text = line.partition(" ")
+        nanos = log_time(stamp)
+        if nanos is None:
+            text = line
+        else:
+            last = nanos
+        found.append((last, text))
+    return found
+
+
+def log_lines(streams: Iterable[str], max_bytes: int | None = None) -> tuple[list[LogLine], bool]:
+    """Put the lines of logs with times in the order of their times, as LogLine objects. A line with no time
+    keeps its place after the line before it in its stream. A line with no time before the first time of
+    its stream is left out: it is not a line of the container (for example a warning of crictl).
+    max_bytes: keep the oldest lines while the bytes of the source lines (with their times) are at most
+    max_bytes. The line that goes over the limit and the lines after it are left out.
+
+    Returns:
+        The lines, and True if max_bytes cut the source.
+
+    Raises:
+        Nothing."""
+    texts = list(streams)
+    merged = heapq.merge(*(_with_size(s) for s in texts), key=lambda line: line[0])
+    found: list[LogLine] = []
+    used = 0
+    for nanos, text, size in merged:
+        used += size
+        if max_bytes is not None and used > max_bytes:
+            return found, True
+        if nanos:
+            seconds, rest = divmod(nanos, 1_000_000_000)
+            when = datetime.datetime.fromtimestamp(seconds, datetime.UTC) + datetime.timedelta(
+                microseconds=rest // 1000
+            )
+            found.append(LogLine(when, text.removesuffix("\n").removesuffix("\r")))
+    return found, False
+
+
+def _with_size(stream: str) -> list[tuple[int, str, int]]:
+    """Returns the lines of timed_lines() with the bytes of each source line. Raises nothing."""
+    sizes = [len(line.encode()) for line in stream.splitlines(keepends=True)]
+    return [(nanos, text, size) for (nanos, text), size in zip(timed_lines(stream), sizes, strict=True)]
+
+
+def log_since(since: datetime.datetime) -> str:
+    """Write a time for the source of a log (sinceTime of the API, --since of crictl). A datetime without a
+    time zone is the local time of this machine.
+
+    Returns:
+        The time as RFC 3339 in UTC, to the second, rounded down.
+
+    Raises:
+        Nothing."""
+    return since.astimezone(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @dataclass(frozen=True)

@@ -61,7 +61,7 @@ from .node import (
 )
 from .systemd import BootTimeline, Systemd, Unit
 from .kernel import Conntrack, KernelModule
-from .result import Boot, Handle, Items, LogText, Result, WaitResult
+from .result import Boot, Handle, Items, LogLine, LogText, Result, WaitResult
 from .wait import Wait
 from .errors import (
     AnsibleError,
@@ -155,6 +155,7 @@ __all__ = [
     "Kubernetes",
     "Limit",
     "Limits",
+    "LogLine",
     "LogText",
     "LinkInfo",
     "Mlx",

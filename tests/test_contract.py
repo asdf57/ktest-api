@@ -561,6 +561,12 @@ CONTRACT: dict[str, Entry] = {
         failure=Case(lambda e: e.p.k8s.logs("n", "x"), {"k8s_logs": refused(500)}, StatusError),
         bad=Case(lambda e: e.p.k8s.logs("N S", "x"), expect=InvalidValue),
     ),
+    "Kubernetes.log_lines": Entry(
+        "question",
+        missing=Case(lambda e: e.p.k8s.log_lines("n", "x"), {"k8s_logs": None}, None),
+        failure=Case(lambda e: e.p.k8s.log_lines("n", "x"), {"k8s_logs": refused(500)}, StatusError),
+        bad=Case(lambda e: e.p.k8s.log_lines("N S", "x"), expect=InvalidValue),
+    ),
     "Kubernetes.list": Entry(
         "question",
         missing=Case(lambda e: e.p.k8s.list("v1", "Pod", "n"), expect=[]),
@@ -1101,6 +1107,12 @@ CONTRACT: dict[str, Entry] = {
         missing=Case(lambda e: w1(e).cri.logs("c1"), run({"crictl": CRI_NOT_FOUND}), None),
         failure=Case(lambda e: w1(e).cri.logs("c1"), run({"crictl": DENIED}), CommandFailed),
         bad=Case(lambda e: w1(e).cri.logs("-x"), expect=InvalidValue),
+    ),
+    "Cri.log_lines": Entry(
+        "question",
+        missing=Case(lambda e: w1(e).cri.log_lines("c1"), run({"crictl": CRI_NOT_FOUND}), None),
+        failure=Case(lambda e: w1(e).cri.log_lines("c1"), run({"crictl": DENIED}), CommandFailed),
+        bad=Case(lambda e: w1(e).cri.log_lines("-x"), expect=InvalidValue),
     ),
     **{
         f"Cri.{a}": Entry(
