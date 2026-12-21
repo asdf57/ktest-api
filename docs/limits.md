@@ -170,7 +170,7 @@ api = ktest_api.Platform(limits=limits)
 |-------|-------|--------|
 | `read_only` | each named write action; each Kubernetes request | Refuses each named write action, and each Kubernetes request other than a read. See [Read-only](#read-only). |
 | `kinds` | each Kubernetes request for an object | Refuses each other kind. A pod log is of the kind `Pod`. |
-| `allowed_file_paths` | `node.file()`, `node.pull()`, `node.sysctl()` | Reads only a path that matches a pattern (see below). |
+| `allowed_file_paths` | `node.file()`, `node.has_file()`, `node.real_path()`, `node.pull()`, `node.sysctl()`, `node.conntrack()`, `node.systemd.boot_timeline(files=)`, `node.dpkg.package_of()` | Reads only a path that matches a pattern (see below). |
 | `allowed_certificate_paths` | `node.certificate()` | Reads only a path that matches a pattern (see below). |
 | `max_seconds` | each node command (also `node.run()`), each Kubernetes request | The timeout is the smaller of the timeout of the call and `max_seconds`. The node ends a node command at that time (`timeout`). |
 
@@ -270,8 +270,20 @@ With `allowed_file_paths`, `node.file()` does these steps:
 4. The real path must also match a pattern. Thus a symlink cannot lead to a path that the limits refuse.
 5. cat or head reads the real path. Thus a change of a symlink after step 3 has no effect.
 
-A path with a NUL character is refused.
+A relative path, or a path with a NUL character, raises `InvalidValue` before the check.
 If the path does not exist, `node.file()` returns `None`.
+
+These methods do the same steps for each path that the caller gives:
+
+- `node.has_file(path)`: stat runs on the real path. A path that does not exist gives `False`.
+- `node.real_path(path)`: the real path must also match. Else the call raises `Refused`.
+- `node.systemd.boot_timeline(files=...)`: stat reads the real path of each file.
+
+Two methods check the text of the path only:
+
+- `node.dpkg.package_of(path)`: dpkg reads its database, not the file. Thus the path is not resolved.
+- `node.conntrack()`: its three files (`/proc/sys/net/netfilter/nf_conntrack_count`,
+  `/proc/sys/net/netfilter/nf_conntrack_max` and `/proc/net/stat/nf_conntrack`) must each match a pattern.
 
 `node.sysctl(names)` also obeys `allowed_file_paths`:
 
@@ -351,8 +363,8 @@ The readers of the output stop at most 2 s later, also if the SSH master holds t
 - ktest-api guards the Kubernetes requests, the write actions, the file reads and the time.
 - The consumer decides which methods its users can call, and the size parameter of each call.
 
-On a node, only `max_seconds` applies to the other methods (for example `node.has_file()`).
-`node.sysctl()` also obeys `allowed_file_paths`.
-Each of them runs a fixed command.
+On a node, only `max_seconds` applies to the other methods.
+Each of them reads fixed files or runs a fixed command with no path of the caller.
+Examples: `node.facts()`, `node.kernel_cmdline()`, `node.kernel_modules()` and `node.boot_id()`.
 
 `python demos/limits.py` shows a client with limits.

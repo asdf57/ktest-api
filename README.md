@@ -128,7 +128,9 @@ It refuses these actions:
 `read_only` and the path limits do not cover `node.run()` and `netns.run()`.
 Only `max_seconds` applies to them.
 
-`allowed_file_paths` limits `node.file()`, `node.pull()` and `node.sysctl()`.
+`allowed_file_paths` limits each path that a caller gives to a node question (`node.file()`, `node.has_file()`,
+`node.real_path()`, `node.pull()`, `node.dpkg.package_of()`, `boot_timeline(files=)`), and `node.sysctl()` and
+`node.conntrack()`.
 `allowed_certificate_paths` limits `node.certificate()`.
 The two fields are separate: `node.certificate()` gives no file content.
 

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from . import _values
 from ._stderr import path_not_there
 from ._util import raw_data
-from .errors import CommandFailed, InvalidValue, JSONError
+from .errors import CommandFailed, InvalidValue, JSONError, Refused
 
 if TYPE_CHECKING:
     from .node import Node
@@ -169,6 +169,8 @@ class Systemd:
         is the kernel comm, as `pgrep -x` matches it: at most 15 characters. systemctl, pgrep and the
         reads of /proc run as the SSH user. stat of each file in `files` runs as the SSH user,
         or under sudo with sudo=True: use it for a file in a directory that only root can read.
+        The Limits of the node apply to `files`, as in node.file(): with allowed_file_paths, each path and its
+        real path (`realpath -e`) must match a pattern, and stat reads the real path.
         raw=True: systemctl sends all properties, also Environment, which can hold a secret. .raw of each
         unit holds them. Else .raw is None.
 
@@ -178,9 +180,10 @@ class Systemd:
             are None if systemd does not tell them (boot_finished: the boot is not finished).
 
         Raises:
-            InvalidValue: a unit name has a wrong form, or a process name is longer than 15 characters.
-                Nothing runs.
+            InvalidValue: a unit name has a wrong form, a file is not an absolute path, or a process name is
+                longer than 15 characters. Nothing runs.
             TypeError: units, files or processes is not a list of str. Nothing runs.
+            Refused: the limits refuse a file (nothing runs) or its real path.
             CommandFailed: systemctl, stat, pgrep or the read of /proc fails, for example "Permission
                 denied" for stat (use sudo=True). A file that does not exist and a process that is not there
                 are not failures.
@@ -189,6 +192,10 @@ class Systemd:
             WaitTimeout: a command does not end in time."""
         names = [_values.unit_name(u) for u in _values.texts(units, "units")] if units is not None else []
         files = _values.texts(files, "files") if files is not None else []
+        for f in files:
+            why = self._node.limits.path_refusal(_values.absolute_path(f, "a file"), "allowed_file_paths")
+            if why:
+                raise Refused(f"{self._node.name}: boot_timeline(files): {f}: {why}")
         processes = _values.texts(processes, "processes") if processes is not None else []
         for name in processes:
             if len(name) > COMM_MAX:
@@ -231,9 +238,16 @@ class Systemd:
         return timeline
 
     def _file_time(self, path: str, btime: int, sudo: bool) -> float | None:
-        """Returns the mtime of the file in seconds since the boot (btime), or None if stat reports "No such
-        file" or "Not a directory". Raises CommandFailed if stat fails for another cause, JSONError if the
-        mtime is not a number, and Unreachable or WaitTimeout from the command."""
+        """Returns the mtime of the file in seconds since the boot (btime), or None if stat (or realpath)
+        reports "No such file" or "Not a directory". With allowed_file_paths, node.real_path() checks the path
+        and its real path first, and stat reads the real path. Raises Refused if the limits refuse the path,
+        CommandFailed if stat or realpath fails for another cause, JSONError if the mtime is not a number, and
+        Unreachable or WaitTimeout from the command."""
+        if self._node.limits.path_patterns("allowed_file_paths") is not None:
+            real = self._node.real_path(path, sudo=sudo)
+            if real is None:
+                return None
+            path = real
         res = self._node.run(["stat", "-c", "%Y", "--", path], check=False, sudo=sudo)
         if not res.ok and path_not_there(res.rc, res.stderr):
             return None

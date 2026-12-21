@@ -285,7 +285,7 @@ class NodeReadTest(SDKTestCase):
             "-in",
             "/etc/kubernetes/pki/apiserver.crt",
         ]
-        self.assertEqual((self.calls[-1][1]["cmd"], self.calls[-1][1]["sudo"]), (cmd, True))
+        self.assertEqual((self.calls[-1][1]["cmd"], self.calls[-1][1]["sudo"]), (cmd, False))  # R6: sudo=False
 
     def test_a_missing_certificate_is_none(self) -> None:
         self.answer("exec", Result(1, "", "Could not open file: No such file or directory\n", 0.0))

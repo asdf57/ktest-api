@@ -11,9 +11,11 @@ from collections.abc import Callable
 from typing import Any, override
 from unittest import mock
 
+from _fake import Fake, fake_platform
 from fake.cluster import Cluster
 
-from ktest_api import Error, InvalidValue, Kubernetes, Limits, Node, NotFound, Platform, Refused, WaitTimeout
+from ktest_api import Error, InvalidValue, Kubernetes, Limits, Node, NotFound, Platform, Refused, Result, WaitTimeout
+from ktest_api._inventory import Node as SiteNode
 from ktest_api._kube import Client as KubeClient
 from ktest_api._kube import refused_read_only
 from ktest_api._proc import Deadline
@@ -126,6 +128,103 @@ class ReadOnlyNodeTest(unittest.TestCase):
         assert node is not None
         self.assertEqual(node.run(["echo", "x"]).stdout, "x\n")
         self.assertIsInstance(node.boot_id(), str)
+
+
+# Each write action of a node with arguments of a wrong form and type: read_only refuses it first (6a).
+NODE_ACTIONS_BAD: dict[str, Callable[[Node], Any]] = {
+    "reboot()": lambda n: n.reboot(via=5, timeout="xx"),  # ty: ignore[invalid-argument-type]
+    "replace_file()": lambda n: n.replace_file("x", "text", mode="9"),  # ty: ignore[invalid-argument-type]
+    "restore_file()": lambda n: n.restore_file(5, ignore_not_found="no"),  # ty: ignore[invalid-argument-type]
+}
+
+
+class ReadOnlyFirstTest(unittest.TestCase):
+    def test_read_only_comes_before_the_check_of_the_arguments(self) -> None:
+        fake = Fake()
+        fake.answers["node_list"] = lambda **_: [SiteNode("w1", "10.0.0.1", in_cluster=True)]
+        node = fake_platform(fake, READ_ONLY).node("w1")
+        assert node is not None
+        for call_name, call in NODE_ACTIONS_BAD.items():
+            with self.subTest(call=call_name), self.assertRaisesRegex(Refused, "read_only"):
+                call(node)
+        self.assertEqual([m for m, _ in fake.calls if m in ("exec", "boot_id")], [])
+
+
+class PathQuestionLimitsTest(unittest.TestCase):
+    """R4: each path that a caller gives to a node question goes through allowed_file_paths. R5: a relative
+    path is a wrong form."""
+
+    @override
+    def setUp(self) -> None:
+        self.fake = Fake()
+        self.fake.answers["node_list"] = lambda **_: [SiteNode("w1", "10.0.0.1", in_cluster=True)]
+        self.real = "/etc/hostname"
+        self.fake.answers["exec"] = self.answer
+
+    def answer(self, cmd: list[str], **_: Any) -> Result:
+        if cmd[0] == "realpath":
+            return Result(0, self.real + "\n", "", 0.0)
+        if cmd[0] == "cat":
+            return Result(0, "b1\n10.0 20.0\nbtime 1000\n", "", 0.0)
+        return Result(0, "1000\n", "", 0.0)
+
+    def node(self, limits: Limits) -> Node:
+        found = fake_platform(self.fake, limits).node("w1")
+        assert found is not None
+        return found
+
+    def execs(self) -> list[Any]:
+        return [p["cmd"] for m, p in self.fake.calls if m == "exec"]
+
+    def test_a_refused_path_runs_nothing(self) -> None:
+        # The old has_file(), real_path(), boot_timeline(files=), package_of() and conntrack() ignored the limit.
+        node = self.node(Limits(allowed_file_paths=("/etc/*",)))
+        calls: dict[str, Callable[[], Any]] = {
+            "has_file": lambda: node.has_file("/root/.ssh/id_ed25519"),
+            "real_path": lambda: node.real_path("/root/.ssh/id_ed25519"),
+            "boot_timeline": lambda: node.systemd.boot_timeline(files=["/root/.ssh/id_ed25519"]),
+            "package_of": lambda: node.dpkg.package_of("/root/.ssh/id_ed25519"),
+            "conntrack": node.conntrack,
+        }
+        for name, call in calls.items():
+            self.fake.calls.clear()
+            with self.subTest(call=name), self.assertRaises(Refused):
+                call()
+            self.assertFalse([c for c in self.execs() if c[0] in ("stat", "realpath", "dpkg-query", "grep")], name)
+
+    def test_a_symlink_to_a_refused_path_is_refused(self) -> None:
+        self.real = "/root/secret"
+        node = self.node(Limits(allowed_file_paths=("/etc/*",)))
+        for name, call in (("has_file", node.has_file), ("real_path", node.real_path)):
+            with self.subTest(call=name), self.assertRaisesRegex(Refused, "is /root/secret"):
+                call("/etc/link")
+        with self.assertRaisesRegex(Refused, "is /root/secret"):
+            node.systemd.boot_timeline(files=["/etc/link"])
+
+    def test_an_allowed_path_uses_the_real_path(self) -> None:
+        node = self.node(Limits(allowed_file_paths=("/etc/*",)))
+        self.assertTrue(node.has_file("/etc/link"))
+        self.assertIn(["stat", "-L", "--", "/etc/hostname"], self.execs())
+        self.assertEqual(node.real_path("/etc/link"), "/etc/hostname")
+
+    def test_a_relative_path_is_a_wrong_form(self) -> None:
+        # The old methods sent a relative path to the node: its meaning depends on the directory of the command.
+        node = self.node(Limits())
+        calls: dict[str, Callable[[], Any]] = {
+            "file": lambda: node.file("etc/hostname"),
+            "has_file": lambda: node.has_file("etc/hostname"),
+            "real_path": lambda: node.real_path("etc/hostname"),
+            "certificate": lambda: node.certificate("ca.crt"),
+            "pull": lambda: node.pull("var/log", "/tmp/out"),
+            "replace_file": lambda: node.replace_file("etc/x.conf", b"x"),
+            "restore_file": lambda: node.restore_file("etc/x.conf"),
+            "boot_timeline": lambda: node.systemd.boot_timeline(files=["etc/x"]),
+            "package_of": lambda: node.dpkg.package_of("bin/ls"),
+        }
+        for name, call in calls.items():
+            with self.subTest(call=name), self.assertRaisesRegex(InvalidValue, "not an absolute path"):
+                call()
+        self.assertEqual(self.execs(), [])
 
 
 class KubernetesLimitsTest(unittest.TestCase):
@@ -336,12 +435,13 @@ class FileLimitsTest(unittest.TestCase):
         self.assertEqual(found.path, f"{self.dir}/inside-link")
         self.assertEqual(run.call_args_list[-1].args[2], ["cat", "--", f"{self.dir}/ok"])
 
-    def test_a_nul_character_is_refused(self) -> None:
-        with self.assertRaisesRegex(Refused, "NUL"):
+    def test_a_nul_character_is_a_wrong_form(self) -> None:
+        # R5: each path of the caller is checked first, with and without limits: InvalidValue, nothing runs.
+        with self.assertRaisesRegex(InvalidValue, "NUL"):
             self.node(self.limits()).file(f"{self.dir}/ok\x00x")
 
-    def test_a_lone_surrogate_is_refused(self) -> None:
-        with self.assertRaisesRegex(Refused, "not valid Unicode"):
+    def test_a_lone_surrogate_is_a_wrong_form(self) -> None:
+        with self.assertRaisesRegex(InvalidValue, "not valid Unicode"):
             self.node(self.limits()).file(f"{self.dir}/ok\ud800x")
 
     def test_without_limits_the_file_is_read_whole(self) -> None:
@@ -389,10 +489,13 @@ class CertificateLimitsTest(unittest.TestCase):
 
     def test_refused_paths_run_no_openssl(self) -> None:
         node = self.node(self.limits())
-        for path in (f"{self.outside}/other.crt", f"{self.dir}/ca.key", f"{self.dir}/../x.crt", "ca.crt"):
+        for path in (f"{self.outside}/other.crt", f"{self.dir}/ca.key", f"{self.dir}/../x.crt"):
             with mock.patch.object(node, "run", wraps=node.run) as run, self.assertRaises(Refused, msg=path):
                 node.certificate(path)
             self.assertFalse([c for c in run.call_args_list if c.args[0][0] == "openssl"], path)
+        with mock.patch.object(node, "run", wraps=node.run) as run, self.assertRaises(InvalidValue):
+            node.certificate("ca.crt")  # R5: a relative path is a wrong form
+        self.assertEqual(run.call_args_list, [])
 
     def test_a_symlink_to_a_refused_path_is_refused_after_realpath(self) -> None:
         with self.assertRaises(Refused) as caught:

@@ -169,7 +169,7 @@ ktest-api adds sudo only when the caller asks for it, or in the methods below.
 | `node.has_file()` | `sudo=False` | a normal user can see most paths |
 | `node.real_path()` | `sudo=False` | a normal user can resolve most paths |
 | `node.systemd.boot_timeline()` | `sudo=False` | only the `stat` of `files=` uses it: a file in a directory of root needs `sudo=True` |
-| `node.certificate()` | `sudo=True` | the kubelet and kubeadm certificates are in directories that only root can read |
+| `node.certificate()` | `sudo=False` | a certificate is public data; a file in a directory of root needs `sudo=True` |
 | `node.journal.entries()`, `boots()`, `kernel_problems()` | `sudo=True` | a user outside the groups `systemd-journal` and `adm` sees only its own entries |
 
 "Not there" and "no access" are different answers:

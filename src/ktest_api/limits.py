@@ -40,7 +40,8 @@ class Limits:
     allowed_file_paths: node.file() reads only a path that matches one of these patterns. Each pattern is
         an fnmatch glob: "*" also matches "/". The match is case-sensitive. None: no file limit. (): no file.
         node.pull() copies only a directory that matches, and only the files in it that match.
-        node.sysctl() reads only a sysctl whose file under /proc/sys matches.
+        node.has_file(), node.real_path(), node.dpkg.package_of() and node.systemd.boot_timeline(files=)
+        take only a path that matches. node.sysctl() and node.conntrack() read only files that match.
     allowed_certificate_paths: node.certificate() reads only a path that matches one of these patterns. The
         patterns are as in allowed_file_paths. None: no certificate limit. (): no certificate.
     max_seconds: each node command and each Kubernetes request ends in at most this many seconds. The
@@ -101,9 +102,9 @@ class Limits:
         return self.allowed_file_paths if field == "allowed_file_paths" else self.allowed_certificate_paths
 
     def path_refusal(self, path: str, field: PathField) -> str | None:
-        """The reason why a path limit refuses the path. field is the limit: "allowed_file_paths" (node.file(),
-        node.pull(), node.sysctl()) or "allowed_certificate_paths" (node.certificate()). It checks the text of
-        the path only. A path with a NUL character or a lone surrogate is refused.
+        """The reason why a path limit refuses the path. field is the limit: "allowed_file_paths" (node.file()
+        and the other path questions of a node) or "allowed_certificate_paths" (node.certificate()). It checks
+        the text of the path only. A path with a NUL character or a lone surrogate is refused.
 
         Returns:
             The reason as text, or None if the limit allows the path. Without the limit (None), each

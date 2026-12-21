@@ -36,6 +36,11 @@ A method of `k8s` checks the values that it puts in a URL or a selector:
   They go into a field selector with escapes.
   Thus a name cannot add a term to the selector.
 
+- each path of a node that a caller gives (`node.file()`, `has_file()`, `real_path()`, `certificate()`,
+  `pull(remote)`, `replace_file()`, `restore_file()`, `dpkg.package_of()`, `boot_timeline(files=)`): it must be
+  an absolute path. A relative path depends on the directory of the command, so it raises `InvalidValue`.
+  The local path of `pull(local)` can be relative: it is a path of this machine.
+
 A value of a wrong form raises `InvalidValue`.
 A value of a wrong type raises `TypeError`: the message names the parameter and the type.
 Then nothing goes out.

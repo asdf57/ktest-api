@@ -81,7 +81,8 @@ api.nodes.others(node).run(lambda n: n.reachable())          # the other nodes o
 - `node.processes(comm)`: the processes, with the state and the command line.
 - `node.filesystems()`: the size, the use and the inodes, as `df`.
   A mount that `df` cannot read (for example "Operation not permitted") is not in the list.
-- `node.certificate(path)`: the subject, the issuer and the end date, or `None`.
+- `node.certificate(path)`: the subject, the issuer and the end date, or `None`. openssl runs as the SSH user;
+  give `sudo=True` for a file that only root can read.
 - `node.boot_id()` and `node.reachable()`.
 - `node.devices()`: the devices behind the interfaces. See [Network interfaces and devices](network.md).
 - `node.mlnx_ofed_version()`: the Mellanox OFED version. A missing `ofed_info` raises `CommandFailed`.

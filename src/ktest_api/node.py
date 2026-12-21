@@ -53,8 +53,8 @@ T = TypeVar("T")
 
 def _replace_paths(path: str) -> tuple[str, str]:
     """Returns the paths of the new file and of the original that replace_file uses for `path`. Raises
-    TypeError if the path is not a str."""
-    d, base = os.path.split(_values.text(path, "path"))
+    TypeError if the path is not a str, and InvalidValue if it is not an absolute path."""
+    d, base = os.path.split(_values.absolute_path(path, "the path"))
     return os.path.join(d, f".{base}.ktest-new"), os.path.join(d, f".{base}.ktest-orig")
 
 
@@ -594,15 +594,23 @@ class Node:
         tool.
         raw=True: .raw holds the lines of each file. Else .raw is None.
 
+        The Limits of Nodes apply, as in sysctl(): with allowed_file_paths, each of the three files must match
+        a pattern. The check uses the text of the path only.
+
         Returns:
             The Conntrack, or None if nf_conntrack_count does not exist: the module nf_conntrack is not
             loaded. A counter is None if the kernel does not count it.
 
         Raises:
+            Refused: the limits refuse one of the files. Nothing runs.
             CommandFailed: grep fails for a cause other than a missing file, for example "Permission denied".
             JSONError: a value is not a number, or the stat file has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
+        for path in CONNTRACK_FILES:
+            why = self.limits.path_refusal(path, "allowed_file_paths")
+            if why:
+                raise Refused(f"{self.name}: conntrack ({path}): {why}")
         return parse_conntrack(self._grep_files(list(CONNTRACK_FILES)), raw)
 
     def kernel_modules(self, raw: bool = False) -> "builtins.list[KernelModule]":
@@ -865,7 +873,8 @@ class Node:
           no local file.
 
         Raises:
-            InvalidValue: `timeout` is not a duration, or `local` has a NUL or a lone surrogate. Nothing runs.
+            InvalidValue: `timeout` is not a duration, `remote` is not an absolute path, or `remote` or
+                `local` has a NUL or a lone surrogate. Nothing runs.
             TypeError: `remote` or `local` is not a str. Nothing runs.
             Refused: the limits refuse `remote`, its real path, or a file in it. pull() writes no local file.
             NotFound: `remote` does not exist on the node: realpath tells it, or tar fails and then
@@ -876,7 +885,7 @@ class Node:
             Error: ktest-api cannot write a local file or directory. The files that it wrote before stay.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in `timeout` (at most Limits.max_seconds)."""
-        _values.text(remote, "remote")
+        _values.absolute_path(remote, "remote")
         _values.plain_text(local, "local")
         deadline = Deadline(at_most(seconds(timeout), self.limits.max_seconds))
         real = self._checked_path(remote, "allowed_file_paths", True)
@@ -927,8 +936,8 @@ class Node:
             undo() tries again.
 
         Raises:
-            InvalidValue: `mode` is not an octal file mode, for example "0644", or `path` has a NUL or a
-                lone surrogate. Nothing runs.
+            InvalidValue: `mode` is not an octal file mode, for example "0644", or `path` is not an absolute
+                path or has a NUL or a lone surrogate. Nothing runs.
             NotFound: `path` does not exist. Nothing changes.
             CommandFailed: a file is mounted over `path`, the original of an earlier replace_file is still
                 there (call restore_file first), or a write, check, link or rename fails. ktest-api removes
@@ -975,6 +984,7 @@ class Node:
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time.
             Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: `path` is not an absolute path, or it has a NUL or a lone surrogate. Nothing runs.
             TypeError: `path` is not a str. Nothing runs."""
         refuse_write(self.limits, self.name, "restore_file()")
         new, orig = _replace_paths(path)
@@ -1025,7 +1035,7 @@ class Node:
         why = self.limits.path_refusal(path, limit)
         if why:
             raise Refused(f"{self.name}: {path}: {why}")
-        real = self.real_path(path, sudo=sudo)
+        real = self._resolve(path, sudo)
         if real is None:
             return None
         why = self.limits.path_refusal(real, limit)
@@ -1061,16 +1071,15 @@ class Node:
             CommandFailed.
 
         Raises:
-            InvalidValue: timeout is not a duration, or max_bytes is less than 1. Without limits, also a path
-                with a NUL or a lone surrogate (from the SSH client). Nothing runs.
+            InvalidValue: the path is not an absolute path or has a NUL or a lone surrogate, timeout is not
+                a duration, or max_bytes is less than 1. Nothing runs.
             TypeError: the path is not a str. Nothing runs.
-            Refused: the limits refuse the path or its real path (also for a NUL or a lone surrogate). The
-                node reads nothing.
+            Refused: the limits refuse the path or its real path. The node reads nothing.
             CommandFailed: the file exists but ktest-api cannot read it (for example, it is a directory or
                 access is denied), or realpath fails.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the read does not end in `timeout` (for example, a FIFO blocks it)."""
-        _values.text(path, "the path")
+        _values.absolute_path(path, "the path")
         limit_s = at_most(seconds(timeout), self.limits.max_seconds)
         assert limit_s is not None  # seconds() gives a float
         if max_bytes is not None and max_bytes < 1:
@@ -1094,35 +1103,58 @@ class Node:
         command `stat -L -- <path>` as the SSH user. With sudo=True, it runs under sudo. A symlink to a
         missing path does not exist.
 
+        The Limits of Nodes apply, as in node.file(): with allowed_file_paths, the path and its real path
+        (`realpath -e`) must match a pattern, and stat runs on the real path.
+
         Returns:
-            True if the path exists. False if not: the stderr of stat has "No such file" or "Not a
-            directory" (a text match, for example /etc/hostname/x).
+            True if the path exists. False if not: the stderr of stat (or of realpath) has "No such file" or
+            "Not a directory" (a text match, for example /etc/hostname/x).
 
         Raises:
-            InvalidValue: the path has a NUL or a lone surrogate. Nothing runs.
+            InvalidValue: the path is not an absolute path, or it has a NUL or a lone surrogate. Nothing runs.
             TypeError: the path is not a str. Nothing runs.
-            CommandFailed: stat fails for another cause, for example "Permission denied" (the SSH user cannot
-                search a directory of the path: use sudo=True), or sudo needs a password.
+            Refused: the limits refuse the path or its real path.
+            CommandFailed: stat or realpath fails for another cause, for example "Permission denied" (the SSH
+                user cannot search a directory of the path: use sudo=True), or sudo needs a password.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        return self._exists(_values.plain_text(path, "the path"), sudo)
+        target = self._checked_path(_values.absolute_path(path, "the path"), "allowed_file_paths", sudo)
+        return target is not None and self._exists(target, sudo)
 
     def real_path(self, path: str, sudo: bool = False) -> str | None:
         """The absolute path with no symlinks, "." or "..". It runs the exact command
         `realpath -e -- <path>` as the SSH user. With sudo=True, it runs under sudo. "Permission denied"
         raises CommandFailed: it is not "not there".
 
+        The Limits of Nodes apply: with allowed_file_paths, the path must be normalized and match a
+        pattern before realpath runs, and the real path must also match a pattern.
+
         Returns:
             The real path, or None if the path does not exist: realpath fails and its stderr contains
             "No such file" or "Not a directory".
 
         Raises:
-            InvalidValue: the path has a NUL or a lone surrogate. Nothing runs.
+            InvalidValue: the path is not an absolute path, or it has a NUL or a lone surrogate. Nothing runs.
             TypeError: the path is not a str. Nothing runs.
+            Refused: the limits refuse the path (realpath does not run) or the real path.
             CommandFailed: realpath fails for another cause, for example no access.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        res = self.run(["realpath", "-e", "--", _values.plain_text(path, "the path")], check=False, sudo=sudo)
+        _values.absolute_path(path, "the path")
+        why = self.limits.path_refusal(path, "allowed_file_paths")
+        if why:
+            raise Refused(f"{self.name}: {path}: {why}")
+        real = self._resolve(path, sudo)
+        why = self.limits.path_refusal(real, "allowed_file_paths") if real is not None else None
+        if why:
+            raise Refused(f"{self.name}: {path} is {real}: {why}")
+        return real
+
+    def _resolve(self, path: str, sudo: bool) -> str | None:
+        """Returns the real path of `realpath -e -- <path>`, or None if the path does not exist (the stderr
+        has "No such file" or "Not a directory"). It checks no limit. Raises CommandFailed if realpath fails
+        for another cause, and Unreachable or WaitTimeout from SSH."""
+        res = self.run(["realpath", "-e", "--", path], check=False, sudo=sudo)
         if res.ok:
             return res.stdout.strip()
         if path_not_there(res.rc, res.stderr):
@@ -1189,10 +1221,11 @@ class Node:
             raise CommandFailed(self.name, shlex.join(DF_COMMAND), res)
         return parse_df(res.stdout, raw)
 
-    def certificate(self, path: str, sudo: bool = True, raw: bool = False) -> Certificate | None:
+    def certificate(self, path: str, sudo: bool = False, raw: bool = False) -> Certificate | None:
         """The X.509 certificate in the file at path (PEM). It runs the exact command
-        `openssl x509 -noout -subject -issuer -enddate -in <path>` under sudo. With sudo=False, openssl
-        runs as the SSH user.
+        `openssl x509 -noout -subject -issuer -enddate -in <path>` as the SSH user: a certificate is public
+        data. With sudo=True, openssl runs under sudo, for a file that only root can read (for example
+        /etc/kubernetes/pki/*.crt on some nodes).
 
         The Limits of Nodes apply:
         - With allowed_certificate_paths, the path must be absolute and normalized, and match a pattern.
@@ -1207,17 +1240,15 @@ class Node:
             "No such file" or "Not a directory" (or realpath tells it).
 
         Raises:
-            InvalidValue: without limits, the path has a NUL or a lone surrogate (from the SSH client).
-                Nothing runs.
+            InvalidValue: the path is not an absolute path, or it has a NUL or a lone surrogate. Nothing runs.
             TypeError: the path is not a str. Nothing runs.
-            Refused: the limits refuse the path or its real path (also for a NUL or a lone surrogate).
-                openssl does not run.
+            Refused: the limits refuse the path or its real path. openssl does not run.
             CommandFailed: openssl fails for another cause, for example no read access or no openssl on the
                 node (exit code 127), or realpath fails.
             JSONError: the output of openssl has no subject, issuer or end date.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        _values.text(path, "the path")
+        _values.absolute_path(path, "the path")
         target = self._checked_path(path, "allowed_certificate_paths", sudo)
         if target is None:
             return None
@@ -1306,7 +1337,8 @@ class Nodes:
     limits: the guards that the nodes enforce (ktest_api.Limits). Default: no limits.
         - read_only refuses the write actions: node.reboot(), node.replace_file(), node.restore_file() and
           the node.cri actions.
-        - allowed_file_paths limits node.file(), node.pull() and node.sysctl().
+        - allowed_file_paths limits node.file(), node.has_file(), node.real_path(), node.pull(),
+          node.sysctl(), node.conntrack(), node.dpkg.package_of() and node.systemd.boot_timeline(files=).
         - allowed_certificate_paths limits node.certificate().
         - max_seconds caps each node command, also node.run().
         The limits do not make node.run() or netns.run() safe: ktest-api cannot judge an arbitrary command.

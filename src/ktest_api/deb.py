@@ -41,7 +41,7 @@ from debian import arfile, deb822
 from . import _http, _values
 from ._stderr import path_not_there
 from ._util import raw_data
-from .errors import CommandFailed, DebError, Error, InvalidValue, JSONError, NotFound
+from .errors import CommandFailed, DebError, Error, InvalidValue, JSONError, NotFound, Refused
 
 if TYPE_CHECKING:
     from .node import Node
@@ -636,18 +636,25 @@ class Dpkg:
         """The name of the installed package that has the file at path. dpkg knows the path as the package
         lists it: with a merged /usr, ask for /usr/bin/x, not /bin/x. dpkg-query runs as the SSH user, with
         no sudo.
+        The Limits of the node apply: with allowed_file_paths, the path must be normalized and match a
+        pattern. The check uses the text of the path only: dpkg reads its database, not the file, so the
+        path is not resolved.
 
         Returns:
             The package name (the first one if more packages list the file), or None if no package has
             the file. A diversion line does not count.
 
         Raises:
-            InvalidValue: the path has a NUL or a lone surrogate. Nothing runs.
+            InvalidValue: the path is not an absolute path, or it has a NUL or a lone surrogate. Nothing runs.
             TypeError: the path is not a str. Nothing runs.
+            Refused: the limits refuse the path. Nothing runs.
             CommandFailed: dpkg-query exits with a code other than 0 and 1 ("no package").
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        cmd = ["dpkg-query", "-S", "--", _values.plain_text(path, "the path")]
+        why = self._node.limits.path_refusal(_values.absolute_path(path, "the path"), "allowed_file_paths")
+        if why:
+            raise Refused(f"{self._node.name}: package_of({path}): {why}")
+        cmd = ["dpkg-query", "-S", "--", path]
         res = self._node.run(cmd, check=False)
         if res.rc not in (0, 1):
             raise CommandFailed(self._node.name, shlex.join(cmd), res)
