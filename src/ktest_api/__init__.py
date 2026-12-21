@@ -38,10 +38,12 @@ from .kubernetes import (
     NodeCondition,
     NodeUsage,
     Pod,
+    PodContainer,
     PodUsage,
     ServiceEndpoints,
     ServicePort,
     Taint,
+    Toleration,
     Workload,
 )
 from .journal import KERNEL_PROBLEMS, Journal, JournalBoot, JournalEntry, NodeJournal
@@ -170,6 +172,7 @@ __all__ = [
     "OsbError",
     "Platform",
     "Pod",
+    "PodContainer",
     "PodUsage",
     "ProbeResult",
     "Process",
@@ -190,6 +193,7 @@ __all__ = [
     "Systemd",
     "Table",
     "Taint",
+    "Toleration",
     "TcAction",
     "TcFilter",
     "TcState",

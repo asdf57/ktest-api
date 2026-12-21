@@ -28,6 +28,8 @@ COMPUTED = {
     "ProbeResult",
     "Result",
     "Taint",
+    "Toleration",  # a part of Pod: Pod.raw is the API object
+    "PodContainer",
     "NodeCondition",
     "SocketProcess",  # a part of Socket: Socket.raw is the line of ss
     "Vxlan",  # a part of Interface: Interface.raw is the object of ip

@@ -253,6 +253,32 @@ A `Pod` comes from `api.k8s.pods(...)` or `running_pods(...)`.
 Its fields: `name`, `namespace`, `uid`, `node`, `phase`, `state`, `ready`, `restarts`, `deleting`,
 `ips` (the IP addresses from `status.podIPs`, IPv4 and IPv6) and `raw` (the full object).
 
+The fields that tell where the pod can run, and who made it:
+
+- `owner`: the controller owner as `"Kind/name"`, for example `"ReplicaSet/work-01-6b6d5546c5"`.
+  It is `None` if the pod has no owner with `controller: true`.
+- `node_selector`: `spec.nodeSelector`, for example `{"kubernetes.io/hostname": "beelink"}`. It is `{}` if none.
+- `tolerations`: a `Toleration` for each item of `spec.tolerations`. It is `[]` if none.
+  A `Toleration` has `key`, `operator` (`"Equal"` if the API has none), `value`, `effect` and `seconds`.
+- `unschedulable`: the message of the condition `PodScheduled` if its status is `False`, else `None`.
+
+The other fields of the status:
+
+- `start_time`: `status.startTime` (RFC 3339), or `""` before the kubelet takes the pod.
+- `qos_class`: `"Guaranteed"`, `"Burstable"` or `"BestEffort"`.
+- `priority_class`: `spec.priorityClassName`, or `""`.
+
+`containers` has a `PodContainer` for each container: the init containers first, then the others.
+A `PodContainer` joins the spec and the status of the container by its name:
+
+- `name`, `init` (`True` for an init container), `image` (from the spec), `ready` and `restarts`.
+- `state`: `"running"`, `"waiting"` or `"terminated"`. It is `""` if the container has no status yet.
+- `reason`: the reason of the state, for example `"CrashLoopBackOff"` or `"ImagePullBackOff"`, or `""`.
+- `exit_code`: the exit code of a terminated state, else `None`.
+- `last_reason`, `last_exit_code` and `last_finished_at`: the last terminated state, for example `"OOMKilled"`.
+- `cpu_request`, `cpu_limit`, `memory_request` and `memory_limit`: the text of the API (`"100m"`, `"50Mi"`).
+  A value is `None` if the spec has none.
+
 A `Pod` is data: it has no link to the nodes.
 
 - `api.pod_netns(pod)` is the network namespace of the pod.

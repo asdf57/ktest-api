@@ -96,6 +96,8 @@ These questions give the state that a diagnosis reads first:
 - `node.kernel_modules()`: the loaded kernel modules.
 - `node.sysctl(names)`: the values of sysctls, for example `net.ipv4.ip_forward`.
 - `api.k8s.service_endpoints(namespace, name)`: a Service and its endpoints, with their conditions, nodes and pods.
+- `api.k8s.pods()`: each `Pod` has its owner, its node selector, its tolerations, and why the scheduler cannot place it.
+  Its `containers` have the state, the reason (for example `CrashLoopBackOff`), the last exit, the requests and the limits.
 
 [The objects](docs/objects.md) tells the fields.
 

@@ -484,6 +484,120 @@ class Event:
 MIRROR = "kubernetes.io/config.mirror"
 
 
+@dataclass(frozen=True)
+class Toleration:
+    """A toleration of a pod (spec.tolerations): the pod can run on a node with a matching taint."""
+
+    key: str  # "" matches each key (with the operator Exists)
+    operator: str  # "Equal" or "Exists"; "Equal" if the API has none (the default of Kubernetes)
+    value: str
+    effect: str  # "NoSchedule", "PreferNoSchedule" or "NoExecute"; "" matches each effect
+    seconds: int | None  # tolerationSeconds: the time on a node with a NoExecute taint; None: no limit
+
+
+@dataclass(frozen=True)
+class PodContainer:
+    """A container of a pod: its spec (the image, the requests and the limits) and its status, joined by the
+    name. The times are RFC 3339 text. A quantity is the text of the API ("100m", "50Mi"), or None if the
+    spec has none."""
+
+    name: str
+    init: bool  # an init container (spec.initContainers)
+    image: str  # the image of the spec; the image of the status if the spec has none
+    ready: bool
+    restarts: int
+    state: str  # "running", "waiting" or "terminated"; "" if the container has no status yet
+    reason: str  # the reason of a waiting or terminated state, for example "CrashLoopBackOff", or ""
+    exit_code: int | None  # the exit code of a terminated state, else None
+    last_reason: str  # the reason of the last terminated state (lastState), for example "OOMKilled", or ""
+    last_exit_code: int | None  # the exit code of the last terminated state, or None
+    last_finished_at: str  # the end of the last terminated state, or ""
+    cpu_request: str | None
+    cpu_limit: str | None
+    memory_request: str | None
+    memory_limit: str | None
+
+
+def _owner(meta: dict[str, Any], what: str) -> str | None:
+    """Returns the controller owner of an object as "Kind/name", or None if it has none. Raises JSONError if
+    ownerReferences is not a list of objects."""
+    for ref in field_list(meta, what, "ownerReferences"):
+        if ref.get("controller") is True:
+            return f"{ref.get('kind') or ''}/{ref.get('name') or ''}"
+    return None
+
+
+def _toleration(t: dict[str, Any], what: str) -> Toleration:
+    """Returns one toleration of a pod spec. Raises JSONError if tolerationSeconds is not a whole number."""
+    limit = t.get("tolerationSeconds")
+    return Toleration(
+        key=str(t.get("key") or ""),
+        operator=str(t.get("operator") or "Equal"),
+        value=str(t.get("value") or ""),
+        effect=str(t.get("effect") or ""),
+        seconds=None if limit is None else field_int(limit, what, "tolerationSeconds"),
+    )
+
+
+def _quantity(resources: dict[str, Any], kind: str, name: str, what: str) -> str | None:
+    """Returns the quantity of a resource of a container ("requests" or "limits"), or None. Raises JSONError
+    if requests or limits is not an object."""
+    value = field_dict(resources, what, kind).get(name)
+    return None if value is None else str(value)
+
+
+def _container(spec: dict[str, Any], status: dict[str, Any], init: bool, what: str) -> PodContainer:
+    """Returns the container of its spec and its status ({} if it has none). Raises JSONError if a field has a
+    wrong type."""
+    states = field_dict(status, what, "state")
+    state = next((k for k in ("running", "waiting", "terminated") if isinstance(states.get(k), dict)), "")
+    now = field_dict(states, what, state) if state else {}
+    last = field_dict(status, what, "lastState", "terminated")
+    resources = field_dict(spec, what, "resources")
+    return PodContainer(
+        name=str(spec.get("name") or ""),
+        init=init,
+        image=str(spec.get("image") or status.get("image") or ""),
+        ready=status.get("ready") is True,
+        restarts=field_int(status.get("restartCount"), what, "restartCount"),
+        state=state,
+        reason=str(now.get("reason") or ""),
+        exit_code=field_int(now.get("exitCode"), what, "exitCode") if state == "terminated" else None,
+        last_reason=str(last.get("reason") or ""),
+        last_exit_code=field_int(last.get("exitCode"), what, "exitCode") if last else None,
+        last_finished_at=str(last.get("finishedAt") or ""),
+        cpu_request=_quantity(resources, "requests", "cpu", what),
+        cpu_limit=_quantity(resources, "limits", "cpu", what),
+        memory_request=_quantity(resources, "requests", "memory", what),
+        memory_limit=_quantity(resources, "limits", "memory", what),
+    )
+
+
+# The containers of a pod: the init containers first. (init, the list of the spec, the list of the status)
+_CONTAINER_LISTS = ((True, "initContainers", "initContainerStatuses"), (False, "containers", "containerStatuses"))
+
+
+def _containers(obj: dict[str, Any], what: str) -> list[PodContainer]:
+    """Returns the init containers, then the containers, of a pod. Raises JSONError if a field has a wrong
+    type."""
+    found: list[PodContainer] = []
+    for init, specs, statuses in _CONTAINER_LISTS:
+        by_name = {s.get("name"): s for s in field_list(obj, what, "status", statuses)}
+        found += [
+            _container(c, by_name.get(c.get("name"), {}), init, what) for c in field_list(obj, what, "spec", specs)
+        ]
+    return found
+
+
+def _unschedulable(obj: dict[str, Any], what: str) -> str | None:
+    """Returns the message of the condition PodScheduled if its status is False, else None. Raises JSONError if
+    a condition is not an object."""
+    for c in field_list(obj, what, "status", "conditions"):
+        if c.get("type") == "PodScheduled" and c.get("status") == "False":
+            return str(c.get("message") or c.get("reason") or "")
+    return None
+
+
 @dataclass
 class Pod:
     """A pod as the API reports it. Platform.pod_netns(pod) is its network namespace, on its node."""
@@ -501,6 +615,14 @@ class Pod:
     # The UID of the pod in the container runtime (node.cri). For a static pod, the API shows a mirror pod with
     # a different UID: the runtime UID is in its annotation kubernetes.io/config.mirror. Else it is the uid.
     runtime_uid: str
+    owner: str | None  # the controller owner (ownerReferences with controller=true) as "Kind/name", or None
+    node_selector: dict[str, str]  # spec.nodeSelector; {} if none
+    tolerations: list[Toleration]  # spec.tolerations; [] if none
+    start_time: str  # status.startTime (RFC 3339): the kubelet took the pod; "" before
+    qos_class: str  # status.qosClass: "Guaranteed", "Burstable" or "BestEffort"; "" if the API has none
+    priority_class: str  # spec.priorityClassName; "" if none
+    unschedulable: str | None  # the message of PodScheduled if its status is False; None if not
+    containers: list[PodContainer]  # the init containers, then the containers, in the order of the spec
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the API object
 
     @classmethod
@@ -527,7 +649,8 @@ class Pod:
                 if reason:
                     state = reason
                     break
-        node = field_dict(obj, what, "spec").get("nodeName")
+        spec, status = field_dict(obj, what, "spec"), field_dict(obj, what, "status")
+        node = spec.get("nodeName")
         return cls(
             namespace=str(meta.get("namespace") or ""),
             name=str(meta.get("name") or ""),
@@ -540,6 +663,14 @@ class Pod:
             deleting=deleting,
             ips=[str(p.get("ip")) for p in field_list(obj, what, "status", "podIPs") if p.get("ip")],
             runtime_uid=str(field_dict(obj, what, "metadata", "annotations").get(MIRROR) or meta.get("uid") or ""),
+            owner=_owner(meta, what),
+            node_selector={str(k): str(v) for k, v in field_dict(spec, what, "nodeSelector").items()},
+            tolerations=[_toleration(t, what) for t in field_list(spec, what, "tolerations")],
+            start_time=str(status.get("startTime") or ""),
+            qos_class=str(status.get("qosClass") or ""),
+            priority_class=str(spec.get("priorityClassName") or ""),
+            unschedulable=_unschedulable(obj, what),
+            containers=_containers(obj, what),
             raw=raw_data(raw, obj),
         )
 

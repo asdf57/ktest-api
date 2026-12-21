@@ -1,0 +1,401 @@
+{
+    "apiVersion": "v1",
+    "kind": "Pod",
+    "metadata": {
+        "creationTimestamp": "2026-11-14T05:41:44Z",
+        "generateName": "kube-multus-ds-",
+        "labels": {
+            "app": "multus",
+            "controller-revision-hash": "7b685df97f",
+            "name": "multus",
+            "pod-template-generation": "18",
+            "tier": "node"
+        },
+        "name": "kube-multus-ds-w8jtb",
+        "namespace": "kube-system",
+        "ownerReferences": [
+            {
+                "apiVersion": "apps/v1",
+                "blockOwnerDeletion": true,
+                "controller": true,
+                "kind": "DaemonSet",
+                "name": "kube-multus-ds",
+                "uid": "6fbcd4b5-ff5e-43bb-9c7f-837d8943bafc"
+            }
+        ],
+        "resourceVersion": "13101333",
+        "uid": "4fcaee6f-69c8-48f6-b436-c9d6c33b4fb1"
+    },
+    "spec": {
+        "affinity": {
+            "nodeAffinity": {
+                "requiredDuringSchedulingIgnoredDuringExecution": {
+                    "nodeSelectorTerms": [
+                        {
+                            "matchFields": [
+                                {
+                                    "key": "metadata.name",
+                                    "operator": "In",
+                                    "values": [
+                                        "beelink"
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        },
+        "containers": [
+            {
+                "args": [
+                    "-cni-version=0.3.1",
+                    "-cni-config-dir=/host/etc/cni/net.d",
+                    "-multus-autoconfig-dir=/host/etc/cni/net.d",
+                    "-multus-log-to-stderr=true",
+                    "-multus-log-level=verbose"
+                ],
+                "command": [
+                    "/usr/src/multus-cni/bin/multus-daemon"
+                ],
+                "env": [
+                    {
+                        "name": "KUBERNETES_SERVICE_HOST",
+                        "value": "10.1.1.28"
+                    },
+                    {
+                        "name": "KUBERNETES_SERVICE_PORT",
+                        "value": "6443"
+                    }
+                ],
+                "image": "registry.example/multus-cni:20220315-thick@sha256:416f92469cebea0c90fc8c6776962fdd314e65e94e516b3b8110bb7cfa0efff9",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "kube-multus",
+                "resources": {
+                    "limits": {
+                        "cpu": "100m",
+                        "memory": "50Mi"
+                    },
+                    "requests": {
+                        "cpu": "100m",
+                        "memory": "50Mi"
+                    }
+                },
+                "securityContext": {
+                    "privileged": true
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File",
+                "volumeMounts": [
+                    {
+                        "mountPath": "/host/etc/cni/net.d",
+                        "name": "cni"
+                    },
+                    {
+                        "mountPath": "/host/opt/cni/bin",
+                        "name": "cnibin"
+                    },
+                    {
+                        "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                        "name": "kube-api-access-j8zpf",
+                        "readOnly": true
+                    }
+                ]
+            }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "enableServiceLinks": true,
+        "hostNetwork": true,
+        "initContainers": [
+            {
+                "command": [
+                    "sh",
+                    "-c",
+                    "cp /usr/src/multus-cni/bin/multus /host/opt/cni/bin/.multus.new \u0026\u0026 mv -f /host/opt/cni/bin/.multus.new /host/opt/cni/bin/multus"
+                ],
+                "env": [
+                    {
+                        "name": "KUBERNETES_SERVICE_HOST",
+                        "value": "10.1.1.28"
+                    },
+                    {
+                        "name": "KUBERNETES_SERVICE_PORT",
+                        "value": "6443"
+                    }
+                ],
+                "image": "registry.example/multus-cni:20220315-thick@sha256:416f92469cebea0c90fc8c6776962fdd314e65e94e516b3b8110bb7cfa0efff9",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "install-multus-binary",
+                "resources": {
+                    "requests": {
+                        "cpu": "10m",
+                        "memory": "15Mi"
+                    }
+                },
+                "securityContext": {
+                    "privileged": true
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File",
+                "volumeMounts": [
+                    {
+                        "mountPath": "/host/opt/cni/bin",
+                        "mountPropagation": "Bidirectional",
+                        "name": "cnibin"
+                    },
+                    {
+                        "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                        "name": "kube-api-access-j8zpf",
+                        "readOnly": true
+                    }
+                ]
+            },
+            {
+                "args": [
+                    "-k8s-service-host=$(KUBERNETES_SERVICE_HOST)",
+                    "-k8s-service-port=$(KUBERNETES_SERVICE_PORT)"
+                ],
+                "command": [
+                    "/usr/src/multus-cni/bin/generate-kubeconfig"
+                ],
+                "env": [
+                    {
+                        "name": "KUBERNETES_SERVICE_HOST",
+                        "value": "10.1.1.28"
+                    },
+                    {
+                        "name": "KUBERNETES_SERVICE_PORT",
+                        "value": "6443"
+                    }
+                ],
+                "image": "registry.example/multus-cni:20220315-thick@sha256:416f92469cebea0c90fc8c6776962fdd314e65e94e516b3b8110bb7cfa0efff9",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "generate-kubeconfig",
+                "resources": {
+                    "requests": {
+                        "cpu": "10m",
+                        "memory": "15Mi"
+                    }
+                },
+                "securityContext": {
+                    "privileged": true
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File",
+                "volumeMounts": [
+                    {
+                        "mountPath": "/host/etc/cni/net.d",
+                        "mountPropagation": "Bidirectional",
+                        "name": "cni"
+                    },
+                    {
+                        "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                        "name": "kube-api-access-j8zpf",
+                        "readOnly": true
+                    }
+                ]
+            }
+        ],
+        "nodeName": "beelink",
+        "preemptionPolicy": "PreemptLowerPriority",
+        "priority": 0,
+        "restartPolicy": "Always",
+        "schedulerName": "default-scheduler",
+        "securityContext": {},
+        "serviceAccount": "multus",
+        "serviceAccountName": "multus",
+        "terminationGracePeriodSeconds": 10,
+        "tolerations": [
+            {
+                "effect": "NoSchedule",
+                "operator": "Exists"
+            },
+            {
+                "effect": "NoExecute",
+                "operator": "Exists"
+            },
+            {
+                "effect": "NoExecute",
+                "key": "node.kubernetes.io/not-ready",
+                "operator": "Exists"
+            },
+            {
+                "effect": "NoExecute",
+                "key": "node.kubernetes.io/unreachable",
+                "operator": "Exists"
+            },
+            {
+                "effect": "NoSchedule",
+                "key": "node.kubernetes.io/disk-pressure",
+                "operator": "Exists"
+            },
+            {
+                "effect": "NoSchedule",
+                "key": "node.kubernetes.io/memory-pressure",
+                "operator": "Exists"
+            },
+            {
+                "effect": "NoSchedule",
+                "key": "node.kubernetes.io/pid-pressure",
+                "operator": "Exists"
+            },
+            {
+                "effect": "NoSchedule",
+                "key": "node.kubernetes.io/unschedulable",
+                "operator": "Exists"
+            },
+            {
+                "effect": "NoSchedule",
+                "key": "node.kubernetes.io/network-unavailable",
+                "operator": "Exists"
+            }
+        ],
+        "volumes": [
+            {
+                "hostPath": {
+                    "path": "/etc/cni/net.d",
+                    "type": ""
+                },
+                "name": "cni"
+            },
+            {
+                "hostPath": {
+                    "path": "/opt/cni/bin",
+                    "type": ""
+                },
+                "name": "cnibin"
+            },
+            {
+                "name": "kube-api-access-j8zpf",
+                "projected": {
+                    "defaultMode": 420,
+                    "sources": [
+                        {
+                            "serviceAccountToken": {
+                                "expirationSeconds": 3607,
+                                "path": "token"
+                            }
+                        },
+                        {
+                            "configMap": {
+                                "items": [
+                                    {
+                                        "key": "ca.crt",
+                                        "path": "ca.crt"
+                                    }
+                                ],
+                                "name": "kube-root-ca.crt"
+                            }
+                        },
+                        {
+                            "downwardAPI": {
+                                "items": [
+                                    {
+                                        "fieldRef": {
+                                            "apiVersion": "v1",
+                                            "fieldPath": "metadata.namespace"
+                                        },
+                                        "path": "namespace"
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            }
+        ]
+    },
+    "status": {
+        "conditions": [
+            {
+                "lastProbeTime": null,
+                "lastTransitionTime": "2026-12-09T04:23:08Z",
+                "status": "True",
+                "type": "Initialized"
+            },
+            {
+                "lastProbeTime": null,
+                "lastTransitionTime": "2026-12-20T23:05:10Z",
+                "status": "True",
+                "type": "Ready"
+            },
+            {
+                "lastProbeTime": null,
+                "lastTransitionTime": "2026-12-20T23:05:10Z",
+                "status": "True",
+                "type": "ContainersReady"
+            },
+            {
+                "lastProbeTime": null,
+                "lastTransitionTime": "2026-11-14T05:41:44Z",
+                "status": "True",
+                "type": "PodScheduled"
+            }
+        ],
+        "containerStatuses": [
+            {
+                "containerID": "containerd://f6f6d8a77b8cf523e2d73e50b0c44eda73d2872fa8633f4d93752cd0450e9fa1",
+                "image": "sha256:155e3a0ec885273dafada1826159be882542146b4edf033c1dd5062d61ace572",
+                "imageID": "registry.example/multus-cni@sha256:416f92469cebea0c90fc8c6776962fdd314e65e94e516b3b8110bb7cfa0efff9",
+                "lastState": {},
+                "name": "kube-multus",
+                "ready": true,
+                "restartCount": 85,
+                "started": true,
+                "state": {
+                    "running": {
+                        "startedAt": "2026-12-20T23:05:09Z"
+                    }
+                }
+            }
+        ],
+        "hostIP": "10.1.1.243",
+        "initContainerStatuses": [
+            {
+                "containerID": "containerd://b73fbef301fbd2b23cfd9b0c923c765ab4dc9dbc9a22b30ba875b9e4c2c5f0b3",
+                "image": "sha256:155e3a0ec885273dafada1826159be882542146b4edf033c1dd5062d61ace572",
+                "imageID": "registry.example/multus-cni@sha256:416f92469cebea0c90fc8c6776962fdd314e65e94e516b3b8110bb7cfa0efff9",
+                "lastState": {},
+                "name": "install-multus-binary",
+                "ready": true,
+                "restartCount": 86,
+                "state": {
+                    "terminated": {
+                        "containerID": "containerd://b73fbef301fbd2b23cfd9b0c923c765ab4dc9dbc9a22b30ba875b9e4c2c5f0b3",
+                        "exitCode": 0,
+                        "finishedAt": "2026-12-20T23:05:07Z",
+                        "reason": "Completed",
+                        "startedAt": "2026-12-20T23:05:07Z"
+                    }
+                }
+            },
+            {
+                "containerID": "containerd://cb487872db047955251c6744b5edc4d2a92ff7db518ab0ef066a57f31b77879f",
+                "image": "sha256:155e3a0ec885273dafada1826159be882542146b4edf033c1dd5062d61ace572",
+                "imageID": "registry.example/multus-cni@sha256:416f92469cebea0c90fc8c6776962fdd314e65e94e516b3b8110bb7cfa0efff9",
+                "lastState": {},
+                "name": "generate-kubeconfig",
+                "ready": true,
+                "restartCount": 86,
+                "state": {
+                    "terminated": {
+                        "containerID": "containerd://cb487872db047955251c6744b5edc4d2a92ff7db518ab0ef066a57f31b77879f",
+                        "exitCode": 0,
+                        "finishedAt": "2026-12-20T23:05:08Z",
+                        "reason": "Completed",
+                        "startedAt": "2026-12-20T23:05:08Z"
+                    }
+                }
+            }
+        ],
+        "phase": "Running",
+        "podIP": "10.1.1.243",
+        "podIPs": [
+            {
+                "ip": "10.1.1.243"
+            }
+        ],
+        "qosClass": "Burstable",
+        "startTime": "2026-11-14T05:41:44Z"
+    }
+}
