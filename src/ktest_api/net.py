@@ -871,9 +871,10 @@ class NetNS:
                 crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time.
+            InvalidValue: the interface name has a wrong form. Nothing runs.
             TypeError: raw is not a bool, or name is not a str. Nothing runs."""
         _values.boolean(raw, "raw")
-        _values.text(name, "name")
+        _values.ifname(name)
         return next((i for i in self.interfaces(raw) if i.name == name), None)
 
     def address_of(self, ifname: str | None = None) -> str | None:
@@ -892,9 +893,10 @@ class NetNS:
                 crictl has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time.
-            InvalidValue: ifname is "". Nothing runs.
+            InvalidValue: the interface name has a wrong form (for example ""). Nothing runs.
             TypeError: ifname is not a str or None. Nothing runs."""
-        _values.optional_filter(ifname, "ifname")
+        if ifname is not None:
+            _values.ifname(ifname)
         for interface in self.interfaces():
             if ifname is not None and interface.name != ifname:
                 continue
@@ -911,8 +913,9 @@ class NetNS:
             The Target.
 
         Raises:
+            InvalidValue: the interface name has a wrong form.
             TypeError: ifname is not a str."""
-        return Target(self, "", _values.text(ifname, "ifname"))
+        return Target(self, "", _values.ifname(ifname))
 
     def probe(self, destination: "NetNS | Target | str") -> "Probe":
         """Start building a probe from this namespace. Its run() sends it. The destination is a namespace (its
