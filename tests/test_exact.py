@@ -64,7 +64,7 @@ class ExactCommandTest(unittest.TestCase):
         self.assertEqual(remote_command("ps -e | wc -l", sudo=True), PATH_PREFIX + "sudo -n sh -c 'ps -e | wc -l'")
 
     def test_the_path_has_the_sbin_directories(self) -> None:
-        self.assertEqual(PATH_PREFIX, 'env "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" ')
+        self.assertEqual(PATH_PREFIX, 'env -u LC_ALL LC_MESSAGES=C "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" ')
 
     def test_iptables_save_by_chain(self) -> None:
         chains = parse_iptables_save(SAVE)

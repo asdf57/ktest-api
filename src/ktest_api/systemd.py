@@ -147,10 +147,13 @@ class Systemd:
         files: list[str] | None = None,
         processes: list[str] | None = None,
         raw: bool = False,
+        sudo: bool = False,
     ) -> BootTimeline:
         """The boot milestones: from systemd (the start of a unit, the active state, the failed units), the
-        time when a file appeared (mtime), and the start of the oldest process for each name. It runs
-        under sudo. With raw=True, each unit has all its properties in .raw.
+        time when a file appeared (mtime), and the start of the oldest process for each name. systemctl,
+        pgrep and the reads of /proc run as the SSH user. stat of each file in `files` runs as the SSH user,
+        or under sudo with sudo=True: use it for a file in a directory that only root can read. With
+        raw=True, each unit has all its properties in .raw.
 
         Returns:
             The BootTimeline. A unit, a file or a process that is not there has None. A unit has the name
@@ -159,14 +162,15 @@ class Systemd:
 
         Raises:
             InvalidValue: a unit name has a wrong form. Nothing runs then.
-            CommandFailed: systemctl, stat, pgrep or the read of /proc fails, for example without sudo
-                rights. A file that does not exist and a process that is not there are not failures.
+            CommandFailed: systemctl, stat, pgrep or the read of /proc fails, for example "Permission
+                denied" for stat (use sudo=True). A file that does not exist and a process that is not there
+                are not failures.
             JSONError: a value of systemctl or /proc has a wrong form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         names = [_values.unit_name(u) for u in units or []]
         head = self._node.run(
-            ["cat", "/proc/sys/kernel/random/boot_id", "/proc/uptime", "/proc/stat"], check=True, sudo=True
+            ["cat", "/proc/sys/kernel/random/boot_id", "/proc/uptime", "/proc/stat"], check=True
         ).stdout.splitlines()
         btimes = [line.split()[1:2] for line in head if line.startswith("btime ")]
         try:
@@ -177,7 +181,6 @@ class Systemd:
             self._node.run(
                 ["systemctl", "show", "-p", "UserspaceTimestampMonotonic", "-p", "FinishTimestampMonotonic"],
                 check=True,
-                sudo=True,
             ).stdout
         )
         timeline = BootTimeline(
@@ -191,23 +194,23 @@ class Systemd:
             processes={},
         )
         if names:
-            out = self._node.run(["systemctl", "show", *_props_args(raw), "--", *names], check=True, sudo=True).stdout
+            out = self._node.run(["systemctl", "show", *_props_args(raw), "--", *names], check=True).stdout
             timeline.units = _units(out, raw)
         failed = self._node.run(
-            ["systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager"], sudo=True
+            ["systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager"]
         ).stdout
         timeline.failed = [line.split()[0] for line in failed.splitlines() if line.strip()]
         for f in files or []:
-            timeline.files[f] = self._file_time(f, btime)
+            timeline.files[f] = self._file_time(f, btime, sudo)
         for name in processes or []:
             timeline.processes[name] = self._process_start(name)
         return timeline
 
-    def _file_time(self, path: str, btime: int) -> float | None:
+    def _file_time(self, path: str, btime: int, sudo: bool) -> float | None:
         """Returns the mtime of the file in seconds since the boot (btime), or None if stat reports "No such
         file". Raises CommandFailed if stat fails for another cause, JSONError if the mtime is not a number,
         and Unreachable or WaitTimeout from the command."""
-        res = self._node.run(["stat", "-c", "%Y", "--", path], check=False, sudo=True)
+        res = self._node.run(["stat", "-c", "%Y", "--", path], check=False, sudo=sudo)
         if not res.ok and "No such file" in res.stderr:
             return None
         if not res.ok:
@@ -222,7 +225,7 @@ class Systemd:
         pgrep finds none (exit code 1 with no stderr) or the process ends before cat reads its stat file.
         Raises CommandFailed if pgrep or cat fails, JSONError if the pid or the start is not a number, and
         Unreachable or WaitTimeout from the command."""
-        found = self._node.run(["pgrep", "-xo", "--", name], check=False, sudo=True)
+        found = self._node.run(["pgrep", "-xo", "--", name], check=False)
         if found.rc == 1 and not found.stderr.strip():
             return None  # pgrep finds no process
         if not found.ok:
@@ -230,7 +233,7 @@ class Systemd:
         if not found.stdout.strip().isdigit():
             raise JSONError(f"{self._node.name}: pgrep -xo {name}: not a pid: {found.stdout!r}")
         path = f"/proc/{found.stdout.strip()}/stat"
-        res = self._node.run(["cat", "--", path], check=False, sudo=True)
+        res = self._node.run(["cat", "--", path], check=False)
         if not res.ok and "No such file" in res.stderr:
             return None  # the process ended
         if not res.ok:

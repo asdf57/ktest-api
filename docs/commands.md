@@ -12,19 +12,19 @@ A str command runs in `sh`.
 
 A list command is an exact command with no shell.
 Example: `node.run(["iptables-save", "-t", "nat"], sudo=True)` sends
-`env "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" sudo -n -- iptables-save -t nat`.
-See [The PATH of a command](#the-path-of-a-command).
+`env -u LC_ALL LC_MESSAGES=C "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" sudo -n -- iptables-save -t nat`.
+See [The PATH and the language of a command](#the-path-and-the-language-of-a-command).
 
 `cwd=` sets the working directory of a str command.
 A list command with `cwd=` raises `InvalidValue`.
 
-## The PATH of a command
+## The PATH and the language of a command
 
 ktest-api builds each remote node command at one place.
 It puts this text before each command:
 
 ```
-env "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+env -u LC_ALL LC_MESSAGES=C "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin"
 ```
 
 Why:
@@ -32,6 +32,13 @@ Why:
 - A user that is not root often has no sbin directory on its `PATH`.
 - Then `ethtool`, `bridge` and `devlink` are "command not found".
 - Example: the user `ansible` on Debian has `PATH=/usr/local/bin:/usr/bin:/bin:/usr/games`.
+
+The language of the messages:
+
+- `LC_MESSAGES=C` gives the messages of the programs in English.
+- ktest-api decides "not there" from a message, for example "No such file".
+- `-u LC_ALL` removes `LC_ALL`: ssh can send it (`SendEnv`), and it wins over `LC_MESSAGES`.
+- `LC_CTYPE` stays: the programs read the text of the node as before.
 
 How it works:
 
@@ -43,9 +50,9 @@ The effect on the argv:
 
 | Call | The command that ssh sends |
 |------|----------------------------|
-| `node.run(["ethtool", "-i", "eth0"])` | `env "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" ethtool -i eth0` |
-| `node.run(["bridge", "fdb"], sudo=True)` | `env "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" sudo -n -- bridge fdb` |
-| `node.run("ps -e \| wc -l")` | `env "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" sh -c 'ps -e \| wc -l'` |
+| `node.run(["ethtool", "-i", "eth0"])` | `env -u LC_ALL LC_MESSAGES=C "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" ethtool -i eth0` |
+| `node.run(["bridge", "fdb"], sudo=True)` | `env -u LC_ALL LC_MESSAGES=C "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" sudo -n -- bridge fdb` |
+| `node.run("ps -e \| wc -l")` | `env -u LC_ALL LC_MESSAGES=C "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" sh -c 'ps -e \| wc -l'` |
 
 A sudoers rule and the PATH:
 
@@ -134,17 +141,25 @@ ktest-api adds sudo only when the caller asks for it, or in the methods below.
 | Question | Default | Why |
 |----------|---------|-----|
 | `node.file()` | `sudo=False` | a normal user can read most files |
-| `node.has_file()` | `sudo=False` | as the SSH user, a path in a directory that the user cannot read gives `False`: use `sudo=True` there |
-| `node.real_path()` | `sudo=False` | as `has_file()` |
+| `node.has_file()` | `sudo=False` | a normal user can see most paths |
+| `node.real_path()` | `sudo=False` | a normal user can resolve most paths |
+| `node.systemd.boot_timeline()` | `sudo=False` | only the `stat` of `files=` uses it: a file in a directory of root needs `sudo=True` |
 | `node.certificate()` | `sudo=True` | the kubelet and kubeadm certificates are in directories that only root can read |
 | `node.journal.entries()`, `boots()`, `kernel_problems()` | `sudo=True` | a user outside the groups `systemd-journal` and `adm` sees only its own entries |
+
+"Not there" and "no access" are different answers:
+
+- `node.file()`, `node.has_file()` and `node.real_path()` give `None` or `False` only when the stderr has "No such file".
+- "Permission denied" raises `CommandFailed`: the SSH user cannot search a directory of the path.
+  Use `sudo=True` there.
+- A `sudo` that needs a password also raises `CommandFailed`.
+- `LC_MESSAGES=C` makes the messages English, so the text match works.
 
 ### Questions with a fixed sudo
 
 These questions have no sudo parameter.
 Each needs root for its data, and its docstring tells this.
 
-- `node.systemd.boot_timeline()`: it can read the time of a file in a directory of root.
 - all the `node.cri` questions: crictl needs the socket of the runtime.
 - `netns.iptables()`: iptables-save needs root.
 - `netns.sockets()`: `ss -p` shows the processes only for root.

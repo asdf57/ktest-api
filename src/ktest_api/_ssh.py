@@ -19,10 +19,12 @@ _KNOWN_HOSTS_LINE = re.compile(r"^Warning: Permanently added .* to the list of k
 
 # The start of each remote command. The login shell of the SSH user expands $PATH, and env runs the
 # command (or sudo) with the sbin directories at the end of the PATH. A user that is not root often has
-# no sbin on its PATH: then ethtool, bridge and devlink are "command not found". env comes before sudo,
-# so the argv of sudo stays exact for a sudoers rule. sudo finds the program on this PATH, or on its
-# secure_path if sudoers sets one.
-PATH_PREFIX = 'env "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" '
+# no sbin on its PATH: then ethtool, bridge and devlink are "command not found". env also gives the
+# messages of the programs in English (LC_MESSAGES=C), so that a text match ("No such file") works. It
+# removes LC_ALL, which ssh can send (SendEnv) and which wins over LC_MESSAGES; LC_CTYPE stays. env comes
+# before sudo, so the argv of sudo stays exact for a sudoers rule. sudo finds the program on this PATH, or
+# on its secure_path if sudoers sets one.
+PATH_PREFIX = 'env -u LC_ALL LC_MESSAGES=C "PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin" '
 
 
 @dataclass

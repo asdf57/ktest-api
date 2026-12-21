@@ -42,7 +42,7 @@ node.netns.neighbors()                    # [Neighbor(address="172.28.0.0", devi
 - `fdb(device)` gives the forwarding database of a bridge or a vxlan interface (`bridge -j fdb show dev <device>`).
   It returns `None` if the device does not exist.
 - `fdb()` and `tc()` run as the SSH user in the host namespace: they read and need no root.
-  `bridge` and `tc` are in `/usr/sbin`: the `PATH` of each node command has it (see [commands.md](commands.md#the-path-of-a-command)).
+  `bridge` and `tc` are in `/usr/sbin`: the `PATH` of each node command has it (see [commands.md](commands.md#the-path-and-the-language-of-a-command)).
 - `neighbors()` gives the neighbor table: ARP and NDP (`ip -j neigh show`).
 
 For Flannel, each remote node has one FDB entry and one neighbor entry on `flannel.1`.

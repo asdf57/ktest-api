@@ -761,11 +761,9 @@ class Node:
             cause = f"a file is mounted over {path}" if mounted.ok else mounted.stderr
             mounted = Result(mounted.rc, mounted.stdout, cause, mounted.duration)
             raise CommandFailed(self.name, f"grep -qF -- ' {path} ' /proc/self/mountinfo", mounted)
-        earlier = self.run(["test", "-e", orig], sudo=True, check=False)
-        if earlier.rc != 1:  # 0: the original of an earlier replace_file is there; 2: test fails
+        if self._exists(orig, sudo=True):
             cause = f"an earlier replace_file of {path} is not restored (call restore_file)"
-            earlier = Result(earlier.rc, earlier.stdout, cause if earlier.ok else earlier.stderr, earlier.duration)
-            raise CommandFailed(self.name, shlex.join(["test", "-e", orig]), earlier)
+            raise CommandFailed(self.name, shlex.join(["stat", "-L", "--", orig]), Result(0, "", cause, 0.0))
         try:
             self.run(["dd", f"of={new}", "bs=1M", "status=none"], stdin=content, timeout=300, sudo=True)
             self.run(["chmod", mode, "--", new], sudo=True)
@@ -794,24 +792,30 @@ class Node:
         refuse_write(self.limits, self.name, "restore_file()")
         new, orig = _replace_paths(path)
         self.run(["rm", "-f", "--", new], sudo=True, check=False)
-        found = self.run(["test", "-e", orig], sudo=True, check=False)
-        if found.rc == 1:
+        if not self._exists(orig, sudo=True):
             if ignore_not_found:
                 return
             raise NotFound(f"{self.name}: no original of {path} to restore (no earlier replace_file)")
-        if not found.ok:
-            raise CommandFailed(self.name, shlex.join(["test", "-e", orig]), found)
         self.run(["mv", "-f", "--", orig, path], sudo=True)
 
     def _expect_file(self, path: str) -> None:
-        """Check that `path` exists, with `test -e` under sudo. Returns nothing. Raises NotFound if the path
-        does not exist (test gives 1), CommandFailed if test fails (exit code 2 or more), and Unreachable or
-        WaitTimeout from SSH."""
-        res = self.run(["test", "-e", path], sudo=True, check=False)
-        if res.rc == 1:
+        """Check that `path` exists, with _exists() under sudo. Returns nothing. Raises NotFound if the path
+        does not exist, CommandFailed if stat fails for another cause, and Unreachable or WaitTimeout from
+        SSH."""
+        if not self._exists(path, sudo=True):
             raise NotFound(f"{path} does not exist on {self.name}")
-        if not res.ok:
-            raise CommandFailed(self.name, shlex.join(["test", "-e", path]), res)
+
+    def _exists(self, path: str, sudo: bool) -> bool:
+        """Tell if the path exists: `stat -L -- <path>`. Only "No such file" in the stderr of stat is "not
+        there". Returns True or False. Raises CommandFailed for each other failure (for example "Permission
+        denied", or sudo needs a password), and Unreachable or WaitTimeout from SSH."""
+        cmd = ["stat", "-L", "--", path]
+        res = self.run(cmd, check=False, sudo=sudo)
+        if res.ok:
+            return True
+        if "No such file" in res.stderr:
+            return False
+        raise CommandFailed(self.name, shlex.join(cmd), res)
 
     def _checked_path(self, path: str, limit: PathField, sudo: bool) -> str | None:
         """Enforce the path limit `limit` of Limits before a read. Without the limit, it checks nothing and
@@ -848,10 +852,12 @@ class Node:
         node.file("/proc/sys/net/ipv4/ip_forward"). It reads as the SSH user. With sudo=True, it reads
         under sudo.
 
-        The read is one of these commands:
+        The read is one of these exact commands (with sudo=True, after `sudo -n --`):
         - Without max_bytes: `timeout -k 2 <timeout> cat -- <path>`.
         - With max_bytes: `timeout -k 2 <timeout> head -c <max_bytes + 1> -- <path>`. The content has at
           most max_bytes bytes. .truncated tells if the file is longer.
+        <timeout> has three decimals, for example 60.000. An exact sudoers rule for sudo=True matches only
+        one timeout value (and one max_bytes value).
         timeout: the time for the read, at most Limits.max_seconds. `timeout` on the node ends a read that
         blocks (a FIFO). `-k 2` is the time between SIGTERM and SIGKILL on the node.
 
@@ -861,8 +867,8 @@ class Node:
           pattern. Thus a symlink cannot lead to a path that the limits refuse.
 
         Returns:
-            The FileContent, or None if the file does not exist: the read fails and `test -e` exits
-            with 1 (or realpath tells "No such file").
+            The FileContent, or None if the file does not exist: the stderr of the read (or of realpath)
+            has "No such file" (a text match). Each other failure raises CommandFailed.
 
         Raises:
             InvalidValue: timeout is not a duration, or max_bytes is less than 1. Nothing runs then.
@@ -887,31 +893,29 @@ class Node:
             data = res.raw_stdout
             size = max_bytes if max_bytes is not None else len(data)
             return FileContent(path, data[:size].decode(errors="replace"), len(data) > size)
-        if self.run(["test", "-e", path], check=False, sudo=sudo).rc == 1:
+        if "No such file" in res.stderr:
             return None
         raise CommandFailed(self.name, shlex.join(cmd), Result(res.rc, res.stdout, res.stderr, res.duration))
 
     def has_file(self, path: str, sudo: bool = False) -> bool:
         """Tells if the path exists on the node (a file, a directory or a different type). It runs the exact
-        command `test -e <path>` as the SSH user. With sudo=True, it runs under sudo. As the SSH user, a path
-        in a directory that the user cannot read (for example /var/lib/kubelet) gives False: use sudo=True
-        there.
+        command `stat -L -- <path>` as the SSH user. With sudo=True, it runs under sudo. A symlink to a
+        missing path does not exist.
 
         Returns:
-            True if the path exists, False if not.
+            True if the path exists. False if not: the stderr of stat has "No such file" (a text match).
 
         Raises:
-            CommandFailed: `test -e` itself fails (exit code 2 or more).
+            CommandFailed: stat fails for another cause, for example "Permission denied" (the SSH user cannot
+                search a directory of the path: use sudo=True), or sudo needs a password.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        res = self.run(["test", "-e", path], check=False, sudo=sudo)
-        if res.rc not in (0, 1):
-            raise CommandFailed(self.name, f"test -e {path}", res)
-        return res.ok
+        return self._exists(path, sudo)
 
     def real_path(self, path: str, sudo: bool = False) -> str | None:
         """The absolute path with no symlinks, "." or "..". It runs the exact command
-        `realpath -e -- <path>` as the SSH user. With sudo=True, it runs under sudo.
+        `realpath -e -- <path>` as the SSH user. With sudo=True, it runs under sudo. "Permission denied"
+        raises CommandFailed: it is not "not there".
 
         Returns:
             The real path, or None if the path does not exist: realpath fails and its stderr contains

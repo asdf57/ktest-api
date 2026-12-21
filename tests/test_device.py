@@ -285,7 +285,7 @@ class NicTest(SDKTestCase):
         no_file = Result(1, "", "No such file or directory", 0.0)
         self.exec.table = {
             "ip -j -d addr": ok(IP_ADDR),
-            "test -e": Result(1, "", "", 0.0),
+            "stat -L": Result(1, "", "stat: cannot statx: No such file or directory", 0.0),
             "find ": NO_DEVICE,
             "ls -1": Result(2, "", "ls: cannot access: No such file or directory", 0.0),
             "sriov_numvfs": no_file,
@@ -315,7 +315,7 @@ class NicTest(SDKTestCase):
     def test_a_value_that_does_not_apply_to_an_existing_device(self) -> None:
         self.exec.table = {
             "ip -j -d addr": ok(IP_ADDR),
-            "test -e": ok(""),
+            "stat -L": ok(""),
             "find ": NO_DEVICE,
             "ls -1": Result(2, "", "ls: cannot access: No such file or directory", 0.0),
             "devlink": Result(1, "", "devlink: Operation not permitted", 0.0),

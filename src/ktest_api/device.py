@@ -162,7 +162,7 @@ class Device:
         Raises:
             NotFound: the device does not exist any more: its sysfs path is not there.
             InvalidValue: the bus or the address has a wrong form. Nothing runs.
-            CommandFailed: ls fails for another reason, for example no access, or `test -e` fails.
+            CommandFailed: ls fails for another reason, for example no access, or `stat` fails.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         argv = ["ls", "-1", "--", f"{self._path()}/net"]
@@ -184,7 +184,7 @@ class Device:
         Raises:
             NotFound: the VF does not exist any more: its sysfs path is not there.
             InvalidValue: the bus or the address has a wrong form. Nothing runs.
-            CommandFailed: find or grep fails when it reads /sys, or `test -e` fails.
+            CommandFailed: find or grep fails when it reads /sys, or `stat` fails.
             JSONError: the numa_node of the PF is not a number.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -204,7 +204,7 @@ class Device:
         Raises:
             NotFound: the device does not exist any more: cat fails and the sysfs path is not there.
             InvalidValue: the bus or the address has a wrong form. Nothing runs.
-            CommandFailed: the sysfs files cannot be read for another reason, or `test -e` fails.
+            CommandFailed: the sysfs files cannot be read for another reason, or `stat` fails.
             JSONError: a sysfs file does not hold a number.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -259,7 +259,7 @@ class Device:
         Raises:
             NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
-            CommandFailed: devlink fails or is not installed, or `test -e` fails.
+            CommandFailed: devlink fails or is not installed, or `stat` fails.
             JSONError: the output of devlink has an unexpected form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -284,7 +284,7 @@ class Device:
         Raises:
             NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
-            CommandFailed: devlink fails or is not installed, or `test -e` fails.
+            CommandFailed: devlink fails or is not installed, or `stat` fails.
             JSONError: the output of devlink has an unexpected form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -310,7 +310,7 @@ class Device:
         Raises:
             NotFound: the device does not exist any more: devlink fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
-            CommandFailed: devlink fails or is not installed, or `test -e` fails.
+            CommandFailed: devlink fails or is not installed, or `stat` fails.
             JSONError: the output of devlink has an unexpected form.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
@@ -356,7 +356,7 @@ class Mlx:
         Raises:
             NotFound: the card does not exist any more: mstflint fails and the sysfs path is not there.
             InvalidValue: the address has a wrong form. Nothing runs.
-            CommandFailed: mstflint fails or is not installed, or `test -e` fails.
+            CommandFailed: mstflint fails or is not installed, or `stat` fails.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
         address = _values.device_address(self.address)
@@ -387,7 +387,7 @@ class Mlx:
         Raises:
             NotFound: the card does not exist any more: mlxconfig fails and the sysfs path is not there.
             InvalidValue: the address or a name has a wrong form. Nothing runs.
-            CommandFailed: mlxconfig fails or is not installed, or `test -e` fails.
+            CommandFailed: mlxconfig fails or is not installed, or `stat` fails.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""
         address = _values.device_address(self.address)
@@ -421,22 +421,19 @@ def pci_path(address: str) -> str:
 
 
 def raise_if_gone(node: "Node", path: str, what: str) -> None:
-    """Raise NotFound if the sysfs path of a device does not exist. It runs `test -e <path>` as the SSH
+    """Raise NotFound if the sysfs path of a device does not exist. It runs node.has_file(path) as the SSH
     user.
 
     Returns:
         None: the path exists.
 
     Raises:
-        NotFound: the path does not exist (test gives 1).
-        CommandFailed: test fails (exit code 2 or more).
+        NotFound: the path does not exist.
+        CommandFailed: stat fails for another cause.
         Unreachable: SSH does not reach the node.
         WaitTimeout: the command does not end in time."""
-    res = node.run(["test", "-e", path], check=False)
-    if res.rc == 1:
+    if not node.has_file(path):
         raise NotFound(f"{node.name}: {what} does not exist any more: {path} is not there")
-    if not res.ok:
-        raise CommandFailed(node.name, shlex.join(["test", "-e", path]), res)
 
 
 def run_on_device(
@@ -449,7 +446,7 @@ def run_on_device(
 
     Raises:
         NotFound: the command fails and the sysfs path of the device does not exist.
-        CommandFailed: the command fails and the device exists, or `test -e` fails.
+        CommandFailed: the command fails and the device exists, or `stat` fails.
         Unreachable: SSH does not reach the node.
         WaitTimeout: a command does not end in time."""
     res = node.run(argv, sudo=sudo, timeout=timeout, check=False)

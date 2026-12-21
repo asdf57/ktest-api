@@ -119,7 +119,9 @@ POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "sp
 LOST_POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "spec": {"nodeName": "gone"}})
 PENDING = {"metadata": {"name": "a", "namespace": "n"}, "status": {"phase": "Pending"}}
 NODES = [SiteNode("w1", "10.0.0.3", in_cluster=True)]
-NO_PATH = {"test -e": fails("", 1)}  # a sysfs path that is not there: the device or the interface is gone
+NO_PATH = {
+    "stat -L": fails("stat: cannot statx: No such file or directory")
+}  # a sysfs path that is not there: the device or the interface is gone
 
 
 class Exec:
@@ -786,7 +788,7 @@ CONTRACT: dict[str, Entry] = {
         "action",
         missing=Case(
             lambda e: w1(e).replace_file("/x", b"new"),
-            run({"test -e /x": fails("", 1)}),
+            run({"stat -L -- /x": fails("stat: cannot statx: No such file or directory")}),
             NotFound,
         ),
         failure=Case(lambda e: w1(e).replace_file("/x", b"new"), run({"mountinfo": fails("denied", 2)}), CommandFailed),
@@ -795,10 +797,14 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Node.restore_file": Entry(
         "action",
-        missing=Case(lambda e: w1(e).restore_file("/x"), run({"test -e": fails("", 1)}), NotFound),
+        missing=Case(
+            lambda e: w1(e).restore_file("/x"),
+            run({"stat -L": fails("stat: cannot statx: No such file or directory")}),
+            NotFound,
+        ),
         ignored=Case(
             lambda e: w1(e).restore_file("/x", ignore_not_found=True),
-            run({"test -e": fails("", 1)}),
+            run({"stat -L": fails("stat: cannot statx: No such file or directory")}),
             None,
         ),
         failure=Case(lambda e: w1(e).restore_file("/x"), run({"mv -f": DENIED}), CommandFailed),
@@ -806,15 +812,17 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Node.file": Entry(
         "question",
-        missing=Case(lambda e: w1(e).file("/x"), run({"cat": fails("No such file"), "test -e": fails("")}), None),
+        missing=Case(lambda e: w1(e).file("/x"), run({"cat": fails("cat: /x: No such file or directory")}), None),
         failure=Case(lambda e: w1(e).file("/x"), run({"cat": DENIED}), CommandFailed),
     ),
     "Node.has_file": Entry(
         "question",
-        missing=Case(lambda e: w1(e).has_file("/x"), run({"test -e": fails("")}), False),
-        failure=Case(
-            lambda e: w1(e).has_file("/x"), run({"test -e": fails("sudo: a password is required", 2)}), CommandFailed
+        missing=Case(
+            lambda e: w1(e).has_file("/x"),
+            run({"stat -L": fails("stat: cannot statx: No such file or directory")}),
+            False,
         ),
+        failure=Case(lambda e: w1(e).has_file("/x"), run({"stat -L": DENIED}), CommandFailed),
     ),
     "Node.real_path": Entry(
         "question",

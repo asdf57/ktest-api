@@ -140,7 +140,17 @@ class SiteReadTest(SDKTestCase):
         node.has_file("/var/lib/kubelet/config.yaml", sudo=True)
         node.real_path("/etc/hosts")
         sent = [(c["cmd"][0], c["sudo"]) for m, c in self.calls if m == "exec"]
-        self.assertEqual(sent, [("test", False), ("test", True), ("realpath", False)])
+        self.assertEqual(sent, [("stat", False), ("stat", True), ("realpath", False)])
+
+    def test_boot_timeline_uses_sudo_only_for_the_stat_of_a_file(self) -> None:
+        head = ok("b1\n10.0 20.0\nbtime 1000\n")
+        self.answer("exec", lambda cmd, **_: head if "random/boot_id" in cmd[1] else ok("1100\n"))
+        node = self.node_named("w1")
+        node.systemd.boot_timeline(files=["/var/lib/kubelet/config.yaml"], sudo=True)
+        node.systemd.boot_timeline(files=["/etc/hosts"])
+        sent = [(c["cmd"][0], c["sudo"]) for m, c in self.calls if m == "exec"]
+        self.assertEqual([s for c, s in sent if c != "stat"], [False] * 6)
+        self.assertEqual([s for c, s in sent if c == "stat"], [True, False])
 
     def test_fdb_of_flannel(self) -> None:
         self.answer("exec", Table({"bridge": ok(text("fdb-flannel.json"))}))

@@ -599,8 +599,8 @@ class Kubernetes:
         raw: bool = False,
     ) -> Items[Pod]:
         """The pods() that run: the phase is Running, each container is ready, and the pod is not being
-        deleted. limit is as in pods(): the API sends at most limit pods, and the method then selects the
-        running pods from this page.
+        deleted. With limit: the first `limit` pods that the API sends, then the running ones of these. Thus
+        the result can have fewer running pods than the cluster has, and .truncated tells it.
         raw=True: .raw holds the API object. Else .raw is None.
 
         Returns:
