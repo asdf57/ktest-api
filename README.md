@@ -123,7 +123,8 @@ The rule of `read_only`: no named call of ktest-api changes the site.
 It refuses these actions:
 
 - the Kubernetes actions;
-- `node.reboot()`, `node.replace_file()`, `node.restore_file()` and `node.set_sysctl()`;
+- `node.reboot()`, `node.replace_file()`, `node.restore_file()`, `node.set_sysctl()`, `node.load_module()` and
+  `node.unload_module()`;
 - `node.systemd.restart()`;
 - the `Device` actions: `create_vfs()`, `remove_vfs()` and `set_vf()`;
 - the `NetNS` actions: `add_vlan()`, `add_address()`, `set_link()` and `add_route()`;

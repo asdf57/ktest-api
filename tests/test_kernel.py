@@ -213,3 +213,73 @@ class SetSysctlTest(SDKTestCase):
         self.assertEqual([m for m, _ in self.calls if m == "exec"], [])
         limited.set_sysctl("net.ipv4.ip_forward", "1")
         self.assertEqual(len(self.writes()), 1)
+
+
+def modprobe_fails(stderr: str) -> Any:
+    """The answer of the fake: modprobe fails with stderr, each other command succeeds with no output."""
+    return lambda cmd=(), **_: Result(1, "", stderr, 0.0) if cmd[:1] == ["modprobe"] else Result(0, "", "", 0.0)
+
+
+class ModuleTest(SDKTestCase):
+    """node.load_module() and node.unload_module(), with /proc/modules of beelink: it has br_netfilter, and
+    not nlmon."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.answer("node_list", NODES)
+        self.answer("exec", lambda cmd=(), **_: Result(0, text("modules.txt") if cmd[:1] == ["cat"] else "", "", 0.0))
+
+    def modprobes(self) -> list[tuple[Any, bool]]:
+        return [(c["cmd"], c["sudo"]) for m, c in self.calls if m == "exec" and c["cmd"][0] == "modprobe"]
+
+    def test_load_and_undo(self) -> None:
+        handle = self.node_named("w1").load_module("nlmon")
+        handle.undo()
+        handle.undo()  # a second undo does nothing
+        self.assertEqual(
+            self.modprobes(), [(["modprobe", "--", "nlmon"], True), (["modprobe", "-r", "--", "nlmon"], True)]
+        )
+
+    def test_load_of_a_loaded_module_gives_a_handle_that_does_nothing(self) -> None:
+        handle = self.node_named("w1").load_module("br-netfilter")  # /proc/modules has br_netfilter
+        handle.undo()
+        self.assertEqual(self.modprobes(), [(["modprobe", "--", "br-netfilter"], True)])
+
+    def test_unload_and_undo(self) -> None:
+        handle = self.node_named("w1").unload_module("br_netfilter")
+        handle.undo()
+        self.assertEqual(
+            self.modprobes(),
+            [(["modprobe", "-r", "--", "br_netfilter"], True), (["modprobe", "--", "br_netfilter"], True)],
+        )
+
+    def test_unload_of_a_module_that_is_not_loaded_gives_a_handle_that_does_nothing(self) -> None:
+        handle = self.node_named("w1").unload_module("nlmon")
+        handle.undo()
+        self.assertEqual(self.modprobes(), [(["modprobe", "-r", "--", "nlmon"], True)])
+
+    def test_a_missing_module_raises_not_found(self) -> None:
+        missing = "modprobe: FATAL: Module nosuch not found in directory /lib/modules/6.1.0-40-amd64\n"
+        self.answer("exec", modprobe_fails(missing))
+        with self.assertRaisesRegex(NotFound, "w1: no kernel module nosuch"):
+            self.node_named("w1").load_module("nosuch")
+
+    def test_a_module_in_use_raises_command_failed(self) -> None:
+        in_use = "modprobe: FATAL: Module br_netfilter is in use.\n"
+        self.answer("exec", modprobe_fails(in_use))
+        with self.assertRaisesRegex(CommandFailed, "is in use"):
+            self.node_named("w1").unload_module("br_netfilter")
+
+    def test_a_bad_name_runs_nothing_and_read_only_refuses_first(self) -> None:
+        node: Any = self.node_named("w1")  # Any: the test gives values of a wrong type
+        for name in ("", "a b", "a/b", "a.ko", "x" * 56, "a\x00b"):
+            with self.subTest(name=name), self.assertRaises(InvalidValue):
+                node.load_module(name)
+        with self.assertRaises(TypeError):
+            node.unload_module(5)
+        read_only: Any = fake_platform(self.fake, Limits(read_only=True)).node("w1")
+        for call in (read_only.load_module, read_only.unload_module):
+            with self.assertRaisesRegex(Refused, r"_module\(\): the limits refuse it \(read_only\)"):
+                call(5)
+        self.assertEqual([m for m, _ in self.calls if m == "exec"], [])

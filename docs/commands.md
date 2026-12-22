@@ -104,6 +104,7 @@ With `Limits(read_only=True)`, these write actions raise `Refused`:
 - `node.reboot()`
 - `node.replace_file()`, `node.restore_file()`
 - `node.set_sysctl()` (`tee -- /proc/sys/<name>`)
+- `node.load_module()` and `unload_module()` (`modprobe -- <name>`, `modprobe -r -- <name>`)
 - `node.systemd.restart()` (`systemctl restart -- <unit>`)
 - `Device.create_vfs()`, `remove_vfs()` (`tee -- <sysfs path>/sriov_numvfs`) and `set_vf()` (`ip link set dev <pf> vf <n> ...`)
 - `netns.add_vlan()`, `add_address()`, `set_link()` and `add_route()` (`ip link add`, `ip addr add`, `ip link set`, `ip -4 route add`)
@@ -217,6 +218,7 @@ In a pod, it runs under sudo (nsenter).
 - `node.reboot()` (the default `via`: `systemd-run --on-active=2 systemctl reboot`)
 - `node.pull()`
 - `node.replace_file()`, `node.restore_file()`
+- `node.load_module()`, `node.unload_module()` (modprobe)
 - `Device.create_vfs()`, `Device.remove_vfs()` (`tee -- <sysfs path>/sriov_numvfs`) and `Device.set_vf()`
   (`ip link set dev <pf> vf <n> ...`)
 - `netns.add_vlan()`, `add_address()`, `set_link()` and `add_route()` (ip)

@@ -233,6 +233,7 @@ An action that changes the site returns a `Handle`.
 | `k8s.cordon(node)`, `k8s.uncordon(node)` | the old value of `spec.unschedulable` | sets the old value again |
 | `node.replace_file()` | the original file, kept on the node | moves the original back |
 | `node.set_sysctl()` | the old value of the sysctl | writes the old value back |
+| `node.load_module()`, `node.unload_module()` | whether the module was loaded | unloads or loads the module, only if the call changed it |
 | `device.create_vfs()`, `device.remove_vfs()` | the old VF count | writes the old count back |
 | `device.set_vf()` | the old values of the given settings of the VF | sets the old values again |
 | `netns.add_vlan()`, `netns.add_address()`, `netns.add_route()` | the arguments of the change | deletes the interface, the address or the route |

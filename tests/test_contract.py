@@ -959,6 +959,34 @@ CONTRACT: dict[str, Entry] = {
         failure=Case(lambda e: w1(e).kernel_modules(), run({"/proc/modules": DENIED}), CommandFailed),
         corrupt=Case(lambda e: w1(e).kernel_modules(), run({"/proc/modules": ok("x\n")}), JSONError),
     ),
+    "Node.load_module": Entry(
+        "action",
+        missing=Case(
+            lambda e: w1(e).load_module("nosuch"),
+            run({"modprobe": fails("modprobe: FATAL: Module nosuch not found in directory /lib/modules/6.1.0\n")}),
+            NotFound,
+        ),
+        failure=Case(lambda e: w1(e).load_module("dummy"), run({"modprobe": DENIED}), CommandFailed),
+        corrupt=Case(lambda e: w1(e).load_module("dummy"), run({"/proc/modules": ok("x\n")}), JSONError),
+        bad=Case(lambda e: w1(e).load_module("a b"), expect=InvalidValue),
+        refused=Case(lambda e: w1(e).load_module("dummy"), expect=Refused),
+    ),
+    "Node.unload_module": Entry(
+        "action",
+        missing=Case(
+            lambda e: w1(e).unload_module("nosuch"),
+            run({"modprobe": fails("modprobe: FATAL: Module nosuch not found.\n")}),
+            NotFound,
+        ),
+        failure=Case(
+            lambda e: w1(e).unload_module("dummy"),
+            run({"modprobe": fails("modprobe: FATAL: Module dummy is in use.\n")}),
+            CommandFailed,
+        ),
+        corrupt=Case(lambda e: w1(e).unload_module("dummy"), run({"/proc/modules": ok("x\n")}), JSONError),
+        bad=Case(lambda e: w1(e).unload_module("a/b"), expect=InvalidValue),
+        refused=Case(lambda e: w1(e).unload_module("dummy"), expect=Refused),
+    ),
     "Node.sysctl": Entry(
         "question",
         missing=Case(

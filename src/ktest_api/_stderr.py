@@ -58,6 +58,9 @@ CRI_NOT_FOUND = _phrases("code = NotFound")
 NO_UNIT = re.compile(r"Unit \S+ not found", re.IGNORECASE)
 # A line of df for one mount that it cannot read, for example "df: /run/user/1000/doc: Operation not permitted".
 DF_MOUNT_ERROR = re.compile(r"^df: .+: [^:]+$")
+# modprobe: the node has no module of the name: "modprobe: FATAL: Module x not found in directory /lib/modules/..."
+# (load), "modprobe: FATAL: Module x not found." (unload).
+NO_KERNEL_MODULE = re.compile(r"Module \S+ not found", re.IGNORECASE)
 # The mstconfig errors for a name that the card does not have: a setting, or an item of an array.
 UNKNOWN_MLX_SETTING = re.compile(
     r"Failed to find Param / (?:TLV with name '([^']*)'|index out of range: (\S+))", re.IGNORECASE

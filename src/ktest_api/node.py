@@ -31,7 +31,7 @@ from . import _values
 from ._json import loads_dict
 from ._proc import Deadline, timestamp
 from ._ssh import Client as SSHClient
-from ._stderr import DF_MOUNT_ERROR, NO_TIMESYNCD, has_line, only, path_not_there, says
+from ._stderr import DF_MOUNT_ERROR, NO_KERNEL_MODULE, NO_TIMESYNCD, has_line, only, path_not_there, says
 from ._util import Duration, abs_path, name_of, raw_data, seconds, setting, utc_seconds
 from .ansible import Ansible, InventoryEntry
 from .cri import Cri
@@ -516,6 +516,12 @@ def _write_member(tar: tarfile.TarFile, member: tarfile.TarInfo, local: str) -> 
 SSH_REBOOT = ["systemd-run", "--quiet", "--on-active=2", "--timer-property=AccuracySec=1s", "systemctl", "reboot"]
 
 
+def _module_loaded(modules: "list[KernelModule]", name: str) -> bool:
+    """Tell if the module of the name is in the list. /proc/modules writes "_" for "-", as the kernel keeps
+    the name. Returns True if it is, else False. Raises nothing."""
+    return name.replace("-", "_") in {m.name for m in modules}
+
+
 def _start_name(fn: Callable[[], object]) -> str:
     """Returns the name of a reboot start in the log: the qualified name of the function, or its repr.
     Raises nothing."""
@@ -823,6 +829,86 @@ class Node:
         command."""
         log.info("%s: set sysctl %s to %r", self.name, name, value)
         self.run(["tee", "--", path], sudo=True, stdin=value + "\n")
+
+    def load_module(self, name: str) -> Handle:
+        """Load a kernel module and the modules that it needs. It needs root: it runs the exact command
+        `modprobe -- <name>` under sudo, with no module options. modprobe also uses the options of
+        /etc/modprobe.d.
+        1. Limits.read_only refuses the call first.
+        2. The check of the name.
+        3. kernel_modules() reads the old state. /proc/modules writes "_" for "-": the method compares the
+           names with "_".
+        4. The change. For a module that is loaded, modprobe changes nothing.
+
+        Returns:
+            A Handle. If the module was not loaded, its undo() runs `modprobe -r -- <name>`: modprobe -r also
+            unloads each module that it needs and that no other module uses. If the module was loaded, undo()
+            does nothing: the call did not load it. A module that is built into the kernel is never in
+            /proc/modules: its undo() fails with CommandFailed ("is builtin"). undo() raises CommandFailed
+            (for example "is in use"), Unreachable or WaitTimeout as the change.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: the name is not 1 to 55 letters, digits, "_" and "-". Nothing runs.
+            TypeError: the name is not a str. Nothing runs.
+            NotFound: the node has no module of the name: modprobe says "Module <name> not found". Nothing
+                changes.
+            CommandFailed: cat of /proc/modules fails, or modprobe fails for another cause.
+            JSONError: a line of /proc/modules has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time."""
+        refuse_write(self.limits, self.name, "load_module()")
+        _values.module_name(name)
+        loaded = _module_loaded(self.kernel_modules(), name)
+        self._modprobe(["modprobe", "--", name], name)
+        if loaded:
+            return Handle()
+        return Handle(lambda: self._modprobe(["modprobe", "-r", "--", name], name))
+
+    def unload_module(self, name: str) -> Handle:
+        """Unload a kernel module, and each module that it needs and that no other module uses. It needs root:
+        it runs the exact command `modprobe -r -- <name>` under sudo.
+        1. Limits.read_only refuses the call first.
+        2. The check of the name.
+        3. kernel_modules() reads the old state. /proc/modules writes "_" for "-": the method compares the
+           names with "_".
+        4. The change. For a module that is not loaded, modprobe -r changes nothing.
+
+        Returns:
+            A Handle. If the module was loaded, its undo() runs `modprobe -- <name>`: the module loads with the
+            options of /etc/modprobe.d, not with values that were changed at run time. If the module was not
+            loaded, undo() does nothing: the call did not unload it. undo() raises NotFound, CommandFailed,
+            Unreachable or WaitTimeout as the change.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: the name is not 1 to 55 letters, digits, "_" and "-". Nothing runs.
+            TypeError: the name is not a str. Nothing runs.
+            NotFound: the node has no module of the name: modprobe says "Module <name> not found". Nothing
+                changes.
+            CommandFailed: cat of /proc/modules fails, or modprobe fails for another cause, for example
+                "is in use" or "is builtin".
+            JSONError: a line of /proc/modules has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time."""
+        refuse_write(self.limits, self.name, "unload_module()")
+        _values.module_name(name)
+        loaded = _module_loaded(self.kernel_modules(), name)
+        self._modprobe(["modprobe", "-r", "--", name], name)
+        if not loaded:
+            return Handle()
+        return Handle(lambda: self._modprobe(["modprobe", "--", name], name))
+
+    def _modprobe(self, argv: "builtins.list[str]", name: str) -> None:
+        """Run a modprobe command under sudo. Returns nothing. Raises NotFound if the node has no module of the
+        name, CommandFailed if modprobe fails for another cause, and Unreachable or WaitTimeout from the
+        command."""
+        log.info("%s: %s", self.name, shlex.join(argv))
+        res = self.run(argv, sudo=True, check=False)
+        if says(res.rc, res.stderr, NO_KERNEL_MODULE):
+            raise NotFound(f"{self.name}: no kernel module {name}: {res.stderr.strip()}")
+        if not res.ok:
+            raise CommandFailed(self.name, shlex.join(argv), res)
 
     def _grep_files(self, paths: "builtins.list[str]") -> dict[str, "builtins.list[str] | None"]:
         """Read small text files with the exact command `grep -H ^ -- <paths>` as the SSH user. A path has no

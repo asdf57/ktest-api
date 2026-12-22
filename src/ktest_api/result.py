@@ -170,6 +170,7 @@ class Handle:
           values of the changed keys with a merge patch.
         - node.replace_file(): node.restore_file(path) moves the saved original back.
         - node.set_sysctl(): write the old value of the sysctl back.
+        - node.load_module(), node.unload_module(): unload or load the module again, if the call changed it.
         - Device.create_vfs(): write 0 to sriov_numvfs. Device.remove_vfs(): write the old count.
         - Device.set_vf(): set the old values of the given settings of the VF.
         - NetNS.add_vlan(): delete the interface. NetNS.add_address(), NetNS.add_route(): delete the address or

@@ -116,7 +116,8 @@ if others is not None:
 - `node.devices()`: the devices behind the interfaces. See [Network interfaces and devices](network.md).
 - `node.mlnx_ofed_version()`: the Mellanox OFED version. A missing `ofed_info` raises `CommandFailed`.
 - `node.facts()`: the host, the OS, the kernel, the CPUs, the memory, the boot and the clock (see below).
-- `node.conntrack()`, `node.kernel_modules()`, `node.sysctl(names)`, `node.set_sysctl(name, value)`: see [The kernel](#the-kernel).
+- `node.conntrack()`, `node.kernel_modules()`, `node.sysctl(names)`, `node.set_sysctl(name, value)`,
+  `node.load_module(name)`, `node.unload_module(name)`: see [The kernel](#the-kernel).
 
 `node.kernel_cmdline()` gives the parameters of the kernel command line (`/proc/cmdline`) as a
 `KernelCmdline`:
@@ -173,6 +174,14 @@ A normal user can read these files. Some sysctls are the exception.
     `sysctl -w` exits with 255 for each failure, and 255 is also the failure of ssh.
   - A sysctl that the kernel does not have raises `NotFound`. Nothing changes.
   - A value that the kernel refuses raises `CommandFailed` ("Invalid argument").
+- `node.load_module(name)` and `node.unload_module(name)` load or unload one kernel module and return a `Handle`.
+  - They run `modprobe -- <name>` and `modprobe -r -- <name>` under sudo, with no module options.
+  - They read the old state with `node.kernel_modules()` first. `/proc/modules` writes `_` for `-`.
+  - A module that is in the asked state already does not change. Its `handle.undo()` does nothing.
+  - `undo()` of `load_module()` runs `modprobe -r`. modprobe also unloads the modules that the module needs and
+    that no other module uses.
+  - A module that the node does not have raises `NotFound` ("Module x not found").
+  - A module that is in use or built into the kernel cannot unload: `CommandFailed`.
 
 ## The journal and systemd
 

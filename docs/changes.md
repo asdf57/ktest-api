@@ -15,6 +15,8 @@ The handle keeps the old state in memory:
 | `k8s.cordon(node)`, `k8s.uncordon(node)` | sets the old value of `spec.unschedulable` |
 | `node.replace_file(path, content)` | moves the original file back (also `node.restore_file(path)`) |
 | `node.set_sysctl(name, value)` | writes the old value of the sysctl back |
+| `node.load_module(name)` | unloads the module (`modprobe -r`), if the call loaded it |
+| `node.unload_module(name)` | loads the module again (`modprobe`), if the call unloaded it |
 | `device.create_vfs(count)` | writes 0 to `sriov_numvfs`: removes the VFs |
 | `device.remove_vfs()` | writes the old count to `sriov_numvfs`: makes new VFs, with the default settings |
 | `device.set_vf(index, ...)` | sets the old values of the given settings of the VF |

@@ -47,6 +47,7 @@ class CheckerTest(unittest.TestCase):
             _values.dns_type,
             _values.ip_address,
             _values.mac_address,
+            _values.module_name,
         ]
         for check in checkers:
             for value in (5, None, ["x"], b"x"):

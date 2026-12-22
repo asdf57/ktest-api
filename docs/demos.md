@@ -85,6 +85,7 @@ These demos make a change and remove it again:
 | `sriov_vfs.py` | the VFs of a PF that the demo makes (`create_vfs()`), the settings of one VF (`set_vf()`), and `handle.undo()` (the PF must have no VFs: `KTEST_PF`) |
 | `netns_changes.py` | a VLAN interface on a dummy interface, its state, an address and a route, each undone with `handle.undo()` |
 | `nic_settings.py` | an offload feature, the rings and the queues of one interface, each undone with `handle.undo()` (`KTEST_IFNAME`: an interface that carries no traffic) |
+| `kernel_modules.py` | a kernel module that the demo loads and unloads with `handle.undo()`, a second load that changes nothing, and the error of a missing module |
 | `set_sysctl.py` | a sysctl that the demo changes and sets back with `handle.undo()`, and the errors of a missing sysctl and a refused value |
 | `pod_latency.py` | a netem delay in the network namespace of a pod |
 | `network_check.py` | network checks from a temporary pod: reachability, the MTU, loss and latency |

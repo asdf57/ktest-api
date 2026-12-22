@@ -235,7 +235,7 @@ These actions are refused:
 | Object | Actions |
 |--------|---------|
 | `k8s` | `apply()` (`<where>` is the URL of the API server), `create_namespace()`, `set_labels()`, `set_annotations()`, `patch()`, `delete()`, `scale()`, `rollout_restart()`, `cordon()`, `uncordon()` |
-| `node` | `reboot()`, `replace_file()`, `restore_file()`, `set_sysctl()` |
+| `node` | `reboot()`, `replace_file()`, `restore_file()`, `set_sysctl()`, `load_module()`, `unload_module()` |
 | `node.systemd` | `restart()` |
 | `Device` | `create_vfs()`, `remove_vfs()`, `set_vf()` |
 | `netns` | `add_vlan()`, `add_address()`, `set_link()`, `add_route()` (`<where>` is the node or the pod) |

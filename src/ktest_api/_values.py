@@ -46,6 +46,7 @@ DNS_NAME = re.compile(
 DNS_SUBDOMAIN = re.compile(r"(?=.{1,253}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
 MAC = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")  # a MAC address of six bytes
 FEATURE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")  # an ethtool feature name: "tx-checksum-ip-generic"
+MODULE = re.compile(r"[A-Za-z0-9_-]{1,55}")  # a kernel module name: MODULE_NAME_LEN of the kernel is 56 with the NUL
 RUNTIME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")  # a container or sandbox ID of crictl, or its prefix
 
 
@@ -521,6 +522,14 @@ def feature_name(name: str) -> str:
     "generic-receive-offload". Raises InvalidValue if not, and TypeError if it is not a str."""
     if not FEATURE.fullmatch(text(name, "the feature name")):
         raise InvalidValue(f"{name!r} is not a feature name of ethtool, for example generic-receive-offload")
+    return name
+
+
+def module_name(name: str) -> str:
+    """Returns the name if it is the name of a kernel module: 1 to 55 letters, digits, "_" and "-", for example
+    "br_netfilter" or "8021q". Raises InvalidValue if not, and TypeError if it is not a str."""
+    if not MODULE.fullmatch(text(name, "the module name")):
+        raise InvalidValue(f"{name!r} is not a kernel module name: give letters, digits, _ and -, for example 8021q")
     return name
 
 
