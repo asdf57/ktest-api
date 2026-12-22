@@ -1125,6 +1125,25 @@ CONTRACT: dict[str, Entry] = {
         corrupt=Case(lambda e: w1(e).processes("x"), run({"ps -eo": ok("x y\n")}), JSONError),
         bad=Case(lambda e: w1(e).processes("("), expect=InvalidValue),
     ),
+    "Node.cni_configs": Entry(
+        "question",
+        missing=Case(
+            lambda e: w1(e).cni_configs(),
+            run(
+                {
+                    "find -L": fails("find: '/etc/cni/net.d': No such file or directory"),
+                    "stat -L": fails("No such file"),
+                }
+            ),
+            None,
+        ),
+        failure=Case(
+            lambda e: w1(e).cni_configs(), run({"find -L": ok("10-x.conflist\n"), "cat": DENIED}), CommandFailed
+        ),
+        corrupt=Case(
+            lambda e: w1(e).cni_configs(), run({"find -L": ok("10-x.conflist\n"), "cat": ok("{}")}), JSONError
+        ),
+    ),
     "Node.mounts": Entry(
         "question",
         failure=Case(lambda e: w1(e).mounts(), run({"mountinfo": DENIED}), CommandFailed),
@@ -1769,6 +1788,7 @@ def test_the_coverage() -> None:
 ITEMS_OF_A_THING: dict[str, str] = {
     "Device.vfs": "a device that is not a PF has no VFs",
     "Dpkg.files": "a package that is not installed",
+    "Node.cni_configs": "a directory /etc/cni/net.d that is not there",
     "NetNS.fdb": "an interface that is not there",
     "NodeJournal.entries": "a boot that is not in the journal",
     "NodeJournal.kernel_problems": "a boot that is not in the journal",
@@ -2194,6 +2214,7 @@ SUDO_DATA: dict[str, str] = {
     "Node.run": "a command of the caller",
     "NetNS.run": "a command of the caller",
     "Node.file": "a file of the node",
+    "Node.cni_configs": "the CNI configuration: containerd and kind make /etc/cni/net.d with the mode 0700",
     "Node.has_file": "a file of the node",
     "Node.real_path": "a file of the node",
     "Node.certificate": "a file of the node",

@@ -416,6 +416,11 @@ CASES: dict[str, RawCase] = {
         lambda e, raw: w1(e).kernel_cmdline(raw=raw), run({"/proc/cmdline": ok("ro quiet\n")}), "ro quiet"
     ),
     "Node.processes": RawCase(lambda e, raw: w1(e).processes("kubelet", raw=raw), run({"ps -eo": ok(PS)})),
+    "Node.cni_configs": RawCase(
+        lambda e, raw: w1(e).cni_configs(raw=raw),
+        run({"find -L": ok("05-a.conf\n"), "cat": ok('{"name": "a", "type": "bridge"}')}),
+        {"name": "a", "type": "bridge"},
+    ),
     "Node.mounts": RawCase(lambda e, raw: w1(e).mounts(raw=raw), run({"mountinfo": ok(MOUNTINFO)})),
     "Node.filesystems": RawCase(lambda e, raw: w1(e).filesystems(raw=raw), run({"df -B1": ok(DF)})),
     "Node.certificate": RawCase(

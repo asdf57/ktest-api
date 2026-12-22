@@ -175,6 +175,7 @@ ktest-api adds sudo only when the caller asks for it, or in the methods below.
 | `node.real_path()` | `sudo=False` | a normal user can resolve most paths |
 | `node.systemd.boot_timeline()` | `sudo=False` | only the `stat` of `files=` uses it: a file in a directory of root needs `sudo=True` |
 | `node.certificate()` | `sudo=False` | a certificate is public data; a file in a directory of root needs `sudo=True` |
+| `node.cni_configs()` | `sudo=True` | containerd and kind make `/etc/cni/net.d` with the mode 0700: a normal user cannot list it |
 | `node.journal.entries()`, `boots()`, `kernel_problems()` | `sudo=True` | a user outside the groups `systemd-journal` and `adm` sees only its own entries |
 
 "Not there" and "no access" are different answers:

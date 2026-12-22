@@ -61,6 +61,7 @@ These demos change nothing:
 | `mellanox.py` | each Mellanox device of each node: PCI, SR-IOV, devlink, firmware, firmware settings (mstconfig), and the count of cards, PFs and VFs (`Nodes`; mstconfig takes about 4 s for each card) |
 | `kernel_state.py` | the connection tracking table, the loaded modules and some sysctls of each node (`node.conntrack()`, `node.kernel_modules()`, `node.sysctl()`) |
 | `nftables.py` | the nftables tables, the base chains and the busiest rules of each node (`netns.nftables()`) |
+| `cni_configs.py` | the CNI configuration files of each node, the file that the container runtime uses, and its plugins (`node.cni_configs()`) |
 | `mounts.py` | the mounts of each node by filesystem type, the bind mounts, and a test for a mount over one path (`node.mounts()`) |
 | `kernel_cmdline.py` | the kernel command line, its iommu parameters and the cgroup version of each node (`Nodes`) |
 | `log_lines.py` | the log lines of the last 10 minutes of the pods of a selector, with their times, from the API and from crictl (`k8s.log_lines()`, `node.cri.log_lines()`) |

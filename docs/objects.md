@@ -97,6 +97,16 @@ if others is not None:
   - The mounts are of the mount namespace of the SSH session: the host.
   - The caller filters the list, for example `[m for m in node.mounts() if m.mount_point == "/opt/cni/bin/portmap"]`.
   - A line of a wrong form, and an empty file, raise `JSONError`.
+- `node.cni_configs()`: the CNI configuration files of `/etc/cni/net.d` as `CniConfig` objects.
+  - The files have the extension `.conf`, `.conflist` or `.json`, as libcni reads them. The list is in the order of
+    the names: the container runtime uses the first file.
+  - The fields: `path`, `name`, `cni_version`, `plugins` (the type of each plugin, in order) and `raw` (the JSON
+    object, with `raw=True`).
+  - It runs under sudo by default: containerd and kind make the directory with the mode 0700.
+  - `None`: the directory does not exist. `[]`: it has no such file.
+  - It reads each file with `node.file()`. Thus `allowed_file_paths` applies to each file.
+  - A file that is not a JSON object, a `.conflist` with no list of plugins, and a plugin with no type raise
+    `JSONError`.
 - `node.filesystems()`: the size, the use and the inodes, as `df`.
   A mount that `df` cannot read (for example "Operation not permitted") is not in the list.
 - `node.certificate(path)`: the subject, the issuer and the end date, or `None`. openssl runs as the SSH user;

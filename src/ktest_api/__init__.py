@@ -103,6 +103,7 @@ from .net import (
 )
 from .node import (
     Certificate,
+    CniConfig,
     Facts,
     FileContent,
     Filesystem,
@@ -126,6 +127,7 @@ __all__ = [
     "Boot",
     "BootTimeline",
     "Certificate",
+    "CniConfig",
     "Facts",
     "FdbEntry",
     "KernelCmdline",

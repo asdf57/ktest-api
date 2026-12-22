@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, override
 
 from . import _inventory as inv
 from . import _values
+from ._json import loads_dict
 from ._proc import Deadline, timestamp
 from ._ssh import Client as SSHClient
 from ._stderr import DF_MOUNT_ERROR, NO_TIMESYNCD, has_line, only, path_not_there, says
@@ -117,6 +118,18 @@ class FileContent:
     path: str  # the path that the caller gave
     text: str  # the content: at most max_bytes bytes, if the call gives max_bytes
     truncated: bool  # True if max_bytes cut the file: the file is longer
+
+
+@dataclass(frozen=True)
+class CniConfig:
+    """One CNI configuration file of a node, from /etc/cni/net.d. A field that the file does not have is
+    empty."""
+
+    path: str  # for example "/etc/cni/net.d/10-flannel.conflist"
+    name: str  # the network name ("name"); "" if the file has none
+    cni_version: str  # "cniVersion"; "" if the file has none
+    plugins: list[str]  # the type of each plugin, in the order of the file: ["flannel", "portmap"]
+    raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the JSON object of the file
 
 
 @dataclass(frozen=True)
@@ -331,6 +344,9 @@ def _next_param(text: str) -> tuple[str, str | None, str]:
 # column of the header "Filesystem" tells where the source starts.
 DF_FIELDS = "fstype,size,used,avail,itotal,iused,target,source"
 # df runs with a UTF-8 LC_CTYPE: then it pads a name with non-ASCII characters to its display width.
+# The directory of the CNI configuration files, and the extensions that libcni reads there (ConfFiles).
+CNI_DIR = "/etc/cni/net.d"
+CNI_EXTENSIONS = (".conf", ".conflist", ".json")
 DF_COMMAND = ["env", "LC_CTYPE=C.UTF-8", "df", "-B1", f"--output={DF_FIELDS}"]
 ZOMBIE_ARGS = re.compile(r"\[(.*)\] <defunct>")  # the args column of ps for a zombie
 
@@ -1403,6 +1419,47 @@ class Node:
         _values.boolean(raw, "raw")
         return _mountinfo(self.run(["cat", "/proc/self/mountinfo"], sudo=False).stdout, raw)
 
+    def cni_configs(self, sudo: bool = True, raw: bool = False) -> "builtins.list[CniConfig] | None":
+        """The CNI configuration files of the node: each file in /etc/cni/net.d with the extension .conf,
+        .conflist or .json, in the order of their names. The container runtime (libcni) reads them in this
+        order, and uses the first. Two kinds of exact commands run under sudo: containerd and kind make the
+        directory with the mode 0700, so a normal SSH user cannot list it. With sudo=False, they run as the SSH
+        user:
+        - `find -L /etc/cni/net.d -mindepth 1 -maxdepth 1 ! -type d -printf '%f\\n'` lists the files.
+        - node.file() reads each file. Thus the Limits of node.file() apply: with allowed_file_paths, a file
+          that the limits refuse raises Refused.
+        A .conflist file has a list of plugins. A .conf or a .json file is one plugin.
+        raw=True: .raw holds the JSON object of the file. Else .raw is None.
+
+        Returns:
+            The files, sorted by name. The list is empty if the directory has no such file. None if the
+            directory does not exist: the stderr of find has "No such file" or "Not a directory" (a text
+            match), and `stat -L -- /etc/cni/net.d` tells that the directory is not there. A file that is
+            deleted after the list is not in the result.
+
+        Raises:
+            Refused: the limits refuse the path of a file, or its real path.
+            CommandFailed: find, stat or the read fails, for example "Permission denied" (with sudo=False).
+            JSONError: a file is not a JSON object, a .conflist file has no list of plugins, or a plugin has
+                no type.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time.
+            TypeError: sudo or raw is not a bool. Nothing runs."""
+        _values.boolean(sudo, "sudo")
+        _values.boolean(raw, "raw")
+        argv = ["find", "-L", CNI_DIR, "-mindepth", "1", "-maxdepth", "1", "!", "-type", "d", "-printf", "%f\n"]
+        res = self.run(argv, sudo=sudo, check=False)
+        if path_not_there(res.rc, res.stderr) and not self._exists(CNI_DIR, sudo):
+            return None
+        if not res.ok:
+            raise CommandFailed(self.name, shlex.join(argv), res)
+        found = []
+        for name in sorted(n for n in res.stdout.splitlines() if n.endswith(CNI_EXTENSIONS)):
+            content = self.file(f"{CNI_DIR}/{name}", sudo=sudo)
+            if content is not None:
+                found.append(_cni_config(self.name, content.path, content.text, raw))
+        return found
+
     def certificate(self, path: str, sudo: bool = False, raw: bool = False) -> Certificate | None:
         """The X.509 certificate in the file at path (PEM). It runs the exact command
         `openssl x509 -noout -subject -issuer -enddate -in <path>` as the SSH user: a certificate is public
@@ -1717,3 +1774,24 @@ class Nodes:
         if self.group_vars(name) is None:
             return None
         return NodeGroup(sorted((n for n in self._nodes if name in n.inventory.groups), key=lambda n: n.name))
+
+
+def _cni_config(node: str, path: str, text: str, raw: bool = False) -> CniConfig:
+    """Returns the CniConfig of the text of one CNI configuration file. A .conflist file has "plugins": a list
+    of objects. Another file is one plugin. Raises JSONError if the text is not a JSON object, a .conflist has
+    no list of plugins, or a plugin has no type."""
+    what = f"{node}: {path}"
+    data = loads_dict(text, what)
+    plugins = data.get("plugins") if path.endswith(".conflist") else [data]
+    if not isinstance(plugins, list) or not plugins:
+        raise JSONError(f"{what}: a .conflist file needs a list of plugins: {text[:200]!r}")
+    types = [p.get("type") if isinstance(p, dict) else None for p in plugins]
+    if not all(isinstance(t, str) and t for t in types):
+        raise JSONError(f"{what}: a plugin has no type: {text[:200]!r}")
+    return CniConfig(
+        path=path,
+        name=str(data.get("name") or ""),
+        cni_version=str(data.get("cniVersion") or ""),
+        plugins=[str(t) for t in types],
+        raw=raw_data(raw, data),
+    )

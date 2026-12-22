@@ -179,7 +179,7 @@ api = ktest_api.Platform(limits=limits)
 |-------|-------|--------|
 | `read_only` | each named write action; each Kubernetes request | Refuses each named write action, and each Kubernetes request other than a read. See [Read-only](#read-only). |
 | `kinds` | each Kubernetes request for an object | Refuses each other kind. A pod log is of the kind `Pod`. |
-| `allowed_file_paths` | `node.file()`, `node.has_file()`, `node.real_path()`, `node.pull()`, `node.sysctl()`, `node.set_sysctl()`, `node.conntrack()`, `node.systemd.boot_timeline(files=)`, `node.dpkg.package_of()` | Reads only a path that matches a pattern (see below). |
+| `allowed_file_paths` | `node.file()`, `node.has_file()`, `node.real_path()`, `node.pull()`, `node.sysctl()`, `node.set_sysctl()`, `node.cni_configs()`, `node.conntrack()`, `node.systemd.boot_timeline(files=)`, `node.dpkg.package_of()` | Reads only a path that matches a pattern (see below). |
 | `allowed_certificate_paths` | `node.certificate()` | Reads only a path that matches a pattern (see below). |
 | `max_seconds` | each node command (also `node.run()`), each Kubernetes request | The timeout is the smaller of the timeout of the call and `max_seconds`. The node ends a node command at that time (`timeout`). |
 
@@ -313,6 +313,12 @@ Thus the same check applies to it:
 - The file of the name must match a pattern of `allowed_file_paths`.
 - If it does not match, `set_sysctl()` raises `Refused`. It reads nothing and writes nothing.
 - `read_only` refuses `set_sysctl()` first.
+
+`node.cni_configs()` reads each file of `/etc/cni/net.d` with `node.file()`:
+
+- Steps 1 to 5 of `node.file()` apply to each file.
+- If the limits refuse a file, `cni_configs()` raises `Refused`.
+- `find` lists the names in the directory before the reads. The list has no check: it has no content.
 
 `node.pull(remote, local)` copies the files of a directory.
 With `allowed_file_paths`, it does these steps:
