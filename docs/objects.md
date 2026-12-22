@@ -229,6 +229,7 @@ See [Installed packages on a node](packages.md).
 
 - It works with each crictl version from v1.11 to v1.37.
 - It also works when the API server is down.
+- `version().crictl` is "unknown" for a dev build of crictl, as `crictl --version` prints it.
 
 Questions: `version()`, `sandboxes()`, `sandbox(pod)`, `containers(pod=...)`, `status(c)`,
 `inspect(c)`, `logs(c, tail=..., max_bytes=...)`, `log_lines(c, since=..., tail=..., max_bytes=...)`, `images()`,

@@ -44,6 +44,16 @@ class TestRecordedVersions(unittest.TestCase):
                 self.assertEqual(got.runtime_name, "containerd")
                 self.assertEqual(got.cri_api_version, api)
 
+    def test_version_of_a_dev_build(self) -> None:
+        # The real output of a dev build of crictl, then of `crictl version`.
+        out = (
+            "crictl version unknown\n"
+            "Version:  0.1.0\nRuntimeName:  containerd\nRuntimeVersion:  v2.3.4\nRuntimeApiVersion:  v1\n"
+        )
+        got = parse_version(out)
+        self.assertEqual(got.crictl, "unknown")
+        self.assertEqual(got.runtime_version, "v2.3.4")
+
     def test_sandboxes(self) -> None:
         for runtime, version, _ in RECORDED:
             with self.subTest(runtime=runtime, crictl=version):
@@ -195,6 +205,8 @@ def _one(key: str, **fields: object) -> str:
     return json.dumps({key: [item]})
 
 
+_RUNTIME = "RuntimeName: a\nRuntimeVersion: b\nRuntimeApiVersion: v1\n"  # the output of `crictl version`
+
 # Output of a wrong form for each parser. Each one raises JSONError. The old parsers gave [], 0, "", None,
 # "unknown" or "vgarbage" for it.
 WRONG_FORM: list[tuple[str, Callable[[], object]]] = [
@@ -230,6 +242,8 @@ WRONG_FORM: list[tuple[str, Callable[[], object]]] = [
     ("inspect status", lambda: parse_inspect('{"status": "x"}', False)),
     ("version garbage", lambda: parse_version("garbage")),
     ("version empty", lambda: parse_version("")),
+    ("version no word", lambda: parse_version("crictl version\n" + _RUNTIME)),
+    ("version two words", lambda: parse_version("crictl version 1 2\n" + _RUNTIME)),
     ("version fields", lambda: parse_version("crictl version v1.37.0\n")),
 ]
 

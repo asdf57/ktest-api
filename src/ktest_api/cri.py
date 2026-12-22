@@ -46,7 +46,7 @@ _CONTAINER_STATES = {0: "created", 1: "running", 2: "exited", 3: "unknown"}
 class RuntimeVersion:
     """The versions of crictl, of the runtime and of the CRI API."""
 
-    crictl: str  # the version of crictl, for example "v1.37.0"
+    crictl: str  # the version of crictl, for example "v1.37.0". "unknown" for a dev build of crictl.
     runtime_name: str  # for example "containerd"
     runtime_version: str
     cri_api_version: str  # "v1alpha2" or "v1"
@@ -159,6 +159,8 @@ class Cri:
 
         Raises:
             CommandFailed: crictl fails, for example when it cannot reach the runtime.
+            JSONError: `crictl --version` does not print "crictl version <word>", or `crictl version` does not
+                print RuntimeName, RuntimeVersion and RuntimeApiVersion.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time.
             TypeError: raw is not a bool. Nothing runs."""
@@ -620,31 +622,36 @@ def merge_logs(stdout: str, stderr: str) -> str:
     return "".join(text for _, text in heapq.merge(timed_lines(stdout), timed_lines(stderr), key=lambda line: line[0]))
 
 
-_CRICTL_VERSION = re.compile(r"v?[0-9]+(\.[0-9]+)*")  # the version of `crictl --version`: "1.11.0" or "v1.37.0"
+_CRICTL_VERSION = re.compile(r"v?[0-9]+(\.[0-9]+)*")  # a release of crictl: "1.11.0" or "v1.37.0"
 _VERSION_FIELDS = ("RuntimeName", "RuntimeVersion", "RuntimeApiVersion")  # each crictl version prints them
 
 
 def parse_version(out: str, raw: bool = False) -> RuntimeVersion:
     """Read the output of `crictl --version` ("crictl version 1.11.0"), then the output of `crictl version`.
+    A dev build of crictl prints "crictl version unknown".
     raw=True: .raw holds what the source sent. Else .raw is None.
 
     Returns:
-        The RuntimeVersion. The crictl version starts with "v".
+        The RuntimeVersion. The version of a crictl release starts with "v". Another word, for example
+        "unknown", stays as crictl prints it.
 
     Raises:
-        JSONError: the first line is not "crictl version <version>", or the output has no RuntimeName,
+        JSONError: the first line is not "crictl version <word>", or the output has no RuntimeName,
             RuntimeVersion or RuntimeApiVersion."""
     lines = out.splitlines()
     first = lines[0].split() if lines else []
-    if len(first) != 3 or first[:2] != ["crictl", "version"] or not _CRICTL_VERSION.fullmatch(first[2]):
-        raise JSONError(f"crictl --version: not 'crictl version <version>': {out[:200]!r}")
+    if len(first) != 3 or first[:2] != ["crictl", "version"]:
+        raise JSONError(f"crictl --version: not 'crictl version <word>': {out[:200]!r}")
     fields = dict(line.split(":", 1) for line in lines[1:] if ":" in line)
     fields = {k.strip(): v.strip() for k, v in fields.items()}
     missing = [k for k in _VERSION_FIELDS if not fields.get(k)]
     if missing:
         raise JSONError(f"crictl version: the output has no {', '.join(missing)}: {out[:200]!r}")
+    crictl = first[2]
+    if _CRICTL_VERSION.fullmatch(crictl) and not crictl.startswith("v"):
+        crictl = "v" + crictl
     return RuntimeVersion(
-        crictl=first[2] if first[2].startswith("v") else "v" + first[2],
+        crictl=crictl,
         runtime_name=fields["RuntimeName"],
         runtime_version=fields["RuntimeVersion"],
         cri_api_version=fields["RuntimeApiVersion"],
