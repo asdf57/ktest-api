@@ -555,7 +555,8 @@ class InventoryHost:
 
     @property
     def groups(self) -> list[str]:
-        """The inventory groups of this node, also through child groups. The list does not contain "all".
+        """The inventory groups of this node, also through child groups. As Ansible's group_names, the list
+        does not contain "all": each host is in "all".
 
         Returns:
             The group names. The list is empty if the node is not in the inventory.
@@ -1741,7 +1742,8 @@ class Nodes:
 
     def group_vars(self, name: str) -> dict[str, Any] | None:
         """The vars of the inventory group `name`, as group_vars/<name>.yml and the inventory set them. The
-        vars of the hosts and of other groups are not merged in. "all" gives the vars for each host.
+        vars of the hosts and of other groups are not merged in. "all" gives the vars for each host ({} if the
+        inventory sets none).
         Templates are not rendered. node.inventory.hostvars gives the merged vars of one node.
 
         Returns:
@@ -1761,6 +1763,7 @@ class Nodes:
 
     def group(self, name: str) -> NodeGroup | None:
         """The nodes in an inventory group, sorted by name. nodes.group("workers")[0] selects one node.
+        As in Ansible, each host is in the group "all": group("all") gives each node.
 
         Returns:
             The nodes, as a NodeGroup, or None if the inventory has no group with that name (as group_vars()).
@@ -1773,7 +1776,8 @@ class Nodes:
             TypeError: the name is not a str. Nothing runs."""
         if self.group_vars(name) is None:
             return None
-        return NodeGroup(sorted((n for n in self._nodes if name in n.inventory.groups), key=lambda n: n.name))
+        members = (n for n in self._nodes if name == "all" or name in n.inventory.groups)
+        return NodeGroup(sorted(members, key=lambda n: n.name))
 
 
 def _cni_config(node: str, path: str, text: str, raw: bool = False) -> CniConfig:

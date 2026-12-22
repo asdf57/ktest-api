@@ -101,6 +101,11 @@ class NodesTest(SDKTestCase):
         self.assertEqual(self.node_named("pat-i02").inventory.host, "pat-2")  # through ansible_host
         self.assertEqual([n.name for n in self.t.nodes.group("infra") or []], ["pat-i01", "pat-i02"])
 
+    def test_the_group_all_has_each_node(self) -> None:
+        # As in Ansible, each host is in "all". The groups of a node leave out "all", as group_names.
+        self.assertEqual([n.name for n in self.t.nodes.group("all") or []], sorted(n.name for n in self.t.nodes))
+        self.assertNotIn("all", self.node_named("cp2").inventory.groups)
+
     def test_a_group_that_is_not_there_is_none(self) -> None:
         # R1: the group does not exist: None, as group_vars(). A group with no node of the site is empty.
         self.assertIsNone(self.t.nodes.group("no_such_group"))

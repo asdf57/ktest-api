@@ -62,6 +62,7 @@ With raw=True, they send all of them (more data).
 - `nodes.get(name)` gives one node, or `None`.
 - `nodes.group(name)` gives the nodes of an inventory group as a `NodeGroup`, sorted by name. It gives
   `None` if the inventory has no group with that name.
+  As in Ansible, each host is in the group "all": `nodes.group("all")` gives each node.
 - `nodes.others(node)` gives all the nodes except one, as a `NodeGroup`. It gives `None` if no node has
   the name.
 - `nodes.run(fn)` and `group.run(fn)` call `fn(node)` for each node at the same time.
@@ -208,9 +209,11 @@ A normal user can read these files. Some sysctls are the exception.
 - `api.ansible.inventory()` gives each host as an `InventoryEntry` (`name`, `groups`, `hostvars`).
 - `node.inventory.groups` and `node.inventory.hostvars` give the groups and the merged vars of one
   node, as a play sees them.
+  As Ansible's `group_names`, `groups` does not contain "all".
 - `api.nodes.group(name)` gives the nodes of a group.
 - `api.nodes.group_vars(name)` gives the vars of the group itself, as `group_vars/<name>.yml` and the
   inventory set them.
+  `group_vars("all")` gives the vars of the group "all", or `{}` if the inventory sets none.
   ktest-api does not render the values: `{{ ... }}` stays as text.
 - `api.ansible.group_vars()` gives the vars of each group, as `{group: {var: value}}`.
 - `api.ansible.play(...)` runs an Ansible play.
