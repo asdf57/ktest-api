@@ -148,7 +148,7 @@ Limits has no size cap.
 A call that can return much data has its own size parameter.
 Each name has one meaning:
 
-- `limit`: the first N items that the source sends (the Kubernetes lists, Shields and `Concourse.builds()`).
+- `limit`: the first N items that the source sends (the Kubernetes lists and `Concourse.builds()`).
 - `tail`: the last N lines or entries (the logs, the journal).
 - `max_bytes`: at most N bytes (the logs, `node.file()`).
 
@@ -160,7 +160,7 @@ A cut list or text gives a wrong answer if nobody sees the cut.
 Older data after `tail` is expected.
 These results have `truncated`:
 
-- a Kubernetes list, `Shields.shields()`, `Shields.pods()` and `Concourse.builds()` (`Items`);
+- a Kubernetes list and `Concourse.builds()` (`Items`);
 - `k8s.logs()` and `node.cri.logs()` (`LogText`);
 - `k8s.log_lines()` and `node.cri.log_lines()` (`Items[LogLine]`);
 - `node.file()` (`FileContent`);
@@ -190,7 +190,7 @@ It gives an agent read tools on a site.
 - [Reboots](docs/reboots.md): `node.reboot(via=...)` and the start of a reboot.
 - [Network interfaces and devices](docs/network.md): ethtool, VXLAN, sockets, routes, the FDB, neighbors, SR-IOV,
   devlink and Mellanox data.
-- [Clients for other systems](docs/clients.md): the rules for a client, OSB, Shields, Concourse,
+- [Clients for other systems](docs/clients.md): the rules for a client, OSB, Concourse,
   container images and Debian packages.
 - [Installed packages on a node](docs/packages.md): the dpkg database of a node, and the apt history.
 - [Checked values](docs/values.md): the values that ktest-api checks before it sends them to a node.

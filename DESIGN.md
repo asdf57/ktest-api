@@ -24,7 +24,7 @@ ktest-api is a Python library for actions on a Kubernetes site:
 - the nodes (SSH);
 - Ansible plays;
 - container registries and apt repositories;
-- products on the site and other systems (OSB, Shields, Concourse).
+- products on the site and other systems (OSB, Concourse).
 
 ktest-api is not only for ktest.
 ktest, the test platform, is one consumer.
@@ -103,7 +103,7 @@ consumer (ktest, ktest-mcp, a script)
    ├─ Ansible(inventory)              ─► ansible.py    ansible-playbook and ansible-inventory
    ├─ Wait(kubernetes)
    └─ Platform(...): all of them for one site, linked
- Node, Pod, NodeGroup, net, device, cri, journal, systemd, kernel, registry, deb, osb, shields, concourse
+ Node, Pod, NodeGroup, net, device, cri, journal, systemd, kernel, registry, deb, osb, concourse
 ```
 
 **The clients.**
@@ -170,7 +170,7 @@ consumer (ktest, ktest-mcp, a script)
 - `Repository(url).package(name)` and `Package(source).file(path)` read files from a .deb package
   with httpx and python-debian. No apt or dpkg is needed.
 
-**Clients for other systems** (`osb.py`, `shields.py`, `concourse.py`).
+**Clients for other systems** (`osb.py`, `concourse.py`).
 They are plain classes over the public API.
 The constructor takes the settings.
 The methods take the node or the object (section 9).
@@ -340,7 +340,7 @@ The start of a reboot is code in the consumer, not a site setting.
 
 ## 9. Clients for other systems
 
-The clients for other systems are `registry.py`, `deb.py`, `osb.py`, `shields.py` and
+The clients for other systems are `registry.py`, `deb.py`, `osb.py` and
 `concourse.py`.
 
 - There is one module for each system, at the top of `ktest_api`.

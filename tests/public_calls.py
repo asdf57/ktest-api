@@ -38,7 +38,6 @@ from ktest_api.net import Interface, ProbeResult, TcState
 from ktest_api.node import parse_cmdline
 from ktest_api.osb import Osb
 from ktest_api.registry import Image
-from ktest_api.shields import Shields
 from ktest_api.systemd import BootTimeline
 
 
@@ -130,7 +129,6 @@ RECEIVERS: dict[str, Callable[[Site], Any]] = {
     "ProbeResult": lambda s: ProbeResult(s.node.netns.probe("10.0.0.2")),
     "Repository": lambda _: Repository("http://apt.test/debian", "stable", "main"),
     "Result": lambda _: Result(0, "{}", "", 0.0),
-    "Shields": lambda s: Shields(s.platform.k8s),
     "Systemd": lambda s: s.node.systemd,
     "TcState": tc_state,
     "Wait": lambda s: s.platform.wait,
@@ -233,7 +231,6 @@ OVERRIDES: dict[str, dict[str, Any]] = {
     "NftRuleset.from_raw": {"obj": {"nftables": []}},
     "LogLines()": {"timeout": 5.0},
     "Build.from_raw": {"obj": {"id": 1, "name": "1", "status": "succeeded"}},
-    "Shield.from_raw": {"obj": {"metadata": {"name": "s", "namespace": "ns"}, "spec": {}}},
 }
 
 

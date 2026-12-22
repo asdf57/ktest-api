@@ -56,7 +56,6 @@ from ktest_api import (
     WaitResult,
     WaitTimeout,
     errors,
-    shields,
 )
 from ktest_api import _kube as kube
 from ktest_api import _ssh as ssh
@@ -73,7 +72,6 @@ from ktest_api.node import parse_cmdline
 from ktest_api.osb import Osb
 from ktest_api.registry import Image
 from ktest_api.result import Handle
-from ktest_api.shields import Shields
 
 Kind = Literal["question", "action", "other"]
 
@@ -351,9 +349,6 @@ CONTRACT: dict[str, Entry] = {
     "Workload.from_raw": Entry(
         "other", corrupt=Case(lambda e: Workload.from_raw({"spec": {"replicas": "x"}}), expect=JSONError)
     ),
-    "Shield.from_raw": Entry(
-        "other", corrupt=Case(lambda e: shields.Shield.from_raw({"spec": {"protect": "yes"}}), expect=JSONError)
-    ),
     "Reference.parse": OTHER,
     "Result.ok": OTHER,
     "Result.lines": OTHER,
@@ -375,13 +370,6 @@ CONTRACT: dict[str, Entry] = {
     "ProbeResult.expect_latency": OTHER,
     "ProbeResult.expect_path": OTHER,
     "ProbeResult.expect_mtu": OTHER,
-    "Shields.expect_controller_running": Entry(
-        "other",
-        failure=Case(lambda e: Shields(e.p.k8s).expect_controller_running(), {"k8s_list": refused()}, StatusError),
-    ),
-    "Shields.expect_all_protected": Entry(
-        "other", failure=Case(lambda e: Shields(e.p.k8s).expect_all_protected(), {"k8s_list": refused()}, StatusError)
-    ),
     "TcState.find": Entry("other", bad=Case(lambda e: tc_state(e).find("up"), expect=InvalidValue)),
     "TcState.packets": Entry("other", bad=Case(lambda e: tc_state(e).packets("up"), expect=InvalidValue)),
     "TcState.expect_qdisc": OTHER,
@@ -800,21 +788,6 @@ CONTRACT: dict[str, Entry] = {
         "question",
         missing=Case(lambda e: e.p.k8s.events("n"), expect=[]),
         failure=Case(lambda e: e.p.k8s.events("n"), {"k8s_list": refused()}, StatusError),
-    ),
-    "Shields.shields": Entry(
-        "question",
-        missing=Case(lambda e: Shields(e.p.k8s).shields(), expect=[]),
-        failure=Case(lambda e: Shields(e.p.k8s).shields(), {"k8s_list": refused()}, StatusError),
-    ),
-    "Shields.pods": Entry(
-        "question",
-        missing=Case(lambda e: Shields(e.p.k8s).pods(), expect=[]),
-        failure=Case(lambda e: Shields(e.p.k8s).pods(), {"k8s_list": refused()}, StatusError),
-    ),
-    "Shields.installed": Entry(
-        "question",
-        missing=Case(lambda e: Shields(e.p.k8s).installed(), expect=False),
-        failure=Case(lambda e: Shields(e.p.k8s).installed(), {"k8s_get": refused()}, StatusError),
     ),
     # Kubernetes actions
     "Kubernetes.apply": Entry(
@@ -1880,7 +1853,6 @@ K8S_KINDS = {
     "Deployment": True,
     "DaemonSet": True,
     "StatefulSet": True,
-    "Shield": True,
     "CustomResourceDefinition": False,
 }
 DISCOVERY = json.dumps(

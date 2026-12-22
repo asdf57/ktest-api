@@ -740,8 +740,8 @@
   },
   {
    "podRef": {
-    "name": "shield-7b47c5dbd8-wj2kh",
-    "namespace": "shields-system",
+    "name": "demo-7b47c5dbd8-wj2kh",
+    "namespace": "demo-system",
     "uid": "e749abd1-1479-4a3e-b4c6-92f8d7323ddd"
    },
    "startTime": "2026-12-13T21:14:51Z",
@@ -950,8 +950,8 @@
   },
   {
    "podRef": {
-    "name": "shield-7b47c5dbd8-zfwr4",
-    "namespace": "shields-system",
+    "name": "demo-7b47c5dbd8-zfwr4",
+    "namespace": "demo-system",
     "uid": "6fa85f67-f853-4dc5-9759-d96509616260"
    },
    "startTime": "2026-12-13T21:14:51Z",

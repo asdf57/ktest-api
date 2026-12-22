@@ -11,15 +11,11 @@ A client is a plain class over the public API (`import ktest_api`).
   ktest test.
 
 ```python
-from ktest_api import osb, shields
+from ktest_api import osb
 
 o = osb.Osb("https://osb.example", cert="client.pem")
 o.entry(node).lom                                         # a question: the OSB entry of the node
 node.reboot(via=lambda: o.cold_boot(node))                # an action, with the boot ID check
-
-s = shields.Shields(api.k8s)                              # api: a Platform; t.k8s in a ktest test
-s.expect_all_protected(namespace="a").ok
-api.wait.until(lambda: s.expect_all_protected(namespace="a"), timeout="1m")
 ```
 
 ## The rules for a client
@@ -69,20 +65,6 @@ Test a client with the fake clients in `tests/_fake.py`, or with a local HTTP se
 - Put a client for a public system in `ktest_api`.
 - Put a client for a private system in a private package.
 - Put a client for one family of tests next to those tests.
-
-## Shields
-
-Shields (`shields.ktest.io/v1`) is a product on the cluster.
-The client does not install it.
-In ktest, `make kind` installs it (`hack/shields.yaml`).
-
-`shields.Shields(k8s)` has these calls:
-
-- `installed()`: `True` if the Shield CRD exists.
-- `shields(namespace, limit)`: each `Shield` (`name`, `namespace`, `protect`, `protected`), as `Items`.
-- `pods(limit)`: the pods of the controller, as `Items`.
-- `expect_controller_running()`: at least one controller pod runs.
-- `expect_all_protected(namespace)`: there is at least one Shield, and each Shield is protected.
 
 ## Concourse build logs
 

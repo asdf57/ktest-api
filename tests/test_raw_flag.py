@@ -30,7 +30,6 @@ from ktest_api import (
     kubernetes,
     net,
     node,
-    shields,
     systemd,
 )
 from ktest_api import device as device_module
@@ -38,9 +37,8 @@ from ktest_api import osb as osb_module
 from ktest_api.concourse import Build, Concourse
 from ktest_api.device import Mlx
 from ktest_api.kubernetes import Event, Health, K8sNode, KubeletConfig, NodeUsage, ServiceEndpoints, Workload
-from ktest_api.shields import Shield, Shields
 
-MODULES = (concourse, cri, deb, device_module, journal, kernel, kubernetes, net, node, osb_module, shields, systemd)
+MODULES = (concourse, cri, deb, device_module, journal, kernel, kubernetes, net, node, osb_module, systemd)
 FIXTURES = Path(__file__).parent / "fixtures" / "crictl"
 BEELINK = Path(__file__).parent / "fixtures" / "beelink"
 
@@ -83,7 +81,6 @@ USAGE = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "stats-summary-
 SERVICE = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "service-kube-dns-1.23.json").read_text())
 SLICES = json.loads((Path(__file__).parent / "fixtures" / "k8s" / "endpointslices-kube-dns-1.23.json").read_text())
 DIG = (Path(__file__).parent / "fixtures" / "node" / "dig-a-kind.yaml").read_text()
-SHIELD = {"metadata": {"name": "s", "namespace": "n"}, "spec": {"protect": True}, "status": {"protected": True}}
 LINK = json.loads(IP_ADDR)[0]
 ENTRY = {"MESSAGE": "Oops: x", "__MONOTONIC_TIMESTAMP": "2000000", "__REALTIME_TIMESTAMP": "5000000"}
 BOOTS = "-1 b0 Sun 2026-12-13 21:54:54 UTC Sun 2026-12-13 23:33:10 UTC\n"
@@ -306,9 +303,6 @@ CASES: dict[str, RawCase] = {
     ),
     "Kubernetes.workloads": RawCase(lambda e, raw: e.p.k8s.workloads("Deployment", raw=raw), k8s([DEPLOY]), DEPLOY),
     "Kubernetes.events": RawCase(lambda e, raw: e.p.k8s.events(raw=raw), k8s([EVENT]), EVENT),
-    "Shield.from_raw": RawCase(lambda e, raw: Shield.from_raw(SHIELD, raw), {}, SHIELD),
-    "Shields.shields": RawCase(lambda e, raw: Shields(e.p.k8s).shields(raw=raw), k8s([SHIELD]), SHIELD),
-    "Shields.pods": RawCase(lambda e, raw: Shields(e.p.k8s).pods(raw=raw), k8s([POD_OBJ]), POD_OBJ),
     # Network
     "NetNS.interfaces": RawCase(lambda e, raw: w1(e).netns.interfaces(raw=raw), run({"ip -j": ok(IP_ADDR)}), LINK),
     "NetNS.interface": RawCase(

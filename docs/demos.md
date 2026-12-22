@@ -86,7 +86,6 @@ These demos make a change and remove it again:
 | `netns_changes.py` | a VLAN interface on a dummy interface, its state, an address and a route, each undone with `handle.undo()` |
 | `nic_settings.py` | an offload feature, the rings and the queues of one interface, each undone with `handle.undo()` (`KTEST_IFNAME`: an interface that carries no traffic) |
 | `set_sysctl.py` | a sysctl that the demo changes and sets back with `handle.undo()`, and the errors of a missing sysctl and a refused value |
-| `crd_extension.py` | a client for a product on the cluster: Shields (it must be installed) |
 | `pod_latency.py` | a netem delay in the network namespace of a pod |
 | `network_check.py` | network checks from a temporary pod: reachability, the MTU, loss and latency |
 | `deploy_and_probe.py` | two pods and a probe, with a cleanup in the `try/finally` of the demo and `handle.undo()`; the labels of the demo |

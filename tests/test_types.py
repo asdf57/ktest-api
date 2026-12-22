@@ -20,7 +20,6 @@ from ktest_api.device import Device, Mlx
 from ktest_api.net import Interface, ProbeResult
 from ktest_api.osb import Osb
 from ktest_api.registry import Image
-from ktest_api.shields import Shields
 
 NODES = [SiteNode("w1", "10.0.0.1", in_cluster=True)]
 
@@ -459,7 +458,6 @@ class ConstructorTest(unittest.TestCase):
             ("Osb cert", lambda: untyped(Osb)("http://osb", cert=None), TypeError, "cert must be a str"),
             ("Ansible inventory", lambda: untyped(Ansible)(5), TypeError, "inventory must be a str"),
             ("Ansible limits", lambda: untyped(Ansible)("h.yaml", limits={}), TypeError, "limits must be a Limits"),
-            ("Shields k8s", lambda: untyped(Shields)("k8s"), TypeError, "k8s must be a Kubernetes"),
             ("Kubernetes kubeconfig", lambda: untyped(Kubernetes)(5), TypeError, "kubeconfig must be a str"),
             ("Kubernetes limits", lambda: untyped(Kubernetes)("/x", limits={}), TypeError, "limits must be a Limits"),
         ]

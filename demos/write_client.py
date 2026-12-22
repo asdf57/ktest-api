@@ -1,8 +1,8 @@
 """Write a client for a system: a plain class. Its constructor takes the settings of the system, and
 each method takes the node.
 
-A client uses only the public API (import ktest_api). ktest_api/osb.py and ktest_api/shields.py are
-full examples. The demo changes nothing.
+A client uses only the public API (import ktest_api). ktest_api/osb.py is a full
+example. The demo changes nothing.
 
     python demos/write_client.py
 """

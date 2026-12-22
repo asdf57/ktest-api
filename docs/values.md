@@ -94,7 +94,7 @@ The same rules apply to each parameter of each public method:
 - A duration (`timeout`, `interval`, `grace`, `wait`) is a str such as `"1m"` or a number of seconds.
   See [Durations](#durations).
 - The constructors check their values in the same way: `Kubernetes`, `Concourse`, `Image`, `Osb`, `Ansible`,
-  `Shields`, `Package`, `Repository`.
+  `Package`, `Repository`.
 
 ## An empty filter
 

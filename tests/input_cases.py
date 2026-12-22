@@ -71,7 +71,6 @@ from ktest_api.deb import Package, Repository
 from ktest_api.device import Device, Mlx
 from ktest_api.net import Interface, Probe
 from ktest_api.registry import Image
-from ktest_api.shields import Shields
 
 # How a target puts the value into its argument: as it is, as the item of a list, as the key or as the
 # value of a dict.
@@ -148,7 +147,6 @@ class Env:
     package: Package
     image: Image
     ansible: Ansible
-    shields: Shields
     tmp: str
 
 
@@ -288,7 +286,6 @@ def make_env(fake: Fake, tmp: str) -> Env:
         package=Package(f"{tmp}/tool.deb"),
         image=Image("localhost/tool:1"),
         ansible=Ansible(f"{tmp}/hosts.yaml"),
-        shields=Shields(platform.k8s),
         tmp=tmp,
     )
 
@@ -547,8 +544,6 @@ TABLE: tuple[Target, ...] = (
     ),
     Target(Kubernetes, "cordon", "node", "w1", lambda e, v: e.platform.k8s.cordon(v)),
     Target(Kubernetes, "uncordon", "node", "w1", lambda e, v: e.platform.k8s.uncordon(v)),
-    Target(Shields, "shields", "namespace", "ns", lambda e, v: e.shields.shields(v)),
-    Target(Shields, "expect_all_protected", "namespace", "ns", lambda e, v: e.shields.expect_all_protected(v)),
     # Wait.
     Target(Wait, "node_ready", "node", "w1", lambda e, v: e.platform.wait.node_ready(v, timeout=0, check=False)),
     Target(
@@ -921,7 +916,7 @@ def _k8s_problem(case: Case, method: str, params: dict[str, Any], base: dict[str
     return None
 
 
-# The methods of Kubernetes (and of the Shields client) that change the cluster.
+# The methods of Kubernetes that change the cluster.
 WRITES = frozenset(
     {
         "create_namespace",

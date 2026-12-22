@@ -587,7 +587,7 @@ The expectations of a `ProbeResult`:
 `ktest_api.deb` gives files from Debian packages.
 Both need no platform.
 
-`ktest_api.osb`, `ktest_api.shields` and `ktest_api.concourse` are clients for other systems.
+`ktest_api.osb` and `ktest_api.concourse` are clients for other systems.
 See [Clients for other systems](clients.md).
 
 ## Expectations

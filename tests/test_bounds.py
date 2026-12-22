@@ -24,7 +24,6 @@ from ktest_api import InvalidValue, Items, Kubernetes, Limits, LogText, Node, Pl
 from ktest_api._inventory import Node as SiteNode
 from ktest_api._kube import Client as KubeClient
 from ktest_api.concourse import Concourse, LogLines
-from ktest_api.shields import Shields
 
 
 class BoundsTest(unittest.TestCase):
@@ -202,8 +201,6 @@ CUT_CASES: dict[str, Callable[[Site, int | None], Any]] = {
     "Kubernetes.nodes.limit": lambda s, n: s.k8s.nodes(limit=n),
     "Kubernetes.workloads.limit": lambda s, n: s.k8s.workloads("Deployment", "n", limit=n),
     "Kubernetes.events.limit": lambda s, n: s.k8s.events("n", limit=n),
-    "Shields.shields.limit": lambda s, n: Shields(s.k8s).shields("n", limit=n),
-    "Shields.pods.limit": lambda s, n: Shields(s.k8s).pods(limit=n),
     "Concourse.builds.limit": lambda s, n: Concourse(CI, "u", "p").builds("p", "j", limit=n),
     "Kubernetes.logs.max_bytes": lambda s, n: s.k8s.logs("n", "p", max_bytes=n),
     "Kubernetes.log_lines.max_bytes": lambda s, n: s.k8s.log_lines("n", "p", max_bytes=n),

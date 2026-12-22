@@ -75,8 +75,8 @@
       "createdAt": "1797196491827453814",
       "labels": {
         "io.kubernetes.container.name": "controller",
-        "io.kubernetes.pod.name": "shield-7b47c5dbd8-wj2kh",
-        "io.kubernetes.pod.namespace": "shields-system",
+        "io.kubernetes.pod.name": "demo-7b47c5dbd8-wj2kh",
+        "io.kubernetes.pod.namespace": "demo-system",
         "io.kubernetes.pod.uid": "e749abd1-1479-4a3e-b4c6-92f8d7323ddd"
       },
       "annotations": {
@@ -104,8 +104,8 @@
       "createdAt": "1797196491820389865",
       "labels": {
         "io.kubernetes.container.name": "controller",
-        "io.kubernetes.pod.name": "shield-7b47c5dbd8-zfwr4",
-        "io.kubernetes.pod.namespace": "shields-system",
+        "io.kubernetes.pod.name": "demo-7b47c5dbd8-zfwr4",
+        "io.kubernetes.pod.namespace": "demo-system",
         "io.kubernetes.pod.uid": "6fa85f67-f853-4dc5-9759-d96509616260"
       },
       "annotations": {
@@ -133,8 +133,8 @@
       "createdAt": "1797185184491836080",
       "labels": {
         "io.kubernetes.container.name": "controller",
-        "io.kubernetes.pod.name": "shield-7b47c5dbd8-zfwr4",
-        "io.kubernetes.pod.namespace": "shields-system",
+        "io.kubernetes.pod.name": "demo-7b47c5dbd8-zfwr4",
+        "io.kubernetes.pod.namespace": "demo-system",
         "io.kubernetes.pod.uid": "6fa85f67-f853-4dc5-9759-d96509616260"
       },
       "annotations": {
@@ -162,8 +162,8 @@
       "createdAt": "1797185184487641949",
       "labels": {
         "io.kubernetes.container.name": "controller",
-        "io.kubernetes.pod.name": "shield-7b47c5dbd8-wj2kh",
-        "io.kubernetes.pod.namespace": "shields-system",
+        "io.kubernetes.pod.name": "demo-7b47c5dbd8-wj2kh",
+        "io.kubernetes.pod.namespace": "demo-system",
         "io.kubernetes.pod.uid": "e749abd1-1479-4a3e-b4c6-92f8d7323ddd"
       },
       "annotations": {

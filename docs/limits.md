@@ -31,7 +31,7 @@ Each name has one meaning.
 
 | Name | Meaning | Calls |
 |------|---------|-------|
-| `limit` | the first N items that the source sends | `k8s.list()`, `pods()`, `running_pods()`, `nodes()`, `events()`, `workloads()`, `Shields.shields()`, `Shields.pods()`, `Concourse.builds()` |
+| `limit` | the first N items that the source sends | `k8s.list()`, `pods()`, `running_pods()`, `nodes()`, `events()`, `workloads()`, `Concourse.builds()` |
 | `tail` | the last (newest) N lines or entries | `k8s.logs()`, `node.cri.logs()`, `k8s.log_lines()`, `node.cri.log_lines()`, `node.journal.entries()`, `kernel_problems()`, `Concourse.build_log_tail()` |
 | `max_bytes` | at most N bytes | `k8s.logs()`, `node.cri.logs()`, `k8s.log_lines()`, `node.cri.log_lines()`, `node.file()`, `Concourse.build_log_lines()` |
 
@@ -114,7 +114,6 @@ Why:
 | `k8s.logs()`, `node.cri.logs()` | `LogText` | the text of the log is longer than `max_bytes` (the bytes do not include the times of crictl) |
 | `k8s.log_lines()`, `node.cri.log_lines()` | `Items[LogLine]` | the log is longer than `max_bytes` (the bytes include the time of each line) |
 | `node.file()` | `FileContent` | the file is longer than `max_bytes` |
-| `Shields.shields()`, `Shields.pods()` | `Items` | `limit` cut the list: the API has more objects |
 | `Concourse.builds()` | `Items` | `limit` cut the list: the job has more builds |
 | `Concourse.build_log_lines()` | `LogLines` | the log is longer than `max_bytes` |
 

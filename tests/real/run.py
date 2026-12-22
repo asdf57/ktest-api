@@ -37,7 +37,6 @@ from ktest_api.limits import Limits
 from ktest_api.net import Interface
 from ktest_api.node import KernelCmdline, Node, Nodes
 from ktest_api.platform import Platform
-from ktest_api.shields import Shields
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -262,7 +261,6 @@ def receiver(s: Scope, name: str) -> Any:
     node = s.node
     by_class: dict[str, Callable[[], Any]] = {
         "Kubernetes": lambda: s.k8s or "the site has no kubeconfig",
-        "Shields": lambda: Shields(s.k8s) if s.k8s else "the site has no kubeconfig",
         "Platform": lambda: s.platform or "the site has no kubeconfig",
         "Nodes": lambda: s.nodes,
         "Ansible": lambda: Ansible(s.site.inventory, project_dir=s.site.project_dir, limits=s.limits),

@@ -53,17 +53,17 @@
     {
       "id": "ab129d393d8d0c0823ac993418e6e352243145dfec3f147ce1179071da711180",
       "metadata": {
-        "name": "shield-7b47c5dbd8-wj2kh",
+        "name": "demo-7b47c5dbd8-wj2kh",
         "uid": "e749abd1-1479-4a3e-b4c6-92f8d7323ddd",
-        "namespace": "shields-system",
+        "namespace": "demo-system",
         "attempt": 1
       },
       "state": "SANDBOX_READY",
       "createdAt": "1797196491725767483",
       "labels": {
-        "app": "shield",
-        "io.kubernetes.pod.name": "shield-7b47c5dbd8-wj2kh",
-        "io.kubernetes.pod.namespace": "shields-system",
+        "app": "demo",
+        "io.kubernetes.pod.name": "demo-7b47c5dbd8-wj2kh",
+        "io.kubernetes.pod.namespace": "demo-system",
         "io.kubernetes.pod.uid": "e749abd1-1479-4a3e-b4c6-92f8d7323ddd",
         "pod-template-hash": "7b47c5dbd8"
       },
@@ -76,17 +76,17 @@
     {
       "id": "bdc679ebcb58042993c9029791901a7c4f2d83a5d148ebea7fe3a0d9741e5a0a",
       "metadata": {
-        "name": "shield-7b47c5dbd8-zfwr4",
+        "name": "demo-7b47c5dbd8-zfwr4",
         "uid": "6fa85f67-f853-4dc5-9759-d96509616260",
-        "namespace": "shields-system",
+        "namespace": "demo-system",
         "attempt": 1
       },
       "state": "SANDBOX_READY",
       "createdAt": "1797196491713794566",
       "labels": {
-        "app": "shield",
-        "io.kubernetes.pod.name": "shield-7b47c5dbd8-zfwr4",
-        "io.kubernetes.pod.namespace": "shields-system",
+        "app": "demo",
+        "io.kubernetes.pod.name": "demo-7b47c5dbd8-zfwr4",
+        "io.kubernetes.pod.namespace": "demo-system",
         "io.kubernetes.pod.uid": "6fa85f67-f853-4dc5-9759-d96509616260",
         "pod-template-hash": "7b47c5dbd8"
       },
@@ -99,17 +99,17 @@
     {
       "id": "cfe489d46285e7d2b348d0f04d0041608b4a099e8f4a29430b7957f03aaa7a0a",
       "metadata": {
-        "name": "shield-7b47c5dbd8-zfwr4",
+        "name": "demo-7b47c5dbd8-zfwr4",
         "uid": "6fa85f67-f853-4dc5-9759-d96509616260",
-        "namespace": "shields-system",
+        "namespace": "demo-system",
         "attempt": 0
       },
       "state": "SANDBOX_NOTREADY",
       "createdAt": "1797143439264031331",
       "labels": {
-        "app": "shield",
-        "io.kubernetes.pod.name": "shield-7b47c5dbd8-zfwr4",
-        "io.kubernetes.pod.namespace": "shields-system",
+        "app": "demo",
+        "io.kubernetes.pod.name": "demo-7b47c5dbd8-zfwr4",
+        "io.kubernetes.pod.namespace": "demo-system",
         "io.kubernetes.pod.uid": "6fa85f67-f853-4dc5-9759-d96509616260",
         "pod-template-hash": "7b47c5dbd8"
       },
@@ -122,17 +122,17 @@
     {
       "id": "db8c416e2de6349486430d87b1922c8cb1cb00961df3a09fd879f7804f0785a8",
       "metadata": {
-        "name": "shield-7b47c5dbd8-wj2kh",
+        "name": "demo-7b47c5dbd8-wj2kh",
         "uid": "e749abd1-1479-4a3e-b4c6-92f8d7323ddd",
-        "namespace": "shields-system",
+        "namespace": "demo-system",
         "attempt": 0
       },
       "state": "SANDBOX_NOTREADY",
       "createdAt": "1797143439255755338",
       "labels": {
-        "app": "shield",
-        "io.kubernetes.pod.name": "shield-7b47c5dbd8-wj2kh",
-        "io.kubernetes.pod.namespace": "shields-system",
+        "app": "demo",
+        "io.kubernetes.pod.name": "demo-7b47c5dbd8-wj2kh",
+        "io.kubernetes.pod.namespace": "demo-system",
         "io.kubernetes.pod.uid": "e749abd1-1479-4a3e-b4c6-92f8d7323ddd",
         "pod-template-hash": "7b47c5dbd8"
       },

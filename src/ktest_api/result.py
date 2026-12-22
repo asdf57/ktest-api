@@ -122,7 +122,7 @@ class LogText:
 class Items[T](builtins.list[T]):
     """A list that tells if the source had more items than the list holds. These calls return it:
     k8s.list(), pods(), running_pods(), nodes(), workloads(), events(), k8s.log_lines(),
-    node.cri.log_lines(), Shields.shields(), Shields.pods() and Concourse.builds().
+    node.cri.log_lines() and Concourse.builds().
 
     truncated is True if `limit` or `max_bytes` cut the list. For a Kubernetes list, the API then sends
     metadata.continue (or metadata.remainingItemCount above 0). Without a limit, it is False. The rule of

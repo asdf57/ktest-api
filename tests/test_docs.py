@@ -25,7 +25,6 @@ from ktest_api import (
     platform,
     registry,
     result,
-    shields,
     systemd,
     wait,
 )
@@ -48,7 +47,6 @@ MODULES = (
     platform,
     registry,
     result,
-    shields,
     systemd,
     wait,
 )
