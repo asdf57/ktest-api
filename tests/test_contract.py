@@ -137,6 +137,8 @@ FILE_EXISTS = fails("RTNETLINK answers: File exists", 2)
 # ethtool -k of an interface with one feature, and ethtool -g or -l that shows only rx.
 ETHTOOL_K = "Features for eth0:\ngro: on\n"
 ONLY_RX = "Pre-set maximums:\nRX:\t\t8192\nCurrent hardware settings:\nRX:\t\t1024\n"
+# eth0 is down: a rename can run.
+IP_DOWN = json.dumps([{"ifname": "eth0", "mtu": 1500, "flags": [], "addr_info": []}])
 NO_IPV4 = json.dumps([{"ifname": "lo", "mtu": 65536, "addr_info": []}])
 HEAD = ok("b1\n10.0 20.0\ncpu 1 2 3\nbtime 1000\n")
 POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "spec": {"nodeName": "w1"}})
@@ -227,11 +229,17 @@ def pod_netns(env: Env) -> NetNS:
     return NetNS(w1(env), POD)
 
 
+def pid_netns(env: Env) -> NetNS:
+    return w1(env).netns_of(1234)
+
+
 def tc_state(env: Env) -> TcState:
     return TcState(w1(env).netns, "eth0", [], {"ingress": [], "egress": []})
 
 
 NO_SANDBOX = run({"crictl pods": ok('{"items": []}'), **CLOCK})
+# The process 1234 of node.netns_of(1234) does not exist.
+NO_PROCESS = run({"/proc/1234/ns/net": fails("nsenter: cannot open /proc/1234/ns/net: No such file or directory")})
 
 
 def inventory(entries: dict[str, InventoryEntry] | Callable[..., Any]) -> dict[str, Any]:
@@ -959,6 +967,7 @@ CONTRACT: dict[str, Entry] = {
         failure=Case(lambda e: w1(e).kernel_modules(), run({"/proc/modules": DENIED}), CommandFailed),
         corrupt=Case(lambda e: w1(e).kernel_modules(), run({"/proc/modules": ok("x\n")}), JSONError),
     ),
+    "Node.netns_of": Entry("other", bad=Case(lambda e: w1(e).netns_of(0), expect=InvalidValue)),
     "Node.load_module": Entry(
         "action",
         missing=Case(
@@ -1402,6 +1411,61 @@ CONTRACT: dict[str, Entry] = {
         bad=Case(lambda e: w1(e).netns.add_route("10.9.0.0/16"), expect=InvalidValue),
         refused=Case(lambda e: w1(e).netns.add_route("10.9.0.0/16", dev="eth0"), expect=Refused),
         static="a change gives no output to read: there is no wrong form",
+    ),
+    "NetNS.move_link": Entry(
+        "action",
+        missing=Case(lambda e: w1(e).netns.move_link("nosuch", pid_netns(e)), run({"ip -j": ok(IP_ADDR)}), NotFound),
+        gone=Case(lambda e: pid_netns(e).move_link("eth0", w1(e).netns), NO_PROCESS, NotFound),
+        failure=Case(
+            lambda e: w1(e).netns.move_link("eth0", pid_netns(e)),
+            run({"ip -j": ok(IP_ADDR), "ip link set": fails("Error: An interface with the same name exists", 2)}),
+            CommandFailed,
+        ),
+        corrupt=Case(lambda e: w1(e).netns.move_link("eth0", pid_netns(e)), run({"ip -j": ok("not json")}), JSONError),
+        bad=Case(lambda e: w1(e).netns.move_link("eth0", pid_netns(e), new_name="a/b"), expect=InvalidValue),
+        refused=Case(lambda e: w1(e).netns.move_link("eth0", pid_netns(e)), expect=Refused),
+    ),
+    "NetNS.rename_link": Entry(
+        "action",
+        missing=Case(lambda e: w1(e).netns.rename_link("nosuch", "eth1"), run({"ip -j": ok(IP_DOWN)}), NotFound),
+        gone=Case(lambda e: pid_netns(e).rename_link("eth0", "eth1"), NO_PROCESS, NotFound),
+        failure=Case(
+            lambda e: w1(e).netns.rename_link("eth0", "eth1"),
+            run({"ip -j": ok(IP_DOWN), "ip link set": FILE_EXISTS}),
+            CommandFailed,
+        ),
+        corrupt=Case(lambda e: w1(e).netns.rename_link("eth0", "eth1"), run({"ip -j": ok("not json")}), JSONError),
+        bad=Case(lambda e: w1(e).netns.rename_link("eth0", "a b"), expect=InvalidValue),
+        refused=Case(lambda e: w1(e).netns.rename_link("eth0", "eth1"), expect=Refused),
+    ),
+    "NetNS.delete_link": Entry(
+        "action",
+        missing=Case(lambda e: w1(e).netns.delete_link("nosuch"), run({"ip link": NO_IP_DEVICE_TO_SET}), NotFound),
+        ignored=Case(
+            lambda e: w1(e).netns.delete_link("nosuch", ignore_not_found=True), run({"ip link": NO_IP_DEVICE_TO_SET})
+        ),
+        gone=Case(lambda e: pid_netns(e).delete_link("eth0"), NO_PROCESS, NotFound),
+        failure=Case(
+            lambda e: w1(e).netns.delete_link("lo"),
+            run({"ip link": fails("RTNETLINK answers: Operation not supported", 2)}),
+            CommandFailed,
+        ),
+        bad=Case(lambda e: w1(e).netns.delete_link("a/b"), expect=InvalidValue),
+        refused=Case(lambda e: w1(e).netns.delete_link("eth0"), expect=Refused),
+        static="a change gives no output to read: there is no wrong form",
+    ),
+    "NetNS.set_mtu": Entry(
+        "action",
+        missing=Case(lambda e: w1(e).netns.set_mtu("nosuch", 9000), run({"ip -j": ok(IP_ADDR)}), NotFound),
+        gone=Case(lambda e: pid_netns(e).set_mtu("eth0", 9000), NO_PROCESS, NotFound),
+        failure=Case(
+            lambda e: w1(e).netns.set_mtu("eth0", 9000),
+            run({"ip -j": ok(IP_ADDR), "ip link set": fails("RTNETLINK answers: Invalid argument", 2)}),
+            CommandFailed,
+        ),
+        corrupt=Case(lambda e: w1(e).netns.set_mtu("eth0", 9000), run({"ip -j": ok("not json")}), JSONError),
+        bad=Case(lambda e: w1(e).netns.set_mtu("eth0", 67), expect=InvalidValue),
+        refused=Case(lambda e: w1(e).netns.set_mtu("eth0", 9000), expect=Refused),
     ),
     "Probe.run": Entry(
         "action",

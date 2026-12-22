@@ -80,6 +80,28 @@ If an action cannot do its work, it raises a subclass of `ktest_api.Error`.
 
 An object that does not exist gives `NotFound`.
 
+### An object in the asked state
+
+The rule for an action whose object is in the asked state already:
+
+- The action succeeds. It changes nothing.
+- It returns a `Handle` whose `undo()` does nothing.
+- Thus `undo()` never undoes a change that the call did not make.
+
+Examples:
+
+- `node.load_module("8021q")` of a loaded module. Its `undo()` does not unload the module.
+- `netns.set_mtu("eth0", 1500)` on an interface with the MTU 1500.
+
+A different state in the way is not the asked state. Then the action raises.
+Example: `device.create_vfs(2)` on a PF with 1 VF raises `InvalidValue`.
+
+These actions follow the rule: `node.load_module()`, `node.unload_module()`, `netns.rename_link()` and
+`netns.set_mtu()`.
+The older actions do not follow it yet.
+They run the change again, or they raise.
+The docstring of each action tells what it does.
+
 ## Two keywords
 
 `ignore_not_found=True`:

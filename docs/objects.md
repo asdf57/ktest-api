@@ -502,6 +502,9 @@ check=True)` waits until the pods are ready.
 
 - `node.netns` is the host network namespace of a node.
 - `api.pod_netns(pod)` is the namespace of a pod.
+- `node.netns_of(pid)` is the namespace of a process on the node, for example the main process of a container.
+  Its label is `<node>/pid:<pid>`. Nothing runs when you make it.
+  Each call enters the namespace with `nsenter` under sudo, and raises `NotFound` if the process does not exist.
 - `netns.iptables(table)` gives the rules by chain.
 - `device.devlink_info()` and `device.devlink_params()` give a `DevlinkInfo` and `DevlinkParam`s.
   See [Network interfaces and devices](network.md).

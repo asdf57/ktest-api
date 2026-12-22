@@ -382,6 +382,14 @@ TABLE: tuple[Target, ...] = (
     Target(NetNS, "add_route", "destination", "10.9.0.0/16", lambda e, v: e.node.netns.add_route(v, dev="eth0")),
     Target(NetNS, "add_route", "via", "10.0.0.1", lambda e, v: e.node.netns.add_route("default", via=v)),
     Target(NetNS, "add_route", "dev", "eth0", lambda e, v: e.node.netns.add_route("default", dev=v)),
+    Target(NetNS, "move_link", "name", "eth0", lambda e, v: e.node.netns.move_link(v, e.node.netns_of(1234))),
+    Target(
+        NetNS, "move_link", "new_name", "eth1", lambda e, v: e.node.netns.move_link("eth0", e.node.netns_of(1234), v)
+    ),
+    Target(NetNS, "rename_link", "name", "eth0", lambda e, v: e.node.netns.rename_link(v, "eth1")),
+    Target(NetNS, "rename_link", "new_name", "eth1", lambda e, v: e.node.netns.rename_link("eth0", v)),
+    Target(NetNS, "delete_link", "name", "eth0", lambda e, v: e.node.netns.delete_link(v)),
+    Target(NetNS, "set_mtu", "ifname", "eth0", lambda e, v: e.node.netns.set_mtu(v, 9000)),
     Target(Interface, "set_feature", "name", "generic-receive-offload", lambda e, v: eth0(e).set_feature(v, True)),
     Target(Probe, "via", "ifname", "eth0", lambda e, v: e.node.netns.probe("10.0.0.2").via(v).run()),
     # NodeJournal and Systemd.

@@ -830,6 +830,21 @@ class Node:
         log.info("%s: set sysctl %s to %r", self.name, name, value)
         self.run(["tee", "--", path], sudo=True, stdin=value + "\n")
 
+    def netns_of(self, pid: int) -> NetNS:
+        """The network namespace of a process on the node, for example the main process of a container
+        (`docker inspect -f '{{.State.Pid}}' <container>`). Its commands enter the namespace with the exact command
+        `nsenter --net=/proc/<pid>/ns/net -- <argv>` under sudo, as for a pod. Nothing runs now. Each call of the
+        NetNS raises NotFound if the process does not exist then. The kernel can give the pid to a new process
+        later: the NetNS then enters the namespace of that process.
+
+        Returns:
+            The NetNS. Its label is "<node>/pid:<pid>".
+
+        Raises:
+            InvalidValue: pid is not 1 to 4194304 (the most pid of Linux).
+            TypeError: pid is not an int. A bool is not an int here."""
+        return NetNS(self, pid=pid)
+
     def load_module(self, name: str) -> Handle:
         """Load a kernel module and the modules that it needs. It needs root: it runs the exact command
         `modprobe -- <name>` under sudo, with no module options. modprobe also uses the options of

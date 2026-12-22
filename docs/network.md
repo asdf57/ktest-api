@@ -3,7 +3,8 @@
 Back to the [README](../README.md).
 
 An `Interface` is a Linux network interface (a `net_device`).
-Get it with `node.netns.interface(name)` or `api.pod_netns(pod).interface(name)`.
+Get it with `node.netns.interface(name)`, `api.pod_netns(pod).interface(name)` or
+`node.netns_of(pid).interface(name)` (the namespace of a process, for example a container).
 Its fields come from `ip -j -d addr`.
 Its methods run `ethtool` in the same network namespace.
 
@@ -134,7 +135,8 @@ for handle in (route, address, up, vlan):
     handle.undo()
 ```
 
-- The actions run `ip` under sudo, in the host namespace or in the namespace of a pod (`api.pod_netns(pod)`).
+- The actions run `ip` under sudo, in the host namespace, in the namespace of a pod (`api.pod_netns(pod)`), or
+  in the namespace of a process (`node.netns_of(pid)`).
 - An object that exists makes ip fail: `CommandFailed` with "File exists". An action does not replace it.
 - An interface that does not exist raises `NotFound` (ip says "Cannot find device").
 - `add_vlan()` makes an interface that is down. `set_link(name, up=True)` brings it up.
@@ -143,7 +145,32 @@ for handle in (route, address, up, vlan):
 - `set_link()` reads the old state with `interface()` first. It does not wait for the carrier.
 - `add_route()` adds an IPv4 route to the main table, as `routes()` reads it. Give `via`, `dev` or both.
 - `undo()` of `add_address()` and `add_route()` deletes exactly that address or that route.
-- An MTU is not an action of ktest-api. `netns.run(["ip", "link", "set", ...], sudo=True)` sets it.
+
+### Links: move, rename, MTU and delete
+
+```python
+box = node.netns_of(pid)                            # the namespace of a process, for example a container
+node.netns.set_link("ktdemo0", up=False)            # a move with a new name needs a link that is down
+moved = node.netns.move_link("ktdemo0", box, new_name="eth1")  # ip link set dev ktdemo0 netns <pid> name eth1
+mtu = box.set_mtu("eth1", 1400)                     # ip link set dev eth1 mtu 1400
+renamed = box.rename_link("eth1", "ext0")           # ip link set dev eth1 name ext0
+for handle in (renamed, mtu, moved):
+    handle.undo()
+node.netns.delete_link("ktdemo0", ignore_not_found=True)  # ip link delete dev ktdemo0
+```
+
+- `move_link(name, to, new_name=None)` moves a link to another namespace of the same node.
+  - The target is a process of the namespace: pid 1 for the host, the sandbox of a pod, or the pid of `netns_of()`.
+  - The kernel sets the link down when it moves it. `undo()` moves it back with its old name. It stays down.
+  - A move with `new_name` needs a link that is down: else `InvalidValue`. Call `set_link(name, up=False)` first.
+  - A name that the target has raises `CommandFailed`.
+- `rename_link(name, new_name)` needs a link that is down: else `InvalidValue`. `undo()` gives the old name.
+- `set_mtu(ifname, mtu)` reads the old MTU with `interface()` first. `undo()` sets the old MTU.
+  The driver checks the MTU against its own range: a refusal raises `CommandFailed` ("Invalid argument").
+- `delete_link(name, ignore_not_found=False)` returns no handle: an undo cannot make each kind of link again.
+  The kernel also deletes the links that depend on it: the peer of a veth, and the VLAN interfaces on it.
+- A link in the asked state already does not change: `rename_link()` to its own name, or `set_mtu()` to the MTU
+  that it has. Then nothing runs, and `undo()` does nothing.
 
 ### Offload features, rings and queues
 

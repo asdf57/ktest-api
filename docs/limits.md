@@ -238,7 +238,7 @@ These actions are refused:
 | `node` | `reboot()`, `replace_file()`, `restore_file()`, `set_sysctl()`, `load_module()`, `unload_module()` |
 | `node.systemd` | `restart()` |
 | `Device` | `create_vfs()`, `remove_vfs()`, `set_vf()` |
-| `netns` | `add_vlan()`, `add_address()`, `set_link()`, `add_route()` (`<where>` is the node or the pod) |
+| `netns` | `add_vlan()`, `add_address()`, `set_link()`, `add_route()`, `move_link()`, `rename_link()`, `delete_link()`, `set_mtu()` (`<where>` is the label of the namespace: the node, the pod, or `<node>/pid:<pid>`) |
 | `Interface` | `set_feature()`, `set_rings()`, `set_channels()` (`<where>` is the node or the pod) |
 | `node.cri` | `stop()`, `remove()`, `stop_sandbox()`, `remove_sandbox()`, `exec()`, `pull()` |
 | `Osb` | `cold_boot(node)`: the `read_only` of the node applies. The one check before the refusal: the node must be a `Node`, because the limits are on the node. |

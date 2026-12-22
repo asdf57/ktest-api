@@ -49,6 +49,8 @@ REPLY_WAIT = 2
 # The MTU range of expect_mtu(): the least MTU of IPv4 (RFC 791), and the most size of an IP packet.
 MIN_MTU = 68
 MAX_MTU = 65535
+# The most pid of Linux (PID_MAX_LIMIT of a 64-bit kernel).
+PID_MAX = 4194304
 # Runs one tcpdump on each interface that is up, all at the same time, and writes each line with its
 # interface first. "$1" is the seconds to listen, "$2" the count of packets, "$3" the filter. This is
 # the one command of ktest-api that needs a shell: the listeners must run in parallel, and one SSH
@@ -474,7 +476,7 @@ class Interface:
 
         Returns:
             The Device, or None for an interface that exists and has no device (veth, bridge, vxlan, lo),
-            and for an interface in a pod (nothing runs).
+            and for an interface in a pod or in the namespace of a process (nothing runs).
 
         Raises:
             NotFound: the interface does not exist any more: /sys/class/net/<name> is not there.
@@ -485,7 +487,7 @@ class Interface:
             WaitTimeout: the command does not end in time.
             TypeError: raw is not a bool. Nothing runs."""
         _values.boolean(raw, "raw")
-        if self.netns.pod is not None:
+        if not _is_host(self.netns):
             return None
         path = f"/sys/class/net/{_values.ifname(self.name)}"
         found = device_at(self.netns.node, f"{path}/device", raw)
@@ -891,15 +893,25 @@ def _nft_value(value: Any) -> str:
 
 
 class NetNS:
-    """A network namespace: the host namespace of a node (node.netns), or the namespace of a pod
-    (Platform.pod_netns(pod)). The commands run on the node, with the tools of the node. They enter the namespace
-    of a pod with nsenter, as root. Thus a pod needs no tools."""
+    """A network namespace: the host namespace of a node (node.netns), the namespace of a pod
+    (Platform.pod_netns(pod)), or the namespace of a process (node.netns_of(pid)). The commands run on the node,
+    with the tools of the node. They enter the namespace of a pod or a process with nsenter, as root. Thus a pod
+    or a container needs no tools."""
 
-    def __init__(self, node: "Node", pod: "Pod | None" = None) -> None:
-        """The host namespace of node, or the namespace of pod on node. Nothing runs. Raises nothing."""
+    def __init__(self, node: "Node", pod: "Pod | None" = None, pid: int | None = None) -> None:
+        """The host namespace of node, the namespace of pod on node, or the namespace of the process pid on node.
+        Give pod, pid or neither. Nothing runs. Raises InvalidValue if pid is not 1 to PID_MAX, and TypeError if
+        pid is not an int or None."""
+        if pid is not None:
+            _values.number_in(pid, "pid", 1, PID_MAX)
         self.node = node  # the node that the namespace is on
-        self.pod = pod  # None for the host namespace of the node
-        self.label = pod.label if pod is not None else node.name  # the name in check names and in the log
+        self.pod = pod  # the pod of the namespace; None for the host namespace and for a process
+        self.pid = pid  # the process of the namespace (node.netns_of); None for the host namespace and for a pod
+        self.label = node.name  # the name in check names and in the log
+        if pod is not None:
+            self.label = pod.label
+        elif pid is not None:
+            self.label = f"{node.name}/pid:{pid}"
 
     @override
     def __repr__(self) -> str:
@@ -915,8 +927,8 @@ class NetNS:
         check: bool = True,
     ) -> "Result":
         """Run argv in the namespace, as exact arguments. A shell is ["sh", "-c", script]. In the namespace of
-        a pod, the command runs under sudo, because nsenter needs root. The method finds the ready sandbox of
-        the pod and its pid on each call. Thus it follows a new sandbox and never uses an old pid.
+        a pod or a process, the command runs under sudo, because nsenter needs root. The method finds the ready
+        sandbox of the pod and its pid on each call. Thus it follows a new sandbox and never uses an old pid.
 
         Returns:
             The Result: rc, stdout, stderr and the duration. With check=False, also when the exit code
@@ -924,7 +936,8 @@ class NetNS:
 
         Raises:
             NotFound: the namespace is of a pod that has no ready sandbox now (for example the pod is
-                deleted), or crictl inspectp gives no pid for the sandbox.
+                deleted), crictl inspectp gives no pid for the sandbox, or the process of the namespace does not
+                exist (nsenter cannot open /proc/<pid>/ns/net).
             CommandFailed: check=True and the exit code is not 0, or (in a pod) crictl fails when it
                 finds the sandbox.
             InvalidValue: `timeout` is not a duration. The command does not run.
@@ -936,9 +949,12 @@ class NetNS:
         _values.boolean(sudo, "sudo")
         _values.boolean(check, "check")
         argv = _values.texts(argv, "argv")  # a str would run in a shell on the host: argv is exact arguments
-        if self.pod is None:
+        if _is_host(self):
             return self.node.run(argv, sudo=sudo, timeout=timeout, stdin=stdin, check=check)
-        res = self.node.run(_nsenter(self.node, self.pod, argv), sudo=True, timeout=timeout, stdin=stdin, check=False)
+        pid = _netns_pid(self)
+        res = self.node.run(_nsenter_argv(pid, argv), sudo=True, timeout=timeout, stdin=stdin, check=False)
+        if _stderr.says(res.rc, res.stderr, _stderr.NO_NETNS_PROCESS):
+            raise NotFound(f"{self.label}: the process {pid} of the namespace does not exist: {res.stderr.strip()}")
         if check and not res.ok:
             raise CommandFailed(self.label, shlex.join(argv), res)
         return res
@@ -1086,8 +1102,9 @@ class NetNS:
         A measurement: a reply of NXDOMAIN or no reply is data in the answer.
 
         The server: with server=None, the first DNS server that kubelet gives the pod (crictl inspectp,
-        info.config.dns_config.servers). In the host namespace, server=None lets dig use /etc/resolv.conf of
-        the node. In a pod, dig runs under sudo (nsenter). In the host namespace, it runs as the SSH user.
+        info.config.dns_config.servers). In the host namespace and in the namespace of a process, server=None
+        lets dig use /etc/resolv.conf of the node. In a pod or a process namespace, dig runs under sudo
+        (nsenter). In the host namespace, it runs as the SSH user.
         raw=True: .raw holds what the source sent (the last YAML document of dig). Else .raw is None.
 
         Returns:
@@ -1114,11 +1131,12 @@ class NetNS:
         argv = ["dig", "+yaml", "+time=2", "+tries=2", "-t", type]
         if self.pod is None:
             cmd = [*argv, *([f"@{server}"] if server else []), name]
+            res = self.run(cmd, timeout=30, check=False)
         else:
             sandbox = _ready_sandbox(self.node, self.pod, raw=server is None)
             server = server or _pod_dns_server(sandbox, self.label)
-            cmd = _nsenter_argv(sandbox, [*argv, f"@{server}", name])
-        res = self.node.run(cmd, sudo=self.pod is not None, timeout=30, check=False)
+            cmd = _nsenter_argv(sandbox.pid or 0, [*argv, f"@{server}", name])
+            res = self.node.run(cmd, sudo=True, timeout=30, check=False)
         if res.rc == 127:
             why = f"dig is not installed on {self.node.name}: install bind9-dnsutils ({_why(res)})"
             raise CommandFailed(self.label, shlex.join(cmd), replace(res, stderr=why))
@@ -1412,13 +1430,169 @@ class NetNS:
         _ip_change(self, ["ip", "-4", "route", "add", *spec])
         return Handle(lambda: _ip_change(self, ["ip", "-4", "route", "del", *spec]))
 
+    def move_link(self, name: str, to: "NetNS", new_name: str | None = None) -> Handle:
+        """Move a link to another network namespace of the same node, optionally with a new name. It needs root: it
+        runs the exact command `ip link set dev <name> netns <pid> [name <new_name>]` under sudo, in this
+        namespace. The pid is a process of the target namespace: 1 for the host namespace, the pid of the sandbox
+        of a pod, or the pid of node.netns_of(pid). The kernel sets the link down when it moves it.
+        1. Limits.read_only refuses the call first.
+        2. The checks of the values: the same node, and a link that is down if new_name is given.
+        3. interface(name) reads the old state. For a namespace of a process, `true` runs in it: ip exits with
+           255 for a pid that does not exist, and 255 is also the failure of ssh.
+        4. The change.
 
-def _ip_change(netns: NetNS, argv: list[str]) -> None:
+        Returns:
+            A Handle. Its undo() moves the link back with the same command, in the target namespace, with its old
+            name. The link stays down: set_link() brings it up. undo() raises NotFound, CommandFailed, Unreachable
+            or WaitTimeout as the change.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: a name has a wrong form, or `to` is on another node (nothing runs), or new_name is given
+                and the link is up (nothing changes): set_link(name, up=False) first.
+            TypeError: name is not a str, new_name is not a str or None, or `to` is not a NetNS. Nothing runs.
+            NotFound: the link does not exist (nothing changes), or a namespace is of a pod that has no ready
+                sandbox now, or of a process that does not exist.
+            CommandFailed: ip fails for another cause, for example "An interface with the same name exists in the
+                target netns", or crictl fails.
+            JSONError: the output of ip has a wrong form, or the output of crictl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time."""
+        refuse_write(self.node.limits, self.label, "move_link()")
+        _values.ifname(name)
+        _values.instance(to, NetNS, "to")
+        if new_name is not None:
+            _values.ifname(_values.text(new_name, "new_name"))
+        if to.node.name != self.node.name:
+            raise InvalidValue(
+                f"{self.label}: move_link(): {to.label} is on another node: give a namespace of {self.node.name}"
+            )
+        old = self.interface(name)
+        if old is None:
+            raise NotFound(f"{self.label}: no interface {name}")
+        if new_name is not None and old.up:
+            raise InvalidValue(
+                f"{self.label}: {name} is up: set_link({name!r}, up=False) before a move with a new name"
+            )
+        _move_link(self, name, to, new_name)
+        return Handle(lambda: _move_link(to, new_name or name, self, None if new_name is None else name))
+
+    def rename_link(self, name: str, new_name: str) -> Handle:
+        """Give a link a new name. It needs root: it runs the exact command `ip link set dev <name> name <new_name>`
+        under sudo. The link must be down: set_link(name, up=False) first.
+        1. Limits.read_only refuses the call first.
+        2. The checks of the values.
+        3. interface(name) reads the old state. If new_name is the name, nothing changes.
+        4. The change.
+
+        Returns:
+            A Handle. Its undo() gives the link its old name with the same command. If new_name is the name, undo()
+            does nothing. undo() raises NotFound, CommandFailed, Unreachable or WaitTimeout as the change.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: a name has a wrong form (nothing runs), or the link is up (nothing changes).
+            TypeError: name or new_name is not a str. Nothing runs.
+            NotFound: the link does not exist (nothing changes), or the namespace is of a pod that has no ready
+                sandbox now, or of a process that does not exist.
+            CommandFailed: ip fails, for example "File exists" (new_name is taken), or (in a pod) crictl fails.
+            JSONError: the output of ip has a wrong form, or (in a pod) the output of crictl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time."""
+        refuse_write(self.node.limits, self.label, "rename_link()")
+        _values.ifname(name)
+        _values.ifname(_values.text(new_name, "new_name"))
+        old = self.interface(name)
+        if old is None:
+            raise NotFound(f"{self.label}: no interface {name}")
+        if new_name == name:
+            return Handle()
+        if old.up:
+            raise InvalidValue(f"{self.label}: {name} is up: set_link({name!r}, up=False) before rename_link()")
+        _ip_change(self, ["ip", "link", "set", "dev", name, "name", new_name])
+        return Handle(lambda: _ip_change(self, ["ip", "link", "set", "dev", new_name, "name", name]))
+
+    def delete_link(self, name: str, ignore_not_found: bool = False) -> None:
+        """Delete a link. It needs root: it runs the exact command `ip link delete dev <name>` under sudo. The kernel
+        also deletes the links that depend on it: the peer of a veth, and the VLAN interfaces on it. It returns no
+        Handle: an undo cannot make each kind of link again with all its settings. With ignore_not_found=True, a
+        link that does not exist is not an error: the call does nothing. A cleanup uses it.
+        1. Limits.read_only refuses the call first.
+        2. The checks of the values.
+        3. The change.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: the name has a wrong form. Nothing runs.
+            TypeError: name is not a str, or ignore_not_found is not a bool. Nothing runs.
+            NotFound: the link does not exist (ip says "Cannot find device"). ignore_not_found=True skips only this
+                error. Also: the namespace is of a pod that has no ready sandbox now, or of a process that does not
+                exist.
+            CommandFailed: ip fails for another cause, for example "Operation not supported" (lo), or (in a pod)
+                crictl fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        refuse_write(self.node.limits, self.label, "delete_link()")
+        _values.ifname(name)
+        _values.boolean(ignore_not_found, "ignore_not_found")
+        _ip_change(self, ["ip", "link", "delete", "dev", name], ignore_not_found)
+
+    def set_mtu(self, ifname: str, mtu: int) -> Handle:
+        """Set the MTU of an interface. It needs root: it runs the exact command `ip link set dev <ifname> mtu <mtu>`
+        under sudo. The driver checks the MTU against its own range.
+        1. Limits.read_only refuses the call first.
+        2. The checks of the values: mtu is MIN_MTU (68) to MAX_MTU (65535).
+        3. interface(ifname) reads the old MTU. If it is the same MTU, nothing changes.
+        4. The change.
+
+        Returns:
+            A Handle. Its undo() sets the old MTU with the same command. If the MTU did not change, undo() does
+            nothing. undo() raises NotFound, CommandFailed, Unreachable or WaitTimeout as the change.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: the interface name has a wrong form, or mtu is not 68 to 65535. Nothing runs.
+            TypeError: ifname is not a str, or mtu is not an int. Nothing runs.
+            NotFound: the interface does not exist (nothing changes), or the namespace is of a pod that has no
+                ready sandbox now, or of a process that does not exist.
+            CommandFailed: ip fails, for example "Invalid argument" (the driver refuses the MTU), or (in a pod)
+                crictl fails.
+            JSONError: the output of ip has a wrong form, or (in a pod) the output of crictl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time."""
+        refuse_write(self.node.limits, self.label, "set_mtu()")
+        _values.ifname(ifname)
+        _values.number_in(mtu, "mtu", MIN_MTU, MAX_MTU)
+        old = self.interface(ifname)
+        if old is None:
+            raise NotFound(f"{self.label}: no interface {ifname}")
+        if old.mtu == mtu:
+            return Handle()
+        _ip_change(self, ["ip", "link", "set", "dev", ifname, "mtu", str(mtu)])
+        return Handle(lambda: _ip_change(self, ["ip", "link", "set", "dev", ifname, "mtu", str(old.mtu)]))
+
+
+def _move_link(source: NetNS, name: str, to: NetNS, new_name: str | None) -> None:
+    """Move the link `name` of source to the namespace `to`, with new_name if it is not None: the exact command
+    `ip link set dev <name> netns <pid> [name <new_name>]` in source. For a namespace of a process, `true` runs in
+    it first: ip exits with 255 for a pid that does not exist, and 255 is also the failure of ssh. Returns
+    nothing. Raises NotFound if a namespace or the link does not exist, CommandFailed if ip fails for another
+    cause, and each error of NetNS.run."""
+    if to.pid is not None:
+        to.run(["true"])
+    argv = ["ip", "link", "set", "dev", name, "netns", str(_netns_pid(to))]
+    _ip_change(source, argv if new_name is None else [*argv, "name", new_name])
+
+
+def _ip_change(netns: NetNS, argv: list[str], ignore_not_found: bool = False) -> None:
     """Run an ip command that changes the namespace, under sudo. Returns nothing. Raises NotFound if ip
-    cannot find the interface ("Cannot find device"), CommandFailed if ip fails for another cause, and each
-    error of NetNS.run."""
+    cannot find the interface ("Cannot find device"), unless ignore_not_found is True: then the call does
+    nothing. Raises CommandFailed if ip fails for another cause, and each error of NetNS.run."""
     log.info("%s: %s", netns.label, shlex.join(argv))
     res = netns.run(argv, sudo=True, timeout=30, check=False)
+    if _stderr.says(res.rc, res.stderr, _stderr.CANNOT_FIND_DEVICE) and ignore_not_found:
+        return
     if _stderr.says(res.rc, res.stderr, _stderr.CANNOT_FIND_DEVICE):
         raise NotFound(f"{netns.label}: {shlex.join(argv)}: {res.stderr.strip()}")
     if not res.ok:
@@ -2223,14 +2397,24 @@ class TcState:
         return sum(a.packets for f in self.find(direction, kind, match) for a in f.actions)
 
 
-def _nsenter(node: "Node", pod: "Pod", argv: list[str]) -> list[str]:
-    """Returns the nsenter command for argv in the network namespace of the pod: from the pid of its ready
-    sandbox. crictl runs under sudo on each call.
+def _is_host(netns: NetNS) -> bool:
+    """Tell if the namespace is the host namespace of its node: it has no pod and no process. Returns True if
+    it is, else False. Raises nothing."""
+    return netns.pod is None and netns.pid is None
+
+
+def _netns_pid(netns: NetNS) -> int:
+    """Returns the pid of a process in the namespace: 1 for the host namespace, the pid of the ready sandbox of
+    a pod (crictl runs under sudo on each call), or the pid of netns_of().
 
     Raises NotFound if the pod has no ready sandbox (for example the pod is deleted), or if the runtime
     gives no pid. Raises CommandFailed if crictl fails, JSONError if its output has a wrong form, and
     Unreachable or WaitTimeout from SSH."""
-    return _nsenter_argv(_ready_sandbox(node, pod), argv)
+    if netns.pid is not None:
+        return netns.pid
+    if netns.pod is None:
+        return 1
+    return _ready_sandbox(netns.node, netns.pod).pid or 0
 
 
 def _ready_sandbox(node: "Node", pod: "Pod", raw: bool = False) -> "Inspect":
@@ -2249,9 +2433,9 @@ def _ready_sandbox(node: "Node", pod: "Pod", raw: bool = False) -> "Inspect":
     return found
 
 
-def _nsenter_argv(sandbox: "Inspect", argv: list[str]) -> list[str]:
-    """Returns the nsenter command for argv in the network namespace of the sandbox (its pid). Raises nothing."""
-    return ["nsenter", f"--net=/proc/{sandbox.pid}/ns/net", "--", *argv]
+def _nsenter_argv(pid: int, argv: list[str]) -> list[str]:
+    """Returns the nsenter command for argv in the network namespace of the process pid. Raises nothing."""
+    return ["nsenter", f"--net=/proc/{pid}/ns/net", "--", *argv]
 
 
 def _pod_dns_server(sandbox: "Inspect", label: str) -> str:

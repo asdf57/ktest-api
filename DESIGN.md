@@ -157,9 +157,10 @@ consumer (ktest, ktest-mcp, a script)
 
 - A node has a host network namespace (`node.netns`).
 - A pod has one network namespace (`platform.pod_netns(pod)`).
-- Both are a `NetNS`.
+- A process has one network namespace (`node.netns_of(pid)`), for example a container that is not a pod.
+- Each is a `NetNS`.
 - A command or a probe runs in the namespace, with the tools of the node.
-- ktest-api enters a pod namespace with `nsenter`. Thus a pod needs no tools.
+- ktest-api enters a pod or a process namespace with `nsenter`. Thus a pod or a container needs no tools.
 - The objects follow the real system.
   A part that an object has is an attribute (`node.netns`, `node.cri`), not a base class.
 
@@ -238,6 +239,9 @@ An action that changes the site returns a `Handle`.
 | `device.set_vf()` | the old values of the given settings of the VF | sets the old values again |
 | `netns.add_vlan()`, `netns.add_address()`, `netns.add_route()` | the arguments of the change | deletes the interface, the address or the route |
 | `netns.set_link()` | the old state of the interface | sets the old state again |
+| `netns.move_link()`, `netns.rename_link()` | the old namespace and the old name | moves the link back, or gives it the old name |
+| `netns.set_mtu()` | the old MTU | sets the old MTU again |
+| `netns.delete_link()` | no handle: an undo cannot make each kind of link again | - |
 | `interface.set_feature()`, `set_rings()`, `set_channels()` | the old values that ethtool shows | sets the old values again |
 | `node.run(cmd)` | no handle: a command has no known inverse | - |
 

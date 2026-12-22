@@ -181,6 +181,9 @@ VALUES: dict[str, Any] = {
     "on": True,
     "old_boot_id": "b0",
     "parent": "eth0",
+    "pid": 1234,
+    "to": None,  # None: the host namespace of the node of the site (SITE_OBJECTS)
+    "new_name": "eth1",
     "patch": {"metadata": {}},
     "path": "/etc/x.conf",
     "pipeline": "p",
@@ -235,7 +238,11 @@ OVERRIDES: dict[str, dict[str, Any]] = {
 
 
 # The objects of the site that a required parameter takes: VALUES or OVERRIDES give None for them.
-SITE_OBJECTS: dict[str, Callable[[Site], Any]] = {"node": lambda s: s.node, "k8s": lambda s: s.platform.k8s}
+SITE_OBJECTS: dict[str, Callable[[Site], Any]] = {
+    "node": lambda s: s.node,
+    "k8s": lambda s: s.platform.k8s,
+    "to": lambda s: s.node.netns,
+}
 
 
 def site(limits: Limits | None = None, stop: bool = True) -> Site:

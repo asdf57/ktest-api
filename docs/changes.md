@@ -24,6 +24,9 @@ The handle keeps the old state in memory:
 | `netns.add_address(ifname, cidr)` | deletes that address only |
 | `netns.set_link(ifname, up)` | sets the old state (up or down) |
 | `netns.add_route(destination, via=, dev=)` | deletes that route |
+| `netns.move_link(name, to, new_name=)` | moves the link back to this namespace, with its old name |
+| `netns.rename_link(name, new_name)` | gives the link its old name |
+| `netns.set_mtu(ifname, mtu)` | sets the old MTU |
 | `interface.set_feature(name, on)` | sets the old value of the feature (`ethtool -K`) |
 | `interface.set_rings(rx=, tx=)`, `interface.set_channels(rx=, tx=, other=, combined=)` | sets the old sizes of the given rings or queues (`ethtool -G`, `-L`) |
 
@@ -31,6 +34,9 @@ Nothing calls `undo()` unless the caller calls it.
 
 `node.run()` and `ansible.play()` return no handle.
 The caller knows how to undo its own command or play.
+
+`netns.delete_link()` returns no handle.
+An undo cannot make each kind of link again with all its settings.
 
 ## A cleanup after a crash
 

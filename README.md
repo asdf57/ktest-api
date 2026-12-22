@@ -100,6 +100,7 @@ These questions give the state that a diagnosis reads first:
 - `node.mounts()`: the mounts of the node, from `/proc/self/mountinfo`.
 - `node.cni_configs()`: the CNI configuration files of `/etc/cni/net.d`, in the order that the container runtime reads them.
 - `interface.stats()`: the counters of an interface, from the kernel and from the driver (`ethtool -S`).
+- `node.netns_of(pid)`: the network namespace of a process, for example a container that is not a pod.
 - `api.pod_netns(pod).dns(name)`: one DNS query from a pod, with dig of the node (the package `bind9-dnsutils`).
 - `node.netns.nftables()`: the nftables tables, chains and rules, with the counters of the rules.
 - `node.sysctl(names)`: the values of sysctls, for example `net.ipv4.ip_forward`.
@@ -127,7 +128,8 @@ It refuses these actions:
   `node.unload_module()`;
 - `node.systemd.restart()`;
 - the `Device` actions: `create_vfs()`, `remove_vfs()` and `set_vf()`;
-- the `NetNS` actions: `add_vlan()`, `add_address()`, `set_link()` and `add_route()`;
+- the `NetNS` actions: `add_vlan()`, `add_address()`, `set_link()`, `add_route()`, `move_link()`, `rename_link()`,
+  `delete_link()` and `set_mtu()`;
 - the `Interface` actions: `set_feature()`, `set_rings()` and `set_channels()`;
 - the `node.cri` actions;
 - `Osb.cold_boot()` and `Ansible.play()`.

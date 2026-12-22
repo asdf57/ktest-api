@@ -34,6 +34,9 @@ ktest-api checks these values:
 - the values of the `NetNS` actions: the VLAN ID of `add_vlan()` is 0 to 4094. The `cidr` of `add_address()` is an
   address with a prefix length (`10.0.0.5/24`, `fd00::5/64`). The destination of `add_route()` is `default` or an IPv4
   prefix with no host bits (`10.0.0.5` is `10.0.0.5/32`). Its `via` is an IPv4 address. It needs `via`, `dev` or both;
+- the pid of `node.netns_of(pid)`: an int from 1 to 4194304. A bool is not an int here;
+- the values of the link actions: the names of `move_link()`, `rename_link()` and `delete_link()` are interface
+  names. The MTU of `set_mtu()` is an int from 68 to 65535;
 - the values of the `Interface` actions: a feature name of `set_feature()` is `a-z`, `0-9` and `-`, not `-` first
   (`generic-receive-offload`). A size of `set_rings()` is an int of 1 or more, a count of `set_channels()` an int of
   0 or more. Each needs at least one value. A value over the maximum of `rings()` or `channels()` raises

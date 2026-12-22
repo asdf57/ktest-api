@@ -34,6 +34,9 @@ NO_SUCH_DEVICE = re.compile(r"No such device(?! or address)", re.IGNORECASE)
 NO_IP_DEVICE = _phrases("does not exist")
 # tc and ip: 'Cannot find device "eth9"'.
 CANNOT_FIND_DEVICE = _phrases("Cannot find device")
+# nsenter: the process of a network namespace does not exist: "nsenter: cannot open /proc/N/ns/net: No such file or
+# directory". The start of a line: the command in the namespace does not write it.
+NO_NETNS_PROCESS = re.compile(r"^nsenter: cannot open /proc/\d+/ns/net: No such file", re.IGNORECASE | re.MULTILINE)
 # timedatectl timesync-status: systemd-timesyncd does not run ("org.freedesktop.timesync1" is not there).
 NO_TIMESYNCD = _phrases("timesync1")
 # journalctl -g: a journalctl that has no pattern support (no PCRE2).

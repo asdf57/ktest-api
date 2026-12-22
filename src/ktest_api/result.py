@@ -175,6 +175,8 @@ class Handle:
         - Device.set_vf(): set the old values of the given settings of the VF.
         - NetNS.add_vlan(): delete the interface. NetNS.add_address(), NetNS.add_route(): delete the address or
           the route. NetNS.set_link(): set the old state.
+        - NetNS.move_link(): move the link back with its old name. NetNS.rename_link(): give the old name.
+          NetNS.set_mtu(): set the old MTU.
         - Interface.set_feature(), Interface.set_rings(), Interface.set_channels(): set the old values with
           ethtool.
         - A Handle of an action with ignore_not_found=True that found no object: nothing.

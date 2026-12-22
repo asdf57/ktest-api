@@ -97,6 +97,9 @@ For a pod, ktest-api finds the ready sandbox and its pid on each call.
 Then it runs `nsenter --net=/proc/<pid>/ns/net -- <argv>` under sudo.
 This also works for static pods.
 
+For `node.netns_of(pid)`, it runs the same command with the pid of the caller.
+If the process does not exist, the call raises `NotFound`.
+
 ## Read-only nodes
 
 With `Limits(read_only=True)`, these write actions raise `Refused`:
@@ -108,6 +111,7 @@ With `Limits(read_only=True)`, these write actions raise `Refused`:
 - `node.systemd.restart()` (`systemctl restart -- <unit>`)
 - `Device.create_vfs()`, `remove_vfs()` (`tee -- <sysfs path>/sriov_numvfs`) and `set_vf()` (`ip link set dev <pf> vf <n> ...`)
 - `netns.add_vlan()`, `add_address()`, `set_link()` and `add_route()` (`ip link add`, `ip addr add`, `ip link set`, `ip -4 route add`)
+- `netns.move_link()`, `rename_link()`, `delete_link()` and `set_mtu()` (`ip link set ... netns`, `ip link set ... name`, `ip link delete`, `ip link set ... mtu`)
 - `Interface.set_feature()`, `set_rings()` and `set_channels()` (`ethtool -K`, `-G`, `-L`)
 - `node.cri.stop()`, `remove()`, `stop_sandbox()`, `remove_sandbox()`, `exec()`, `pull()`
 
@@ -222,6 +226,7 @@ In a pod, it runs under sudo (nsenter).
 - `Device.create_vfs()`, `Device.remove_vfs()` (`tee -- <sysfs path>/sriov_numvfs`) and `Device.set_vf()`
   (`ip link set dev <pf> vf <n> ...`)
 - `netns.add_vlan()`, `add_address()`, `set_link()` and `add_route()` (ip)
+- `netns.move_link()`, `rename_link()`, `delete_link()` and `set_mtu()` (ip)
 - `Interface.set_feature()`, `set_rings()` and `set_channels()` (ethtool)
 - all the `node.cri` actions
 - `Probe.run()` (ip, ping, tcpdump)
