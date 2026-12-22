@@ -69,7 +69,7 @@ from ktest_api.concourse import Concourse
 from ktest_api.cri import Cri
 from ktest_api.deb import Package, Repository
 from ktest_api.device import Device, Mlx
-from ktest_api.net import Probe
+from ktest_api.net import Interface, Probe
 from ktest_api.registry import Image
 from ktest_api.shields import Shields
 
@@ -259,6 +259,11 @@ def pf(env: Env) -> Device:
     return Device(env.node, "0000:3b:00.0", "pci", "mlx5_core", "pf", 0)
 
 
+def eth0(env: Env) -> Interface:
+    """The interface eth0 of the node of the env. Nothing runs. Raises nothing."""
+    return Interface("eth0", "", None, 1500, True, [], "", None, env.node.netns)
+
+
 def make_env(fake: Fake, tmp: str) -> Env:
     """The objects of one call, with fresh fakes. The caller replaces the HTTP client, the process runner of
     Ansible and the layers of the image (patches()). Raises nothing."""
@@ -378,6 +383,7 @@ TABLE: tuple[Target, ...] = (
     Target(NetNS, "add_route", "destination", "10.9.0.0/16", lambda e, v: e.node.netns.add_route(v, dev="eth0")),
     Target(NetNS, "add_route", "via", "10.0.0.1", lambda e, v: e.node.netns.add_route("default", via=v)),
     Target(NetNS, "add_route", "dev", "eth0", lambda e, v: e.node.netns.add_route("default", dev=v)),
+    Target(Interface, "set_feature", "name", "generic-receive-offload", lambda e, v: eth0(e).set_feature(v, True)),
     Target(Probe, "via", "ifname", "eth0", lambda e, v: e.node.netns.probe("10.0.0.2").via(v).run()),
     # NodeJournal and Systemd.
     Target(NodeJournal, "entries", "units", "kubelet.service", lambda e, v: e.node.journal.entries(units=v), "list"),

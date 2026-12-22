@@ -68,7 +68,7 @@ from ktest_api.concourse import Build, Concourse, LogLines
 from ktest_api.deb import Package, Repository
 from ktest_api.device import Device, Mlx
 from ktest_api.kubernetes import Event, Health, K8sNode, KubeletConfig, NodeUsage, ServiceEndpoints, Workload
-from ktest_api.net import NetNS, NftRuleset, TcState
+from ktest_api.net import Interface, NetNS, NftRuleset, TcState
 from ktest_api.node import parse_cmdline
 from ktest_api.osb import Osb
 from ktest_api.registry import Image
@@ -136,6 +136,9 @@ PF_VFS = json.dumps([{"ifname": "eth0", "vfinfo_list": [{"vf": 0, "address": "02
 # ip cannot find the interface of a change, and ip refuses a change that exists.
 NO_IP_DEVICE_TO_SET = fails('Cannot find device "nosuch"')
 FILE_EXISTS = fails("RTNETLINK answers: File exists", 2)
+# ethtool -k of an interface with one feature, and ethtool -g or -l that shows only rx.
+ETHTOOL_K = "Features for eth0:\ngro: on\n"
+ONLY_RX = "Pre-set maximums:\nRX:\t\t8192\nCurrent hardware settings:\nRX:\t\t1024\n"
 NO_IPV4 = json.dumps([{"ifname": "lo", "mtu": 65536, "addr_info": []}])
 HEAD = ok("b1\n10.0 20.0\ncpu 1 2 3\nbtime 1000\n")
 POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "spec": {"nodeName": "w1"}})
@@ -198,6 +201,16 @@ def eth(env: Env) -> Any:
 
 def eth_with(result: Result) -> dict[str, Any]:
     return run({"ip -j -d addr": ok(IP_ADDR), "ethtool": result})
+
+
+def eth0(env: Env) -> Interface:
+    """The interface eth0 of w1, with no question: a refused or a bad call sends nothing."""
+    return Interface("eth0", "", None, 1500, True, [], "", None, w1(env).netns)
+
+
+def eth_change(table: dict[str, Result]) -> dict[str, Any]:
+    """The answers for an action on eth0: ip -j -d addr finds eth0, and the table answers ethtool."""
+    return run({"ip -j -d addr": ok(IP_ADDR), **table})
 
 
 def stats_with(result: Result) -> dict[str, Any]:
@@ -578,6 +591,39 @@ CONTRACT: dict[str, Entry] = {
         gone=Case(lambda e: eth(e).device(), run({"ip -j -d addr": ok(IP_ADDR), **NO_PATH}), NotFound),
         failure=Case(lambda e: eth(e).device(), run({"ip -j -d addr": ok(IP_ADDR), "find": DENIED}), CommandFailed),
     ),
+    "Interface.set_feature": Entry(
+        "action",
+        missing=Case(
+            lambda e: eth(e).set_feature("no-such", True), eth_change({"ethtool -k": ok(ETHTOOL_K)}), NotFound
+        ),
+        gone=Case(lambda e: eth(e).set_feature("gro", True), eth_with(fails("No such device")), NotFound),
+        failure=Case(
+            lambda e: eth(e).set_feature("gro", True),
+            eth_change({"ethtool -k": ok(ETHTOOL_K), "ethtool -K": DENIED}),
+            CommandFailed,
+        ),
+        corrupt=Case(lambda e: eth(e).set_feature("gro", True), eth_with(ok("garbage\n")), JSONError),
+        bad=Case(lambda e: eth0(e).set_feature("Bad Name", True), expect=InvalidValue),
+        refused=Case(lambda e: eth0(e).set_feature("gro", True), expect=Refused),
+    ),
+    **{
+        f"Interface.{action}": Entry(
+            "action",
+            missing=Case(
+                lambda e, a=action: getattr(eth(e), a)(tx=1), eth_change({f"ethtool {q}": ok(ONLY_RX)}), NotFound
+            ),
+            gone=Case(lambda e, a=action: getattr(eth(e), a)(rx=1), eth_with(fails("No such device")), NotFound),
+            failure=Case(
+                lambda e, a=action: getattr(eth(e), a)(rx=1),
+                eth_change({f"ethtool {q}": ok(ONLY_RX), f"ethtool {q.upper()}": DENIED}),
+                CommandFailed,
+            ),
+            corrupt=Case(lambda e, a=action: getattr(eth(e), a)(rx=1), eth_with(ok("garbage\n")), JSONError),
+            bad=Case(lambda e, a=action: getattr(eth0(e), a)(), expect=InvalidValue),
+            refused=Case(lambda e, a=action: getattr(eth0(e), a)(rx=1), expect=Refused),
+        )
+        for action, q in (("set_rings", "-g"), ("set_channels", "-l"))
+    },
     # The inventory
     "InventoryHost.host": Entry(
         "question",

@@ -145,6 +145,24 @@ for handle in (route, address, up, vlan):
 - `undo()` of `add_address()` and `add_route()` deletes exactly that address or that route.
 - An MTU is not an action of ktest-api. `netns.run(["ip", "link", "set", ...], sudo=True)` sets it.
 
+### Offload features, rings and queues
+
+```python
+gro = eth.set_feature("generic-receive-offload", False)   # ethtool -K <interface> generic-receive-offload off
+rings = eth.set_rings(rx=4096)                            # ethtool -G <interface> rx 4096
+queues = eth.set_channels(combined=4)                     # ethtool -L <interface> combined 4
+for handle in (queues, rings, gro):
+    handle.undo()
+```
+
+- The actions run `ethtool` under sudo. Each reads the old value with its question first:
+  `features()`, `rings()` or `channels()`.
+- A feature, a ring or a queue that the question does not show raises `NotFound`. Nothing changes.
+- A fixed feature (`[fixed]`) raises `InvalidValue`: the driver cannot change it.
+- A size or a count over the maximum of the question raises `InvalidValue`.
+- The driver checks the rest. A refusal raises `CommandFailed`, for example "Invalid argument".
+- A change of the rings or the queues can stop the traffic of the interface for a short time.
+
 ## Mellanox
 
 ```python

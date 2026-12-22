@@ -180,6 +180,7 @@ VALUES: dict[str, Any] = {
     "label_selector": "app=web",
     "field_selector": "a=b",
     "obj": {},
+    "on": True,
     "old_boot_id": "b0",
     "parent": "eth0",
     "patch": {"metadata": {}},

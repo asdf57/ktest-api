@@ -20,7 +20,7 @@ import re
 import shlex
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, override
@@ -492,6 +492,152 @@ class Interface:
         if found is None:
             raise_if_gone(self.netns.node, path, f"the interface {self.name}")
         return found
+
+    def set_feature(self, name: str, on: bool) -> Handle:
+        """Turn one offload feature of the interface on or off. It needs root: it runs the exact command
+        `ethtool -K <interface> <name> on|off` under sudo. The name is a name of features(), for example
+        "generic-receive-offload" or "tx-checksum-ip-generic".
+        1. Limits.read_only refuses the call first.
+        2. The checks of the values.
+        3. features() reads the old value.
+        4. The change.
+
+        Returns:
+            A Handle. Its undo() sets the old value with the same command. undo() raises NotFound,
+            CommandFailed, Unreachable or WaitTimeout as the change.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: the name has a wrong form (nothing runs), or the feature is fixed: the driver cannot
+                change it (nothing changes).
+            TypeError: name is not a str, or on is not a bool. Nothing runs.
+            NotFound: the interface has no feature of the name, or the driver shows no features (nothing
+                changes), or the interface does not exist any more (ethtool says "No such device"), or the
+                namespace is of a pod that has no ready sandbox now.
+            CommandFailed: ethtool fails, for example "Could not change any device features", or (in a pod)
+                crictl fails.
+            JSONError: the output of ethtool -k has no feature, or (in a pod) the output of crictl has a
+                wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time."""
+        refuse_write(self.netns.node.limits, self.netns.label, "set_feature()")
+        _values.feature_name(name)
+        _values.boolean(on, "on")
+        old = (self.features() or {}).get(name)
+        if old is None:
+            raise NotFound(f"{self.netns.label}: the interface {self.name} has no feature {name}")
+        if old.fixed:
+            raise InvalidValue(
+                f"{self.netns.label}: {self.name}: the feature {name} is fixed: the driver cannot change it"
+            )
+        self._ethtool_change(["-K", self.name, name, "on" if on else "off"])
+        return Handle(lambda: self._ethtool_change(["-K", self.name, name, "on" if old.on else "off"]))
+
+    def set_rings(self, rx: int | None = None, tx: int | None = None) -> Handle:
+        """Set the ring sizes of the interface. It needs root: it runs the exact command
+        `ethtool -G <interface> [rx <rx>] [tx <tx>]` under sudo, with the given sizes only. Give rx, tx or
+        both. A driver can stop and start the queues of the interface for the change.
+        1. Limits.read_only refuses the call first.
+        2. The checks of the values.
+        3. rings() reads the old sizes and the maximums.
+        4. The change.
+
+        Returns:
+            A Handle. Its undo() sets the old sizes of the same rings with the same command. undo() raises
+            NotFound, CommandFailed, Unreachable or WaitTimeout as the change.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: no size, or a size is less than 1 (nothing runs), or a size is more than the maximum
+                of rings() (nothing changes).
+            TypeError: rx or tx is not an int or None. Nothing runs.
+            NotFound: the driver shows no size of the ring (nothing changes), or the interface does not exist
+                any more (ethtool says "No such device"), or the namespace is of a pod that has no ready sandbox
+                now.
+            CommandFailed: ethtool fails, or (in a pod) crictl fails.
+            JSONError: the output of ethtool -g has a wrong form, or (in a pod) the output of crictl has a wrong
+                form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time."""
+        refuse_write(self.netns.node.limits, self.netns.label, "set_rings()")
+        wanted = {"rx": _values.optional_count(rx, "rx"), "tx": _values.optional_count(tx, "tx")}
+        return self._set_sizes("-G", "set_rings()", wanted, self.rings)
+
+    def set_channels(
+        self, rx: int | None = None, tx: int | None = None, other: int | None = None, combined: int | None = None
+    ) -> Handle:
+        """Set the queue counts of the interface. It needs root: it runs the exact command
+        `ethtool -L <interface> [rx <rx>] [tx <tx>] [other <other>] [combined <combined>]` under sudo, with the
+        given counts only. Give at least one count. The driver checks the combination, for example that
+        combined is 1 or more.
+        1. Limits.read_only refuses the call first.
+        2. The checks of the values.
+        3. channels() reads the old counts and the maximums.
+        4. The change.
+
+        Returns:
+            A Handle. Its undo() sets the old counts of the same queues with the same command. undo() raises
+            NotFound, CommandFailed, Unreachable or WaitTimeout as the change.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: no count, or a count is less than 0 (nothing runs), or a count is more than the
+                maximum of channels() (nothing changes).
+            TypeError: a count is not an int or None. Nothing runs.
+            NotFound: the driver shows no count of the queue (for example rx with only combined queues), and
+                nothing changes; or the interface does not exist any more (ethtool says "No such device"), or the
+                namespace is of a pod that has no ready sandbox now.
+            CommandFailed: ethtool fails, for example "Invalid argument", or (in a pod) crictl fails.
+            JSONError: the output of ethtool -l has a wrong form, or (in a pod) the output of crictl has a wrong
+                form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time."""
+        refuse_write(self.netns.node.limits, self.netns.label, "set_channels()")
+        wanted = {
+            "rx": _values.optional_count(rx, "rx", minimum=0),
+            "tx": _values.optional_count(tx, "tx", minimum=0),
+            "other": _values.optional_count(other, "other", minimum=0),
+            "combined": _values.optional_count(combined, "combined", minimum=0),
+        }
+        return self._set_sizes("-L", "set_channels()", wanted, self.channels)
+
+    def _set_sizes(
+        self, option: str, call: str, wanted: dict[str, int | None], read: "Callable[[], dict[str, Size] | None]"
+    ) -> Handle:
+        """Set the given sizes with `ethtool <option> <interface> <name> <size> ...` after the check against the
+        old sizes of read(). Returns the Handle that sets the old sizes. Raises InvalidValue for no size or a
+        size over the maximum, NotFound for a size that the driver does not show, and each error of read() and
+        of _ethtool_change()."""
+        given = {key: value for key, value in wanted.items() if value is not None}
+        if not given:
+            raise InvalidValue(f"{call}: give at least one of {', '.join(wanted)}")
+        sizes = read() or {}
+        for key, value in given.items():
+            if key not in sizes:
+                raise NotFound(f"{self.netns.label}: {self.name}: ethtool {option.lower()} shows no {key}")
+            if value > sizes[key].max:
+                raise InvalidValue(f"{self.netns.label}: {self.name}: {key} {value}: the maximum is {sizes[key].max}")
+        self._ethtool_change([option, self.name, *_pairs(given)])
+        old = {key: sizes[key].current for key in given}
+        return Handle(lambda: self._ethtool_change([option, self.name, *_pairs(old)]))
+
+    def _ethtool_change(self, args: list[str]) -> None:
+        """Run `ethtool <args>` in the namespace under sudo. Returns nothing. Raises NotFound if ethtool says
+        "No such device", CommandFailed if it fails for another cause, InvalidValue for a wrong interface name,
+        and each error of NetNS.run."""
+        _values.ifname(self.name)
+        argv = ["ethtool", *args]
+        log.info("%s: %s", self.netns.label, shlex.join(argv))
+        res = self.netns.run(argv, sudo=True, timeout=60, check=False)
+        if _stderr.says(res.rc, res.stderr, _stderr.NO_SUCH_DEVICE):
+            raise NotFound(f"{self.netns.label}: the interface {self.name} does not exist any more")
+        if not res.ok:
+            raise CommandFailed(self.netns.label, shlex.join(argv), res)
+
+
+def _pairs(sizes: dict[str, int]) -> list[str]:
+    """Returns the arguments "<name> <size>" of ethtool -G or -L, in the order of the dict. Raises nothing."""
+    return [part for key, value in sizes.items() for part in (key, str(value))]
 
 
 @dataclass(frozen=True)

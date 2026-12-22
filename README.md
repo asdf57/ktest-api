@@ -126,6 +126,7 @@ It refuses these actions:
 - `node.systemd.restart()`;
 - the `Device` actions: `create_vfs()`, `remove_vfs()` and `set_vf()`;
 - the `NetNS` actions: `add_vlan()`, `add_address()`, `set_link()` and `add_route()`;
+- the `Interface` actions: `set_feature()`, `set_rings()` and `set_channels()`;
 - the `node.cri` actions;
 - `Osb.cold_boot()` and `Ansible.play()`.
 

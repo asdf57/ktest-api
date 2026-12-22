@@ -237,6 +237,7 @@ An action that changes the site returns a `Handle`.
 | `device.set_vf()` | the old values of the given settings of the VF | sets the old values again |
 | `netns.add_vlan()`, `netns.add_address()`, `netns.add_route()` | the arguments of the change | deletes the interface, the address or the route |
 | `netns.set_link()` | the old state of the interface | sets the old state again |
+| `interface.set_feature()`, `set_rings()`, `set_channels()` | the old values that ethtool shows | sets the old values again |
 | `node.run(cmd)` | no handle: a command has no known inverse | - |
 
 An undo restores the old state.

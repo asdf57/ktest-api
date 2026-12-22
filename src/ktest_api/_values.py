@@ -45,6 +45,7 @@ DNS_NAME = re.compile(
 # A DNS subdomain of Kubernetes (RFC 1123): the name of a Node. Labels of a-z, 0-9 and "-", with "." between them.
 DNS_SUBDOMAIN = re.compile(r"(?=.{1,253}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
 MAC = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")  # a MAC address of six bytes
+FEATURE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")  # an ethtool feature name: "tx-checksum-ip-generic"
 RUNTIME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")  # a container or sandbox ID of crictl, or its prefix
 
 
@@ -513,6 +514,14 @@ def ipv4_address(value: str) -> str:
         return str(ipaddress.IPv4Address(text(value, "the IPv4 address")))
     except ValueError as e:
         raise InvalidValue(f"{value!r} is not an IPv4 address") from e
+
+
+def feature_name(name: str) -> str:
+    """Returns the name if it is the name of an offload feature of ethtool, for example
+    "generic-receive-offload". Raises InvalidValue if not, and TypeError if it is not a str."""
+    if not FEATURE.fullmatch(text(name, "the feature name")):
+        raise InvalidValue(f"{name!r} is not a feature name of ethtool, for example generic-receive-offload")
+    return name
 
 
 def ip_address(value: str) -> str:

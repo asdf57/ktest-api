@@ -107,6 +107,7 @@ With `Limits(read_only=True)`, these write actions raise `Refused`:
 - `node.systemd.restart()` (`systemctl restart -- <unit>`)
 - `Device.create_vfs()`, `remove_vfs()` (`tee -- <sysfs path>/sriov_numvfs`) and `set_vf()` (`ip link set dev <pf> vf <n> ...`)
 - `netns.add_vlan()`, `add_address()`, `set_link()` and `add_route()` (`ip link add`, `ip addr add`, `ip link set`, `ip -4 route add`)
+- `Interface.set_feature()`, `set_rings()` and `set_channels()` (`ethtool -K`, `-G`, `-L`)
 - `node.cri.stop()`, `remove()`, `stop_sandbox()`, `remove_sandbox()`, `exec()`, `pull()`
 
 They raise before they run a command.
@@ -218,5 +219,6 @@ In a pod, it runs under sudo (nsenter).
 - `Device.create_vfs()`, `Device.remove_vfs()` (`tee -- <sysfs path>/sriov_numvfs`) and `Device.set_vf()`
   (`ip link set dev <pf> vf <n> ...`)
 - `netns.add_vlan()`, `add_address()`, `set_link()` and `add_route()` (ip)
+- `Interface.set_feature()`, `set_rings()` and `set_channels()` (ethtool)
 - all the `node.cri` actions
 - `Probe.run()` (ip, ping, tcpdump)
