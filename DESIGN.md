@@ -247,6 +247,8 @@ An action that changes the site returns a `Handle`.
 
 An undo restores the old state.
 Thus an undo never deletes an object that existed before the change.
+An action whose object is in the asked state already changes nothing, and its `undo()` does nothing.
+The list of these actions and the exceptions is in [docs/errors.md](docs/errors.md#an-object-in-the-asked-state).
 
 The handle is in memory.
 If the process stops, the handle is lost.
@@ -254,7 +256,8 @@ A consumer that must clean up after a crash writes a cleanup that finds the stat
 It passes `ignore_not_found=True`:
 
 - `k8s.delete(..., ignore_not_found=True)` does not fail if the object does not exist.
-- `k8s.uncordon(node, ignore_not_found=True)` sets `unschedulable` to false, also if it is false.
+- `k8s.uncordon(node, ignore_not_found=True)` sets `unschedulable` to false. A node that is not cordoned does
+  not change.
 - `node.restore_file(path, ignore_not_found=True)` moves the original back if it exists.
 
 With `ignore_not_found=True`, an action that returns a `Handle` can find no object.

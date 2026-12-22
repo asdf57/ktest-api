@@ -172,7 +172,7 @@ class Handle:
         - node.set_sysctl(): write the old value of the sysctl back.
         - node.load_module(), node.unload_module(): unload or load the module again, if the call changed it.
         - Device.create_vfs(): write 0 to sriov_numvfs. Device.remove_vfs(): write the old count.
-        - Device.set_vf(): set the old values of the given settings of the VF.
+        - Device.set_vf(): set the old values of the changed settings of the VF.
         - NetNS.add_vlan(): delete the interface. NetNS.add_address(), NetNS.add_route(): delete the address or
           the route. NetNS.set_link(): set the old state.
         - NetNS.move_link(): move the link back with its old name. NetNS.rename_link(): give the old name.
@@ -180,6 +180,7 @@ class Handle:
         - Interface.set_feature(), Interface.set_rings(), Interface.set_channels(): set the old values with
           ethtool.
         - A Handle of an action with ignore_not_found=True that found no object: nothing.
+        - A Handle of an action whose object was in the asked state already: nothing (docs/errors.md).
 
         Raises:
             NotFound: the object to restore is gone (KubeNotFound: the patched object, or the namespace

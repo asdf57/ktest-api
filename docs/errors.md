@@ -92,15 +92,58 @@ Examples:
 
 - `node.load_module("8021q")` of a loaded module. Its `undo()` does not unload the module.
 - `netns.set_mtu("eth0", 1500)` on an interface with the MTU 1500.
+- `device.remove_vfs()` on a PF with no VF.
 
-A different state in the way is not the asked state. Then the action raises.
-Example: `device.create_vfs(2)` on a PF with 1 VF raises `InvalidValue`.
+A different state in the way is not the asked state. Then the action raises, as before.
+Examples:
 
-These actions follow the rule: `node.load_module()`, `node.unload_module()`, `netns.rename_link()` and
-`netns.set_mtu()`.
-The older actions do not follow it yet.
-They run the change again, or they raise.
-The docstring of each action tells what it does.
+- `device.create_vfs(2)` on a PF with 1 VF raises `InvalidValue`.
+- `netns.add_vlan("eth0", 100, "v100")` raises `CommandFailed` ("File exists") if `v100` is a different
+  interface.
+
+#### The actions that follow the rule
+
+| Action | The asked state |
+|---|---|
+| `device.create_vfs(count)` | the PF has `count` VFs |
+| `device.remove_vfs()` | the PF has no VF |
+| `device.set_vf(index, ...)` | each given setting has the given value |
+| `interface.set_feature(name, on)` | the feature has the value, also a fixed feature |
+| `interface.set_rings()`, `interface.set_channels()` | each given size or count is the current value |
+| `k8s.scale(kind, name, namespace, replicas)` | `spec.replicas` is `replicas` |
+| `k8s.cordon(node)`, `k8s.uncordon(node)` | `spec.unschedulable` has the value (no field is false) |
+| `node.load_module(name)`, `node.unload_module(name)` | the module is loaded, or not loaded |
+| `netns.add_vlan(parent, vlan_id, name)` | `name` is a VLAN interface on `parent` with `vlan_id` |
+| `netns.add_address(ifname, cidr)` | the interface has the address with the same prefix length |
+| `netns.set_link(ifname, up)` | the interface is up, or down |
+| `netns.add_route(destination, via=, dev=)` | the main table has a unicast route to `destination` with no metric, the gateway `via` and the interface `dev` (each interface if `dev` is None) |
+| `netns.rename_link(name, new_name)` | `new_name` is `name` |
+| `netns.set_mtu(ifname, mtu)` | the interface has the MTU |
+
+`device.set_vf()` sends only the settings that have another value now.
+Its `undo()` sets the old values of these settings only.
+Thus a VLAN that does not change keeps its QoS.
+
+#### The exceptions
+
+These actions do not follow the rule.
+They run the change again, or they raise:
+
+| Action | Why |
+|---|---|
+| `k8s.apply()`, `k8s.create_namespace()`, `k8s.set_labels()`, `k8s.set_annotations()`, `k8s.patch()` | The API server fills defaults. Thus "the same object" cannot be judged reliably. The call always sends the change. |
+| `node.set_sysctl()` | Some sysctls act on each write, for example `vm.drop_caches`. The call always writes. |
+| `node.replace_file()` | It keeps its behavior for now: the owner has an open question. |
+| `netns.move_link()` | The link is named in the source namespace. A link that is in the target namespace already gives `NotFound`. |
+| `k8s.delete()`, `netns.delete_link()`, `node.restore_file()`, `cri.remove()`, `cri.remove_sandbox()` | A delete keeps `NotFound` for an object that is not there. `ignore_not_found=True` skips it. |
+| `cri.stop()`, `cri.stop_sandbox()` | They return no `Handle`: ktest-api cannot start a container again. A stop of a stopped container works. |
+
+Some actions have no asked state to compare: `ansible.play()`, `k8s.rollout_restart()`, `node.reboot()`,
+`systemd.restart()`, `cri.exec()`, `cri.pull()` and `osb.cold_boot()`.
+Each call does its work again.
+
+`IN_STATE` in `tests/test_contract.py` gives each write action its class.
+A new write action with no class fails the tests.
 
 ## Two keywords
 

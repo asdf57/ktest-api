@@ -64,6 +64,11 @@ class InterfaceActionTest(SDKTestCase):
         )
         self.assertTrue(all(c["sudo"] for c in self.execs() if c["cmd"][1] == "-K"))
 
+    def test_set_feature_to_its_value_changes_nothing(self) -> None:
+        self.eth().set_feature("generic-receive-offload", True).undo()
+        self.eth().set_feature("highdma", True).undo()  # fixed, and on already
+        self.assertEqual(self.changes(), [])
+
     def test_a_fixed_or_missing_feature_raises_and_changes_nothing(self) -> None:
         with self.assertRaisesRegex(InvalidValue, "fixed"):
             self.eth().set_feature("highdma", False)
@@ -84,6 +89,13 @@ class InterfaceActionTest(SDKTestCase):
         )
         self.eth().set_rings(rx=2048, tx=2048).undo()
         self.assertEqual(self.changes()[-1], ["ethtool", "-G", "eth0", "rx", "1024", "tx", "512"])
+
+    def test_set_rings_and_set_channels_to_their_values_change_nothing(self) -> None:
+        self.eth().set_rings(rx=1024, tx=512).undo()
+        self.eth().set_channels(combined=8).undo()
+        self.assertEqual(self.changes(), [])
+        self.eth().set_rings(rx=1024, tx=1024)  # one size changes: ethtool gets both
+        self.assertEqual(self.changes(), [["ethtool", "-G", "eth0", "rx", "1024", "tx", "1024"]])
 
     def test_set_rings_over_the_maximum_raises_and_changes_nothing(self) -> None:
         with self.assertRaisesRegex(InvalidValue, "the maximum is 8192"):

@@ -112,15 +112,18 @@ handle = dev.set_vf(0, vlan=100, trust=True)  # ip link set dev <pf> vf 0 vlan 1
 
 - `create_vfs(count)` writes the count to `sriov_numvfs` with `tee` under sudo.
   - It returns when the write returns. It does not wait for the interfaces of the VFs.
-  - The kernel changes the count only from 0. Thus a PF with VFs raises `InvalidValue`.
+  - A PF with `count` VFs does not change. The handle does nothing on `undo()`.
+  - The kernel changes the count only from 0. Thus a PF with another count of VFs raises `InvalidValue`.
     The method does not remove the VFs itself: call `remove_vfs()` first.
   - A count above `sriov_totalvfs` raises `InvalidValue`.
-- `remove_vfs()` writes 0. A PF with no VF raises `NotFound`.
+- `remove_vfs()` writes 0. A PF with no VF does not change. The handle does nothing on `undo()`.
   - The kernel removes the interfaces of the VFs, also in the namespace of a pod or a container.
   - `undo()` makes the same count of new VFs. They have the default settings, and they are in the host namespace.
 - `set_vf(index, mac=None, vlan=None, trust=None, spoofchk=None)` changes the given settings of one VF.
-  - It runs `ip link set dev <pf interface> vf <index> ...` under sudo, with the given settings only.
-  - `undo()` sets the old values of the same settings. A VLAN goes back with QoS 0.
+  - It runs `ip link set dev <pf interface> vf <index> ...` under sudo, with the given settings that have
+    another value now. Thus a VLAN that does not change keeps its QoS.
+  - If each given setting has the given value, nothing runs. The handle does nothing on `undo()`.
+  - `undo()` sets the old values of the changed settings. A VLAN goes back with QoS 0.
   - A VF index that the PF does not have raises `NotFound`.
 - A device that is not a PF raises `InvalidValue` for each of the three. Nothing runs.
 
@@ -137,12 +140,17 @@ for handle in (route, address, up, vlan):
 
 - The actions run `ip` under sudo, in the host namespace, in the namespace of a pod (`api.pod_netns(pod)`), or
   in the namespace of a process (`node.netns_of(pid)`).
-- An object that exists makes ip fail: `CommandFailed` with "File exists". An action does not replace it.
+- An object that is there already in the asked form does not change. The handle does nothing on `undo()`.
+  The checks are in [Results, not found and errors](errors.md#the-actions-that-follow-the-rule).
+- A different object in the way makes ip fail: `CommandFailed` with "File exists". An action does not replace
+  it.
 - An interface that does not exist raises `NotFound` (ip says "Cannot find device").
 - `add_vlan()` makes an interface that is down. `set_link(name, up=True)` brings it up.
   A VLAN interface on a parent that is down cannot go up ("Network is down").
   When the parent goes up, the kernel brings up its VLAN interfaces.
 - `set_link()` reads the old state with `interface()` first. It does not wait for the carrier.
+- `add_vlan()` and `add_address()` read the interface with `interface()` first. `add_route()` reads the
+  table with `routes()` first.
 - `add_route()` adds an IPv4 route to the main table, as `routes()` reads it. Give `via`, `dev` or both.
 - `undo()` of `add_address()` and `add_route()` deletes exactly that address or that route.
 
@@ -185,7 +193,9 @@ for handle in (queues, rings, gro):
 - The actions run `ethtool` under sudo. Each reads the old value with its question first:
   `features()`, `rings()` or `channels()`.
 - A feature, a ring or a queue that the question does not show raises `NotFound`. Nothing changes.
-- A fixed feature (`[fixed]`) raises `InvalidValue`: the driver cannot change it.
+- A value that is the current value does not change: ethtool does not run, and the handle does nothing on
+  `undo()`. This is also true for a fixed feature with that value.
+- A fixed feature (`[fixed]`) with the other value raises `InvalidValue`: the driver cannot change it.
 - A size or a count over the maximum of the question raises `InvalidValue`.
 - The driver checks the rest. A refusal raises `CommandFailed`, for example "Invalid argument".
 - A change of the rings or the queues can stop the traffic of the interface for a short time.

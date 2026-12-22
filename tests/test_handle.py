@@ -62,6 +62,22 @@ class K8sHandleTest(SDKTestCase):
         h.undo()
         self.assertEqual(self.calls[-1][1]["patch"], {"spec": {"unschedulable": None}})
 
+    def test_cordon_and_uncordon_of_a_node_in_that_state_change_nothing(self) -> None:
+        self.answer("node_list", NODES)
+        self.answer("k8s_get", {"spec": {"unschedulable": True}})
+        self.t.k8s.cordon("w1").undo()
+        self.answer("k8s_get", {"spec": {}})
+        self.t.k8s.uncordon("w1").undo()
+        self.assertEqual([m for m, _ in self.calls if m == "k8s_patch"], [])
+
+    def test_scale_to_the_same_count_changes_nothing(self) -> None:
+        self.answer("k8s_get", {"spec": {"replicas": 3}})
+        self.t.k8s.scale("Deployment", "web", "n", 3).undo()
+        self.assertEqual([m for m, _ in self.calls if m == "k8s_patch"], [])
+        self.t.k8s.scale("Deployment", "web", "n", 2).undo()
+        patches = [c["patch"] for m, c in self.calls if m == "k8s_patch"]
+        self.assertEqual(patches, [{"spec": {"replicas": 2}}, {"spec": {"replicas": 3}}])
+
     def test_a_json_patch_is_refused_before_anything_is_sent(self) -> None:
         patch: Any = [{"op": "remove", "path": "/x"}]  # a JSON patch is a list: ty does not allow it
         with self.assertRaisesRegex(InvalidValue, "a JSON patch cannot be undone"):

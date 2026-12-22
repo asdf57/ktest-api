@@ -10,12 +10,12 @@ import logging
 import os
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, get_args
 
 from . import _values
-from ._json import api_object, field_dict, field_int, field_list, field_values, json_object, plain
+from ._json import api_object, dig, field_dict, field_int, field_list, field_values, json_object, plain
 from ._kube import NODE_CONFIGZ, NODE_STATS, ListOptions, Ref, applyable, decode, is_not_found
 from ._kube import Client as KubeClient
 from ._proc import Deadline
@@ -1428,11 +1428,26 @@ class Kubernetes:
         _values.one_of(type, ("merge", "strategic"), "patch type")
         _values.boolean(ignore_not_found, "ignore_not_found")
         body = plain(_values.mapping(patch, "patch"))
-        ref = Ref(api_version, kind, name, namespace or "")
+        return self._patch(Ref(api_version, kind, name, namespace or ""), type, body, ignore_not_found)
+
+    def _patch(
+        self,
+        ref: Ref,
+        type: str,
+        body: dict[str, Any],
+        ignore_not_found: bool,
+        same: Callable[[dict[str, Any]], bool] = lambda _: False,
+    ) -> Handle:
+        """Read the object, then patch it, unless same(old object) is True. Returns the Handle that sets the
+        old values with a merge patch, or a Handle that does nothing if same() is True, or if the object does
+        not exist and ignore_not_found is True. Raises KubeNotFound if the object does not exist, and each
+        error of the API."""
         old = self._api.get(Deadline(), ref)
         try:
             if old is None:
                 raise KubeNotFound(404, "NotFound", f"patch {ref}: the object does not exist")
+            if same(old):
+                return Handle()
             self._api.patch(Deadline(), ref, type, body)
         except KubeNotFound:
             if ignore_not_found:
@@ -1478,12 +1493,13 @@ class Kubernetes:
     def scale(
         self, kind: ScaleKind, name: str, namespace: str, replicas: int, ignore_not_found: bool = False
     ) -> Handle:
-        """Set the replicas of a Deployment, StatefulSet or ReplicaSet.
+        """Set the replicas of a Deployment, StatefulSet or ReplicaSet. It reads the object first. If
+        spec.replicas is the given count, nothing changes.
 
         Returns:
             A Handle. Its undo() sets the old count again with a merge patch. It raises KubeNotFound if
-            the object is gone, and the other errors of Handle.undo(). With ignore_not_found=True and no
-            object, a Handle whose undo() does nothing.
+            the object is gone, and the other errors of Handle.undo(). With the same count, or with
+            ignore_not_found=True and no object, a Handle whose undo() does nothing.
 
         Raises:
             InvalidValue: another kind, a negative count, or a name or namespace of a wrong form.
@@ -1500,8 +1516,11 @@ class Kubernetes:
         _values.one_of(kind, get_args(ScaleKind), "kind that scale() changes")
         _values.namespace(namespace)
         _values.count(replicas, "replicas", minimum=0)
+        _values.object_ref("apps/v1", kind, name, namespace)
+        _values.boolean(ignore_not_found, "ignore_not_found")
+        ref = Ref("apps/v1", kind, name, namespace)
         patch = {"spec": {"replicas": replicas}}
-        return self.patch("apps/v1", kind, name, patch, namespace=namespace, ignore_not_found=ignore_not_found)
+        return self._patch(ref, "merge", patch, ignore_not_found, lambda o: dig(o, "spec", "replicas") == replicas)
 
     def rollout_restart(self, kind: RestartKind, name: str, namespace: str, ignore_not_found: bool = False) -> None:
         """Do what `kubectl rollout restart` does: put a time stamp on the pod template. Then the controller
@@ -1637,12 +1656,14 @@ class Kubernetes:
         return Items((K8sNode.from_raw(o, raw) for o in objs), objs.truncated)
 
     def cordon(self, node: "Node | str", ignore_not_found: bool = False) -> Handle:
-        """Stop new pods on the node (spec.unschedulable).
+        """Stop new pods on the node (spec.unschedulable). It reads the Node first. A node that is cordoned
+        already does not change.
 
         Returns:
             A Handle. Its undo() sets the old value of spec.unschedulable again with a merge patch. It
             raises KubeNotFound if the node is gone from the API, and the other errors of Handle.undo().
-            With ignore_not_found=True and no node in the API, a Handle whose undo() does nothing.
+            For a node that is cordoned already, or with ignore_not_found=True and no node in the API, a
+            Handle whose undo() does nothing.
 
         Raises:
             InvalidValue: the node name is not a DNS subdomain. Nothing is sent.
@@ -1655,18 +1676,17 @@ class Kubernetes:
                 Nothing is sent.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, f"Node/{getattr(node, 'name', node)}", "cordon()")
-        name = _values.node_name(name_of(node))
-        patch = {"spec": {"unschedulable": True}}
-        return self.patch("v1", "Node", name, patch, ignore_not_found=ignore_not_found)
+        return self._set_unschedulable(node, True, ignore_not_found)
 
     def uncordon(self, node: "Node | str", ignore_not_found: bool = False) -> Handle:
-        """Let new pods run on the node again. A node that is not cordoned stays as it is. Thus a cleanup
-        can call it in each case.
+        """Let new pods run on the node again. It reads the Node first. A node that is not cordoned does not
+        change. Thus a cleanup can call it in each case.
 
         Returns:
             A Handle. Its undo() sets the old value of spec.unschedulable again with a merge patch. It
             raises KubeNotFound if the node is gone from the API, and the other errors of Handle.undo().
-            With ignore_not_found=True and no node in the API, a Handle whose undo() does nothing.
+            For a node that is not cordoned, or with ignore_not_found=True and no node in the API, a Handle
+            whose undo() does nothing.
 
         Raises:
             InvalidValue: the node name is not a DNS subdomain. Nothing is sent.
@@ -1679,9 +1699,18 @@ class Kubernetes:
                 Nothing is sent.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, f"Node/{getattr(node, 'name', node)}", "uncordon()")
+        return self._set_unschedulable(node, False, ignore_not_found)
+
+    def _set_unschedulable(self, node: "Node | str", value: bool, ignore_not_found: bool) -> Handle:
+        """Set spec.unschedulable of the node to value, unless it has the value (no field is False). Returns
+        the Handle of _patch(). Raises the errors of cordon()."""
         name = _values.node_name(name_of(node))
-        patch = {"spec": {"unschedulable": False}}
-        return self.patch("v1", "Node", name, patch, ignore_not_found=ignore_not_found)
+        _values.boolean(ignore_not_found, "ignore_not_found")
+        patch = {"spec": {"unschedulable": value}}
+        ref = Ref("v1", "Node", name, "")
+        return self._patch(
+            ref, "merge", patch, ignore_not_found, lambda o: bool(dig(o, "spec", "unschedulable")) == value
+        )
 
     def service_endpoints(self, namespace: str, name: str, raw: bool = False) -> ServiceEndpoints | None:
         """A Service and the endpoints of its EndpointSlices: the addresses with their conditions, nodes,

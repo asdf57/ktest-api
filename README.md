@@ -76,6 +76,8 @@ Each public method is a question or an action.
   for "not there".
 - An action changes something or waits. If it cannot do its work, it raises a subclass of
   `ktest_api.Error`.
+- An action whose object is in the asked state already changes nothing. Its `Handle` does nothing on
+  `undo()`. A different state in the way still raises.
 - `except ktest_api.Error` catches each failure of ktest-api and nothing else.
 
 [Results, not found and errors](docs/errors.md) gives all the rules and the exceptions.

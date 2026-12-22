@@ -19,7 +19,7 @@ The handle keeps the old state in memory:
 | `node.unload_module(name)` | loads the module again (`modprobe`), if the call unloaded it |
 | `device.create_vfs(count)` | writes 0 to `sriov_numvfs`: removes the VFs |
 | `device.remove_vfs()` | writes the old count to `sriov_numvfs`: makes new VFs, with the default settings |
-| `device.set_vf(index, ...)` | sets the old values of the given settings of the VF |
+| `device.set_vf(index, ...)` | sets the old values of the changed settings of the VF |
 | `netns.add_vlan(parent, vlan_id, name)` | deletes the VLAN interface |
 | `netns.add_address(ifname, cidr)` | deletes that address only |
 | `netns.set_link(ifname, up)` | sets the old state (up or down) |
@@ -31,6 +31,11 @@ The handle keeps the old state in memory:
 | `interface.set_rings(rx=, tx=)`, `interface.set_channels(rx=, tx=, other=, combined=)` | sets the old sizes of the given rings or queues (`ethtool -G`, `-L`) |
 
 Nothing calls `undo()` unless the caller calls it.
+
+An action whose object is in the asked state already changes nothing.
+Its handle does nothing on `undo()`.
+Example: `k8s.cordon(node)` of a cordoned node, then `undo()`: the node stays cordoned.
+The list is in [Results, not found and errors](errors.md#an-object-in-the-asked-state).
 
 `node.run()` and `ansible.play()` return no handle.
 The caller knows how to undo its own command or play.

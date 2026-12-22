@@ -501,17 +501,18 @@ class Interface:
         "generic-receive-offload" or "tx-checksum-ip-generic".
         1. Limits.read_only refuses the call first.
         2. The checks of the values.
-        3. features() reads the old value.
+        3. features() reads the old value. If it is the given value, nothing changes. This is also true for a
+           fixed feature.
         4. The change.
 
         Returns:
-            A Handle. Its undo() sets the old value with the same command. undo() raises NotFound,
-            CommandFailed, Unreachable or WaitTimeout as the change.
+            A Handle. Its undo() sets the old value with the same command. If the value did not change, undo()
+            does nothing. undo() raises NotFound, CommandFailed, Unreachable or WaitTimeout as the change.
 
         Raises:
             Refused: Limits.read_only is True. Nothing runs.
-            InvalidValue: the name has a wrong form (nothing runs), or the feature is fixed: the driver cannot
-                change it (nothing changes).
+            InvalidValue: the name has a wrong form (nothing runs), or the feature is fixed and has the other
+                value: the driver cannot change it (nothing changes).
             TypeError: name is not a str, or on is not a bool. Nothing runs.
             NotFound: the interface has no feature of the name, or the driver shows no features (nothing
                 changes), or the interface does not exist any more (ethtool says "No such device"), or the
@@ -528,6 +529,8 @@ class Interface:
         old = (self.features() or {}).get(name)
         if old is None:
             raise NotFound(f"{self.netns.label}: the interface {self.name} has no feature {name}")
+        if old.on == on:
+            return Handle()
         if old.fixed:
             raise InvalidValue(
                 f"{self.netns.label}: {self.name}: the feature {name} is fixed: the driver cannot change it"
@@ -541,12 +544,14 @@ class Interface:
         both. A driver can stop and start the queues of the interface for the change.
         1. Limits.read_only refuses the call first.
         2. The checks of the values.
-        3. rings() reads the old sizes and the maximums.
+        3. rings() reads the old sizes and the maximums. If each given size is the current size, nothing
+           changes.
         4. The change.
 
         Returns:
-            A Handle. Its undo() sets the old sizes of the same rings with the same command. undo() raises
-            NotFound, CommandFailed, Unreachable or WaitTimeout as the change.
+            A Handle. Its undo() sets the old sizes of the same rings with the same command. If no size changed,
+            undo() does nothing. undo() raises NotFound, CommandFailed, Unreachable or WaitTimeout as the
+            change.
 
         Raises:
             Refused: Limits.read_only is True. Nothing runs.
@@ -574,12 +579,14 @@ class Interface:
         combined is 1 or more.
         1. Limits.read_only refuses the call first.
         2. The checks of the values.
-        3. channels() reads the old counts and the maximums.
+        3. channels() reads the old counts and the maximums. If each given count is the current count, nothing
+           changes.
         4. The change.
 
         Returns:
-            A Handle. Its undo() sets the old counts of the same queues with the same command. undo() raises
-            NotFound, CommandFailed, Unreachable or WaitTimeout as the change.
+            A Handle. Its undo() sets the old counts of the same queues with the same command. If no count
+            changed, undo() does nothing. undo() raises NotFound, CommandFailed, Unreachable or WaitTimeout as
+            the change.
 
         Raises:
             Refused: Limits.read_only is True. Nothing runs.
@@ -607,7 +614,8 @@ class Interface:
         self, option: str, call: str, wanted: dict[str, int | None], read: "Callable[[], dict[str, Size] | None]"
     ) -> Handle:
         """Set the given sizes with `ethtool <option> <interface> <name> <size> ...` after the check against the
-        old sizes of read(). Returns the Handle that sets the old sizes. Raises InvalidValue for no size or a
+        old sizes of read(). Returns the Handle that sets the old sizes, or a Handle that does nothing if each given
+        size is the current size (ethtool runs no change). Raises InvalidValue for no size or a
         size over the maximum, NotFound for a size that the driver does not show, and each error of read() and
         of _ethtool_change()."""
         given = {key: value for key, value in wanted.items() if value is not None}
@@ -619,6 +627,8 @@ class Interface:
                 raise NotFound(f"{self.netns.label}: {self.name}: ethtool {option.lower()} shows no {key}")
             if value > sizes[key].max:
                 raise InvalidValue(f"{self.netns.label}: {self.name}: {key} {value}: the maximum is {sizes[key].max}")
+        if all(sizes[key].current == value for key, value in given.items()):
+            return Handle()
         self._ethtool_change([option, self.name, *_pairs(given)])
         old = {key: sizes[key].current for key in given}
         return Handle(lambda: self._ethtool_change([option, self.name, *_pairs(old)]))
@@ -1305,11 +1315,14 @@ class NetNS:
         set_link(name, up=True) brings it up. A name that exists is not replaced: ip fails ("File exists").
         1. Limits.read_only refuses the call first.
         2. The checks of the values: vlan_id is 0 to 4094.
-        3. The change.
+        3. interface(name) reads the interface of the name. If it is a VLAN interface on parent with vlan_id,
+           nothing changes.
+        4. The change.
 
         Returns:
-            A Handle. Its undo() deletes the interface: `ip link delete dev <name>`. undo() raises NotFound if
-            the interface is gone, and CommandFailed, Unreachable or WaitTimeout as the change.
+            A Handle. Its undo() deletes the interface: `ip link delete dev <name>`. If the VLAN interface was
+            there, undo() does nothing. undo() raises NotFound if the interface is gone, and CommandFailed,
+            Unreachable or WaitTimeout as the change.
 
         Raises:
             Refused: Limits.read_only is True. Nothing runs.
@@ -1317,31 +1330,36 @@ class NetNS:
             TypeError: parent or name is not a str, or vlan_id is not an int. Nothing runs.
             NotFound: the parent does not exist (ip says "Cannot find device"), or the namespace is of a pod
                 that has no ready sandbox now.
-            CommandFailed: ip fails for another cause, for example "File exists" (the name exists), or (in a
-                pod) crictl fails.
-            JSONError: (in a pod) the output of crictl has a wrong form.
+            CommandFailed: ip fails for another cause, for example "File exists" (the name exists and is not
+                this VLAN interface), or (in a pod) crictl fails.
+            JSONError: the output of ip has a wrong form, or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: a command does not end in time."""
         refuse_write(self.node.limits, self.label, "add_vlan()")
         _values.ifname(parent)
         vlan = _values.number_in(vlan_id, "vlan_id", 0, 4094)
         _values.ifname(name)
+        old = self.interface(name, raw=True)
+        if old is not None and old.kind == "vlan" and old.vlan_id == vlan and (old.raw or {}).get("link") == parent:
+            return Handle()
         _ip_change(self, ["ip", "link", "add", "link", parent, "name", name, "type", "vlan", "id", str(vlan)])
         return Handle(lambda: _ip_change(self, ["ip", "link", "delete", "dev", name]))
 
     def add_address(self, ifname: str, cidr: str) -> Handle:
         """Add an IP address to an interface. It needs root: it runs the exact command
-        `ip addr add <cidr> dev <ifname>` under sudo. An address that the interface has makes ip fail
-        ("File exists").
+        `ip addr add <cidr> dev <ifname>` under sudo. The same address with another prefix length makes ip
+        fail ("File exists").
         1. Limits.read_only refuses the call first.
         2. The checks of the values: cidr is an IPv4 or an IPv6 address with a prefix length, for example
            "10.0.0.5/24".
-        3. The change.
+        3. interface(ifname) reads the addresses. If the interface has the address with the same prefix
+           length, nothing changes.
+        4. The change.
 
         Returns:
-            A Handle. Its undo() deletes this address only: `ip addr del <cidr> dev <ifname>`. undo() raises
-            NotFound if the interface is gone, and CommandFailed (also for an address that is gone),
-            Unreachable or WaitTimeout as the change.
+            A Handle. Its undo() deletes this address only: `ip addr del <cidr> dev <ifname>`. If the address
+            was there, undo() does nothing. undo() raises NotFound if the interface is gone, and CommandFailed
+            (also for an address that is gone), Unreachable or WaitTimeout as the change.
 
         Raises:
             Refused: Limits.read_only is True. Nothing runs.
@@ -1351,12 +1369,15 @@ class NetNS:
             NotFound: the interface does not exist (ip says "Cannot find device"), or the namespace is of a
                 pod that has no ready sandbox now.
             CommandFailed: ip fails for another cause, for example "File exists", or (in a pod) crictl fails.
-            JSONError: (in a pod) the output of crictl has a wrong form.
+            JSONError: the output of ip has a wrong form, or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: a command does not end in time."""
         refuse_write(self.node.limits, self.label, "add_address()")
         _values.ifname(ifname)
         address = _values.ip_interface(cidr)
+        old = self.interface(ifname, raw=True)
+        if old is not None and address in _cidrs(old.raw or {}):
+            return Handle()
         _ip_change(self, ["ip", "addr", "add", address, "dev", ifname])
         return Handle(lambda: _ip_change(self, ["ip", "addr", "del", address, "dev", ifname]))
 
@@ -1365,12 +1386,12 @@ class NetNS:
         `ip link set dev <ifname> up|down` under sudo. It does not wait for the carrier.
         1. Limits.read_only refuses the call first.
         2. The checks of the values.
-        3. interface(ifname) reads the old state.
+        3. interface(ifname) reads the old state. If it is the given state, nothing changes.
         4. The change.
 
         Returns:
-            A Handle. Its undo() sets the old state with the same command. undo() raises NotFound,
-            CommandFailed, Unreachable or WaitTimeout as the change.
+            A Handle. Its undo() sets the old state with the same command. If the state did not change, undo()
+            does nothing. undo() raises NotFound, CommandFailed, Unreachable or WaitTimeout as the change.
 
         Raises:
             Refused: Limits.read_only is True. Nothing runs.
@@ -1388,24 +1409,29 @@ class NetNS:
         old = self.interface(ifname)
         if old is None:
             raise NotFound(f"{self.label}: no interface {ifname}")
+        if old.up == up:
+            return Handle()
         _ip_change(self, ["ip", "link", "set", "dev", ifname, "up" if up else "down"])
         return Handle(lambda: _ip_change(self, ["ip", "link", "set", "dev", ifname, "up" if old.up else "down"]))
 
     def add_route(self, destination: str, via: str | None = None, dev: str | None = None) -> Handle:
         """Add an IPv4 route to the main table. It needs root: it runs the exact command
-        `ip -4 route add <destination> [via <via>] [dev <dev>]` under sudo. Give via, dev or both. A route
-        that the table has makes ip fail ("File exists").
+        `ip -4 route add <destination> [via <via>] [dev <dev>]` under sudo. Give via, dev or both. Another
+        route to the destination with no metric makes ip fail ("File exists").
         - destination: "default", or an IPv4 prefix with no host bits ("10.0.0.0/24"; "10.0.0.5" is a /32).
         - via: the IPv4 address of the gateway.
         - dev: the interface.
         1. Limits.read_only refuses the call first.
         2. The checks of the values.
-        3. The change.
+        3. routes() reads the main table. If it has the route, nothing changes: a unicast route to the
+           destination with no metric, the gateway via (no gateway if via is None) and the interface dev (each
+           interface if dev is None).
+        4. The change.
 
         Returns:
-            A Handle. Its undo() deletes this route: `ip -4 route del` with the same arguments. undo() raises
-            NotFound if the interface is gone, and CommandFailed (also for a route that is gone), Unreachable
-            or WaitTimeout as the change.
+            A Handle. Its undo() deletes this route: `ip -4 route del` with the same arguments. If the route was
+            there, undo() does nothing. undo() raises NotFound if the interface is gone, and CommandFailed (also
+            for a route that is gone), Unreachable or WaitTimeout as the change.
 
         Raises:
             Refused: Limits.read_only is True. Nothing runs.
@@ -1414,19 +1440,22 @@ class NetNS:
             TypeError: destination is not a str, or via or dev is not a str or None. Nothing runs.
             NotFound: the interface does not exist (ip says "Cannot find device"), or the namespace is of a
                 pod that has no ready sandbox now.
-            CommandFailed: ip fails for another cause, for example "File exists" or "Nexthop has invalid
-                gateway", or (in a pod) crictl fails.
-            JSONError: (in a pod) the output of crictl has a wrong form.
+            CommandFailed: ip fails for another cause, for example "File exists" (another route to the
+                destination) or "Nexthop has invalid gateway", or (in a pod) crictl fails.
+            JSONError: the output of ip has a wrong form, or (in a pod) the output of crictl has a wrong form.
             Unreachable: SSH does not reach the node.
-            WaitTimeout: the command does not end in time."""
+            WaitTimeout: a command does not end in time."""
         refuse_write(self.node.limits, self.label, "add_route()")
         spec = [_values.ipv4_destination(destination)]
         if via is not None:
-            spec += ["via", _values.ipv4_address(_values.text(via, "via"))]
+            via = _values.ipv4_address(_values.text(via, "via"))
+            spec += ["via", via]
         if dev is not None:
             spec += ["dev", _values.ifname(_values.text(dev, "dev"))]
         if via is None and dev is None:
             raise InvalidValue("add_route(): give via, dev or both")
+        if any(_is_route(r, spec[0], via, dev) for r in self.routes()):
+            return Handle()
         _ip_change(self, ["ip", "-4", "route", "add", *spec])
         return Handle(lambda: _ip_change(self, ["ip", "-4", "route", "del", *spec]))
 
@@ -1571,6 +1600,29 @@ class NetNS:
             return Handle()
         _ip_change(self, ["ip", "link", "set", "dev", ifname, "mtu", str(mtu)])
         return Handle(lambda: _ip_change(self, ["ip", "link", "set", "dev", ifname, "mtu", str(old.mtu)]))
+
+
+def _cidrs(link: dict[str, Any]) -> list[str]:
+    """Returns the addresses of an object of ip -j addr with their prefix lengths, for example "10.0.0.5/24".
+    ip shows each address in its normal form. An address with no prefix length is left out. Raises nothing."""
+    return [
+        f"{a.get('local')}/{a.get('prefixlen')}"
+        for a in items(link, "addr_info")
+        if a.get("local") and isinstance(a.get("prefixlen"), int)
+    ]
+
+
+def _is_route(route: "Route", destination: str, via: str | None, dev: str | None) -> bool:
+    """Tell if the route is the route of add_route(destination, via, dev): unicast, no metric, the gateway via
+    ("" for None) and the interface dev (each interface for None). destination is in the normal form of
+    _values.ipv4_destination: ip shows a /32 prefix with no length. Returns True or False. Raises nothing."""
+    return (
+        route.destination in (destination, destination.removesuffix("/32"))
+        and route.type == ""
+        and not route.metric
+        and route.gateway == (via or "")
+        and (dev is None or route.device == dev)
+    )
 
 
 def _move_link(source: NetNS, name: str, to: NetNS, new_name: str | None) -> None:

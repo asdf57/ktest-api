@@ -1,5 +1,6 @@
 """Change the network of a node and undo each change with its Handle: a VLAN interface, its state, an
-address and a route. The parent is a dummy interface that the demo makes and removes with netns.run().
+address and a route. The parent is a dummy interface that the demo makes and removes with netns.run(). An
+action on an object in the asked state changes nothing. Another VLAN with the same name raises CommandFailed.
 
     python demos/netns_changes.py
 
@@ -40,10 +41,12 @@ def main() -> None:
                 handles.append(netns.add_address(VLAN, ADDRESS))
                 handles.append(netns.add_route(ROUTE, dev=VLAN))
                 show(netns)
+                netns.add_vlan(DUMMY, VLAN_ID, VLAN).undo()  # the same VLAN interface: nothing changes
+                netns.add_address(VLAN, ADDRESS).undo()  # the same address: nothing changes
                 try:
-                    netns.add_vlan(DUMMY, VLAN_ID, VLAN)
+                    netns.add_vlan(DUMMY, VLAN_ID + 1, VLAN)
                 except ktest_api.CommandFailed as e:
-                    log.info("a name that exists: CommandFailed: %s", e.result.stderr.strip())
+                    log.info("a name that exists with another VLAN: CommandFailed: %s", e.result.stderr.strip())
             finally:
                 for handle in reversed(handles):
                     handle.undo()  # nothing undoes a change unless the caller calls undo()

@@ -116,11 +116,29 @@ class VfTest(SDKTestCase):
         self.assertEqual([w[2] for w in self.writes()], ["0\n", "3\n"])
         self.assertEqual(node.enabled, 3)
 
-    def test_remove_vfs_of_a_pf_with_no_vf_raises_not_found(self) -> None:
+    def test_remove_vfs_of_a_pf_with_no_vf_changes_nothing(self) -> None:
         self.answer("exec", Node(0))
-        with self.assertRaisesRegex(NotFound, "has no VF"):
-            self.pf().remove_vfs()
+        self.pf().remove_vfs().undo()
         self.assertEqual(self.writes(), [])
+
+    def test_create_vfs_with_the_count_of_the_pf_changes_nothing(self) -> None:
+        node = Node(4)
+        self.answer("exec", node)
+        self.pf().create_vfs(4).undo()
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(node.enabled, 4)
+
+    def test_set_vf_with_the_values_of_the_vf_changes_nothing(self) -> None:
+        self.answer("exec", Node(2))
+        self.pf().set_vf(1, mac="02:00:00:00:00:02", vlan=7, trust=True, spoofchk=True).undo()
+        self.pf().set_vf(0, vlan=0, trust=False).undo()
+        self.assertEqual(self.ip_sets(), [])
+
+    def test_set_vf_sends_only_the_settings_that_change(self) -> None:
+        self.answer("exec", Node(2))
+        self.pf().set_vf(1, vlan=7, trust=False).undo()  # the VLAN does not change: it keeps its QoS
+        base = ["ip", "link", "set", "dev", "enp4s0f0np0", "vf", "1"]
+        self.assertEqual(self.ip_sets(), [[*base, "trust", "off"], [*base, "trust", "on"]])
 
     def test_a_device_that_is_not_a_pf_raises_and_runs_nothing(self) -> None:
         for role in ("vf", "device"):

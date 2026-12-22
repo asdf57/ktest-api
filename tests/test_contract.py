@@ -450,7 +450,6 @@ CONTRACT: dict[str, Entry] = {
     ),
     "Device.remove_vfs": Entry(
         "action",
-        missing=Case(lambda e: device(e, "pf").remove_vfs(), run({"sriov_numvfs": ok("0\n32\n")}), NotFound),
         gone=Case(
             lambda e: device(e, "pf").remove_vfs(), run({"sriov_numvfs": fails("No such file"), **NO_PATH}), NotFound
         ),
@@ -594,7 +593,7 @@ CONTRACT: dict[str, Entry] = {
         ),
         gone=Case(lambda e: eth(e).set_feature("gro", True), eth_with(fails("No such device")), NotFound),
         failure=Case(
-            lambda e: eth(e).set_feature("gro", True),
+            lambda e: eth(e).set_feature("gro", False),
             eth_change({"ethtool -k": ok(ETHTOOL_K), "ethtool -K": DENIED}),
             CommandFailed,
         ),
@@ -852,9 +851,19 @@ CONTRACT: dict[str, Entry] = {
                 lambda e: e.p.k8s.rollout_restart("Deployment", "x", "n", ignore_not_found=True),
             ),
             ("cordon", lambda e: e.p.k8s.cordon("w1"), lambda e: e.p.k8s.cordon("w1", ignore_not_found=True)),
-            ("uncordon", lambda e: e.p.k8s.uncordon("w1"), lambda e: e.p.k8s.uncordon("w1", ignore_not_found=True)),
         )
     },
+    "Kubernetes.uncordon": Entry(
+        "action",
+        missing=Case(lambda e: e.p.k8s.uncordon("w1"), K8S_GONE, KubeNotFound),
+        ignored=Case(lambda e: e.p.k8s.uncordon("w1", ignore_not_found=True), K8S_GONE, RETURNS),
+        failure=Case(
+            lambda e: e.p.k8s.uncordon("w1"),
+            {"k8s_get": {"metadata": {}, "spec": {"unschedulable": True}}, "k8s_patch": refused(422)},
+            StatusError,
+        ),
+        refused=Case(lambda e: e.p.k8s.uncordon("w1"), expect=Refused),
+    ),
     "Kubernetes.delete": Entry(
         "action",
         missing=Case(
@@ -1391,7 +1400,7 @@ CONTRACT: dict[str, Entry] = {
         missing=Case(lambda e: w1(e).netns.set_link("nosuch", up=True), run({"ip -j": ok(IP_ADDR)}), NotFound),
         gone=Case(lambda e: pod_netns(e).set_link("eth0", up=True), NO_SANDBOX, NotFound),
         failure=Case(
-            lambda e: w1(e).netns.set_link("eth0", up=True),
+            lambda e: w1(e).netns.set_link("eth0", up=False),
             run({"ip -j": ok(IP_ADDR), "ip link set": DENIED}),
             CommandFailed,
         ),
@@ -1648,7 +1657,79 @@ NOT_WRITE_ACTIONS = {
 }
 
 
+# The rule of docs/errors.md for an action whose object is in the asked state already: it changes nothing and
+# returns a Handle whose undo() does nothing. Each write action has a class here:
+# - "rule": the action follows the rule.
+# - "exception": the action does not follow the rule. The text tells why.
+# - "no state": the action has no asked state to compare. The text tells why.
+DELETE = "a delete keeps NotFound for an object that is not there; ignore_not_found=True skips it"
+STOP = "it returns no Handle: ktest-api cannot start a container again; a stop of a stopped container works"
+SERVER_DEFAULTS = 'the API server fills defaults: "the same object" cannot be judged reliably'
+IN_STATE: dict[str, tuple[Literal["rule", "exception", "no state"], str]] = {
+    "Device.create_vfs": ("rule", ""),
+    "Device.remove_vfs": ("rule", ""),
+    "Device.set_vf": ("rule", ""),
+    "Interface.set_feature": ("rule", ""),
+    "Interface.set_rings": ("rule", ""),
+    "Interface.set_channels": ("rule", ""),
+    "Kubernetes.scale": ("rule", ""),
+    "Kubernetes.cordon": ("rule", ""),
+    "Kubernetes.uncordon": ("rule", ""),
+    "Node.load_module": ("rule", ""),
+    "Node.unload_module": ("rule", ""),
+    "NetNS.add_vlan": ("rule", ""),
+    "NetNS.add_address": ("rule", ""),
+    "NetNS.set_link": ("rule", ""),
+    "NetNS.add_route": ("rule", ""),
+    "NetNS.rename_link": ("rule", ""),
+    "NetNS.set_mtu": ("rule", ""),
+    "Kubernetes.apply": ("exception", SERVER_DEFAULTS),
+    "Kubernetes.create_namespace": ("exception", SERVER_DEFAULTS),
+    "Kubernetes.set_labels": ("exception", SERVER_DEFAULTS),
+    "Kubernetes.set_annotations": ("exception", SERVER_DEFAULTS),
+    "Kubernetes.patch": ("exception", SERVER_DEFAULTS),
+    "Node.set_sysctl": ("exception", "some sysctls act on each write, for example vm.drop_caches: it always writes"),
+    "Node.replace_file": ("exception", "the owner has an open question: it keeps its behavior for now"),
+    "NetNS.move_link": (
+        "exception",
+        "the link is named in the source namespace: a link in the target namespace already gives NotFound",
+    ),
+    "Kubernetes.delete": ("exception", DELETE),
+    "NetNS.delete_link": ("exception", DELETE),
+    "Node.restore_file": ("exception", DELETE),
+    "Cri.remove": ("exception", DELETE),
+    "Cri.remove_sandbox": ("exception", DELETE),
+    "Cri.stop": ("exception", STOP),
+    "Cri.stop_sandbox": ("exception", STOP),
+    "Ansible.play": ("no state", "a play has no asked state: each task of the play judges its own state"),
+    "Kubernetes.rollout_restart": ("no state", "an event: each call restarts the pods"),
+    "Node.reboot": ("no state", "an event: each call starts a new boot"),
+    "Systemd.restart": ("no state", "an event: each call restarts the unit"),
+    "Cri.exec": ("no state", "it runs any command in a container"),
+    "Cri.pull": ("no state", "each pull asks the registry for the image of the tag"),
+    "Osb.cold_boot": ("no state", "an event: each call starts a cold boot"),
+}
+ERRORS_DOC = (pathlib.Path(__file__).parent.parent / "docs" / "errors.md").read_text()
+
+
 # --- the tests -------------------------------------------------------------------------------------
+
+
+def test_each_write_action_has_a_class_for_the_asked_state() -> None:
+    writes = {n for n, e in CONTRACT.items() if e.kind == "action" and n not in NOT_WRITE_ACTIONS}
+    assert sorted(writes - set(IN_STATE)) == [], "write actions with no class in IN_STATE"
+    assert sorted(set(IN_STATE) - writes) == [], "entries in IN_STATE that are not write actions"
+    wrong = [n for n, (kind, why) in IN_STATE.items() if (kind == "rule") == bool(why)]
+    assert wrong == [], "a rule action has no reason, and each other action has a reason"
+
+
+def test_a_rule_action_returns_a_handle_and_the_docs_name_each_class() -> None:
+    for name, (kind, _) in IN_STATE.items():
+        method = name.split(".")[1]
+        if kind == "rule":
+            assert inspect.signature(function(name)).return_annotation in (Handle, "Handle"), name
+        if kind != "no state":
+            assert f".{method}(" in ERRORS_DOC, f"docs/errors.md does not name {method}()"
 
 
 def test_the_table_lists_each_public_method() -> None:

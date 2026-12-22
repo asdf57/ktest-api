@@ -1,5 +1,6 @@
 """Change an offload feature, the ring sizes and the queue counts of one interface, and undo each change with
-its Handle. It also shows that a fixed feature raises InvalidValue.
+its Handle. It also shows that a fixed feature raises InvalidValue for the other value, and changes nothing
+for its own value.
 
     python demos/nic_settings.py
 
@@ -47,9 +48,10 @@ def main() -> None:
             fixed = next((name for name, f in features.items() if f.fixed), None)
             if fixed is not None:
                 try:
-                    eth.set_feature(fixed, True)
+                    eth.set_feature(fixed, not features[fixed].on)
                 except ktest_api.InvalidValue as e:
                     log.info("a fixed feature: InvalidValue: %s", e)
+                eth.set_feature(fixed, features[fixed].on).undo()  # its value already: nothing changes
         finally:
             for handle in reversed(handles):
                 handle.undo()  # nothing undoes a change unless the caller calls undo()

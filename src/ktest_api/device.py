@@ -293,22 +293,23 @@ class Device:
     def create_vfs(self, count: int) -> Handle:
         """Create `count` VFs on the PF. It needs root: the exact command `tee -- <sysfs path>/sriov_numvfs`
         under sudo writes the count. It returns when the write returns. It does not wait for the interfaces of
-        the VFs. The kernel refuses a change from one count above 0 to another. Thus the PF must have no VF:
-        remove_vfs() removes them. The method does not remove them itself.
+        the VFs. The kernel refuses a change from one count above 0 to another. Thus the PF must have no VF, or
+        `count` VFs: remove_vfs() removes them. The method does not remove them itself.
         1. Limits.read_only refuses the call first.
         2. The count must be an int of 1 or more.
-        3. vf_count() reads the counts as the SSH user.
+        3. vf_count() reads the counts as the SSH user. If the PF has `count` VFs, nothing changes.
         4. The write.
 
         Returns:
-            A Handle. Its undo() writes 0: it removes the VFs. undo() raises NotFound, CommandFailed,
-            Unreachable or WaitTimeout as the write.
+            A Handle. Its undo() writes 0: it removes the VFs. If the PF had `count` VFs, undo() does nothing.
+            undo() raises NotFound, CommandFailed, Unreachable or WaitTimeout as the write.
 
         Raises:
             Refused: Limits.read_only is True. Nothing runs.
             TypeError: count is not an int. Nothing runs.
             InvalidValue: count is less than 1 (nothing runs), the device is not a PF (its role is not "pf":
-                nothing runs), count is more than sriov_totalvfs, or the PF has VFs. Nothing changes.
+                nothing runs), count is more than sriov_totalvfs, or the PF has VFs and not `count` VFs. Nothing
+                changes.
             NotFound: the device does not exist any more: its sysfs path is not there.
             CommandFailed: cat fails, or tee fails, for example "Cannot allocate memory".
             JSONError: a sysfs file does not hold a number.
@@ -321,6 +322,8 @@ class Device:
             raise InvalidValue(
                 f"{self.node.name}: {self.address}: count {count}: the PF has at most {counts.total} VFs"
             )
+        if counts.enabled == count:
+            return Handle()
         if counts.enabled != 0:
             raise InvalidValue(
                 f"{self.node.name}: {self.address} has {counts.enabled} VFs: the kernel changes the count only from 0. "
@@ -334,19 +337,18 @@ class Device:
         sudo writes 0. The kernel removes the interfaces of the VFs, also in the namespace of a pod or a
         container.
         1. Limits.read_only refuses the call first.
-        2. vf_count() reads the count as the SSH user.
+        2. vf_count() reads the count as the SSH user. If the PF has no VF, nothing changes.
         3. The write.
 
         Returns:
             A Handle. Its undo() writes the old count: it makes new VFs. The new VFs do not get the settings
-            or the network namespaces of the old VFs. undo() raises NotFound, CommandFailed, Unreachable or
-            WaitTimeout as the write.
+            or the network namespaces of the old VFs. If the PF had no VF, undo() does nothing. undo() raises
+            NotFound, CommandFailed, Unreachable or WaitTimeout as the write.
 
         Raises:
             Refused: Limits.read_only is True. Nothing runs.
             InvalidValue: the device is not a PF (its role is not "pf"). Nothing runs.
-            NotFound: the PF has no VF (nothing changes), or the device does not exist any more: its sysfs path
-                is not there.
+            NotFound: the device does not exist any more: its sysfs path is not there.
             CommandFailed: cat or tee fails.
             JSONError: a sysfs file does not hold a number.
             Unreachable: SSH does not reach the node.
@@ -354,7 +356,7 @@ class Device:
         refuse_write(self.node.limits, self.node.name, "remove_vfs()")
         counts = self._pf_counts("remove_vfs()")
         if counts.enabled == 0:
-            raise NotFound(f"{self.node.name}: {self.address} has no VF")
+            return Handle()
         self._write_numvfs(0)
         return Handle(lambda: self._write_numvfs(counts.enabled))
 
@@ -376,12 +378,13 @@ class Device:
         1. Limits.read_only refuses the call first.
         2. The checks of the values.
         3. The PF interface (interfaces()) and the old settings of the VF (vfs()), as the SSH user.
-        4. The change.
+        4. The change of the given settings that have another value now. A setting that has the given value
+           already is not in the command. Thus a VLAN that does not change keeps its QoS.
 
         Returns:
-            A Handle. Its undo() sets the old values of the given settings with the same command. A VLAN
-            goes back with QoS 0. undo() raises NotFound, CommandFailed, Unreachable or WaitTimeout as the
-            change.
+            A Handle. Its undo() sets the old values of the changed settings with the same command. A VLAN
+            goes back with QoS 0. If each given setting has the given value already, nothing runs and undo()
+            does nothing. undo() raises NotFound, CommandFailed, Unreachable or WaitTimeout as the change.
 
         Raises:
             Refused: Limits.read_only is True. Nothing runs.
@@ -424,8 +427,11 @@ class Device:
             "trust": _on_off(old.trust),
             "spoofchk": _on_off(old.spoof_check),
         }
-        restore = {key: before[key] for key in wanted}
-        self._set_vf(names[0], index, wanted)
+        changed = {key: value for key, value in wanted.items() if before[key].lower() != value}
+        if not changed:
+            return Handle()
+        restore = {key: before[key] for key in changed}
+        self._set_vf(names[0], index, changed)
         return Handle(lambda: self._set_vf(names[0], index, restore))
 
     def _need_pf(self, call: str) -> None:
