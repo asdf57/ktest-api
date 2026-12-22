@@ -239,6 +239,7 @@ These actions are refused:
 | `node` | `reboot()`, `replace_file()`, `restore_file()`, `set_sysctl()` |
 | `node.systemd` | `restart()` |
 | `Device` | `create_vfs()`, `remove_vfs()`, `set_vf()` |
+| `netns` | `add_vlan()`, `add_address()`, `set_link()`, `add_route()` (`<where>` is the node or the pod) |
 | `node.cri` | `stop()`, `remove()`, `stop_sandbox()`, `remove_sandbox()`, `exec()`, `pull()` |
 | `Osb` | `cold_boot(node)`: the `read_only` of the node applies. The one check before the refusal: the node must be a `Node`, because the limits are on the node. |
 | `Ansible` | `play()`: the message has the form `ansible <play>: play(): the limits refuse it (read_only)` |

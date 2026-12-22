@@ -18,6 +18,10 @@ The handle keeps the old state in memory:
 | `device.create_vfs(count)` | writes 0 to `sriov_numvfs`: removes the VFs |
 | `device.remove_vfs()` | writes the old count to `sriov_numvfs`: makes new VFs, with the default settings |
 | `device.set_vf(index, ...)` | sets the old values of the given settings of the VF |
+| `netns.add_vlan(parent, vlan_id, name)` | deletes the VLAN interface |
+| `netns.add_address(ifname, cidr)` | deletes that address only |
+| `netns.set_link(ifname, up)` | sets the old state (up or down) |
+| `netns.add_route(destination, via=, dev=)` | deletes that route |
 
 Nothing calls `undo()` unless the caller calls it.
 

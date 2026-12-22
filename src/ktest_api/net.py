@@ -14,6 +14,7 @@ in a pod whose image has no shell.
 
 import collections
 import json
+import logging
 import math
 import re
 import shlex
@@ -31,6 +32,8 @@ from ._json import dig, field_dict, field_int, field_list, items, json_object, p
 from ._util import raw_data
 from .device import Device, colon_pairs, device_at, raise_if_gone
 from .errors import CommandFailed, Error, InvalidValue, JSONError, NotFound
+from .limits import refuse_write
+from .result import Handle
 
 if TYPE_CHECKING:
     from ._util import Duration
@@ -38,6 +41,8 @@ if TYPE_CHECKING:
     from .kubernetes import Pod
     from .node import Node
     from .result import Result
+
+log = logging.getLogger("ktest_api")
 
 # ping sends the echo requests 0.2 s apart. ping waits this many seconds for each reply.
 REPLY_WAIT = 2
@@ -1129,6 +1134,149 @@ class NetNS:
         _values.boolean(raw, "raw")
         found = self.run(["ip", "-j", "neigh", "show"], timeout=30).json_list()
         return [_neighbor(self.label, n, raw) for n in found]
+
+    def add_vlan(self, parent: str, vlan_id: int, name: str) -> Handle:
+        """Add a VLAN interface on a parent interface. It needs root: it runs the exact command
+        `ip link add link <parent> name <name> type vlan id <vlan_id>` under sudo. The new interface is down:
+        set_link(name, up=True) brings it up. A name that exists is not replaced: ip fails ("File exists").
+        1. Limits.read_only refuses the call first.
+        2. The checks of the values: vlan_id is 0 to 4094.
+        3. The change.
+
+        Returns:
+            A Handle. Its undo() deletes the interface: `ip link delete dev <name>`. undo() raises NotFound if
+            the interface is gone, and CommandFailed, Unreachable or WaitTimeout as the change.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: an interface name has a wrong form, or vlan_id is not 0 to 4094. Nothing runs.
+            TypeError: parent or name is not a str, or vlan_id is not an int. Nothing runs.
+            NotFound: the parent does not exist (ip says "Cannot find device"), or the namespace is of a pod
+                that has no ready sandbox now.
+            CommandFailed: ip fails for another cause, for example "File exists" (the name exists), or (in a
+                pod) crictl fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        refuse_write(self.node.limits, self.label, "add_vlan()")
+        _values.ifname(parent)
+        vlan = _values.number_in(vlan_id, "vlan_id", 0, 4094)
+        _values.ifname(name)
+        _ip_change(self, ["ip", "link", "add", "link", parent, "name", name, "type", "vlan", "id", str(vlan)])
+        return Handle(lambda: _ip_change(self, ["ip", "link", "delete", "dev", name]))
+
+    def add_address(self, ifname: str, cidr: str) -> Handle:
+        """Add an IP address to an interface. It needs root: it runs the exact command
+        `ip addr add <cidr> dev <ifname>` under sudo. An address that the interface has makes ip fail
+        ("File exists").
+        1. Limits.read_only refuses the call first.
+        2. The checks of the values: cidr is an IPv4 or an IPv6 address with a prefix length, for example
+           "10.0.0.5/24".
+        3. The change.
+
+        Returns:
+            A Handle. Its undo() deletes this address only: `ip addr del <cidr> dev <ifname>`. undo() raises
+            NotFound if the interface is gone, and CommandFailed (also for an address that is gone),
+            Unreachable or WaitTimeout as the change.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: the interface name has a wrong form, or cidr is not an address with a prefix length.
+                Nothing runs.
+            TypeError: ifname or cidr is not a str. Nothing runs.
+            NotFound: the interface does not exist (ip says "Cannot find device"), or the namespace is of a
+                pod that has no ready sandbox now.
+            CommandFailed: ip fails for another cause, for example "File exists", or (in a pod) crictl fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        refuse_write(self.node.limits, self.label, "add_address()")
+        _values.ifname(ifname)
+        address = _values.ip_interface(cidr)
+        _ip_change(self, ["ip", "addr", "add", address, "dev", ifname])
+        return Handle(lambda: _ip_change(self, ["ip", "addr", "del", address, "dev", ifname]))
+
+    def set_link(self, ifname: str, up: bool) -> Handle:
+        """Set the administrative state of an interface. It needs root: it runs the exact command
+        `ip link set dev <ifname> up|down` under sudo. It does not wait for the carrier.
+        1. Limits.read_only refuses the call first.
+        2. The checks of the values.
+        3. interface(ifname) reads the old state.
+        4. The change.
+
+        Returns:
+            A Handle. Its undo() sets the old state with the same command. undo() raises NotFound,
+            CommandFailed, Unreachable or WaitTimeout as the change.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: the interface name has a wrong form. Nothing runs.
+            TypeError: ifname is not a str, or up is not a bool. Nothing runs.
+            NotFound: the interface does not exist (nothing changes), or the namespace is of a pod that has no
+                ready sandbox now.
+            CommandFailed: ip fails, or (in a pod) crictl fails.
+            JSONError: the output of ip has a wrong form, or (in a pod) the output of crictl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: a command does not end in time."""
+        refuse_write(self.node.limits, self.label, "set_link()")
+        _values.ifname(ifname)
+        _values.boolean(up, "up")
+        old = self.interface(ifname)
+        if old is None:
+            raise NotFound(f"{self.label}: no interface {ifname}")
+        _ip_change(self, ["ip", "link", "set", "dev", ifname, "up" if up else "down"])
+        return Handle(lambda: _ip_change(self, ["ip", "link", "set", "dev", ifname, "up" if old.up else "down"]))
+
+    def add_route(self, destination: str, via: str | None = None, dev: str | None = None) -> Handle:
+        """Add an IPv4 route to the main table. It needs root: it runs the exact command
+        `ip -4 route add <destination> [via <via>] [dev <dev>]` under sudo. Give via, dev or both. A route
+        that the table has makes ip fail ("File exists").
+        - destination: "default", or an IPv4 prefix with no host bits ("10.0.0.0/24"; "10.0.0.5" is a /32).
+        - via: the IPv4 address of the gateway.
+        - dev: the interface.
+        1. Limits.read_only refuses the call first.
+        2. The checks of the values.
+        3. The change.
+
+        Returns:
+            A Handle. Its undo() deletes this route: `ip -4 route del` with the same arguments. undo() raises
+            NotFound if the interface is gone, and CommandFailed (also for a route that is gone), Unreachable
+            or WaitTimeout as the change.
+
+        Raises:
+            Refused: Limits.read_only is True. Nothing runs.
+            InvalidValue: no via and no dev, the destination is not default or an IPv4 prefix, via is not an
+                IPv4 address, or dev is not an interface name. Nothing runs.
+            TypeError: destination is not a str, or via or dev is not a str or None. Nothing runs.
+            NotFound: the interface does not exist (ip says "Cannot find device"), or the namespace is of a
+                pod that has no ready sandbox now.
+            CommandFailed: ip fails for another cause, for example "File exists" or "Nexthop has invalid
+                gateway", or (in a pod) crictl fails.
+            JSONError: (in a pod) the output of crictl has a wrong form.
+            Unreachable: SSH does not reach the node.
+            WaitTimeout: the command does not end in time."""
+        refuse_write(self.node.limits, self.label, "add_route()")
+        spec = [_values.ipv4_destination(destination)]
+        if via is not None:
+            spec += ["via", _values.ipv4_address(_values.text(via, "via"))]
+        if dev is not None:
+            spec += ["dev", _values.ifname(_values.text(dev, "dev"))]
+        if via is None and dev is None:
+            raise InvalidValue("add_route(): give via, dev or both")
+        _ip_change(self, ["ip", "-4", "route", "add", *spec])
+        return Handle(lambda: _ip_change(self, ["ip", "-4", "route", "del", *spec]))
+
+
+def _ip_change(netns: NetNS, argv: list[str]) -> None:
+    """Run an ip command that changes the namespace, under sudo. Returns nothing. Raises NotFound if ip
+    cannot find the interface ("Cannot find device"), CommandFailed if ip fails for another cause, and each
+    error of NetNS.run."""
+    log.info("%s: %s", netns.label, shlex.join(argv))
+    res = netns.run(argv, sudo=True, timeout=30, check=False)
+    if _stderr.says(res.rc, res.stderr, _stderr.CANNOT_FIND_DEVICE):
+        raise NotFound(f"{netns.label}: {shlex.join(argv)}: {res.stderr.strip()}")
+    if not res.ok:
+        raise CommandFailed(netns.label, shlex.join(argv), res)
 
 
 @dataclass(frozen=True)

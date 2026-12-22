@@ -133,6 +133,9 @@ CLOCK = {"date +%s.%N": ok("1000.0\n"), "cat /proc/uptime": ok("10.0 20.0\n")}
 IP_ADDR = json.dumps([{"ifname": "eth0", "mtu": 1500, "flags": ["UP"], "addr_info": []}])
 # The PF eth0 with one VF (index 0), as ip -j -d link shows it.
 PF_VFS = json.dumps([{"ifname": "eth0", "vfinfo_list": [{"vf": 0, "address": "02:00:00:00:00:01"}]}])
+# ip cannot find the interface of a change, and ip refuses a change that exists.
+NO_IP_DEVICE_TO_SET = fails('Cannot find device "nosuch"')
+FILE_EXISTS = fails("RTNETLINK answers: File exists", 2)
 NO_IPV4 = json.dumps([{"ifname": "lo", "mtu": 65536, "addr_info": []}])
 HEAD = ok("b1\n10.0 20.0\ncpu 1 2 3\nbtime 1000\n")
 POD = Pod.from_raw({"metadata": {"name": "a", "namespace": "n", "uid": "u"}, "spec": {"nodeName": "w1"}})
@@ -1283,6 +1286,56 @@ CONTRACT: dict[str, Entry] = {
         corrupt=Case(lambda e: w1(e).netns.dns("kubernetes.default"), run({"dig": ok("- type: DIG_ERROR")}), JSONError),
         bad=Case(lambda e: w1(e).netns.dns("a;b"), expect=InvalidValue),
         static="a measurement: NXDOMAIN and no reply are data in the DnsAnswer",
+    ),
+    "NetNS.add_vlan": Entry(
+        "action",
+        missing=Case(
+            lambda e: w1(e).netns.add_vlan("nosuch", 100, "v100"), run({"ip link": NO_IP_DEVICE_TO_SET}), NotFound
+        ),
+        gone=Case(lambda e: pod_netns(e).add_vlan("eth0", 100, "v100"), NO_SANDBOX, NotFound),
+        failure=Case(lambda e: w1(e).netns.add_vlan("eth0", 100, "v100"), run({"ip link": FILE_EXISTS}), CommandFailed),
+        bad=Case(lambda e: w1(e).netns.add_vlan("eth0", 4095, "v100"), expect=InvalidValue),
+        refused=Case(lambda e: w1(e).netns.add_vlan("eth0", 100, "v100"), expect=Refused),
+        static="a change gives no output to read: there is no wrong form",
+    ),
+    "NetNS.add_address": Entry(
+        "action",
+        missing=Case(
+            lambda e: w1(e).netns.add_address("nosuch", "10.0.0.5/24"), run({"ip addr": NO_IP_DEVICE_TO_SET}), NotFound
+        ),
+        gone=Case(lambda e: pod_netns(e).add_address("eth0", "10.0.0.5/24"), NO_SANDBOX, NotFound),
+        failure=Case(
+            lambda e: w1(e).netns.add_address("eth0", "10.0.0.5/24"), run({"ip addr": FILE_EXISTS}), CommandFailed
+        ),
+        bad=Case(lambda e: w1(e).netns.add_address("eth0", "10.0.0.5"), expect=InvalidValue),
+        refused=Case(lambda e: w1(e).netns.add_address("eth0", "10.0.0.5/24"), expect=Refused),
+        static="a change gives no output to read: there is no wrong form",
+    ),
+    "NetNS.set_link": Entry(
+        "action",
+        missing=Case(lambda e: w1(e).netns.set_link("nosuch", up=True), run({"ip -j": ok(IP_ADDR)}), NotFound),
+        gone=Case(lambda e: pod_netns(e).set_link("eth0", up=True), NO_SANDBOX, NotFound),
+        failure=Case(
+            lambda e: w1(e).netns.set_link("eth0", up=True),
+            run({"ip -j": ok(IP_ADDR), "ip link set": DENIED}),
+            CommandFailed,
+        ),
+        corrupt=Case(lambda e: w1(e).netns.set_link("eth0", up=True), run({"ip -j": ok("not json")}), JSONError),
+        bad=Case(lambda e: w1(e).netns.set_link("a/b", up=True), expect=InvalidValue),
+        refused=Case(lambda e: w1(e).netns.set_link("eth0", up=True), expect=Refused),
+    ),
+    "NetNS.add_route": Entry(
+        "action",
+        missing=Case(
+            lambda e: w1(e).netns.add_route("10.9.0.0/16", dev="nosuch"), run({"ip -4": NO_IP_DEVICE_TO_SET}), NotFound
+        ),
+        gone=Case(lambda e: pod_netns(e).add_route("10.9.0.0/16", dev="eth0"), NO_SANDBOX, NotFound),
+        failure=Case(
+            lambda e: w1(e).netns.add_route("10.9.0.0/16", dev="eth0"), run({"ip -4": FILE_EXISTS}), CommandFailed
+        ),
+        bad=Case(lambda e: w1(e).netns.add_route("10.9.0.0/16"), expect=InvalidValue),
+        refused=Case(lambda e: w1(e).netns.add_route("10.9.0.0/16", dev="eth0"), expect=Refused),
+        static="a change gives no output to read: there is no wrong form",
     ),
     "Probe.run": Entry(
         "action",

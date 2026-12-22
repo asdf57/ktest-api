@@ -82,6 +82,7 @@ These demos make a change and remove it again:
 | `tour_node.py` | files, sysctls, units, the API object of a node, a command on all nodes, and a file that the demo makes and removes under sudo |
 | `k8s_objects.py` | a namespace, labels, annotations and scale, with `handle.undo()` |
 | `sriov_vfs.py` | the VFs of a PF that the demo makes (`create_vfs()`), the settings of one VF (`set_vf()`), and `handle.undo()` (the PF must have no VFs: `KTEST_PF`) |
+| `netns_changes.py` | a VLAN interface on a dummy interface, its state, an address and a route, each undone with `handle.undo()` |
 | `set_sysctl.py` | a sysctl that the demo changes and sets back with `handle.undo()`, and the errors of a missing sysctl and a refused value |
 | `crd_extension.py` | a client for a product on the cluster: Shields (it must be installed) |
 | `pod_latency.py` | a netem delay in the network namespace of a pod |

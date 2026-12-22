@@ -29,6 +29,9 @@ ktest-api checks these values:
 - the values of `Device.set_vf()`: the VF index is an int of 0 or more, the MAC address has six bytes
   (`02:00:00:00:00:01`), the VLAN is an int from 0 to 4095 (0 is no VLAN), and trust and spoofchk are bools.
   It needs at least one setting. The count of `Device.create_vfs(count)` is an int of 1 or more;
+- the values of the `NetNS` actions: the VLAN ID of `add_vlan()` is 0 to 4094. The `cidr` of `add_address()` is an
+  address with a prefix length (`10.0.0.5/24`, `fd00::5/64`). The destination of `add_route()` is `default` or an IPv4
+  prefix with no host bits (`10.0.0.5` is `10.0.0.5/32`). Its `via` is an IPv4 address. It needs `via`, `dev` or both;
 - container and sandbox IDs (the `node.cri` methods): letters, digits, `_`, `.` and `-`, not `-` first;
 - firmware setting names of mstconfig (`mlx.config(names)`).
 

@@ -172,6 +172,8 @@ class Handle:
         - node.set_sysctl(): write the old value of the sysctl back.
         - Device.create_vfs(): write 0 to sriov_numvfs. Device.remove_vfs(): write the old count.
         - Device.set_vf(): set the old values of the given settings of the VF.
+        - NetNS.add_vlan(): delete the interface. NetNS.add_address(), NetNS.add_route(): delete the address or
+          the route. NetNS.set_link(): set the old state.
         - A Handle of an action with ignore_not_found=True that found no object: nothing.
 
         Raises:

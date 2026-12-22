@@ -123,6 +123,28 @@ handle = dev.set_vf(0, vlan=100, trust=True)  # ip link set dev <pf> vf 0 vlan 1
   - A VF index that the PF does not have raises `NotFound`.
 - A device that is not a PF raises `InvalidValue` for each of the three. Nothing runs.
 
+### Interfaces, addresses and routes
+
+```python
+vlan = netns.add_vlan("eth0", 100, "eth0.100")      # ip link add link eth0 name eth0.100 type vlan id 100
+up = netns.set_link("eth0.100", up=True)            # ip link set dev eth0.100 up
+address = netns.add_address("eth0.100", "10.0.100.1/24")
+route = netns.add_route("10.9.0.0/16", via="10.0.100.254")  # ip -4 route add 10.9.0.0/16 via 10.0.100.254
+for handle in (route, address, up, vlan):
+    handle.undo()
+```
+
+- The actions run `ip` under sudo, in the host namespace or in the namespace of a pod (`api.pod_netns(pod)`).
+- An object that exists makes ip fail: `CommandFailed` with "File exists". An action does not replace it.
+- An interface that does not exist raises `NotFound` (ip says "Cannot find device").
+- `add_vlan()` makes an interface that is down. `set_link(name, up=True)` brings it up.
+  A VLAN interface on a parent that is down cannot go up ("Network is down").
+  When the parent goes up, the kernel brings up its VLAN interfaces.
+- `set_link()` reads the old state with `interface()` first. It does not wait for the carrier.
+- `add_route()` adds an IPv4 route to the main table, as `routes()` reads it. Give `via`, `dev` or both.
+- `undo()` of `add_address()` and `add_route()` deletes exactly that address or that route.
+- An MTU is not an action of ktest-api. `netns.run(["ip", "link", "set", ...], sudo=True)` sets it.
+
 ## Mellanox
 
 ```python

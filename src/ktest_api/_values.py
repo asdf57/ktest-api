@@ -482,6 +482,39 @@ def mac_address(value: str) -> str:
     return value.lower()
 
 
+def ip_interface(value: str) -> str:
+    """Returns the value if it is an IPv4 or an IPv6 address with a prefix length, for example "10.0.0.5/24",
+    in its normal form. Raises InvalidValue if not (also for an address with no prefix length), and TypeError
+    if it is not a str."""
+    if "/" not in text(value, "the address"):
+        raise InvalidValue(f"{value!r} has no prefix length: give an address such as 10.0.0.5/24")
+    try:
+        return str(ipaddress.ip_interface(value))
+    except ValueError as e:
+        raise InvalidValue(f"{value!r} is not an address with a prefix length, for example 10.0.0.5/24") from e
+
+
+def ipv4_destination(value: str) -> str:
+    """Returns the value if it is the destination of an IPv4 route: "default", or an IPv4 prefix with no host
+    bits, in its normal form ("10.0.0.0/24"; "10.0.0.5" is "10.0.0.5/32"). Raises InvalidValue if not, and
+    TypeError if it is not a str."""
+    if text(value, "the destination") == "default":
+        return value
+    try:
+        return str(ipaddress.IPv4Network(value))
+    except ValueError as e:
+        raise InvalidValue(f"{value!r} is not default or an IPv4 prefix, for example 10.0.0.0/24") from e
+
+
+def ipv4_address(value: str) -> str:
+    """Returns the value if it is an IPv4 address, in its normal form. Raises InvalidValue if not, and
+    TypeError if it is not a str."""
+    try:
+        return str(ipaddress.IPv4Address(text(value, "the IPv4 address")))
+    except ValueError as e:
+        raise InvalidValue(f"{value!r} is not an IPv4 address") from e
+
+
 def ip_address(value: str) -> str:
     """Returns the value if it is an IPv4 or an IPv6 address, in its normal form. Raises InvalidValue if not,
     and TypeError if it is not a str."""
