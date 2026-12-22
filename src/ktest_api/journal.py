@@ -245,6 +245,8 @@ class NodeJournal:
           unless it ends in UTC.
         tail limits the entries: journalctl sends only the newest `tail` entries that match (-n tail).
         Use it to limit the data that comes over SSH. Without tail, journalctl sends each match.
+        tail does not limit the time of a search: if no entry matches, journalctl -g reads the whole boot.
+        On a node with a big journal, this can take a minute. Give since= on a busy node.
         `group` counts the matches by the first capture group. raw=True: journalctl sends all fields (more
         data), and .raw of each entry holds the JSON entry. Else .raw is None.
 

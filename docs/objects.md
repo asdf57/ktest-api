@@ -179,6 +179,9 @@ A normal user can read these files. Some sysctls are the exception.
 - `node.journal.entries()`: the journal entries, with filters.
   `tail=n` makes journalctl send only the newest `n` entries that match (`-n`).
   Thus less data comes over SSH.
+  `tail` does not make a search quicker: if no entry matches `match=`, journalctl reads the whole boot.
+  On a big journal, this can take a minute (60 s on one lab node).
+  Give `since=` on a busy node, for example `entries(match="oom", since="-10m", tail=20)`.
   `len(journal.entries)` is the count of the matches; `groups` counts them by the first capture group.
   A `Journal` has no `truncated`: `tail` selects the newest entries (see [A cut result](limits.md#a-cut-result)).
   It gives `None` if the boot is not in the journal (journalctl says "No journal boot entry found" or
