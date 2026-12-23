@@ -2,6 +2,7 @@
 reads them with .get() and [], and turns a failed read into JSONError."""
 
 import json
+import math
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -45,6 +46,8 @@ def plain(value: Any) -> Any:
             return value.decode()
         except UnicodeDecodeError as e:
             raise InvalidValue(f"bytes that are not UTF-8: {value[:100]!r}") from e
+    if isinstance(value, float) and not math.isfinite(value):
+        raise InvalidValue(f"not a JSON number: {value!r}")
     if value is None or isinstance(value, (str, bool, int, float)):
         return value
     if not isinstance(value, Iterable):

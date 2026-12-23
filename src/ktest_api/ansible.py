@@ -12,11 +12,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from . import _values
-from ._inventory import ansible_command, group_hosts, list_inventory
+from ._inventory import ansible_command, ansible_env, group_hosts, list_inventory
 from ._json import plain
 from ._proc import Deadline, run_command
 from ._util import abs_path, name_of
-from .errors import AnsibleError, NotFound
+from .errors import AnsibleError, InvalidValue, NotFound
 from .limits import Limits, refuse_write
 
 if TYPE_CHECKING:
@@ -69,8 +69,10 @@ class Ansible:
                 None.
             InvalidValue: project_dir is "": give a directory, or None for the directory of the inventory."""
         self.limits = Limits() if limits is None else _values.instance(limits, Limits, "limits")
-        self.inventory_path = abs_path(_values.text(inventory, "inventory"))
+        self.inventory_path = abs_path(_values.plain_text(inventory, "inventory"))
         project = _values.optional_filter(project_dir, "project_dir")
+        if project is not None:
+            _values.plain_text(project, "project_dir")
         self.project_dir = abs_path(project) if project else os.path.dirname(self.inventory_path)
         self._playbook = ansible_command("ansible-playbook")
 
@@ -95,13 +97,17 @@ class Ansible:
             AnsibleError: ansible-playbook is not found or cannot start, or the play fails (an exit code
                 that is not 0). The message has the last 20 lines of the output."""
         refuse_write(self.limits, f"ansible {play}", "play()")
-        _values.text(play, "play")
+        if not _values.plain_text(play, "play"):
+            raise InvalidValue('play is "": give the path of an Ansible play')
         name = _host_pattern(limit)
+        if name is not None:
+            _values.plain_text(name, "limit")
         extra = _plain_map(vars)
         environ = dict(os.environ)
         environ.update({"ANSIBLE_FORCE_COLOR": "0", "PYTHONUNBUFFERED": "1"})
         if env is not None:
-            environ.update(_values.text_map(env, "env"))
+            for k, v in _values.text_map(env, "env").items():
+                environ[_values.plain_text(k, "a key of env")] = _values.plain_text(v, f"env[{k!r}]")
         if shutil.which(self._playbook) is None:
             raise AnsibleError(f"{self._playbook} not found")
         path = play if os.path.isabs(play) else os.path.join(self.project_dir, play)
@@ -115,14 +121,15 @@ class Ansible:
         log.info("ansible| %s %s", self._playbook, " ".join(args))
         tail: list[str] = []
         try:
-            done = run_command(
-                Deadline(),
-                [self._playbook, *args],
-                cwd=self.project_dir,
-                env=environ,
-                on_line=lambda text: _line(text, tail),
-                merge_stderr=True,
-            )
+            with ansible_env(environ) as run_env:
+                done = run_command(
+                    Deadline(),
+                    [self._playbook, *args],
+                    cwd=self.project_dir,
+                    env=run_env,
+                    on_line=lambda text: _line(text, tail),
+                    merge_stderr=True,
+                )
         except OSError as e:
             raise AnsibleError(f"running {self._playbook}: {e}") from e
         if done.rc != 0:

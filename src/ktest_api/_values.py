@@ -45,7 +45,7 @@ DNS_NAME = re.compile(
 # A DNS subdomain of Kubernetes (RFC 1123): the name of a Node. Labels of a-z, 0-9 and "-", with "." between them.
 DNS_SUBDOMAIN = re.compile(r"(?=.{1,253}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
 MAC = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")  # a MAC address of six bytes
-FEATURE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")  # an ethtool feature name: "tx-checksum-ip-generic"
+FEATURE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")  # an ethtool feature name: "tx-udp_tnl-segmentation"
 MODULE = re.compile(r"[A-Za-z0-9_-]{1,55}")  # a kernel module name: MODULE_NAME_LEN of the kernel is 56 with the NUL
 RUNTIME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")  # a container or sandbox ID of crictl, or its prefix
 
@@ -134,12 +134,14 @@ def label_map(value: object, what: str, removable: bool = False) -> dict[str, st
 
 
 def real_number(value: object, what: str) -> float:
-    """Returns the value as a float if it is an int or a float, and not NaN. A bool is not a number here. `what`
-    names the value in the message. Raises TypeError if the value is not a number, and InvalidValue for NaN."""
+    """Returns the value as a float if it is a finite int or float. A bool is not a number here. `what`
+    names the value in the message. Raises TypeError if the value is not a number, and InvalidValue for NaN or
+    infinity."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{what} must be a number, not {type(value).__name__}")
-    if math.isnan(value):
-        raise InvalidValue(f"{what} is NaN: give a number")
+    if not math.isfinite(value):
+        shown = "NaN" if math.isnan(value) else str(value)
+        raise InvalidValue(f"{what} is {shown}: give a finite number")
     return float(value)
 
 
@@ -306,10 +308,10 @@ def container(name: str) -> str:
 
 
 def object_name(name: str) -> str:
-    """Returns the name if it can be the name of a Kubernetes object: 1 to 253 characters, no "/" or "%", and
-    not "." or "..". The API checks the rules of each kind. Raises InvalidValue if not, and TypeError if the
-    name is not a str."""
-    no_surrogate(name, "a Kubernetes object name")
+    """Returns the name if it can be the name of a Kubernetes object: 1 to 253 characters, no NUL, "/" or "%",
+    and not "." or "..". The API checks the rules of each kind. Raises InvalidValue if not, and TypeError if
+    the name is not a str."""
+    plain_text(name, "a Kubernetes object name")
     if not 1 <= len(name) <= 253 or "/" in name or "%" in name or name in (".", ".."):
         raise InvalidValue(f"{name!r} is not a Kubernetes object name")
     return name
@@ -414,11 +416,11 @@ def device_address(address: str) -> str:
 
 
 def image_ref(value: str) -> str:
-    """Returns the value if it can be an image reference for crictl: a str with no NUL and no lone surrogate
-    that does not start with "-" (crictl takes it as an option). The runtime checks the rest of the form.
-    Raises TypeError if the value is not a str. Raises InvalidValue if not."""
-    if plain_text(value, "the image").startswith("-"):
-        raise InvalidValue(f"{value!r} is not an image reference: it starts with '-'")
+    """Returns the value if it can be an image reference for crictl: a non-empty str with no NUL and no lone
+    surrogate that does not start with "-" (crictl takes it as an option). The runtime checks the rest of the
+    form. Raises TypeError if the value is not a str. Raises InvalidValue if not."""
+    if not plain_text(value, "the image") or value.startswith("-"):
+        raise InvalidValue(f"{value!r} is not an image reference")
     return value
 
 

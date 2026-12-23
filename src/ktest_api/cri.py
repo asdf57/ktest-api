@@ -259,7 +259,7 @@ class Cri:
                 node gives no time and uptime.
             Unreachable: SSH does not reach the node.
             WaitTimeout: a command does not end in time."""
-        cid = _cid(container, "container")
+        cid = _cid(container, "container", (Container,))
         _values.boolean(raw, "raw")
         boot, out = self._crictl(["inspect", "-o", "json", cid], missing_ok=True)
         return parse_status(out, boot, raw) if out is not None else None
@@ -316,7 +316,7 @@ class Cri:
             CommandFailed: crictl fails for another cause.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        cid = _cid(container, "container")
+        cid = _cid(container, "container", (Container,))
         _values.optional_count(tail, "tail")
         _values.optional_count(max_bytes, "max_bytes")
         argv = ["crictl", "logs", "--timestamps"]
@@ -362,7 +362,7 @@ class Cri:
             CommandFailed: crictl fails for another cause.
             Unreachable: SSH does not reach the node.
             WaitTimeout: the command does not end in time."""
-        cid = _cid(container, "container")
+        cid = _cid(container, "container", (Container,))
         _values.optional_count(tail, "tail")
         _values.optional_count(max_bytes, "max_bytes")
         if since is not None:
@@ -420,8 +420,8 @@ class Cri:
     def stop(self, container: "Container | str", grace: Duration = 10, ignore_not_found: bool = False) -> None:
         """Stop a container. The runtime sends the stop signal. After the `grace` period, the runtime kills the
         container. The kubelet can start the container again. crictl runs under sudo.
-        grace: a duration of whole seconds ("30s", 30), 0 or more: crictl stop --timeout <seconds>. It is not
-        the time that ktest-api waits: the command has the fixed timeout of node.run().
+        grace: a duration of whole seconds ("30s", 30), 0 or more: crictl stop --timeout <seconds>. The command
+        timeout is at least grace + 30 s (at least 60 s, at most Limits.max_seconds).
 
         Raises:
             InvalidValue: the ID has a wrong form, or `grace` is not a duration of whole seconds. Nothing runs.
@@ -436,10 +436,10 @@ class Cri:
             WaitTimeout: the command does not end in time.
             Refused: Limits.read_only of the node is True (the first check). Nothing runs."""
         refuse_write(self.node.limits, self.node.name, "cri.stop()")
-        cid = _cid(container, "container")
+        cid = _cid(container, "container", (Container,))
         period = _grace(grace)
         _values.boolean(ignore_not_found, "ignore_not_found")
-        self._act(["stop", "--timeout", period, cid], ignore_not_found)
+        self._act(["stop", "--timeout", period, cid], ignore_not_found, timeout=max(60, int(period) + 30))
 
     def remove(self, container: "Container | str", grace: Duration = 10, ignore_not_found: bool = False) -> None:
         """Stop a container, then remove it. The method runs crictl stop, then crictl rm, under sudo. If the
@@ -457,10 +457,10 @@ class Cri:
             WaitTimeout: the command does not end in time.
             Refused: Limits.read_only of the node is True (the first check). Nothing runs."""
         refuse_write(self.node.limits, self.node.name, "cri.remove()")
-        cid = _cid(container, "container")
+        cid = _cid(container, "container", (Container,))
         period = _grace(grace)
         _values.boolean(ignore_not_found, "ignore_not_found")
-        if self._act(["stop", "--timeout", period, cid], ignore_not_found):
+        if self._act(["stop", "--timeout", period, cid], ignore_not_found, timeout=max(60, int(period) + 30)):
             self._act(["rm", cid], ignore_not_found)
 
     def stop_sandbox(self, sandbox: "Sandbox | str", ignore_not_found: bool = False) -> None:
@@ -479,7 +479,7 @@ class Cri:
             WaitTimeout: the command does not end in time.
             Refused: Limits.read_only of the node is True (the first check). Nothing runs."""
         refuse_write(self.node.limits, self.node.name, "cri.stop_sandbox()")
-        sid = _cid(sandbox, "sandbox")
+        sid = _cid(sandbox, "sandbox", (Sandbox,))
         _values.boolean(ignore_not_found, "ignore_not_found")
         self._act(["stopp", sid], ignore_not_found)
 
@@ -499,7 +499,7 @@ class Cri:
             WaitTimeout: a command does not end in time.
             Refused: Limits.read_only of the node is True (the first check). Nothing runs."""
         refuse_write(self.node.limits, self.node.name, "cri.remove_sandbox()")
-        sid = _cid(sandbox, "sandbox")
+        sid = _cid(sandbox, "sandbox", (Sandbox,))
         _values.boolean(ignore_not_found, "ignore_not_found")
         if self._act(["stopp", sid], ignore_not_found):
             self._act(["rmp", sid], ignore_not_found)
@@ -532,7 +532,7 @@ class Cri:
             WaitTimeout: the command does not end in time.
             Refused: Limits.read_only of the node is True (the first check). Nothing runs."""
         refuse_write(self.node.limits, self.node.name, "cri.exec()")
-        cid = _cid(container, "container")
+        cid = _cid(container, "container", (Container,))
         full = ["crictl", "exec", cid, *_values.texts(argv, "argv")]
         seconds(timeout)
         _values.boolean(check, "check")
@@ -593,13 +593,13 @@ class Cri:
             raise JSONError(f"{self.node.name}: the time and the uptime: {date!r} {proc!r}") from e
         return now - uptime, res.stdout
 
-    def _act(self, args: list[str], ignore_not_found: bool) -> bool:
+    def _act(self, args: list[str], ignore_not_found: bool, timeout: Duration = 60) -> bool:
         """Run the exact command crictl <args> under sudo, for an action on an ID.
 
         Returns True if the ID exists, False if it does not exist and ignore_not_found is True.
         Raises NotFound if the ID does not exist (not with ignore_not_found=True), CommandFailed for another
         failure of crictl, and Unreachable or WaitTimeout from node.run."""
-        res = self.node.run(["crictl", *args], check=False, sudo=True)
+        res = self.node.run(["crictl", *args], check=False, sudo=True, timeout=timeout)
         if res.ok:
             return True
         if _stderr.cri_not_found(res.rc, res.stderr):
@@ -637,7 +637,9 @@ def parse_version(out: str, raw: bool = False) -> RuntimeVersion:
 
     Raises:
         JSONError: the first line is not "crictl version <word>", or the output has no RuntimeName,
-            RuntimeVersion or RuntimeApiVersion."""
+            RuntimeVersion or RuntimeApiVersion.
+        TypeError: raw is not a bool."""
+    _values.boolean(raw, "raw")
     lines = out.splitlines()
     first = lines[0].split() if lines else []
     if len(first) != 3 or first[:2] != ["crictl", "version"]:
@@ -668,7 +670,9 @@ def parse_sandboxes(out: str, boot: float, raw: bool = False) -> list[Sandbox]:
 
     Raises:
         JSONError: the output has a wrong form: it is not a JSON object, or it has no list "items", or an
-            item has no id, a state that is not a sandbox state, or a field of a wrong type."""
+            item has no id, a state that is not a sandbox state, or a field of a wrong type.
+        TypeError: raw is not a bool."""
+    _values.boolean(raw, "raw")
     what = "crictl pods"
     found = []
     for item in _items(out, "items", what):
@@ -699,7 +703,9 @@ def parse_containers(out: str, boot: float, raw: bool = False) -> list[Container
 
     Raises:
         JSONError: the output has a wrong form: it is not a JSON object, or it has no list "containers",
-            or an item has no id, a state that is not a container state, or a field of a wrong type."""
+            or an item has no id, a state that is not a container state, or a field of a wrong type.
+        TypeError: raw is not a bool."""
+    _values.boolean(raw, "raw")
     what = "crictl ps"
     found = []
     for item in _items(out, "containers", what):
@@ -734,7 +740,9 @@ def parse_inspect(out: str, sandbox: bool, raw: bool = False) -> Inspect:
 
     Raises:
         JSONError: the output is not a JSON object, the status has no id or a state of a wrong form, or
-            info.pid is not a whole number."""
+            info.pid is not a whole number.
+        TypeError: raw is not a bool."""
+    _values.boolean(raw, "raw")
     what = "crictl inspectp" if sandbox else "crictl inspect"
     data = loads_dict(out, what)
     st = field_dict(data, what, "status")
@@ -762,7 +770,9 @@ def parse_status(out: str, boot: float, raw: bool = False) -> ContainerStatus:
 
     Raises:
         JSONError: the output is not a JSON object, or the status has no id, a state of a wrong form, or a
-            field of a wrong type (for example a time that is not a time)."""
+            field of a wrong type (for example a time that is not a time).
+        TypeError: raw is not a bool."""
+    _values.boolean(raw, "raw")
     what = "crictl inspect"
     data = loads_dict(out, what)
     st = field_dict(data, what, "status")
@@ -788,7 +798,9 @@ def parse_images(out: str, raw: bool = False) -> list[Image]:
 
     Raises:
         JSONError: the output has a wrong form: it is not a JSON object, or it has no list "images", or an
-            item has no id or a field of a wrong type."""
+            item has no id or a field of a wrong type.
+        TypeError: raw is not a bool."""
+    _values.boolean(raw, "raw")
     what = "crictl images"
     return [
         Image(
@@ -812,7 +824,9 @@ def parse_stats(out: str, raw: bool = False) -> list[ContainerStats]:
 
     Raises:
         JSONError: the output has a wrong form: it is not a JSON object, or it has no list "stats", or an
-            item has no attributes.id or a value that is not a whole number."""
+            item has no attributes.id or a value that is not a whole number.
+        TypeError: raw is not a bool."""
+    _values.boolean(raw, "raw")
     what = "crictl stats"
     return [
         ContainerStats(
@@ -865,14 +879,19 @@ def _optional_bool(item: dict[str, Any], what: str, key: str) -> bool | None:
     return value
 
 
-def _cid(item: "Container | Sandbox | str", what: str) -> str:
+def _cid(
+    item: "Container | Sandbox | str",
+    what: str,
+    allowed: tuple[type[Container] | type[Sandbox], ...] = (Container, Sandbox),
+) -> str:
     """Returns the ID of a container or a sandbox, or the str as it is. `what` names the value in the
     message. Raises InvalidValue if the ID has a wrong form, for example a leading "-" (crictl takes it as
-    an option). Raises TypeError if the value is not a Container, a Sandbox or a str."""
-    if isinstance(item, (Container, Sandbox)):
+    an option). Raises TypeError if the value is not in `allowed` or a str."""
+    if isinstance(item, allowed):
         return _values.runtime_id(item.id)
     if not isinstance(item, str):
-        raise TypeError(f"{what} must be a Container, a Sandbox or a str, not {type(item).__name__}")
+        names = ", ".join(f"a {cls.__name__}" for cls in allowed)
+        raise TypeError(f"{what} must be {names} or a str, not {type(item).__name__}")
     return _values.runtime_id(item)
 
 
@@ -942,7 +961,7 @@ def _epoch(value: Any, what: str) -> float | None:
 
     The lists give nanoseconds since 1970, as a string or a number. inspect gives RFC 3339 text. Returns None if the
     time is not set: missing, 0, 1970-01-01 or 0001-01-01. Raises JSONError if the time has a wrong form."""
-    if isinstance(value, str) and not value.isdigit():
+    if isinstance(value, str) and value and not value.isdigit():
         try:
             epoch = datetime.datetime.fromisoformat(value).timestamp()
         except ValueError as e:

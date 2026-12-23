@@ -455,7 +455,8 @@ class Device:
         argv = ["tee", "--", f"{self._path()}/sriov_numvfs"]
         res = self.node.run(argv, sudo=True, stdin=f"{count}\n", timeout=NUMVFS_SECONDS, check=False)
         if not res.ok:
-            raise_if_gone(self.node, self._path(), f"the device {self.address}")
+            if res.rc != 127:
+                raise_if_gone(self.node, self._path(), f"the device {self.address}")
             raise CommandFailed(self.node.name, shlex.join(argv), res)
 
     def _set_vf(self, ifname: str, index: int, settings: dict[str, str]) -> None:
@@ -492,7 +493,10 @@ class Device:
         listed = res.json().get("dev")
         if not isinstance(listed, dict):
             raise JSONError(f"{self.node.name}: devlink dev show: the output has no object dev: {res.stdout[:200]!r}")
-        return handle if handle in listed else None
+        if handle not in listed:
+            raise_if_gone(self.node, self._path(), f"the device {self.address}")
+            return None
+        return handle
 
     def devlink_info(self, raw: bool = False) -> DevlinkInfo | None:
         """The devlink information of the device (devlink -j dev info): the driver, the serial number, and the
@@ -523,7 +527,8 @@ class Device:
         if _stderr.says(res.rc, res.stderr, _stderr.NOT_SUPPORTED):
             return None
         if not res.ok:
-            raise_if_gone(self.node, self._path(), f"the device {self.address}")
+            if res.rc != 127:
+                raise_if_gone(self.node, self._path(), f"the device {self.address}")
             raise CommandFailed(self.node.name, shlex.join(argv), res)
         info = dig(res.json(), "info", handle)
         if not isinstance(info, dict):
@@ -659,7 +664,8 @@ class Mlx:
             unknown = _stderr.unknown_mlx_setting(res.rc, res.stdout + res.stderr)
             dropped = _unknown_names(wanted, unknown) if wanted and unknown else []
             if wanted is None or not dropped:
-                raise_if_gone(self.node, pci_path(address), f"the card {address}")
+                if res.rc != 127:
+                    raise_if_gone(self.node, pci_path(address), f"the card {address}")
                 raise CommandFailed(self.node.name, shlex.join(argv), res)
             wanted = [w for w in wanted if w not in dropped]
 
@@ -689,8 +695,8 @@ def pci_path(address: str) -> str:
 
 
 def raise_if_gone(node: "Node", path: str, what: str) -> None:
-    """Raise NotFound if the sysfs path of a device does not exist. It runs node.has_file(path) as the SSH
-    user.
+    """Raise NotFound if the sysfs path of a device does not exist. It runs `stat -L -- <path>` as the SSH
+    user without Limits.allowed_file_paths: a sysfs device check is not a caller file read.
 
     Returns:
         None: the path exists.
@@ -700,8 +706,13 @@ def raise_if_gone(node: "Node", path: str, what: str) -> None:
         CommandFailed: stat fails for another cause.
         Unreachable: SSH does not reach the node.
         WaitTimeout: the command does not end in time."""
-    if not node.has_file(path):
+    cmd = ["stat", "-L", "--", path]
+    res = node.run(cmd, check=False)
+    if res.ok:
+        return
+    if path_not_there(res.rc, res.stderr):
         raise NotFound(f"{node.name}: {what} does not exist any more: {path} is not there")
+    raise CommandFailed(node.name, shlex.join(cmd), res)
 
 
 def run_on_device(
@@ -714,14 +725,16 @@ def run_on_device(
 
     Raises:
         NotFound: the command fails and the sysfs path of the device does not exist.
-        CommandFailed: the command fails and the device exists, or `stat` fails.
+        CommandFailed: the command fails and the device exists, or it is not installed (exit code 127), or
+            `stat` fails.
         Unreachable: SSH does not reach the node.
         WaitTimeout: a command does not end in time.
         TypeError: sudo is not a bool. Nothing runs."""
     _values.boolean(sudo, "sudo")
     res = node.run(argv, sudo=sudo, timeout=timeout, check=False)
     if not res.ok:
-        raise_if_gone(node, path, what)
+        if res.rc != 127:
+            raise_if_gone(node, path, what)
         raise CommandFailed(node.name, shlex.join(argv), res)
     return res
 
@@ -756,6 +769,7 @@ def read_devices(node: "Node", paths: list[str], raw: bool = False) -> list[Devi
         JSONError: the output of find has a wrong form, or the numa_node of a device is not a number.
         Unreachable: SSH does not reach the node.
         WaitTimeout: a command does not end in time."""
+    _values.boolean(raw, "raw")
     if not paths:
         return []
     starts = [p + part for p in paths for part in DEVICE_PARTS]
@@ -777,7 +791,11 @@ def read_devices(node: "Node", paths: list[str], raw: bool = False) -> list[Devi
         return []
     argv = ["grep", "-s", "-H", "-e", "", "--", *[f"{p}/numa_node" for p in found]]
     numa = node.run(argv, check=False)
-    if numa.rc > 2:  # 1: no line; 2: a file is not there or cannot be read (the -s option hides the message)
+    if numa.rc not in (
+        0,
+        1,
+        2,
+    ):  # 1: no line; 2: a file is not there or cannot be read (the -s option hides the message)
         raise CommandFailed(node.name, f"grep -s -H -e '' -- <{len(found)} numa_node files>", numa)
     return parse_devices(node, found, links.stdout, numa.stdout, raw)
 
@@ -792,7 +810,9 @@ def parse_devices(node: "Node", paths: list[str], links: str, numa: str, raw: bo
         The devices, in the order of the paths. A path that is not in links adds no device.
 
     Raises:
-        JSONError: the numa_node of a device is not a number."""
+        JSONError: the numa_node of a device is not a number.
+        TypeError: raw is not a bool."""
+    _values.boolean(raw, "raw")
     targets = dict(line.split("\t", 1) for line in links.splitlines() if "\t" in line)
     values = numa.splitlines()
     found: dict[str, Device] = {}
@@ -837,7 +857,9 @@ def parse_mstconfig(text: str, raw: bool = False) -> dict[str, MlxParam]:
         The settings by name. A row with another count of columns (a note) is left out.
 
     Raises:
-        JSONError: the text has no line "Configurations:"."""
+        JSONError: the text has no line "Configurations:".
+        TypeError: raw is not a bool."""
+    _values.boolean(raw, "raw")
     if not any(line.startswith("Configurations:") for line in text.splitlines()):
         raise JSONError(f"mstconfig query: the output has no line Configurations: {text[:200]!r}")
     found: dict[str, MlxParam] = {}
@@ -878,14 +900,21 @@ def _vf(vf: dict[str, Any], addresses: dict[int, str], raw: bool = False) -> "Vf
     Raises JSONError if the item has no index, and ValueError or TypeError if the VLAN is not a number
     (Device.vfs turns them into JSONError)."""
     index = vf.get("vf")
-    if not isinstance(index, int):
+    if isinstance(index, bool) or not isinstance(index, int):
         raise JSONError(f"ip -j -d link: a VF with no index: {vf}")
     vlans = items(vf, "vlan_list")
+    raw_vlan = vlans[0].get("vlan") if vlans else vf.get("vlan")
+    if raw_vlan is None:
+        vlan = 0
+    elif isinstance(raw_vlan, bool) or not isinstance(raw_vlan, int):
+        raise JSONError(f"ip -j -d link: VF {index}: vlan is not a whole number: {raw_vlan!r}")
+    else:
+        vlan = raw_vlan
     return Vf(
         index=index,
         address=addresses.get(index, ""),
         mac=str(vf.get("address") or ""),
-        vlan=int(vlans[0].get("vlan") or 0) if vlans else int(vf.get("vlan") or 0),
+        vlan=vlan,
         spoof_check=vf.get("spoofchk") is True,
         trust=vf.get("trust") is True,
         link_state=str(vf.get("link_state") or ""),

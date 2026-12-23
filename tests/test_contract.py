@@ -16,7 +16,6 @@ import json
 import pathlib
 import re
 import shlex
-import subprocess
 import threading
 import types
 import typing
@@ -2188,10 +2187,10 @@ def test_garbage_gives_json_error(
     garbage_server.text = text
     env = Env(p, f"127.0.0.1:{garbage_server.server_address[1]}")
     texts, reason = REAL_EMPTY.get(name, ((), ""))
-    inventory_output = subprocess.CompletedProcess([], 0, text.encode(), b"")
+    inventory_output = Completed(0, text.encode(), b"", 0.0, False)
     with (
         mock.patch.object(kube.Client, "_send", kube_send(text)),
-        mock.patch("ktest_api._inventory.subprocess.run", return_value=inventory_output),
+        mock.patch("ktest_api._inventory.run_command", return_value=inventory_output),
     ):
         try:
             result = consume(case.call(env))

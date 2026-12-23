@@ -56,11 +56,15 @@ def parse_journal_boots(text: str, raw: bool = False) -> "list[JournalBoot]":
             raise JSONError(f"journalctl --list-boots: a line of a wrong form: {line!r}")
         first, last = " ".join(f[2:6]), " ".join(f[6:10])
         fmt = "%a %Y-%m-%d %H:%M:%S UTC"
-        if not f[0].lstrip("-").isdigit():
+        try:
+            idx = int(f[0]) if f[0].isascii() else None
+        except ValueError:
+            idx = None
+        if idx is None:
             raise JSONError(f"journalctl --list-boots: not an index: {line!r}")
         boots.append(
             JournalBoot(
-                int(f[0]),
+                idx,
                 f[1],
                 utc_seconds(first, fmt),
                 utc_seconds(last, fmt),
@@ -163,11 +167,16 @@ def check_time(value: object, what: str) -> None:
     the boot, a datetime or None. `what` names the value in the message. Returns nothing.
 
     Raises:
-        InvalidValue: a time string has a wrong form.
-        TypeError: the value is not a str, a number, a datetime or None."""
+        InvalidValue: a time string has a wrong form, or a number is NaN or infinity.
+        TypeError: the value is not a str, a number, a datetime or None (a bool is not a number here)."""
     if isinstance(value, str):
         _values.journal_time(value)
-    elif value is not None and not isinstance(value, (int, float, datetime.datetime)):
+    elif isinstance(value, bool):
+        raise TypeError(f"{what} must be a str, a number or a datetime, not bool")
+    elif isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            raise InvalidValue(f"{what} is {value}: give a finite number")
+    elif value is not None and not isinstance(value, datetime.datetime):
         raise TypeError(f"{what} must be a str, a number or a datetime, not {type(value).__name__}")
 
 
@@ -274,6 +283,8 @@ class NodeJournal:
         _values.boolean(sudo, "sudo")
         _values.boolean(raw, "raw")
         match, group = _values.optional_filter(match, "match"), _values.optional_filter(group, "group")
+        if match is not None:
+            _values.plain_text(match, "match")
         try:
             pattern = re.compile(match) if match else None
             grouping = re.compile(group) if group else None
@@ -285,9 +296,12 @@ class NodeJournal:
         if units is not None:
             units = [_values.unit_name(u) for u in _values.texts(units, "units")]
         if identifiers is not None:
-            identifiers = _values.texts(identifiers, "identifiers")
+            identifiers = [_values.plain_text(i, "an identifier") for i in _values.texts(identifiers, "identifiers")]
         if fields is not None:
-            fields = {_values.journal_field(k): v for k, v in _values.text_map(fields, "fields").items()}
+            fields = {
+                _values.journal_field(k): _values.plain_text(v, f"field {k}")
+                for k, v in _values.text_map(fields, "fields").items()
+            }
         if priority is not None:
             _values.priority(priority)
         check_time(since, "since")
@@ -299,6 +313,9 @@ class NodeJournal:
             base = self._boot_wall(boot, sudo)
             if base is None:
                 return None
+        # When until is widened for clock margin or sub-second rounding, cutting with -n on the node could
+        # return only post-until entries that Python then drops. Apply tail in Python in that case.
+        python_tail = tail is not None and isinstance(until, (int, float, datetime.datetime))
         cmd = journalctl_args(
             boot=boot,
             units=units,
@@ -311,11 +328,14 @@ class NodeJournal:
             fields=fields,
             boot_wall=base,
             raw=raw,
-            tail=tail,
+            tail=None if python_tail else tail,
         )
+        used_grep = match is not None
         res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
         if match and says(res.rc, res.stderr, NO_JOURNAL_PATTERN):  # a journalctl without PCRE2
-            # The same command without -g: Python applies the pattern.
+            # The same command without -g: Python applies the pattern and tail.
+            used_grep = False
+            python_tail = tail is not None
             cmd = journalctl_args(
                 boot=boot,
                 units=units,
@@ -327,13 +347,13 @@ class NodeJournal:
                 fields=fields,
                 boot_wall=base,
                 raw=raw,
-                tail=tail,
+                tail=None,
             )
             res = self._node.run(cmd, timeout=300, check=False, sudo=sudo)
         # journalctl --grep exits 1 with no output and no stderr if nothing matches (systemd 257): an empty
         # Journal. journalctl also fails with only the notes of JOURNAL_NOTES if nothing matches (an empty
         # Journal) or if the boot is not in the journal (None).
-        no_match = pattern is not None and res.rc == 1 and not res.stdout.strip() and not res.stderr.strip()
+        no_match = used_grep and res.rc == 1 and not res.stdout.strip() and not res.stderr.strip()
         if res.rc != 0 and not no_match and not only(res.rc, res.stderr, JOURNAL_NOTES):
             raise CommandFailed(self._node.name, " ".join(cmd), res)
         if boot is not None and says(res.rc, res.stderr, NO_JOURNAL_BOOT):
@@ -343,7 +363,7 @@ class NodeJournal:
         wall_lo = since.timestamp() if isinstance(since, datetime.datetime) else None
         wall_hi = until.timestamp() if isinstance(until, datetime.datetime) else None
         lines = res.stdout.splitlines()
-        out = Journal()
+        matched: builtins.list[JournalEntry] = []
         for line in lines:
             e = loads_dict(line, f"{self._node.name}: journalctl -o json")
             msg = "\n".join(field_values(e.get("MESSAGE")))
@@ -354,14 +374,7 @@ class NodeJournal:
                 continue
             if pattern and not pattern.search(msg):
                 continue
-            if grouping:
-                m = grouping.search(msg)
-                if m:
-                    key = m.group(0)
-                    if m.groups():
-                        key = m.group(1)
-                    out.groups[key] = out.groups.get(key, 0) + 1
-            out.entries.append(
+            matched.append(
                 JournalEntry(
                     t=round(t, 3),
                     unit=next(iter(field_values(e.get("_SYSTEMD_UNIT"))), ""),
@@ -371,6 +384,15 @@ class NodeJournal:
                     raw=raw_data(raw, e),
                 )
             )
+        if python_tail and tail is not None:
+            matched = matched[-tail:]
+        out = Journal(entries=matched)
+        if grouping:
+            for entry in matched:
+                m = grouping.search(entry.message)
+                if m:
+                    key = m.group(1) if m.groups() and m.group(1) is not None else m.group(0)
+                    out.groups[key] = out.groups.get(key, 0) + 1
         return out
 
     def boots(self, sudo: bool = True, raw: bool = False) -> "builtins.list[JournalBoot]":

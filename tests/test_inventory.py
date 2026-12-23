@@ -2,6 +2,7 @@ import os
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 from ktest_api._inventory import Discovered, NodeSpec, inventory_nodes, list_inventory, node, ssh_options
 from ktest_api._kube import Client
@@ -121,6 +122,20 @@ class AnsibleTest(unittest.TestCase):
 
     def test_a_null_group_has_no_vars(self) -> None:
         self.assertEqual(parse_group_vars({"empty": None, "g": {"vars": {"a": 1}}}), {"empty": {}, "g": {"a": 1}})
+
+    def test_list_inventory_works_when_home_is_read_only(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            home = pathlib.Path(d) / "ro-home"
+            home.mkdir(mode=0o555)
+            inv = pathlib.Path(d) / "hosts.yaml"
+            inv.write_text("all:\n  hosts:\n    w1:\n      ansible_host: 10.0.0.11\n")
+            env = {k: v for k, v in os.environ.items() if k != "ANSIBLE_LOCAL_TEMP"}
+            env["HOME"] = str(home)
+            try:
+                with mock.patch.dict(os.environ, env, clear=True):
+                    self.assertEqual([n.name for n in inventory_nodes(str(inv), "")], ["w1"])
+            finally:
+                home.chmod(0o755)
 
 
 if __name__ == "__main__":

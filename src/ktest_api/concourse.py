@@ -96,7 +96,8 @@ class Concourse:
         self.url = _values.text(url, "url").rstrip("/")
         self.username = _values.text(username, "username")
         self.password = _values.text(password, "password")
-        self.team = _values.text(team, "team")
+        _segment(team, "team")
+        self.team = team
         self.timeout = seconds(timeout)
         self._token = ""
 
@@ -162,7 +163,7 @@ class Concourse:
         events = self._events(pipeline, job, build, attempt)
         if events is None:
             return None
-        return "".join(_log_payloads(events, self.timeout))
+        return "".join(_log_payloads(events))
 
     def build_log_lines(
         self, pipeline: str, job: str, build: int, attempt: int = 0, max_bytes: int | None = None
@@ -251,7 +252,7 @@ class Concourse:
         answer is not JSON or has no token; Unreachable if Concourse does not answer; WaitTimeout if the
         answer does not come in `timeout`."""
         headers = {"Accept": accept, "Authorization": "Bearer " + self._login()}
-        with _http.errors(f"concourse {self.url}: GET {path}", self.timeout, ConcourseError):
+        with _http.errors(f"concourse {self.url}: GET {path}", ConcourseError):
             res = self._client.send(self._client.build_request("GET", self.url + path, headers=headers), stream=stream)
             if res.status_code == 404:
                 res.close()
@@ -268,16 +269,19 @@ class Concourse:
             return self._token
         form = {"grant_type": "password", "username": self.username, "password": self.password, "scope": _SCOPE}
         what = f"concourse {self.url}: login as {self.username}"
-        with _http.errors(what, self.timeout, ConcourseError):
+        with _http.errors(what, ConcourseError):
             res = self._client.post(self.url + "/sky/issuer/token", data=form, auth=_FLY_CLIENT)
             _http.check(res)
         answer = _json(res.text, what)
         # The API refuses the ID token (Concourse 7.11).
-        self._token = str(_field(answer, "access_token", str, what))
+        token = str(_field(answer, "access_token", str, what))
+        if not token:
+            raise JSONError(f"{what}: the answer has an empty access_token")
+        self._token = token
         return self._token
 
 
-def _log_payloads(events: httpx.Response, timeout: float) -> Generator[str, None, None]:
+def _log_payloads(events: httpx.Response) -> Generator[str, None, None]:
     """Yields the payloads of the log events of a server-sent event stream, up to the end event or the
     end of the stream. A payload is a part of the log: it can have many lines, or a part of one line.
     It closes the stream at the end, or when the caller stops the loop. Returns nothing at the end.
@@ -285,7 +289,7 @@ def _log_payloads(events: httpx.Response, timeout: float) -> Generator[str, None
     if a read runs out of time; Unreachable if the connection breaks; ConcourseError if the stream has a wrong
     form."""
     event = ""
-    with contextlib.closing(events), _http.errors("concourse: the log stream", timeout, ConcourseError):
+    with contextlib.closing(events), _http.errors("concourse: the log stream", ConcourseError):
         for line in events.iter_lines():
             if line.startswith("event:"):
                 event = line[6:].strip()
@@ -324,9 +328,11 @@ class LogLines:
 
     def __init__(self, events: httpx.Response, timeout: float, max_bytes: int | None = None) -> None:
         """Keep the open event stream. timeout: the seconds for one read. It reads nothing. Raises nothing."""
+        self.timeout = timeout
         self.max_bytes = max_bytes
         self.truncated = False
-        self._lines = self._read(events, timeout)
+        self._events = events
+        self._lines = self._read(events)
 
     def __iter__(self) -> Iterator[str]:
         """The lines, one at a time.
@@ -347,8 +353,9 @@ class LogLines:
         Raises:
             Nothing."""
         self._lines.close()
+        self._events.close()
 
-    def _read(self, events: httpx.Response, timeout: float) -> Generator[str, None, None]:
+    def _read(self, events: httpx.Response) -> Generator[str, None, None]:
         """Yields the lines of the event stream. With max_bytes, it stops after the line that goes over
         max_bytes, and sets truncated. It reads nothing after the limit: a build that still runs would
         block the read. It closes the stream at the end, or when the caller stops. Returns nothing at the
@@ -356,7 +363,7 @@ class LogLines:
 
         Raises what _log_payloads raises: JSONError, WaitTimeout, Unreachable or
         ConcourseError."""
-        payloads = _log_payloads(events, timeout)
+        payloads = _log_payloads(events)
         size = 0
         with contextlib.closing(payloads):
             rest = ""
@@ -370,6 +377,9 @@ class LogLines:
                         return
             if rest:
                 yield rest
+                size += len(rest.encode())
+                if self.max_bytes is not None and size > self.max_bytes:
+                    self.truncated = True
 
 
 __all__ = ["Build", "Concourse", "LogLines"]
@@ -401,6 +411,6 @@ def _field(answer: Any, key: str, kind: type, what: str) -> Any:
     """Returns the field `key` of a JSON answer. Raises JSONError if the answer is not an object, or the
     field is missing or of another type."""
     value = answer.get(key) if isinstance(answer, dict) else None
-    if not isinstance(value, kind):
+    if (kind is int and isinstance(value, bool)) or not isinstance(value, kind):
         raise JSONError(f"{what}: the answer has no {key}")
     return value

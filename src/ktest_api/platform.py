@@ -12,11 +12,12 @@ For only the cluster, use ktest_api.Kubernetes. For only the hosts, use ktest_ap
 A platform records nothing and undoes nothing by itself. With share_connections=SharedConnectionConfig(),
 close() stops the local SSH master processes. It changes nothing on the site."""
 
+import os
 from collections.abc import Sequence
 from types import TracebackType
 
 from . import _values
-from ._util import setting
+from ._util import abs_path, setting
 from .ansible import Ansible
 from .errors import InvalidValue, NotFound
 from .kubernetes import Kubernetes, Pod
@@ -80,15 +81,29 @@ class Platform:
                 does not end in 300 s.
             TypeError: share_connections is not a SharedConnectionConfig or None.
             Error: share_connections cannot make its local directory, or the system has no /proc."""
+        _values.optional_text(inventory, "inventory")
+        _values.optional_text(ssh_key, "ssh_key")
+        _values.optional_text(user, "user")
+        opts = _values.texts(ssh_options, "ssh_options")
+        _values.optional_filter(project_dir, "project_dir")
+        if share_connections is not None and not isinstance(share_connections, SharedConnectionConfig):
+            raise TypeError(
+                f"share_connections must be a SharedConnectionConfig or None, not {type(share_connections).__name__}"
+            )
+        if limits is not None:
+            _values.instance(limits, Limits, "limits")
         given = setting(inventory, "KTEST_INVENTORY")
         if given is None:
             raise InvalidValue("no inventory: pass inventory= or set KTEST_INVENTORY")
+        _values.plain_text(given, "inventory")
+        if not os.path.exists(abs_path(given)):
+            raise NotFound(f"no inventory at {given}")
         self.k8s = Kubernetes(kubeconfig, context=context, limits=limits)
         self.nodes = Nodes(
             given,
             ssh_key=ssh_key,
             user=user,
-            ssh_options=ssh_options,
+            ssh_options=opts,
             project_dir=project_dir,
             k8s_nodes=self.k8s.nodes(),
             share_connections=share_connections,

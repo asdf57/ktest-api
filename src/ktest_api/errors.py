@@ -56,9 +56,8 @@ class WaitTimeout(Error, TimeoutError):
     def __init__(self, what: str, result: "WaitResult") -> None:
         """The message has what the call waited for, the seconds, and the last state as JSON (at most 1000
         characters). Raises nothing."""
-        super().__init__(
-            f"{what} not reached after {result.elapsed:.0f}s; last state: {json.dumps(result.state)[:1000]}"
-        )
+        state = json.dumps(result.state, default=str)[:1000]
+        super().__init__(f"{what} not reached after {result.elapsed:.0f}s; last state: {state}")
         self.result = result
 
 

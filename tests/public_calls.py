@@ -380,8 +380,8 @@ def _stops(fake: StopFake) -> list[Any]:
         mock.patch("ktest_api._http.client", lambda *_a, **_k: httpx.Client(transport=transport)),
         mock.patch("ktest_api.ansible.run_command", process),
         mock.patch("ktest_api.ansible.shutil.which", return_value="/usr/bin/ansible-playbook"),
-        mock.patch("ktest_api.osb.subprocess.run", lambda *a, **_: fake.handle("process", argv=a)),
-        mock.patch("ktest_api._inventory.subprocess.run", lambda *a, **_: fake.handle("process", argv=a)),
+        mock.patch("ktest_api.osb.run_command", process),
+        mock.patch("ktest_api._inventory.run_command", process),
     ]
 
 

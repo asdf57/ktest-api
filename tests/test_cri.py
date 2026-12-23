@@ -4,8 +4,12 @@ import json
 import pathlib
 import unittest
 from collections.abc import Callable
+from unittest import mock
 
-from ktest_api import Error, JSONError, Pod
+from _fake import Fake, fake_platform
+
+from ktest_api import Error, JSONError, Pod, Result
+from ktest_api._inventory import Node as SiteNode
 from ktest_api.cri import (
     exec_status,
     merge_logs,
@@ -260,3 +264,30 @@ class TestWrongForm(unittest.TestCase):
         unset = parse_status('{"status": {"id": "a", "state": 0, "finishedAt": "0001-01-01T00:00:00Z"}}', 0.0)
         self.assertEqual((unset.state, unset.finished, unset.exit_code), ("created", None, 0))
         self.assertIsNone(parse_inspect('{"status": {"id": "a", "state": 2}, "info": {"pid": 0}}', False).pid)
+
+
+class TestStopTimeout(unittest.TestCase):
+    def test_stop_and_remove_give_node_run_enough_timeout_for_grace(self) -> None:
+        fake = Fake()
+        fake.answers["node_list"] = lambda **_: [SiteNode("w1", "10.0.0.1", in_cluster=True)]
+        node = fake_platform(fake).node("w1")
+        assert node is not None
+        seen: list[tuple[list[str], object]] = []
+
+        def fake_run(cmd: list[str], *, timeout: object = 60, **_: object) -> Result:
+            seen.append((cmd, timeout))
+            return Result(0, "", "", 0.0)
+
+        with mock.patch.object(node, "run", side_effect=fake_run):
+            node.cri.stop("abc", grace=10)
+            node.cri.stop("abc", grace=90)
+            node.cri.remove("abc", grace="2m")
+        self.assertEqual(
+            seen,
+            [
+                (["crictl", "stop", "--timeout", "10", "abc"], 60),
+                (["crictl", "stop", "--timeout", "90", "abc"], 120),
+                (["crictl", "stop", "--timeout", "120", "abc"], 150),
+                (["crictl", "rm", "abc"], 60),
+            ],
+        )

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from . import _values
 from ._inventory import Node
 from ._proc import Deadline, run_command
-from .errors import CommandFailed, JSONError, Unreachable, WaitTimeout
+from .errors import CommandFailed, InvalidValue, JSONError, Unreachable, WaitTimeout
 from .limits import at_most
 from .result import Result as CommandResult
 from .result import WaitResult
@@ -157,16 +157,30 @@ class Client:
                 the same.
             WaitTimeout: the deadline ends before the command, and the client kills the command. Also: the
                 node ended the command (the exit code is 124, 137 or 255 after the full time)."""
-        for part in [cmd] if isinstance(cmd, str) else cmd:
+        if isinstance(cmd, str):
+            parts = [cmd]
+        elif isinstance(cmd, list):
+            if not cmd:
+                raise InvalidValue(f"{n.name}: the command list is empty")
+            parts = cmd
+        else:
+            raise TypeError(f"{n.name}: the command must be a str or a list of str, not {type(cmd).__name__}")
+        for part in parts:
             _values.plain_text(part, f"{n.name}: the command")
-        end = node_end(deadline, self.max_seconds, end_on_node)
-        if end is not None:
-            deadline = Deadline(end + NODE_GRACE)
+        if isinstance(stdin, str):
+            _values.no_surrogate(stdin, f"{n.name}: stdin")
+        elif not isinstance(stdin, bytes):
+            raise TypeError(f"{n.name}: stdin must be a str or bytes, not {type(stdin).__name__}")
         exact = isinstance(cmd, list)
         remote = shlex.join(cmd) if isinstance(cmd, list) else "sh -c " + quote(cmd)
         if sudo and n.user != "root":
             remote = ("sudo -n -- " if exact else "sudo -n ") + remote
+        if deadline.expired():
+            state = "not sent: the time ran out before the command"
+            raise WaitTimeout(f"{n.name}: the end of `{remote[:200]}`", WaitResult(False, 0.0, state))
+        end = node_end(deadline, self.max_seconds, end_on_node)
         if end is not None:
+            deadline = Deadline(end + NODE_GRACE)
             remote = f"timeout -k 2 {end:.3f} " + remote
         remote = PATH_PREFIX + remote
         self._ensure_master(deadline, n)
@@ -343,9 +357,27 @@ def ssh_processes_with(text: str) -> list[int]:
                 argv = f.read().decode(errors="replace").split("\0")
         except OSError:
             continue
-        if os.path.basename(argv[0]) == "ssh" and any(text in arg for arg in argv):
+        if _is_ssh_match(argv, text):
             found.append(int(name))
     return found
+
+
+def _is_ssh_match(argv: list[str], text: str) -> bool:
+    """Tell if argv is an ssh process matching `text`: either an ssh command with `text` in its arguments,
+    or an OpenSSH mux master whose process title is `ssh: <dir>/... [mux]` after setproctitle.
+
+    Returns:
+        True if the process matches, else False.
+
+    Raises:
+        Nothing."""
+    if not argv:
+        return False
+    if os.path.basename(argv[0]) == "ssh" and any(text in arg for arg in argv):
+        return True
+    if text.startswith("ControlPath="):
+        return argv[0].startswith("ssh: ") and text.removeprefix("ControlPath=") in argv[0]
+    return False
 
 
 def signal_process(pid: int, sig: signal.Signals) -> None:

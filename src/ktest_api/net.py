@@ -13,6 +13,7 @@ in a pod whose image has no shell.
 """
 
 import collections
+import ipaddress
 import json
 import logging
 import math
@@ -29,7 +30,7 @@ import yaml
 
 from . import _stderr, _values
 from ._json import dig, field_dict, field_int, field_list, items, json_object, plain
-from ._util import raw_data
+from ._util import raw_data, seconds
 from .device import Device, colon_pairs, device_at, raise_if_gone
 from .errors import CommandFailed, Error, InvalidValue, JSONError, NotFound
 from .limits import refuse_write
@@ -242,7 +243,9 @@ class Interface:
             TypeError: raw is not a bool. Nothing runs."""
         _values.boolean(raw, "raw")
         cmd, res = self._ethtool_run()
-        if _stderr.says(res.rc, res.stdout + res.stderr, _stderr.NO_LINK_DATA):
+        if _stderr.says(res.rc, res.stdout + res.stderr, _stderr.NO_LINK_DATA) or _stderr.says(
+            res.rc, res.stderr, _stderr.NOT_SUPPORTED
+        ):
             return None
         if not res.ok:
             raise CommandFailed(self.netns.node.name, cmd, res)
@@ -255,7 +258,7 @@ class Interface:
         return LinkInfo(
             speed_mbps=int(speed.group(1)) if speed else None,
             duplex=duplex if duplex in ("full", "half") else None,
-            autoneg=None if autoneg is None else autoneg == "on",
+            autoneg=autoneg == "on" if autoneg in ("on", "off") else None,
             up=fields.get("Link detected") == "yes",
             raw=raw_data(raw, fields),
         )
@@ -435,12 +438,19 @@ class Interface:
         cmd, driver = self._ethtool_run("-S")
         if not driver.ok and not _stderr.says(driver.rc, driver.stderr, _stderr.NO_DRIVER_STATS):
             raise CommandFailed(self.netns.node.name, cmd, driver)
+        driver_stats: dict[str, int] | None = None
+        if driver.ok:
+            driver_stats = {}
+            for k, v in colon_pairs(driver.stdout).items():
+                parsed = _parse_int(v)
+                if parsed is not None:
+                    driver_stats[k] = parsed
+            if not driver_stats and driver.stdout.strip():
+                raise JSONError(f"{self.netns.label}: {cmd}: the output has no counter: {driver.stdout[:200]!r}")
         return InterfaceStats(
             name=self.name,
             kernel=_kernel_counters(link, f"{self.netns.label}: ip -s link {self.name}"),
-            driver={k: int(v) for k, v in colon_pairs(driver.stdout).items() if v.lstrip("-").isdigit()}
-            if driver.ok
-            else None,
+            driver=driver_stats,
             raw=raw_data(raw, {"ip": link, "ethtool": driver.stdout}),
         )
 
@@ -910,8 +920,10 @@ class NetNS:
 
     def __init__(self, node: "Node", pod: "Pod | None" = None, pid: int | None = None) -> None:
         """The host namespace of node, the namespace of pod on node, or the namespace of the process pid on node.
-        Give pod, pid or neither. Nothing runs. Raises InvalidValue if pid is not 1 to PID_MAX, and TypeError if
-        pid is not an int or None."""
+        Give pod, pid or neither. Nothing runs. Raises InvalidValue if both pod and pid are given, or if pid is
+        not 1 to PID_MAX, and TypeError if pid is not an int or None."""
+        if pod is not None and pid is not None:
+            raise InvalidValue("give pod or pid for NetNS, not both")
         if pid is not None:
             _values.number_in(pid, "pid", 1, PID_MAX)
         self.node = node  # the node that the namespace is on
@@ -959,6 +971,9 @@ class NetNS:
         _values.boolean(sudo, "sudo")
         _values.boolean(check, "check")
         argv = _values.texts(argv, "argv")  # a str would run in a shell on the host: argv is exact arguments
+        for part in argv:
+            _values.plain_text(part, f"{self.label}: argv")
+        seconds(timeout)
         if _is_host(self):
             return self.node.run(argv, sudo=sudo, timeout=timeout, stdin=stdin, check=check)
         pid = _netns_pid(self)
@@ -1147,6 +1162,10 @@ class NetNS:
             server = server or _pod_dns_server(sandbox, self.label)
             cmd = _nsenter_argv(sandbox.pid or 0, [*argv, f"@{server}", name])
             res = self.node.run(cmd, sudo=True, timeout=30, check=False)
+            if _stderr.says(res.rc, res.stderr, _stderr.NO_NETNS_PROCESS):
+                raise NotFound(
+                    f"{self.label}: the process {sandbox.pid} of the namespace does not exist: {res.stderr.strip()}"
+                )
         if res.rc == 127:
             why = f"dig is not installed on {self.node.name}: install bind9-dnsutils ({_why(res)})"
             raise CommandFailed(self.label, shlex.join(cmd), replace(res, stderr=why))
@@ -1606,18 +1625,20 @@ def _cidrs(link: dict[str, Any]) -> list[str]:
     """Returns the addresses of an object of ip -j addr with their prefix lengths, for example "10.0.0.5/24".
     ip shows each address in its normal form. An address with no prefix length is left out. Raises nothing."""
     return [
-        f"{a.get('local')}/{a.get('prefixlen')}"
+        f"{a.get('local')}/{prefix}"
         for a in items(link, "addr_info")
-        if a.get("local") and isinstance(a.get("prefixlen"), int)
+        if a.get("local") and (prefix := _whole_int(a.get("prefixlen"))) is not None
     ]
 
 
 def _is_route(route: "Route", destination: str, via: str | None, dev: str | None) -> bool:
     """Tell if the route is the route of add_route(destination, via, dev): unicast, no metric, the gateway via
     ("" for None) and the interface dev (each interface for None). destination is in the normal form of
-    _values.ipv4_destination: ip shows a /32 prefix with no length. Returns True or False. Raises nothing."""
+    _values.ipv4_destination: ip shows a /32 prefix with no length, and 0.0.0.0/0 as "default". Returns True
+    or False. Raises nothing."""
+    matches = (destination, destination.removesuffix("/32")) + (("default",) if destination == "0.0.0.0/0" else ())
     return (
-        route.destination in (destination, destination.removesuffix("/32"))
+        route.destination in matches
         and route.type == ""
         and not route.metric
         and route.gateway == (via or "")
@@ -1845,7 +1866,8 @@ class Probe:
         if self._via:
             argv += ["-I", self._via]
         if size:
-            argv += ["-M", "do", "-s", str(size - 28)]  # 20 bytes IP header + 8 bytes ICMP header
+            header = 48 if ipaddress.ip_address(self.target.address).version == 6 else 28
+            argv += ["-M", "do", "-s", str(size - header)]  # 40+8 bytes IPv6/ICMPv6, or 20+8 bytes IPv4/ICMP
         argv.append(self.target.address)
         res = self.source.run(argv, timeout=self._count + REPLY_WAIT + 30, check=False, sudo=True)
         if res.rc == 127:
@@ -1903,15 +1925,27 @@ class Probe:
             watcher = threading.Thread(target=_watch, args=(result, failures), daemon=True)
             watcher.start()
             time.sleep(1)  # let tcpdump start before the first packet
-        self._ping(result, None)
-        if watcher is not None:
-            watcher.join(timeout=REPLY_WAIT + 10)
+        try:
+            self._ping(result, None)
+        except Exception:
+            _join(watcher)
+            raise
+        _join(watcher)
         if failures:
             failure = failures[0]
             if isinstance(failure, Error):
                 raise failure
             raise Error(f"{self.describe()}: tcpdump on the target fails: {failure!r}") from failure
         return result
+
+
+def _join(thread: threading.Thread | None) -> None:
+    """Wait for `thread` in short steps so KeyboardInterrupt reaches the main thread. Returns nothing.
+    Raises nothing."""
+    if thread is None:
+        return
+    while thread.is_alive():
+        thread.join(0.05)
 
 
 def _watch(result: "ProbeResult", failures: list[Exception]) -> None:
@@ -2168,6 +2202,26 @@ def _matches(actual: Any, wanted: Any) -> bool:
     return bool(actual == plain(wanted))
 
 
+def _whole_int(value: Any) -> int | None:
+    """Returns value if it is an int and not a bool, else None. Raises nothing."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _parse_int(text: str) -> int | None:
+    """Returns text as an int if it is an ASCII integer, else None. Raises nothing."""
+    if not text.isascii():
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def _str_list(value: Any) -> list[str]:
+    """Returns [str(x) for x in value] if value is a list, else []. Raises nothing."""
+    return [str(x) for x in value] if isinstance(value, list) else []
+
+
 def _interface(link: dict[str, Any], netns: NetNS, raw: bool = False) -> "Interface":
     """Returns the Interface of one object of ip -j -d addr (.raw: the object with raw=True). Raises
     JSONError if the object has no name or no mtu, or the mtu is not a whole number."""
@@ -2179,9 +2233,9 @@ def _interface(link: dict[str, Any], netns: NetNS, raw: bool = False) -> "Interf
     return Interface(
         name=str(name),
         kind=kind,
-        vlan_id=vlan_id if isinstance(vlan_id, int) else None,
+        vlan_id=_whole_int(vlan_id),
         mtu=_required_int(link, "mtu", f"{netns.label}: ip -j -d addr {name}"),
-        up="UP" in (link.get("flags") or []),
+        up="UP" in _str_list(link.get("flags")),
         addresses=[
             str(a.get("local")) for a in items(link, "addr_info") if a.get("scope") != "host" and a.get("local")
         ],
@@ -2216,8 +2270,8 @@ def _vxlan(data: Any) -> Vxlan:
     vni = data.get("id")
     port = data.get("port")
     return Vxlan(
-        id=vni if isinstance(vni, int) else None,
-        port=port if isinstance(port, int) else None,
+        id=_whole_int(vni),
+        port=_whole_int(port),
         local=str(data.get("local") or ""),
         remote=str(data.get("remote") or data.get("group") or ""),
         device=str(data.get("link") or ""),
@@ -2281,7 +2335,7 @@ def parse_filter(obj: dict[str, Any], direction: str, raw: bool = False) -> "TcF
         protocol=str(obj.get("protocol") or ""),
         pref=field_int(obj.get("pref"), what, "pref"),
         chain=field_int(obj.get("chain"), what, "chain"),
-        handle=handle if isinstance(handle, int) else None,
+        handle=_whole_int(handle),
         in_hw=_offloaded(options),
         options=options,
         actions=[
@@ -2379,9 +2433,8 @@ class TcState:
 
         Raises:
             InvalidValue: direction is not "ingress" or "egress", or kind is "".
-            TypeError: kind is not a str or None, or match is not a mapping or None."""
-        if direction not in TC_DIRECTIONS:
-            raise InvalidValue(f"tc direction {direction!r}: give ingress or egress")
+            TypeError: direction is not a str, kind is not a str or None, or match is not a mapping or None."""
+        _values.one_of(direction, TC_DIRECTIONS, "tc direction")
         _values.optional_filter(kind, "kind")
         if match is not None:
             _values.mapping(match, "match")
@@ -2521,7 +2574,8 @@ def _dig_answer(name: str, type_: str, server: str, doc: dict[str, Any], label: 
     if not isinstance(reply, dict) or not isinstance(data, dict) or not isinstance(data.get("status"), str):
         raise JSONError(f"{label}: dig: the output has no reply: {str(doc)[:200]}")
     answers = []
-    for record in data.get("ANSWER_SECTION") or []:
+    section = data.get("ANSWER_SECTION")
+    for record in section if isinstance(section, list) else []:
         fields = str(record).split()  # "<name> <ttl> IN <type> <data>"
         if len(fields) > 4 and fields[3] == type_:
             answers.append(" ".join(fields[4:]))
@@ -2576,9 +2630,9 @@ def _route(label: str, obj: dict[str, Any], raw: bool = False) -> Route:
         protocol=str(obj.get("protocol") or ""),
         scope=str(obj.get("scope") or ""),
         source=str(obj.get("prefsrc") or ""),
-        metric=metric if isinstance(metric, int) else None,
+        metric=_whole_int(metric),
         type=str(obj.get("type") or ""),
-        flags=[str(f) for f in obj.get("flags") or []],
+        flags=_str_list(obj.get("flags")),
         nexthops=[_next_hop(h) for h in hops if isinstance(h, dict)] if isinstance(hops, list) else [],
         raw=raw_data(raw, obj),
     )
@@ -2587,13 +2641,11 @@ def _route(label: str, obj: dict[str, Any], raw: bool = False) -> Route:
 def _next_hop(obj: dict[str, Any]) -> NextHop:
     """Returns the NextHop of one object of "nexthops" in ip -j route. A field that is missing has its empty
     value. Raises nothing."""
-    weight = obj.get("weight")
-    flags = obj.get("flags")
     return NextHop(
         gateway=str(obj.get("gateway") or ""),
         device=str(obj.get("dev") or ""),
-        weight=weight if isinstance(weight, int) else None,
-        flags=[str(f) for f in flags] if isinstance(flags, list) else [],
+        weight=_whole_int(obj.get("weight")),
+        flags=_str_list(obj.get("flags")),
     )
 
 
@@ -2601,15 +2653,15 @@ def _prefix(obj: dict[str, Any], key: str) -> str:
     """Returns the address of a rule with its prefix length, if ip shows one ("10.0.0.0/8"), or "". Raises
     nothing."""
     address = str(obj.get(key) or "")
-    length = obj.get(f"{key}len")
-    return f"{address}/{length}" if address and isinstance(length, int) else address
+    length = _whole_int(obj.get(f"{key}len"))
+    return f"{address}/{length}" if address and length is not None else address
 
 
 def _route_rule(label: str, obj: dict[str, Any], raw: bool = False) -> RouteRule:
     """Returns the RouteRule of one object of ip -j rule (.raw: the object with raw=True). Raises JSONError
     if the rule has no priority."""
-    priority = obj.get("priority")
-    if not isinstance(priority, int):
+    priority = _whole_int(obj.get("priority"))
+    if priority is None:
         raise JSONError(f"{label}: ip -j rule: a rule with no priority: {obj}")
     fwmark = str(obj.get("fwmark") or "")
     if fwmark and obj.get("fwmask"):
@@ -2636,10 +2688,10 @@ def _fdb_entry(label: str, device: str, obj: dict[str, Any], raw: bool = False) 
         mac=_required_text(obj, "mac", f"{label}: bridge -j fdb show dev {device}"),
         device=str(obj.get("ifname") or device),
         destination=str(obj.get("dst") or ""),
-        vlan=vlan if isinstance(vlan, int) else None,
+        vlan=_whole_int(vlan),
         master=str(obj.get("master") or ""),
         state=str(obj.get("state") or ""),
-        flags=[str(f) for f in obj.get("flags") or []],
+        flags=_str_list(obj.get("flags")),
         raw=raw_data(raw, obj),
     )
 
@@ -2651,7 +2703,7 @@ def _neighbor(label: str, obj: dict[str, Any], raw: bool = False) -> Neighbor:
         address=_required_text(obj, "dst", f"{label}: ip -j neigh"),
         device=str(obj.get("dev") or ""),
         mac=str(obj.get("lladdr") or ""),
-        states=[str(x) for x in obj.get("state") or []],
+        states=_str_list(obj.get("state")),
         router="router" in obj,
         raw=raw_data(raw, obj),
     )

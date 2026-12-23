@@ -1,6 +1,7 @@
 """The Kubernetes client below the fakes: its errors keep the code and the reason of the API, and a
 delete that waits too long raises WaitTimeout."""
 
+import time
 from typing import Any
 from unittest import mock
 
@@ -114,6 +115,27 @@ def test_health_takes_each_2xx_code_as_healthy() -> None:
     for code in (301, 403, 503):
         with mock.patch.object(Client, "_send", return_value=(code, b"")), pytest.raises(StatusError):
             c.health(Deadline(), "readyz")
+
+
+def test_delete_wait_caps_get_and_sleep_to_wait() -> None:
+    c = client()
+    seen: list[float | None] = []
+
+    def fake_get(deadline: Deadline, _ref: Ref) -> dict[str, Any]:
+        seen.append(deadline.remaining())
+        return {"metadata": {"name": "a"}}
+
+    start = time.monotonic()
+    with (
+        mock.patch.object(Client, "_mapping", return_value=PODS),
+        mock.patch.object(Client, "request", return_value={}),
+        mock.patch.object(Client, "get", side_effect=fake_get),
+        pytest.raises(WaitTimeout),
+    ):
+        c.delete(Deadline(), REF, wait=0.05)
+    assert time.monotonic() - start < 0.5
+    assert seen
+    assert all(rem is not None and rem <= 0.05 for rem in seen)
 
 
 @pytest.mark.parametrize(

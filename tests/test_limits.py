@@ -253,6 +253,16 @@ class KubernetesLimitsTest(unittest.TestCase):
         self.assertEqual(self.cluster.api_calls(), [])
         self.assertEqual(k8s.pods("n"), [])
 
+    def test_apply_refuses_a_disallowed_kind_before_sending_any_object(self) -> None:
+        k8s = self.k8s(Limits(kinds=frozenset({"ConfigMap"})))
+        manifest = [
+            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "a", "namespace": "n"}},
+            {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "b", "namespace": "n"}},
+        ]
+        with self.assertRaisesRegex(Refused, "kind Secret"):
+            k8s.apply(manifest)
+        self.assertEqual(self.cluster.api_calls(), [])
+
     def test_a_pod_log_is_of_the_kind_pod(self) -> None:
         with self.assertRaises(Refused):
             self.k8s(Limits(kinds=frozenset({"Node"}))).logs("n", "x")
@@ -418,7 +428,7 @@ class FileLimitsTest(unittest.TestCase):
     def test_the_node_ends_the_read_at_max_seconds(self) -> None:
         limits = Limits(allowed_file_paths=(f"{self.dir}/fifo",), max_seconds=1)
         started = time.monotonic()
-        with self.assertRaisesRegex(WaitTimeout, "timeout -k 2 1.000 cat --"):
+        with self.assertRaisesRegex(WaitTimeout, r"timeout -k 2 (?:0\.\d{3}|1\.000) cat --"):
             self.node(limits).file(f"{self.dir}/fifo", timeout=60)
         self.assertLess(time.monotonic() - started, 5)  # the node ends it, not the local deadline (1 s + 5 s)
 

@@ -1,6 +1,7 @@
 """The change of httpx errors to the errors of ktest-api (ktest_api._http), against httpx.MockTransport."""
 
 import functools
+import time
 import unittest
 from collections.abc import Callable
 
@@ -11,7 +12,7 @@ from ktest_api import DebError, Unreachable, WaitTimeout, _http
 
 def get(answer: Callable[[httpx.Request], httpx.Response]) -> None:
     """GET a URL of a fake server that gives the answer, in the errors() block of a client."""
-    with _http.errors("GET http://repo.test/x", 5, DebError):
+    with _http.errors("GET http://repo.test/x", DebError):
         with httpx.Client(transport=httpx.MockTransport(answer)) as client:
             _http.check(client.get("http://repo.test/x"))
 
@@ -39,6 +40,16 @@ class ErrorsTest(unittest.TestCase):
     def test_no_answer_in_time_is_wait_timeout(self) -> None:
         with self.assertRaisesRegex(WaitTimeout, "GET http://repo.test/x: an answer not reached"):
             get(raises(httpx.ReadTimeout("timed out")))
+
+    def test_wait_timeout_records_actual_elapsed_time(self) -> None:
+        def slow_timeout(_request: httpx.Request) -> httpx.Response:
+            time.sleep(0.05)
+            raise httpx.ReadTimeout("timed out")
+
+        with self.assertRaises(WaitTimeout) as caught:
+            get(slow_timeout)
+        self.assertGreaterEqual(caught.exception.result.elapsed, 0.03)
+        self.assertLess(caught.exception.result.elapsed, 1.0)
 
     def test_no_connection_is_unreachable(self) -> None:
         for e in (httpx.ConnectError("refused"), httpx.RemoteProtocolError(""), httpx.ReadError("reset")):

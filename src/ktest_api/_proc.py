@@ -101,9 +101,13 @@ def _feed(pipe: Any, data: bytes) -> None:
     Raises nothing."""
     try:
         pipe.write(data)
-        pipe.close()
     except (BrokenPipeError, OSError):
         pass
+    finally:
+        try:
+            pipe.close()
+        except OSError:
+            pass
 
 
 def run_command(
@@ -121,10 +125,13 @@ def run_command(
 
     The readers wait at most OUTPUT_GRACE seconds for the end of the output after the command ends.
 
-    Returns the Completed result. A command that the deadline killed has killed=True. A command that a
-    signal stopped has a negative rc. Raises OSError if the program cannot start (for example, it does
-    not exist): each caller turns it into its own error. An exception during the wait (for example
-    KeyboardInterrupt) kills the command and goes to the caller."""
+    Returns the Completed result. An already-expired deadline starts no process and returns killed=True
+    with duration 0.0. A command that the deadline killed has killed=True. A command that a signal stopped
+    has a negative rc. Raises OSError if the program cannot start (for example, it does not exist): each
+    caller turns it into its own error. An exception during the wait (for example KeyboardInterrupt) kills
+    the command and goes to the caller."""
+    if deadline.expired():
+        return Completed(-1, b"", b"", 0.0, True)
     start = time.monotonic()
     proc = subprocess.Popen(
         args,
@@ -161,6 +168,12 @@ def run_command(
     except BaseException:
         # An exception (for example KeyboardInterrupt) stops the wait. The command must also stop.
         _kill(proc)
+        stop.set()
+        for th in threads:
+            th.join(0.5)
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
         raise
     until = time.monotonic() + OUTPUT_GRACE
     for th in threads:

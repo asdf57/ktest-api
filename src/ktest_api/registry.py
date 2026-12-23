@@ -191,7 +191,7 @@ class Image:
             raise
         with (
             contextlib.closing(res),
-            _http.errors(f"{self.name}: the manifest {reference}", self.timeout, self._refused),
+            _http.errors(f"{self.name}: the manifest {reference}", self._refused),
         ):
             body = res.read()
         digest = "sha256:" + hashlib.sha256(body).hexdigest()
@@ -253,7 +253,7 @@ class Image:
             )
         what = f"{self.name}: the layer {_digest(self.name, layer)}"
         res = self._open(f"{self._base}/blobs/{_digest(self.name, layer)}")
-        with contextlib.closing(res), _http.errors(what, self.timeout, self._refused):
+        with contextlib.closing(res), _http.errors(what, self._refused):
             stream = _Hashed(res.iter_bytes())
             try:
                 found, target, stop = _scan(tarfile.open(fileobj=stream, mode="r|*"), path)
@@ -285,7 +285,7 @@ class Image:
 
         Raises RegistryError if the registry refuses the URL (.code, also 404) or the token; Unreachable
         or WaitTimeout (from _http.errors) if the registry does not answer."""
-        with _http.errors(f"{self.name}: GET {url}", self.timeout, self._refused):
+        with _http.errors(f"{self.name}: GET {url}", self._refused):
             res = self._send(url, accept)
             challenge = res.headers.get("WWW-Authenticate", "")
             if res.status_code == 401 and challenge.lower().startswith("bearer "):
@@ -314,7 +314,7 @@ class Image:
                 f"{self.name}: the registry asks for a token, but gives no realm: {challenge}", self.name, 401
             )
         params.setdefault("scope", f"repository:{self.ref.repository}:pull")
-        with _http.errors(f"{self.name}: no anonymous token from {realm}", self.timeout, self._refused):
+        with _http.errors(f"{self.name}: no anonymous token from {realm}", self._refused):
             res = self._client.get(realm, params=params)
             _http.check(res)
         try:
@@ -344,7 +344,8 @@ def _scan(tar: tarfile.TarFile, path: str) -> tuple[tuple[bytes, int] | None, st
                 stop = True
             elif member.issym() and _covers(name, path):
                 link = posixpath.join(posixpath.dirname(name), member.linkname)
-                target = posixpath.normpath("/" + link).lstrip("/") + path[len(name) :]
+                resolved = posixpath.normpath("/" + link.lstrip("/")).rstrip("/")
+                target = (resolved + path[len(name) :]).lstrip("/")
             elif name == path and member.islnk():
                 target = posixpath.normpath("/" + member.linkname).lstrip("/")
             elif name == path and member.isfile():

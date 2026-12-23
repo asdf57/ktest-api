@@ -1,12 +1,16 @@
 """The nodes of an Ansible inventory, and their match with the nodes of a Kubernetes cluster."""
 
+import contextlib
 import json
 import os
-import subprocess
+import shlex
 import sys
+import tempfile
+from collections.abc import Generator
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._proc import Deadline, run_command
 from ._util import output_state
 from .errors import AnsibleError, JSONError, WaitTimeout
 from .result import WaitResult
@@ -115,6 +119,20 @@ def ansible_command(name: str) -> str:
     return local if os.access(local, os.X_OK) else name
 
 
+@contextlib.contextmanager
+def ansible_env(base: dict[str, str] | None = None) -> Generator[dict[str, str]]:
+    """Return an environment for an Ansible command, with a temporary ANSIBLE_LOCAL_TEMP if it is not set.
+    Without it, Ansible tries to create ~/.ansible/tmp and fails when $HOME is read-only. Raises OSError if
+    Python cannot make a temporary directory."""
+    env = dict(os.environ if base is None else base)
+    if "ANSIBLE_LOCAL_TEMP" in env:
+        yield env
+        return
+    with tempfile.TemporaryDirectory(prefix="ktest-ansible-") as tmp:
+        env["ANSIBLE_LOCAL_TEMP"] = tmp
+        yield env
+
+
 def list_inventory(inventory: str, binary: str = "", cwd: str | None = None, export: bool = False) -> dict[str, Any]:
     """Returns the output of `ansible-inventory --list`: the groups (hosts, children) and _meta.hostvars.
     ansible-inventory reads each inventory format of Ansible (INI, YAML, group_vars, host_vars).
@@ -126,23 +144,23 @@ def list_inventory(inventory: str, binary: str = "", cwd: str | None = None, exp
     300 s, and JSONError if its output is not a JSON object of groups and _meta.hostvars."""
     binary = binary or ansible_command("ansible-inventory")
     try:
-        proc = subprocess.run(
-            [binary, "-i", inventory, "--list", *(["--export"] if export else [])],
-            capture_output=True,
-            check=False,
-            cwd=cwd,
-            timeout=300,
-        )
+        with ansible_env() as env:
+            done = run_command(
+                Deadline(300),
+                [binary, "-i", inventory, "--list", *(["--export"] if export else [])],
+                cwd=cwd,
+                env=env,
+            )
     except OSError as e:
         raise AnsibleError(f"{binary}: {e}") from e
-    except subprocess.TimeoutExpired as e:
-        state = output_state(e.stdout, e.stderr)
-        raise WaitTimeout(f"the end of {binary} -i {inventory}", WaitResult(False, 300.0, state)) from e
-    if proc.returncode != 0:
-        cause = proc.stderr.decode(errors="replace").strip() or f"exit code {proc.returncode}"
+    if done.killed:
+        state = output_state(done.stdout, done.stderr)
+        raise WaitTimeout(f"the end of {binary} -i {inventory}", WaitResult(False, done.duration, state))
+    if done.rc != 0:
+        cause = done.stderr.decode(errors="replace").strip() or f"exit code {done.rc}"
         raise AnsibleError(f"ansible-inventory -i {inventory}: {cause}")
     try:
-        found = json.loads(proc.stdout)
+        found = json.loads(done.stdout)
     except ValueError as e:
         raise JSONError(f"ansible-inventory --list: the output is not JSON: {e}") from e
     if not isinstance(found, dict) or not _well_formed(found):
@@ -152,20 +170,29 @@ def list_inventory(inventory: str, binary: str = "", cwd: str | None = None, exp
 
 def _well_formed(listing: dict[str, Any]) -> bool:
     """Returns True if the output of ansible-inventory has the form that the parsers read: each group is
-    an object or null with lists of hosts and children and an object of vars, and _meta.hostvars is an
+    an object or null with lists of str hosts and children and an object of vars, and _meta.hostvars is an
     object of objects. ansible-inventory always writes _meta: an output without it has a wrong form. Raises
     nothing."""
     meta = listing.get("_meta")
-    hostvars = meta.get("hostvars") or {} if isinstance(meta, dict) else None
-    if not isinstance(hostvars, dict) or not all(isinstance(v or {}, dict) for v in hostvars.values()):
+    if not isinstance(meta, dict):
+        return False
+    hostvars = meta.get("hostvars")
+    if hostvars is None:
+        hostvars = {}
+    if not isinstance(hostvars, dict) or not all(v is None or isinstance(v, dict) for v in hostvars.values()):
         return False
     for name, group in listing.items():
         if name == "_meta" or group is None:
             continue
-        if not isinstance(group, dict) or not isinstance(group.get("vars") or {}, dict):
+        if not isinstance(group, dict):
             return False
-        if not all(isinstance(group.get(k) or [], list) for k in ("hosts", "children")):
+        gvars = group.get("vars")
+        if gvars is not None and not isinstance(gvars, dict):
             return False
+        for key in ("hosts", "children"):
+            entries = group.get(key)
+            if entries is not None and (not isinstance(entries, list) or not all(isinstance(x, str) for x in entries)):
+                return False
     return True
 
 
@@ -212,7 +239,10 @@ def ssh_options(args: str) -> list[str]:
     "-o HostKeyAlias=x -oUser=y" gives [HostKeyAlias=x, User=y]. It skips the other arguments. Raises
     nothing."""
     out: list[str] = []
-    fields = args.split()
+    try:
+        fields = shlex.split(args)
+    except ValueError:
+        fields = args.split()
     i = 0
     while i < len(fields):
         f = fields[i]

@@ -201,15 +201,17 @@ class Systemd:
         _values.boolean(raw, "raw")
         _values.boolean(sudo, "sudo")
         names = [_values.unit_name(u) for u in _values.texts(units, "units")] if units is not None else []
-        files = _values.texts(files, "files") if files is not None else []
-        for f in files:
-            why = self._node.limits.path_refusal(_values.absolute_path(f, "a file"), "allowed_file_paths")
-            if why:
-                raise Refused(f"{self._node.name}: boot_timeline(files): {f}: {why}")
+        files = [_values.absolute_path(f, "a file") for f in _values.texts(files, "files")] if files is not None else []
         processes = _values.texts(processes, "processes") if processes is not None else []
         for name in processes:
+            if not _values.plain_text(name, "process name"):
+                raise InvalidValue("process name is empty: give a process name")
             if len(name) > COMM_MAX:
                 raise InvalidValue(f"process name {name!r}: the kernel comm has at most {COMM_MAX} characters")
+        for f in files:
+            why = self._node.limits.path_refusal(f, "allowed_file_paths")
+            if why:
+                raise Refused(f"{self._node.name}: boot_timeline(files): {f}: {why}")
         head = self._node.run(
             ["cat", "/proc/sys/kernel/random/boot_id", "/proc/uptime", "/proc/stat"], check=True
         ).stdout.splitlines()
@@ -224,11 +226,16 @@ class Systemd:
                 check=True,
             ).stdout
         )
+        try:
+            userspace = _usec(manager.get("UserspaceTimestampMonotonic"))
+            boot_finished = _usec(manager.get("FinishTimestampMonotonic"))
+        except ValueError as e:
+            raise JSONError(f"{self._node.name}: systemctl show: a timestamp of a wrong form: {e}") from e
         timeline = BootTimeline(
             boot_id=boot_id,
             uptime=uptime,
-            userspace=_usec(manager.get("UserspaceTimestampMonotonic")),
-            boot_finished=_usec(manager.get("FinishTimestampMonotonic")),
+            userspace=userspace,
+            boot_finished=boot_finished,
             units={},
             failed=[],
             files={},

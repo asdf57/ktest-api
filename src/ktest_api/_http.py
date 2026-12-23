@@ -4,6 +4,7 @@ gives the same errors."""
 
 import contextlib
 import ssl
+import time
 from collections.abc import Callable, Generator
 
 import httpx
@@ -30,7 +31,7 @@ def check(response: httpx.Response) -> None:
 
 
 @contextlib.contextmanager
-def errors(what: str, timeout: float, refused: Callable[[str, int], Error]) -> Generator[None]:
+def errors(what: str, refused: Callable[[str, int], Error]) -> Generator[None]:
     """In the block, change each httpx error to an error of ktest-api, with `from e`. Other exceptions
     go through. Yields once and returns nothing.
 
@@ -39,9 +40,10 @@ def errors(what: str, timeout: float, refused: Callable[[str, int], Error]) -> G
             and at most 300 characters of the body.
         The error of refused() with the code 0: the answer has a wrong form, for example a bad content
             encoding or too many redirects.
-        WaitTimeout: an answer or a part of it does not come in `timeout`. Its result has the elapsed
-            seconds `timeout` and the state: the text of the cause, as the Kubernetes client gives it.
+        WaitTimeout: an answer or a part of it does not come in time. Its result has the elapsed
+            seconds and the state: the text of the cause, as the Kubernetes client gives it.
         Unreachable: the connection fails or breaks (connection, DNS, TLS, protocol)."""
+    start = time.monotonic()
     try:
         yield
     except httpx.HTTPStatusError as e:
@@ -49,10 +51,10 @@ def errors(what: str, timeout: float, refused: Callable[[str, int], Error]) -> G
         body = res.text[:300].strip() or "no message"
         raise refused(f"{what}: {res.status_code} {res.reason_phrase}: {body}", res.status_code) from e
     except httpx.TimeoutException as e:
-        raise WaitTimeout(f"{what}: an answer", WaitResult(False, timeout, _cause(e))) from e
+        raise WaitTimeout(f"{what}: an answer", WaitResult(False, time.monotonic() - start, _cause(e))) from e
     except httpx.TransportError as e:
         raise Unreachable(f"{what}: {_cause(e)}") from e
-    except httpx.HTTPError as e:
+    except (httpx.HTTPError, httpx.InvalidURL, httpx.StreamError, httpx.CookieConflict, UnicodeEncodeError) as e:
         raise refused(f"{what}: {_cause(e)}", 0) from e
 
 

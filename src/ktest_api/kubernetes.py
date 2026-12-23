@@ -22,7 +22,7 @@ from ._proc import Deadline
 from ._util import Duration, abs_path, name_of, node_selector, raw_data, seconds, setting
 from ._values import RestartKind, ScaleKind
 from .errors import InvalidValue, JSONError, KubeNotFound, NotFound, StatusError
-from .limits import Limits, refuse_write
+from .limits import Limits, refuse_kind, refuse_write
 from .result import Handle, Items, LogLine, LogText, log_lines, log_since
 
 if TYPE_CHECKING:
@@ -429,7 +429,12 @@ def _feature_gates(config: dict[str, Any], what: str) -> dict[str, bool]:
     """Returns the featureGates of a kubelet configuration, or {} if it is missing. Raises JSONError if it is
     not an object, or a value is not a bool."""
     gates = field_dict(config, what, "featureGates")
-    return {str(k): _config_bool(gates, k, what) is True for k in gates}
+    found: dict[str, bool] = {}
+    for k, v in gates.items():
+        if not isinstance(v, bool):
+            raise JSONError(f"{what}: featureGates.{k} is not a bool: {str(v)[:100]!r}")
+        found[str(k)] = v
+    return found
 
 
 def _config_strings(config: dict[str, Any], key: str, what: str) -> dict[str, str]:
@@ -512,7 +517,9 @@ class ServiceEndpoints:
                     protocol=str(p.get("protocol") or ""),
                     port=field_int(p.get("port"), what, "port"),
                     target_port=str(p.get("targetPort") or ""),
-                    node_port=field_int(p.get("nodePort"), what, "nodePort") if p.get("nodePort") else None,
+                    node_port=(
+                        field_int(p.get("nodePort"), what, "nodePort") if p.get("nodePort") is not None else None
+                    ),
                 )
                 for p in field_list(service, what, "spec", "ports")
             ],
@@ -604,7 +611,7 @@ class Workload:
             desired = field_int(status.get(keys[0]), what, f"status.{keys[0]}")
         else:
             keys = ("replicas", "readyReplicas", "updatedReplicas", "availableReplicas")
-            desired = field_int(spec.get("replicas", 1), what, "spec.replicas")
+            desired = field_int(spec.get("replicas"), what, "spec.replicas", default=1)
         return cls(
             kind=kind,
             namespace=str(meta.get("namespace") or ""),
@@ -657,6 +664,10 @@ class Event:
         created = field_dict(obj, what, "metadata").get("creationTimestamp")
         series = field_dict(obj, what, "series")
         when = obj.get("lastTimestamp") or series.get("lastObservedTime") or obj.get("eventTime") or created
+        raw_count = obj.get("count") if obj.get("count") is not None else series.get("count")
+        count = field_int(raw_count, what, "count", default=1)
+        if count == 0:
+            count = 1
         return cls(
             time=str(when or ""),
             type=str(obj.get("type") or ""),
@@ -665,7 +676,7 @@ class Event:
             namespace=str(involved.get("namespace") or ""),
             name=str(involved.get("name") or ""),
             message=str(obj.get("message") or ""),
-            count=field_int(obj.get("count") or series.get("count") or 1, what, "count"),
+            count=count,
             raw=raw_data(raw, obj),
         )
 
@@ -921,6 +932,7 @@ class Kubernetes:
         path = setting(kubeconfig, "KTEST_KUBECONFIG")
         if path is None:
             raise InvalidValue("no kubeconfig: pass kubeconfig= or set KTEST_KUBECONFIG")
+        _values.plain_text(path, "kubeconfig")
         if not os.path.exists(os.path.expanduser(path)):
             raise NotFound(f"no kubeconfig at {path}")
         self._api = KubeClient(abs_path(path), context or "", limits)
@@ -981,7 +993,7 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object.
             Unreachable: the API does not answer.
             Refused: Limits.read_only is True (the first check: nothing is checked or sent), or Limits.kinds
-                does not have the kind of an object (the objects before it stay applied).
+                does not have the kind of an object (nothing is sent).
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
         refuse_write(self._api.limits, self.host, "apply()")
         if isinstance(manifest, str):
@@ -993,6 +1005,8 @@ class Kubernetes:
         else:
             raise TypeError(f"manifest must be a str, a mapping or a list of mappings, not {type(manifest).__name__}")
         objs = decode(text)
+        for obj in objs:
+            refuse_kind(self._api.limits, str(obj.get("kind") or ""))
         changes: builtins.list[tuple[Ref, dict[str, Any] | None]] = []
         for obj in objs:
             ref = self._api.ref_of(Deadline(), obj)
@@ -1033,8 +1047,20 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object, or has no metadata.name.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
+        return self._get(api_version, kind, name, namespace)
+
+    def _get(
+        self,
+        api_version: str,
+        kind: str,
+        name: str,
+        namespace: str | None = None,
+        deadline: Deadline | None = None,
+    ) -> dict[str, Any] | None:
+        """Read one object with an optional Deadline. Returns the object or None. Raises the errors of
+        get()."""
         _values.object_ref(api_version, kind, name, namespace)
-        return self._api.get(Deadline(), Ref(api_version, kind, name, namespace or ""))
+        return self._api.get(deadline or Deadline(), Ref(api_version, kind, name, namespace or ""))
 
     def logs(
         self,
@@ -1188,6 +1214,21 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object, or it has no list of items.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
+        return self._list(api_version, kind, namespace, all_namespaces, label_selector, field_selector, limit)
+
+    def _list(
+        self,
+        api_version: str,
+        kind: str,
+        namespace: str | None = None,
+        all_namespaces: bool = False,
+        label_selector: str | None = None,
+        field_selector: str | None = None,
+        limit: int | None = None,
+        deadline: Deadline | None = None,
+    ) -> Items[dict[str, Any]]:
+        """List objects with an optional Deadline. Returns the Items. Raises InvalidValue and the other errors
+        of list()."""
         _values.collection_ref(api_version, kind, namespace)
         _values.boolean(all_namespaces, "all_namespaces")
         if all_namespaces and namespace is not None:
@@ -1200,7 +1241,7 @@ class Kubernetes:
         opts = ListOptions(
             api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector or "", limit or 0
         )
-        return self._api.list(Deadline(), opts)
+        return self._api.list(deadline or Deadline(), opts)
 
     def pod(self, namespace: str, name: str, raw: bool = False) -> Pod | None:
         """One pod, by its namespace and its name.
@@ -1251,6 +1292,20 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
+        return self._pods(namespace, label_selector, node, name, limit, raw)
+
+    def _pods(
+        self,
+        namespace: str | None = None,
+        label_selector: str | None = None,
+        node: "Node | str | None" = None,
+        name: str | None = None,
+        limit: int | None = None,
+        raw: bool = False,
+        deadline: Deadline | None = None,
+    ) -> Items[Pod]:
+        """List pods with an optional Deadline. Returns the Items[Pod]. Raises InvalidValue and the other
+        errors of pods()."""
         name = _values.optional_filter(name, "name")
         _values.boolean(raw, "raw")
         try:
@@ -1258,7 +1313,7 @@ class Kubernetes:
         except re.error as e:
             raise InvalidValue(f"pods(name={name!r}): not a valid regexp: {e}") from e
         fields = node_selector(node) if node is not None else None
-        objs = self.list(
+        objs = self._list(
             "v1",
             "Pod",
             namespace=namespace,
@@ -1266,6 +1321,7 @@ class Kubernetes:
             label_selector=label_selector,
             field_selector=fields,
             limit=limit,
+            deadline=deadline,
         )
         pods = [Pod.from_raw(i, raw) for i in objs]
         if pattern is not None:
@@ -1562,9 +1618,14 @@ class Kubernetes:
             JSONError: the answer of the API is not a JSON object, or a field has a wrong type.
             Unreachable: the API does not answer.
             WaitTimeout: the API does not answer in 60 s (at most Limits.max_seconds)."""
+        return self._node(node, raw)
+
+    def _node(self, node: "Node | str", raw: bool = False, deadline: Deadline | None = None) -> K8sNode | None:
+        """Read one Node with an optional Deadline. Returns the K8sNode or None. Raises the errors of
+        node()."""
         name = _values.node_name(name_of(node))
         _values.boolean(raw, "raw")
-        obj = self.get("v1", "Node", name)
+        obj = self._get("v1", "Node", name, deadline=deadline)
         return K8sNode.from_raw(obj, raw) if obj is not None else None
 
     def usage(self, node: "Node | str", raw: bool = False) -> NodeUsage | None:
@@ -1724,8 +1785,7 @@ class Kubernetes:
             Service has no endpoints.
 
         Raises:
-            Refused: Limits.kinds does not have the kind Service (nothing is sent), or EndpointSlice (the
-                method sent only the read of the Service).
+            Refused: Limits.kinds does not have Service or EndpointSlice. Nothing is sent.
             InvalidValue: the namespace or the name has a wrong form. The name must be a DNS label.
             TypeError: the namespace or the name is not a str, or raw is not a bool.
             KubeError: the API does not know the kind, or refuses the call (a StatusError with .code).
@@ -1735,6 +1795,8 @@ class Kubernetes:
         _values.namespace(namespace)
         _values.service_name(name)
         _values.boolean(raw, "raw")
+        refuse_kind(self._api.limits, "Service")
+        refuse_kind(self._api.limits, "EndpointSlice")
         service = self.get("v1", "Service", name, namespace=namespace)
         if service is None:
             return None

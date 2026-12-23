@@ -32,7 +32,7 @@ from .errors import (
     Unreachable,
     WaitTimeout,
 )
-from .limits import Limits
+from .limits import Limits, refuse_kind
 from .result import Items, WaitResult
 
 JSON = dict[str, Any]
@@ -143,7 +143,7 @@ class Client:
         Raises KubeError if the kubeconfig cannot be read, is not valid, or has no such context."""
         try:
             self._api = kube_config.new_client_from_config(config_file=kubeconfig, context=context or None)
-        except (ConfigException, OSError, yaml.YAMLError) as e:
+        except (ConfigException, OSError, yaml.YAMLError, TypeError) as e:
             raise KubeError(f"kubeconfig {kubeconfig}: {e}") from e
         self._api.user_agent = "ktest-api"
         self.limits = limits or Limits()
@@ -240,7 +240,15 @@ class Client:
             return int(e.status), e.body if isinstance(e.body, bytes) else str(e.body or e.reason or "").encode()
         except (urllib3.exceptions.HTTPError, OSError) as e:
             what = f'{method.title()} "{self.host}{path}"'
-            if deadline.expired() or isinstance(e, (TimeoutError, urllib3.exceptions.TimeoutError)):
+            is_timeout = (
+                deadline.expired()
+                or isinstance(e, (TimeoutError, urllib3.exceptions.TimeoutError))
+                or (
+                    isinstance(e, urllib3.exceptions.MaxRetryError)
+                    and isinstance(e.reason, (TimeoutError, urllib3.exceptions.TimeoutError))
+                )
+            )
+            if is_timeout:
                 raise WaitTimeout(f"{what}: an answer", WaitResult(False, time.monotonic() - start, str(e))) from e
             raise Unreachable(f"{what}: {e}") from e
         return int(resp.status), data
@@ -283,9 +291,7 @@ class Client:
         Raises Refused before it sends anything if Limits.kinds does not have the kind. Raises
         InvalidValue if api_version has more than one "/". Raises KubeError if the API does not have the
         kind. Raises the errors of _resources()."""
-        if self.limits.kinds is not None and kind not in self.limits.kinds:
-            allowed = ", ".join(sorted(self.limits.kinds))
-            raise Refused(f"kind {kind}: the limits allow only the kinds {allowed} (kinds)")
+        refuse_kind(self.limits, kind)
         if api_version.count("/") > 1:
             raise InvalidValue(f"unexpected GroupVersion string: {api_version}")
         found = self._resources(deadline, api_version).get(kind)
@@ -440,19 +446,19 @@ class Client:
         if wait <= 0:
             return
         start = reported = time.monotonic()
-        until = start + wait
+        wait_deadline = deadline.capped(wait)
         while True:
             try:
-                if self.get(deadline, ref) is None:
+                if self.get(wait_deadline, ref) is None:
                     return
-            except (KubeError, Unreachable, WaitTimeout):
+            except (KubeError, Unreachable, WaitTimeout, JSONError):
                 pass  # the API can be busy: ask again
-            if time.monotonic() > until or deadline.expired():
+            if wait_deadline.expired():
                 raise WaitTimeout(f"delete {ref}: gone", WaitResult(False, time.monotonic() - start, "present"))
             if progress and time.monotonic() - reported >= PROGRESS_EVERY:
                 reported = time.monotonic()
                 progress(progress_line(f"delete {ref}", reported - start, wait))
-            deadline.sleep(1)
+            wait_deadline.sleep(1)
 
     # --- typed reads ---
 
@@ -513,10 +519,11 @@ def has_more(listing: JSON) -> bool:
     remainingItemCount above 0.
 
     Returns:
-        True if the API has more objects. Raises JSONError if remainingItemCount is not a number."""
-    meta = listing.get("metadata") or {}
+        True if the API has more objects. Raises JSONError if metadata is not an object or
+        remainingItemCount is not a number."""
+    meta = field_dict(listing, "list", "metadata")
     remaining = meta.get("remainingItemCount") or 0
-    if not isinstance(remaining, int):
+    if isinstance(remaining, bool) or not isinstance(remaining, int):
         raise JSONError(f"list: remainingItemCount is not a number: {str(remaining)[:200]}")
     return bool(meta.get("continue")) or remaining > 0
 
@@ -607,14 +614,19 @@ def decode(manifest: str) -> list[JSON]:
         if doc is None:
             continue
         meta = doc.get("metadata") if isinstance(doc, dict) else None
-        if (
-            not isinstance(doc, dict)
-            or not doc.get("apiVersion")
-            or not doc.get("kind")
-            or not isinstance(meta, dict)
-            or not meta.get("name")
-        ):
+        if not isinstance(doc, dict) or not isinstance(meta, dict):
             raise InvalidValue("every object needs apiVersion, kind and metadata.name")
+        required = (doc.get("apiVersion"), doc.get("kind"), meta.get("name"))
+        if not all(isinstance(v, str) and v for v in required):
+            raise InvalidValue("every object needs apiVersion, kind and metadata.name")
+        for field in (*required, meta.get("namespace")):
+            if field is not None:
+                if not isinstance(field, str):
+                    raise InvalidValue("every object field (apiVersion, kind, name, namespace) must be a str")
+                try:
+                    field.encode()
+                except UnicodeEncodeError as e:
+                    raise InvalidValue("manifest metadata has a character that is not valid Unicode") from e
         objs.append(doc)
     return objs
 

@@ -4,16 +4,17 @@ import subprocess
 import tempfile
 import threading
 import unittest
-from typing import override
+from typing import Any, override
 from unittest import mock
 
-from _fake import SDKTestCase
+from _fake import SDKTestCase, fake_platform
 
 from ktest_api import (
     CommandFailed,
     Error,
     FileContent,
     InvalidValue,
+    Limits,
     Node,
     NotFound,
     Result,
@@ -22,6 +23,7 @@ from ktest_api import (
 )
 from ktest_api._inventory import Node as SiteNode
 from ktest_api._proc import Deadline
+from ktest_api._ssh import Client as SSHClient
 from ktest_api.ansible import InventoryEntry
 
 NODES = [
@@ -375,6 +377,86 @@ class RebootTest(SDKTestCase):
             self.node.reboot(via=_fail_never, timeout=0.01)
         state = caught.exception.result.state
         self.assertEqual(state, {"error": "ssh: connect to host w1: Connection refused", "down_seen": True})
+
+    def test_default_reboot_start_uses_capped_deadline(self) -> None:
+        seen: list[float | None] = []
+        boots = iter(["boot-1", "boot-2"])
+        self.answer("boot_id", lambda **_: next(boots))
+        real_run = self.node._ssh.run  # noqa: SLF001  # check the deadline given to the SSH client
+
+        def record(deadline: Deadline, *args: Any, **kwargs: Any) -> Any:
+            seen.append(deadline.remaining())
+            return real_run(deadline, *args, **kwargs)
+
+        with mock.patch.object(self.node._ssh, "run", side_effect=record):  # noqa: SLF001
+            self.node.reboot(timeout=5)
+        self.assertEqual(len(seen), 1)
+        self.assertIsNotNone(seen[0])
+        self.assertLessEqual(seen[0] or 0, 5.0)
+
+    def test_file_and_pull_share_one_deadline_across_steps(self) -> None:
+        node = fake_platform(self.fake, Limits(allowed_file_paths=("/etc/*",))).node("w1")
+        assert node is not None
+        seen: list[Deadline] = []
+        self.answer(
+            "exec",
+            lambda cmd, **_: (
+                Result(0, "/etc/hostname\n", "", 0.0) if cmd[0] == "realpath" else Result(0, "ok\n", "", 0.0)
+            ),
+        )
+        real_run = node._ssh.run  # noqa: SLF001  # check the shared deadline
+
+        def record(deadline: Deadline, *args: Any, **kwargs: Any) -> Any:
+            seen.append(deadline)
+            return real_run(deadline, *args, **kwargs)
+
+        with mock.patch.object(node._ssh, "run", side_effect=record):  # noqa: SLF001
+            node.file("/etc/hostname", timeout=10)
+        self.assertEqual(len(seen), 2)
+        self.assertIs(seen[0], seen[1])
+
+        seen.clear()
+        self.answer(
+            "exec",
+            lambda cmd, **_: (
+                Result(0, "/etc/dir\n", "", 0.0)
+                if cmd[0] == "realpath"
+                else Result(1, "", "tar: failed", 0.0)
+                if cmd[0] == "tar"
+                else Result(0, "", "", 0.0)
+            ),
+        )
+        with (
+            mock.patch.object(node._ssh, "run", side_effect=record),  # noqa: SLF001
+            self.assertRaises(CommandFailed),
+        ):
+            node.pull("/etc/dir", "/tmp/unused", timeout=10)
+        self.assertEqual(len(seen), 3)
+        self.assertIs(seen[0], seen[1])
+        self.assertIs(seen[1], seen[2])
+
+    def test_an_already_expired_deadline_does_not_spawn_ssh(self) -> None:
+        for max_seconds in (None, 30.0):
+            client = SSHClient(max_seconds=max_seconds)
+            with (
+                mock.patch("ktest_api._ssh.run_command") as run_cmd,
+                self.assertRaises(WaitTimeout) as caught,
+            ):
+                client.run(Deadline(0), SiteNode("w1", "10.0.0.1"), ["true"], False)
+            run_cmd.assert_not_called()
+            self.assertEqual(caught.exception.result.elapsed, 0.0)
+            self.assertIn("not sent", str(caught.exception.result.state))
+
+    def test_reboot_elapsed_uses_monotonic_clock(self) -> None:
+        self.answer("boot_id", "boot-1")
+        wall = iter([1000.0, 0.0, 0.0])  # wall clock jumps backwards by 1000 s
+        with (
+            mock.patch("ktest_api.node.time.time", side_effect=lambda: next(wall, 0.0)),
+            self.assertRaises(WaitTimeout) as caught,
+        ):
+            self.node.reboot(via=_fail_never, timeout=0.02)
+        self.assertGreaterEqual(caught.exception.result.elapsed, 0.0)
+        self.assertLess(caught.exception.result.elapsed, 1.0)
 
 
 class _BootIds:

@@ -1,5 +1,7 @@
 """Deadlines and child processes (_proc.py)."""
 
+import pathlib
+import tempfile
 import time
 import unittest
 
@@ -42,6 +44,14 @@ class RunCommandTest(unittest.TestCase):
         done = run_command(Deadline(10), ["sh", "-c", "echo a; echo b >&2; printf c"], on_line=lines.append)
         self.assertEqual(sorted(lines), ["a", "b", "c"])
         self.assertEqual((done.stdout, done.stderr), (b"a\nc", b"b\n"))
+
+    def test_an_already_expired_deadline_starts_no_process(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            marker = pathlib.Path(d) / "ran"
+            done = run_command(Deadline(0), ["sh", "-c", f"touch {marker}"])
+            self.assertTrue(done.killed)
+            self.assertEqual(done.duration, 0.0)
+            self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":

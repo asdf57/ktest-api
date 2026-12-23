@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from . import _values
 from ._kube import count_states, format_counts, pod_states
+from ._proc import Deadline
 from ._util import PROGRESS_EVERY, Duration, name_of, node_selector, progress_line, seconds
 from .errors import JSONError, KubeError, Unreachable, WaitTimeout
 from .kubernetes import K8sNode, Pod
@@ -68,14 +69,23 @@ class Wait:
         _values.optional_filter(boot_id, "boot_id")
         _values.boolean(check, "check")
         start = reported = time.monotonic()
+        deadline = Deadline(limit)
+        last: Any = ""
+        seen = False
         while True:
             status = "the API does not answer"
+            req = deadline.capped(60) if limit > 0 else Deadline()
             try:
-                st = self._k8s.node(name) or K8sNode.from_raw({"metadata": {"name": name}})  # no node: empty fields
+                st = self._k8s._node(name, deadline=req) or K8sNode.from_raw(  # noqa: SLF001  # one unit with Kubernetes
+                    {"metadata": {"name": name}}
+                )  # no node: empty fields
             except API_DOWN as e:
-                last: Any = str(e)
+                if not (deadline.expired() and seen):
+                    last = str(e)
+                    seen = True
             else:
                 last = st.to_json()
+                seen = True
                 if st.ready and (not boot_id or st.boot_id == boot_id):
                     result = WaitResult(True, time.monotonic() - start, last)
                     break
@@ -83,10 +93,13 @@ class Wait:
             if time.monotonic() - reported >= PROGRESS_EVERY:
                 reported = time.monotonic()
                 log.info(progress_line(f"{name} Ready", reported - start, limit, status))
-            if time.monotonic() - start > limit:
+            if deadline.expired():
                 result = WaitResult(False, time.monotonic() - start, last)
                 break
-            time.sleep(2)
+            deadline.sleep(2)
+            if deadline.expired():
+                result = WaitResult(False, time.monotonic() - start, last)
+                break
         return self._finish(f"{name} Ready", result, check)
 
     def pods_settled(
@@ -119,20 +132,24 @@ class Wait:
         if namespace is not None:
             _values.namespace(namespace)
         start = reported = time.monotonic()
+        deadline = Deadline(limit)
+        last: dict[str, Any] = {}
         while True:
             state: dict[str, Any] = {}
+            req = deadline.capped(60) if limit > 0 else Deadline()
             try:
                 states = pod_states(
-                    self._k8s.list(
+                    self._k8s._list(  # noqa: SLF001  # one unit with Kubernetes
                         "v1",
                         "Pod",
                         namespace=namespace,
                         all_namespaces=namespace is None,
                         field_selector=fields,
+                        deadline=req,
                     )
                 )
             except API_DOWN as e:
-                state["error"] = str(e)
+                state = dict(last) if (deadline.expired() and last) else {"error": str(e)}
             else:
                 unsettled = [p for p in states if not p.settled]
                 counts = count_states(states)
@@ -145,14 +162,18 @@ class Wait:
                 if not unsettled:
                     result = WaitResult(True, time.monotonic() - start, state)
                     break
+            last = state
             if time.monotonic() - reported >= PROGRESS_EVERY:
                 reported = time.monotonic()
                 status = state.get("summary") or state.get("error")
                 log.info(progress_line(f"pods settled on {name}", reported - start, limit, status))
-            if time.monotonic() - start > limit:
+            if deadline.expired():
                 result = WaitResult(False, time.monotonic() - start, state)
                 break
-            time.sleep(step)
+            deadline.sleep(step)
+            if deadline.expired():
+                result = WaitResult(False, time.monotonic() - start, state)
+                break
         return self._finish(f"pods settled on {name}", result, check)
 
     def pods_ready(
@@ -190,12 +211,17 @@ class Wait:
         _values.boolean(check, "check")
         what = _pods_ready_what(namespace, label_selector, node, name)
         start = reported = time.monotonic()
+        deadline = Deadline(limit)
+        last: dict[str, Any] = {}
         while True:
             state: dict[str, Any] = {}
+            req = deadline.capped(60) if limit > 0 else Deadline()
             try:
-                pods = self._k8s.pods(namespace, label_selector, node, name)
+                pods = self._k8s._pods(  # noqa: SLF001  # one unit with Kubernetes
+                    namespace, label_selector, node, name, deadline=req
+                )
             except API_DOWN as e:
-                state["error"] = str(e)
+                state = dict(last) if (deadline.expired() and last) else {"error": str(e)}
             else:
                 not_ready = [p for p in pods if not p.ready]
                 counts = dict(Counter(p.state for p in pods))
@@ -210,14 +236,18 @@ class Wait:
                 if len(pods) >= min_count and not not_ready:
                     result = WaitResult(True, time.monotonic() - start, state)
                     break
+            last = state
             if time.monotonic() - reported >= PROGRESS_EVERY:
                 reported = time.monotonic()
                 status = state.get("summary") or state.get("error")
                 log.info(progress_line(what, reported - start, limit, status))
-            if time.monotonic() - start > limit:
+            if deadline.expired():
                 result = WaitResult(False, time.monotonic() - start, state)
                 break
-            time.sleep(step)
+            deadline.sleep(step)
+            if deadline.expired():
+                result = WaitResult(False, time.monotonic() - start, state)
+                break
         return self._finish(what, result, check)
 
     def new_boot(
@@ -243,11 +273,13 @@ class Wait:
             Refused: Limits.kinds does not have the kind Node. The wait stops at once."""
         name = _values.node_name(name_of(node))
         _values.text(old_boot_id, "old_boot_id")
+        limit = seconds(timeout)
+        deadline = Deadline(limit)
         seen: dict[str, Any] = {"state": None}
         return (
             self.until(
-                lambda: self._boot_changed(name, old_boot_id, seen),
-                timeout=timeout,
+                lambda: self._boot_changed(name, old_boot_id, seen, deadline, limit),
+                timeout=limit,
                 interval=interval,
                 what=f"{name} new boot in the API",
                 stopping=stopping,
@@ -256,15 +288,21 @@ class Wait:
             is not None
         )
 
-    def _boot_changed(self, name: str, old_boot_id: str, seen: dict[str, Any]) -> bool:
+    def _boot_changed(
+        self, name: str, old_boot_id: str, seen: dict[str, Any], deadline: Deadline, limit: float
+    ) -> bool:
         """Returns True if the API reports a boot ID that is not empty and not old_boot_id. An API error
         (KubeError, JSONError, Unreachable, WaitTimeout) or no node in the API returns False. It puts the state
         that it saw in seen["state"]: the fields of K8sNode.to_json(), or the text of the API error. Raises
         Refused if Limits.kinds does not have the kind Node."""
+        req = deadline.capped(60) if limit > 0 else Deadline()
         try:
-            st = self._k8s.node(name) or K8sNode.from_raw({"metadata": {"name": name}})  # no node: empty fields
+            st = self._k8s._node(name, deadline=req) or K8sNode.from_raw(  # noqa: SLF001  # one unit with Kubernetes
+                {"metadata": {"name": name}}
+            )  # no node: empty fields
         except API_DOWN as e:
-            seen["state"] = str(e)
+            if not (deadline.expired() and seen["state"] is not None):
+                seen["state"] = str(e)
             return False  # the API can be unreachable while the node reboots
         seen["state"] = st.to_json()
         return bool(st.boot_id) and st.boot_id != old_boot_id
@@ -335,6 +373,7 @@ class Wait:
             _values.instance(stopping, threading.Event, "stopping")
         started = time.monotonic()
         reported = started
+        deadline = Deadline(limit)
         stop = stopping or threading.Event()
         while not stop.is_set():
             value = fn()
@@ -344,12 +383,18 @@ class Wait:
             if stopping is None and time.monotonic() - reported >= every:
                 reported = time.monotonic()
                 log.info(progress_line(what, elapsed, limit, status() if status else None))
-            if elapsed > limit:
+            if not stop.is_set() and deadline.expired():
                 if check:
                     state = status() if status else value
                     raise WaitTimeout(what, WaitResult(ok=False, elapsed=elapsed, state=state))
                 return None
-            stop.wait(step)
+            rem = deadline.remaining()
+            stop.wait(step if rem is None else min(step, rem))
+            if not stop.is_set() and deadline.expired():
+                if check:
+                    state = status() if status else value
+                    raise WaitTimeout(what, WaitResult(ok=False, elapsed=time.monotonic() - started, state=state))
+                return None
         return None
 
 

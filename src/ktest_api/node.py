@@ -54,8 +54,10 @@ T = TypeVar("T")
 
 def _replace_paths(path: str) -> tuple[str, str]:
     """Returns the paths of the new file and of the original that replace_file uses for `path`. Raises
-    TypeError if the path is not a str, and InvalidValue if it is not an absolute path."""
+    TypeError if the path is not a str, and InvalidValue if it is not an absolute file path."""
     d, base = os.path.split(_values.absolute_path(path, "the path"))
+    if not base:
+        raise InvalidValue(f"the path {path!r} is a directory: give a file path")
     return os.path.join(d, f".{base}.ktest-new"), os.path.join(d, f".{base}.ktest-orig")
 
 
@@ -380,7 +382,7 @@ def _mountinfo(text: str, raw: bool = False) -> "list[Mount]":
         if not sep or len(fields) < len(MOUNTINFO_FIELDS) or len(rest) != 3:
             raise JSONError(f"mountinfo: a line of a wrong form: {line!r}")
         major, colon, minor = fields[2].partition(":")
-        if not (fields[0].isdigit() and fields[1].isdigit() and colon and major.isdigit() and minor.isdigit()):
+        if not (colon and all(part.isascii() and part.isdigit() for part in (fields[0], fields[1], major, minor))):
             raise JSONError(f"mountinfo: a line of a wrong form: {line!r}")
         data = dict(zip(MOUNTINFO_FIELDS, fields, strict=False))
         data |= {"optional": " ".join(fields[len(MOUNTINFO_FIELDS) :]), "fstype": rest[0], "source": rest[1]}
@@ -933,7 +935,8 @@ class Node:
         cmd = ["grep", "-H", "^", "--", *paths]
         res = self.run(cmd, check=False)
         files, other = grep_files(res.stdout, res.stderr, paths)
-        if res.rc not in (0, 1, 2) or other:
+        missing = any(lines is None for lines in files.values())
+        if res.rc not in (0, 1, 2) or other or (res.rc == 2 and not missing):
             raise CommandFailed(self.name, shlex.join(cmd), res)
         return files
 
@@ -1008,6 +1011,8 @@ class Node:
         _values.boolean(sudo, "sudo")
         _values.boolean(check, "check")
         _values.text(cwd, "cwd")
+        if stdin is not None and not isinstance(stdin, (str, bytes)):
+            raise TypeError(f"{self.name}: stdin must be a str, bytes or None, not {type(stdin).__name__}")
         if isinstance(cmd, list):
             if cwd:
                 raise InvalidValue(f"{self.name}: an exact command (a list) has no cwd: it runs with no shell")
@@ -1015,6 +1020,8 @@ class Node:
             if check and not res.ok:
                 raise CommandFailed(self.name, shlex.join(cmd), res)
             return res
+        if not isinstance(cmd, str):
+            raise TypeError(f"{self.name}: cmd must be a str or a list of str, not {type(cmd).__name__}")
         full = cmd
         marker = f"ktest-api: {cwd} is not a directory on {self.name}"
         if cwd:
@@ -1027,11 +1034,19 @@ class Node:
             raise CommandFailed(self.name, cmd, res)
         return res
 
-    def _exec(self, cmd: str | list[str], sudo: bool, timeout: Duration, stdin: str | bytes | None) -> Result:
+    def _exec(
+        self,
+        cmd: str | list[str],
+        sudo: bool,
+        timeout: Duration,
+        stdin: str | bytes | None,
+        deadline: Deadline | None = None,
+    ) -> Result:
         """Returns the Result of the command, also when its exit code is not 0. Raises InvalidValue if
         timeout is not a duration, Unreachable if SSH does not reach the node (or the exit code is 255),
         and WaitTimeout if the command does not end in time."""
-        res = self._ssh.run(Deadline(seconds(timeout)), self._spec, cmd, sudo, stdin or "")
+        when = deadline if deadline is not None else Deadline(seconds(timeout))
+        res = self._ssh.run(when, self._spec, cmd, sudo, stdin or "")
         return Result(res.rc, res.stdout, res.stderr, res.duration)
 
     def boot_id(self) -> str:
@@ -1097,11 +1112,13 @@ class Node:
             _values.function(via, "via")
         name = _start_name(via) if via else "ssh"
         old = self.boot_id()
-        requested = time.time()
+        requested = time.monotonic()
         wait = Deadline(limit_s)
         log.info("rebooting %s via %s (boot_id %s)", self.name, name, old)
         if via is None:
-            self.run(SSH_REBOOT, timeout=60, sudo=True)
+            res = self._exec(SSH_REBOOT, True, 60, None, wait.capped(60))
+            if not res.ok:
+                raise CommandFailed(self.name, shlex.join(SSH_REBOOT), res)
         else:
             via()
         issued = timestamp()
@@ -1118,13 +1135,13 @@ class Node:
             else:
                 last = {"boot_id": new}
                 if new != old:
-                    after = time.time() - requested
+                    after = time.monotonic() - requested
                     log.info("%s is back with boot_id %s, %.0fs after the request", self.name, new, after)
                     return Boot(self.name, old, new, issued, down, timestamp())
             if wait.expired():
                 state = {**last, "down_seen": down is not None}
                 raise WaitTimeout(
-                    f"reboot of {self.name}: a new boot ID", WaitResult(False, time.time() - requested, state)
+                    f"reboot of {self.name}: a new boot ID", WaitResult(False, time.monotonic() - requested, state)
                 )
             wait.sleep(3)
 
@@ -1154,11 +1171,11 @@ class Node:
         _values.absolute_path(remote, "remote")
         _values.plain_text(local, "local")
         deadline = Deadline(at_most(seconds(timeout), self.limits.max_seconds))
-        real = self._checked_path(remote, "allowed_file_paths", True)
+        real = self._checked_path(remote, "allowed_file_paths", True, deadline)
         if real is None:
             raise NotFound(f"{self.name}: no directory {remote}")
         res = self._ssh.run(deadline, self._spec, ["tar", "-C", real, "-cf", "-", "."], True)
-        if res.rc != 0 and not self._exists(real, sudo=True):
+        if res.rc not in (0, 127) and not self._exists(real, sudo=True, deadline=deadline):
             raise NotFound(f"{self.name}: no directory {remote}")
         if res.rc != 0:
             raise CommandFailed(self.name, f"tar -C {remote} -cf - .", Result(res.rc, "", res.stderr, res.duration))
@@ -1225,6 +1242,7 @@ class Node:
         if self._exists(orig, sudo=True):
             cause = f"an earlier replace_file of {path} is not restored (call restore_file)"
             raise CommandFailed(self.name, shlex.join(["stat", "-L", "--", orig]), Result(0, "", cause, 0.0))
+        linked = False
         try:
             self.run(["dd", f"of={new}", "bs=1M", "status=none"], stdin=content, timeout=300, sudo=True)
             self.run(["chmod", mode, "--", new], sudo=True)
@@ -1234,9 +1252,14 @@ class Node:
                 cause = f"the checksum of {new} is not {sha}: {written.stdout.strip()}"
                 raise CommandFailed(self.name, f"sha256sum -- {new}", Result(1, written.stdout, cause, 0.0))
             self.run(["ln", "--", path, orig], sudo=True)
+            linked = True
             self.run(["mv", "-f", "--", new, path], sudo=True)
-        finally:
-            self.run(["rm", "-f", "--", new], sudo=True, check=False)
+        except Exception:
+            try:
+                self.run(["rm", "-f", "--", *([new, orig] if linked else [new])], sudo=True, check=False)
+            except Error:
+                pass  # keep the original failure
+            raise
         return Handle(lambda: self.restore_file(path))
 
     def restore_file(self, path: str, ignore_not_found: bool = False) -> None:
@@ -1269,20 +1292,20 @@ class Node:
         if not self._exists(path, sudo=True):
             raise NotFound(f"{path} does not exist on {self.name}")
 
-    def _exists(self, path: str, sudo: bool) -> bool:
+    def _exists(self, path: str, sudo: bool, deadline: Deadline | None = None) -> bool:
         """Tell if the path exists: `stat -L -- <path>`. Only "No such file" or "Not a directory" in the
         stderr of stat is "not there" (path_not_there). Returns True or False. Raises CommandFailed for each
         other failure (for example "Permission denied", or sudo needs a password), and Unreachable or
         WaitTimeout from SSH."""
         cmd = ["stat", "-L", "--", path]
-        res = self.run(cmd, check=False, sudo=sudo)
+        res = self._exec(cmd, sudo, 60, None, deadline)
         if res.ok:
             return True
         if path_not_there(res.rc, res.stderr):
             return False
         raise CommandFailed(self.name, shlex.join(cmd), res)
 
-    def _checked_path(self, path: str, limit: PathField, sudo: bool) -> str | None:
+    def _checked_path(self, path: str, limit: PathField, sudo: bool, deadline: Deadline | None = None) -> str | None:
         """Enforce the path limit `limit` of Limits before a read. Without the limit, it checks nothing and
         runs nothing. With the limit, the path must be absolute and normalized, and match a pattern. Then
         `realpath -e -- <path>` resolves the path on the node (under sudo with sudo=True). The real path
@@ -1303,7 +1326,7 @@ class Node:
         why = self.limits.path_refusal(path, limit)
         if why:
             raise Refused(f"{self.name}: {path}: {why}")
-        real = self._resolve(path, sudo)
+        real = self._resolve(path, sudo, deadline)
         if real is None:
             return None
         why = self.limits.path_refusal(real, limit)
@@ -1352,12 +1375,13 @@ class Node:
         limit_s = at_most(seconds(timeout), self.limits.max_seconds)
         assert limit_s is not None  # seconds() gives a float
         _values.optional_count(max_bytes, "max_bytes")
-        target = self._checked_path(path, "allowed_file_paths", sudo)
+        deadline = Deadline(limit_s)
+        target = self._checked_path(path, "allowed_file_paths", sudo, deadline)
         if target is None:
             return None
         read = ["cat"] if max_bytes is None else ["head", "-c", str(max_bytes + 1)]
         cmd = [*read, "--", target]
-        res = self._ssh.run(Deadline(limit_s), self._spec, cmd, sudo, end_on_node=True)
+        res = self._ssh.run(deadline, self._spec, cmd, sudo, end_on_node=True)
         if res.rc == 0:
             data = res.raw_stdout
             size = max_bytes if max_bytes is not None else len(data)
@@ -1421,12 +1445,12 @@ class Node:
             raise Refused(f"{self.name}: {path} is {real}: {why}")
         return real
 
-    def _resolve(self, path: str, sudo: bool) -> str | None:
+    def _resolve(self, path: str, sudo: bool, deadline: Deadline | None = None) -> str | None:
         """Returns the real path of `realpath -e -- <path>`, or None if the path does not exist (the stderr
         has "No such file" or "Not a directory"). It checks no limit. Raises CommandFailed if realpath fails
         for another cause, JSONError if its output is not an absolute path, and Unreachable or WaitTimeout
         from SSH."""
-        res = self.run(["realpath", "-e", "--", path], check=False, sudo=sudo)
+        res = self._exec(["realpath", "-e", "--", path], sudo, 60, None, deadline)
         if res.ok:
             real = res.stdout.strip()
             if not real.startswith("/") or "\n" in real:
@@ -1717,19 +1741,31 @@ class Nodes:
             WaitTimeout: ansible-inventory does not end in 300 s.
             Error: share_connections cannot make its local directory, or the system has no /proc (not
                 Linux)."""
+        _values.optional_text(inventory, "inventory")
+        _values.optional_text(ssh_key, "ssh_key")
+        _values.optional_text(user, "user")
+        opts = _values.texts(ssh_options, "ssh_options")
+        _values.optional_filter(project_dir, "project_dir")
+        if limits is not None:
+            _values.instance(limits, Limits, "limits")
         if share_connections is not None and not isinstance(share_connections, SharedConnectionConfig):
             raise TypeError(
                 f"share_connections must be a SharedConnectionConfig or None, not {type(share_connections).__name__}"
             )
+        if k8s_nodes is not None and (not isinstance(k8s_nodes, Sequence) or isinstance(k8s_nodes, (str, bytes))):
+            raise TypeError(f"k8s_nodes must be a sequence of K8sNode or None, not {type(k8s_nodes).__name__}")
         given = setting(inventory, "KTEST_INVENTORY")
         if given is None:
             raise InvalidValue("no inventory: pass inventory= or set KTEST_INVENTORY")
+        _values.plain_text(given, "inventory")
         path = abs_path(given)
         if not os.path.exists(path):
             raise NotFound(f"no inventory at {given}")
         key = setting(ssh_key, "KTEST_SSH_KEY")
+        if key is not None:
+            _values.plain_text(key, "ssh_key")
         self.limits = limits or Limits()
-        self._ssh = SSHClient(abs_path(key) if key else "", list(ssh_options), self.limits.max_seconds)
+        self._ssh = SSHClient(abs_path(key) if key else "", opts, self.limits.max_seconds)
         self._ansible = Ansible(path, project_dir=project_dir)
         self._inventory_data: dict[str, InventoryEntry] | None = None
         self._group_vars: dict[str, dict[str, Any]] | None = None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import math
 import os
 import re
 from typing import TYPE_CHECKING, TypeAlias
@@ -32,7 +33,7 @@ def seconds(value: Duration) -> float:
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         raise TypeError(f"a duration must be a str, an int or a float, not {type(value).__name__}")
     found = float(value) if isinstance(value, (int, float)) else _text_seconds(value)
-    if not found >= 0:
+    if not (math.isfinite(found) and found >= 0):
         raise InvalidValue(f"not a duration: {value!r}: give 0 or more")
     return found
 

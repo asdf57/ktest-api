@@ -13,12 +13,12 @@ known (DESIGN.md).
 import json
 import shlex
 import ssl
-import subprocess
 import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
 from ktest_api import Duration, JSONError, Node, NotFound, OsbError, WaitResult, WaitTimeout, _http, _values, seconds
+from ktest_api._proc import Deadline, run_command
 from ktest_api._util import output_state, raw_data
 from ktest_api.limits import refuse_write
 
@@ -46,10 +46,13 @@ class Osb:
         cold_boot_script: the program that cold_boot() runs on this machine.
 
         Raises:
+            InvalidValue: a path or the script has a NUL or a lone surrogate.
             TypeError: a value is not a str."""
         self.url = _values.text(url, "url").rstrip("/")
-        self.cert, self.key, self.ca = _values.text(cert, "cert"), _values.text(key, "key"), _values.text(ca, "ca")
-        self.cold_boot_script = _values.text(cold_boot_script, "cold_boot_script")
+        self.cert = _values.plain_text(cert, "cert")
+        self.key = _values.plain_text(key, "key")
+        self.ca = _values.plain_text(ca, "ca")
+        self.cold_boot_script = _values.plain_text(cold_boot_script, "cold_boot_script")
 
     def entry(self, node: Node, timeout: Duration = 30, raw: bool = False) -> OsbEntry | None:
         """The entry of the node: GET <url>/nodes/<node name>.
@@ -78,7 +81,7 @@ class Osb:
                 context.load_cert_chain(self.cert, self.key or None)
         except (OSError, ssl.SSLError) as e:
             raise OsbError(f"{what}: the certificate, the key or the CA: {e}") from e
-        with _http.errors(what, limit, OsbError), _http.client(limit, context) as client:
+        with _http.errors(what, OsbError), _http.client(limit, context) as client:
             response = client.get(url)
             if response.status_code == 404:
                 return None
@@ -91,7 +94,7 @@ class Osb:
         if not isinstance(found, dict):
             raise JSONError(f"{what}: the answer is not a JSON object")
         lom = found.get("lom")
-        if not isinstance(lom, str):
+        if not isinstance(lom, str) or "\x00" in lom:
             raise JSONError(f"OSB entry of {node.name}: GET {url}: the entry has no lom")
         return OsbEntry(lom=lom, raw=raw_data(raw, found))
 
@@ -110,28 +113,41 @@ class Osb:
                 CA, or the script cannot start or fails.
             JSONError: the answer is not a JSON object, or the entry has no lom.
             Unreachable: the API does not answer.
-            WaitTimeout: the API does not answer in 30 s, or the script does not end in `timeout`. The state of
-                the script timeout is the end of its output, as output_state() gives it.
+            WaitTimeout: the API does not answer in 30 s (at most `timeout`), or the script does not end in
+                the remaining time of `timeout`. The state of the script timeout is the end of its output, as
+                output_state() gives it.
             Refused: Limits.read_only of the node is True (the first check after the type of the node: the
                 limits are on the node). No request goes out, and the script does not run."""
         refuse_write(_values.instance(node, Node, "node").limits, node.name, "cold_boot()")
         limit = seconds(timeout)
-        entry = self.entry(node)
+        deadline = Deadline(limit)
+        rem = deadline.remaining()
+        if rem is not None and rem <= 0:
+            raise WaitTimeout(
+                f"cold boot of {node.name}: OSB entry",
+                WaitResult(False, 0.0, "not sent: the time ran out before the request"),
+            )
+        entry_limit = min(30.0, rem) if rem is not None else 30.0
+        entry = self.entry(node, timeout=entry_limit)
         if entry is None:
             raise NotFound(f"cold boot of {node.name}: OSB has no entry for the node")
         cmd = [self.cold_boot_script, entry.lom]
         try:
-            done = subprocess.run(cmd, capture_output=True, text=True, timeout=limit, check=False)
-        except subprocess.TimeoutExpired as e:
-            state = output_state(e.stdout, e.stderr)
-            raise WaitTimeout(
-                f"cold boot of {node.name}: the end of {shlex.join(cmd)}", WaitResult(False, limit, state)
-            ) from e
+            done = run_command(deadline, cmd)
         except OSError as e:
             raise OsbError(f"cold boot of {node.name}: {shlex.join(cmd)}: {e}") from e
-        if done.returncode != 0:
-            cause = done.stderr.strip() or done.stdout.strip() or "no output"
-            raise OsbError(f"cold boot of {node.name}: {shlex.join(cmd)} exited {done.returncode}: {cause[:500]}")
+        if done.killed:
+            state = output_state(done.stdout, done.stderr)
+            raise WaitTimeout(
+                f"cold boot of {node.name}: the end of {shlex.join(cmd)}", WaitResult(False, done.duration, state)
+            )
+        if done.rc != 0:
+            cause = (
+                done.stderr.decode(errors="replace").strip()
+                or done.stdout.decode(errors="replace").strip()
+                or "no output"
+            )
+            raise OsbError(f"cold boot of {node.name}: {shlex.join(cmd)} exited {done.rc}: {cause[:500]}")
 
 
 __all__ = ["Osb", "OsbEntry"]

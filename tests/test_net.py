@@ -6,10 +6,13 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from typing import override
+from unittest import mock
 
 from ktest_api import CommandFailed, Error, JSONError, NotFound, Result, Unreachable
 from ktest_api.cri import Inspect, Sandbox
@@ -264,6 +267,68 @@ class PingTest(unittest.TestCase):
     def test_a_ping_that_works_and_gives_no_summary_is_a_wrong_form(self) -> None:
         with self.assertRaises(JSONError):
             self.probe({"ping": Result(0, "garbage\n", "", 0.0)}).run()
+
+    def test_probe_waits_for_slow_watcher_thread_and_collects_arrivals(self) -> None:
+        gate = threading.Event()
+
+        class _SlowTargetNode(_TableNode):
+            @override
+            def run(self, cmd: object, sudo: bool = False, check: bool = True, **__: object) -> Result:
+                text = " ".join(cmd) if isinstance(cmd, list) else str(cmd)
+                if "tcpdump" in text:
+                    gate.wait(2.0)
+                    return Result(0, "eth0 16:50:01.000000 IP 10.0.0.1 > 10.0.0.2: ICMP echo request\n", "", 0.15)
+                return super().run(cmd, sudo=sudo, check=check)
+
+        src = NetNS(_TableNode("w1", {"ping": Result(0, PING_SUMMARY, "", 0.0)}))  # ty: ignore[invalid-argument-type]
+        dst = NetNS(_SlowTargetNode("w2", {}))  # ty: ignore[invalid-argument-type]
+        join_timeouts: list[float | None] = []
+        real_join = threading.Thread.join
+
+        def short_join(self_thread: threading.Thread, timeout: float | None = None) -> None:
+            join_timeouts.append(timeout)
+            if len(join_timeouts) >= 2:
+                gate.set()
+            real_join(self_thread, 0.02)
+
+        with (
+            mock.patch("ktest_api.net.time.sleep"),
+            mock.patch.object(threading.Thread, "join", short_join),
+        ):
+            try:
+                result = Probe(src, Target(dst, "10.0.0.2")).count(100).run()
+            finally:
+                gate.set()
+        self.assertGreater(len(join_timeouts), 1)
+        self.assertTrue(all(t is not None and t <= 0.1 for t in join_timeouts), join_timeouts)
+        self.assertEqual(len(result.arrivals), 1)
+        self.assertEqual((result.arrivals[0].interface, result.arrivals[0].source_address), ("eth0", "10.0.0.1"))
+
+    def test_probe_joins_watcher_when_ping_fails(self) -> None:
+        watcher_started = threading.Event()
+        watcher_done = threading.Event()
+        real_sleep = time.sleep
+
+        class _SlowTargetNode(_TableNode):
+            @override
+            def run(self, cmd: object, sudo: bool = False, check: bool = True, **__: object) -> Result:
+                text = " ".join(cmd) if isinstance(cmd, list) else str(cmd)
+                if "tcpdump" in text:
+                    watcher_started.set()
+                    real_sleep(0.1)
+                    watcher_done.set()
+                    return Result(0, "", "", 0.1)
+                return super().run(cmd, sudo=sudo, check=check)
+
+        missing_ping = Result(127, "", "sudo: ping: command not found\n", 0.0)
+        src = NetNS(_TableNode("w1", {"ping": missing_ping}))  # ty: ignore[invalid-argument-type]
+        dst = NetNS(_SlowTargetNode("w2", {}))  # ty: ignore[invalid-argument-type]
+        with (
+            mock.patch("ktest_api.net.time.sleep", lambda _: watcher_started.wait(2.0)),
+            self.assertRaisesRegex(CommandFailed, "exited 127"),
+        ):
+            Probe(src, Target(dst, "10.0.0.2")).run()
+        self.assertTrue(watcher_done.is_set())
 
 
 class OutputFormTest(unittest.TestCase):

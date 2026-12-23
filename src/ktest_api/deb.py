@@ -400,12 +400,14 @@ def _apt_time(value: str) -> datetime.datetime:
 
 
 def _apt_changes(action: str, value: str) -> list[AptChange]:
-    """Returns the packages of one list of a stanza. Raises nothing."""
+    """Returns the packages of one list of a stanza. Raises JSONError if an entry has no version."""
     found = []
     for name, versions in _APT_PACKAGE.findall(value):
         words = versions.split(", ")
         automatic = words[-1] == "automatic"
         words = words[:-1] if automatic else words
+        if not words:
+            raise JSONError(f"the apt history: a package entry has no version: {name} ({versions})")
         package, _, arch = name.partition(":")
         old = "" if action == "install" else words[0]
         new = "" if action in ("remove", "purge") else words[-1]
@@ -478,7 +480,7 @@ def _read_index(base: str, directory: str, timeout: float) -> str:
         try:
             data = _get(url, timeout)
         except NotFound as e:
-            raise DebError(f"{url}: {release} lists the index, but the server gives 404") from e
+            raise DebError(f"{url}: {release} lists the index, but the server gives 404", code=404) from e
         if hashlib.sha256(data).hexdigest() != sha256:
             raise DebError(f"{url}: the sha256 is not {sha256} (the sha256 of {release})")
         try:
@@ -511,7 +513,7 @@ def _get(url: str, timeout: float) -> bytes:
     """Returns the body of the URL. Raises NotFound for 404; DebError for another refusal (.code) or an
     answer of a wrong form; Unreachable or WaitTimeout (from _http.errors) if the server does not answer
     or the connection breaks."""
-    with _http.errors(f"GET {url}", timeout, DebError), _http.client(timeout) as client:
+    with _http.errors(f"GET {url}", DebError), _http.client(timeout) as client:
         res = client.get(url)
         if res.status_code == 404:
             raise NotFound(f"GET {url}: 404 {res.reason_phrase}")
@@ -537,7 +539,7 @@ def _decompress(source: str, name: str, data: bytes) -> bytes:
 
 def _path(name: str) -> str:
     """Returns the absolute path of a member name: ./opt/cni/bin/x -> /opt/cni/bin/x. Raises nothing."""
-    return posixpath.normpath("/" + name.lstrip("./")) if name not in (".", "./") else "/"
+    return posixpath.normpath("/" + name.lstrip("/"))
 
 
 def _fields(paragraph: deb822.Deb822) -> dict[str, str]:
@@ -555,17 +557,24 @@ class Version:
 
     def __init__(self, version: str) -> None:
         """Parse the version. Each text that has a numeric epoch (or no epoch) is a version. Raises
-        InvalidValue if the epoch (before the first ":") is not a number."""
+        TypeError if version is not a str, and InvalidValue if the epoch (before the first ":") is not a
+        number."""
+        _values.text(version, "version")
         self.text = version
-        epoch, _, rest = version.partition(":") if ":" in version else ("0", "", version)
+        if ":" in version:
+            epoch, _, rest = version.partition(":")
+            if not epoch or not (epoch.isascii() and epoch.isdigit()):
+                raise InvalidValue(f"not a Debian version: {version!r}: the epoch is not a number")
+        else:
+            epoch, rest = "0", version
         upstream, _, revision = rest.rpartition("-") if "-" in rest else (rest, "", "0")
-        if not (epoch or "0").isdigit():
-            raise InvalidValue(f"not a Debian version: {version!r}: the epoch is not a number")
-        self._parts = (int(epoch or 0), _split(upstream), _split(revision))
+        self._parts = (int(epoch), _split(upstream), _split(revision))
 
-    def __lt__(self, other: "Version | str") -> bool:
-        """Returns True if this version is lower than other. Raises InvalidValue if other is a str with
-        an epoch that is not a number."""
+    def __lt__(self, other: object) -> bool:
+        """Returns True if this version is lower than other, and NotImplemented for another type. Raises
+        InvalidValue if other is a str with an epoch that is not a number."""
+        if not isinstance(other, (Version, str)):
+            return NotImplemented
         return self._parts < _version(other)._parts
 
     @override

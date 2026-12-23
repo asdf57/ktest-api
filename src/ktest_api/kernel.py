@@ -125,7 +125,7 @@ def parse_modules(text: str, raw: bool = False) -> list[KernelModule]:
         if not line.strip():
             continue
         words = line.split()
-        if len(words) < 5 or not words[1].isdigit():
+        if len(words) < 5 or not (words[1].isascii() and words[1].isdigit()):
             raise JSONError(f"/proc/modules: a line of a wrong form: {line!r}")
         used_by = [m for m in words[3].split(",") if m and m != "-" and not m.startswith("[")]
         found.append(KernelModule(words[0], int(words[1]), used_by, words[4], line if raw else None))

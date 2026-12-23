@@ -14,10 +14,12 @@ Limits does not make node.run() or netns.run() safe. ktest-api cannot judge an a
 consumer that must be safe does not give node.run() or netns.run() to its users."""
 
 import fnmatch
+import math
 import posixpath
 from dataclasses import dataclass
 from typing import Literal, get_args
 
+from . import _values
 from .errors import InvalidValue, Refused
 
 # The fields of Limits that hold path patterns.
@@ -88,8 +90,8 @@ class Limits:
         seconds = self.max_seconds
         if seconds is not None and (not isinstance(seconds, (int, float)) or isinstance(seconds, bool)):
             raise TypeError(f"max_seconds must be a number or None, not {type(seconds).__name__}")
-        if seconds is not None and not seconds > 0:
-            raise InvalidValue(f"max_seconds {seconds}: give more than 0, or None for no limit")
+        if seconds is not None and not (math.isfinite(seconds) and seconds > 0):
+            raise InvalidValue(f"max_seconds {seconds}: give a finite number more than 0, or None for no limit")
 
     def path_patterns(self, field: PathField) -> tuple[str, ...] | None:
         """The patterns of a path limit: allowed_file_paths or allowed_certificate_paths.
@@ -98,7 +100,9 @@ class Limits:
             The patterns, or None if the limit is off.
 
         Raises:
-            Nothing."""
+            TypeError: field is not a str.
+            InvalidValue: field is not "allowed_file_paths" or "allowed_certificate_paths"."""
+        _values.one_of(field, get_args(PathField), "path limit field")
         return self.allowed_file_paths if field == "allowed_file_paths" else self.allowed_certificate_paths
 
     def path_refusal(self, path: str, field: PathField) -> str | None:
@@ -111,7 +115,9 @@ class Limits:
             path is allowed.
 
         Raises:
-            Nothing."""
+            TypeError: path or field is not a str.
+            InvalidValue: field is not "allowed_file_paths" or "allowed_certificate_paths"."""
+        _values.text(path, "path")
         patterns = self.path_patterns(field)
         if patterns is None:
             return None
@@ -175,3 +181,13 @@ def refuse_write(limits: Limits, where: str, call: str) -> None:
         Refused: read_only is True. The message is "<where>: <call>: the limits refuse it (read_only)"."""
     if limits.read_only:
         raise Refused(f"{where}: {call}: the limits refuse it (read_only)")
+
+
+def refuse_kind(limits: Limits, kind: str) -> None:
+    """Enforce Limits.kinds for one Kubernetes kind before any request goes out.
+
+    Raises:
+        Refused: kinds is set and does not have `kind`."""
+    if limits.kinds is not None and kind not in limits.kinds:
+        allowed = ", ".join(sorted(limits.kinds))
+        raise Refused(f"kind {kind}: the limits allow only the kinds {allowed} (kinds)")

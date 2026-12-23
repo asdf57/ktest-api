@@ -255,8 +255,8 @@ Its `state` is always the last state that the call saw:
 | `wait.pods_settled()`, `wait.pods_ready()` | the counts and the pods of the last list, or `{"error": ...}` with the last API error |
 | `wait.until()` | the last value of `status()` if the call gives `status`, else the last value of `fn()` |
 | `node.reboot()` | the last read: `{"boot_id": ...}` or `{"error": ...}` (the failure of the read), and `down_seen` (a read failed at one time) |
-| a node command, `Osb.cold_boot()`, `ansible-inventory` | `{"stdout": ..., "stderr": ...}`: the last 500 characters of each stream |
-| a request of the Kubernetes client or of an HTTP client | the text of the cause, or `None` if the deadline ended before the request |
+| a node command, `Osb.cold_boot()`, `ansible-inventory` | `{"stdout": ..., "stderr": ...}`: the last 500 characters of each stream, or `"not sent: ..."` if the deadline ended before the command |
+| a request of the Kubernetes client or of an HTTP client | the text of the cause, or `"not sent: ..."` if the deadline ended before the request |
 | `k8s.delete(wait=...)` | `"present"`: the object is still there |
 
 `Error` is also raised for a local file or directory that ktest-api cannot write.

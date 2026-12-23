@@ -344,6 +344,7 @@ class NicTest(SDKTestCase):
         )
 
     def test_devlink_without_instance(self) -> None:
+        self.exec.table["stat -L"] = ok("")  # the VF still exists in sysfs, with no devlink instance
         vf = self.node.devices()[1]  # devlink dev show does not list it: the driver has no devlink instance
         self.assertIsNone(vf.devlink_info())
         self.assertEqual(vf.devlink_params(), [])
