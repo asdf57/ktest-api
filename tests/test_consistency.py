@@ -1,6 +1,8 @@
 """Regression tests for cross-module consistency: mechanics, return values, validation, and exceptions."""
 
+import ast
 import hashlib
+import inspect
 import io
 import json
 import math
@@ -16,6 +18,7 @@ import httpx
 import urllib3
 from _fake import Fake, fake_platform
 
+import ktest_api
 from ktest_api import (
     Ansible,
     CommandFailed,
@@ -532,6 +535,76 @@ class ClientsConsistencyTest(unittest.TestCase):
             Ansible("/tmp/hosts.yaml").play("p.yml", limit="a\x00b")
         with self.assertRaises(InvalidValue):
             Osb("http://osb", cold_boot_script="./bad\x00.sh")
+
+
+class ApiSurfaceConsistencyTest(unittest.TestCase):
+    def test_every_dataclass_in_package_is_frozen(self) -> None:
+        src = pathlib.Path(ktest_api.__file__).parent
+        unfrozen: list[str] = []
+        for path in sorted(src.glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in tree.body:
+                if isinstance(node, ast.ClassDef):
+                    for dec in node.decorator_list:
+                        text = ast.unparse(dec)
+                        if "dataclass" in text and "frozen=True" not in text:
+                            unfrozen.append(f"{path.name}:{node.name}")
+        self.assertEqual(unfrozen, [])
+
+    def test_parameter_order_across_wait_sudo_raw_and_logs(self) -> None:
+        for method_name in ("node_ready", "pods_settled", "pods_ready", "new_boot", "until"):
+            params = list(inspect.signature(getattr(ktest_api.Wait, method_name)).parameters)
+            indices = [params.index(k) for k in ("timeout", "interval", "check", "stopping")]
+            self.assertEqual(indices, sorted(indices), f"Wait.{method_name}: {params}")
+        for method in (ktest_api.Kubernetes.logs, ktest_api.Kubernetes.log_lines):
+            params = list(inspect.signature(method).parameters)
+            indices = [params.index(k) for k in ("previous", "tail", "max_bytes")]
+            self.assertEqual(indices, sorted(indices), f"{method.__name__}: {params}")
+        src = pathlib.Path(ktest_api.__file__).parent
+        for path in sorted(src.glob("*.py")):
+            if path.name.startswith("_"):
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
+                    args = [a.arg for a in node.args.args + node.args.kwonlyargs]
+                    if "raw" in args and "sudo" in args:
+                        self.assertLess(args.index("sudo"), args.index("raw"), f"{path.name}:{node.name}")
+
+    def test_wait_methods_honor_interval_check_and_stopping(self) -> None:
+        fake = Fake()
+        fake.answers["k8s_get"] = lambda **_: {"kind": "Node", "metadata": {"name": "w1"}}
+        fake.answers["k8s_list"] = lambda **_: [
+            {"metadata": {"name": "p1", "namespace": "n"}, "status": {"phase": "Pending"}}
+        ]
+        p = fake_platform(fake)
+        stop = threading.Event()
+        stop.set()
+        self.assertFalse(p.wait.node_ready("w1", timeout="10m", interval=0.01, stopping=stop).ok)
+        self.assertFalse(p.wait.pods_settled("w1", timeout="10m", interval=0.01, stopping=stop).ok)
+        self.assertFalse(p.wait.pods_ready("n", timeout="10m", interval=0.01, stopping=stop).ok)
+        self.assertFalse(p.wait.new_boot("w1", "b0", timeout="10m", interval=0.01, stopping=stop))
+        self.assertFalse(p.wait.new_boot("w1", "b0", timeout=0, interval=0.01, check=False))
+
+    def test_top_level_exports_include_node_subsystem_types(self) -> None:
+        for name in (
+            "Arrival",
+            "Probe",
+            "Target",
+            "AptChange",
+            "AptEvent",
+            "InstalledPackage",
+            "Version",
+            "Cri",
+            "RuntimeVersion",
+            "Sandbox",
+            "Container",
+            "Inspect",
+            "ContainerStatus",
+            "ContainerStats",
+        ):
+            self.assertTrue(hasattr(ktest_api, name), name)
+            self.assertIn(name, ktest_api.__all__)
 
 
 def _raise(exc: Exception) -> Any:

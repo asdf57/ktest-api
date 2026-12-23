@@ -42,7 +42,7 @@ _SANDBOX_STATES = {0: "ready", 1: "notready"}
 _CONTAINER_STATES = {0: "created", 1: "running", 2: "exited", 3: "unknown"}
 
 
-@dataclass
+@dataclass(frozen=True)
 class RuntimeVersion:
     """The versions of crictl, of the runtime and of the CRI API."""
 
@@ -53,7 +53,7 @@ class RuntimeVersion:
     raw: dict[str, str] | None = field(default=None, compare=False, repr=False)
 
 
-@dataclass
+@dataclass(frozen=True)
 class Sandbox:
     """A pod as the runtime sees it."""
 
@@ -70,7 +70,7 @@ class Sandbox:
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)
 
 
-@dataclass
+@dataclass(frozen=True)
 class Container:
     """A container as the runtime sees it."""
 
@@ -90,7 +90,7 @@ class Container:
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)
 
 
-@dataclass
+@dataclass(frozen=True)
 class Inspect:
     """The output of crictl inspect (a container) or crictl inspectp (a sandbox). The "info" of the
     runtime differs between runtimes: read it from raw."""
@@ -103,7 +103,7 @@ class Inspect:
     )  # all the output, with the "info" of the runtime
 
 
-@dataclass
+@dataclass(frozen=True)
 class ContainerStatus:
     """The status of one container, from crictl inspect. The times are seconds since the boot. None means "not yet"."""
 
@@ -120,7 +120,7 @@ class ContainerStatus:
     )  # all the output of crictl inspect, with the "info" of the runtime
 
 
-@dataclass
+@dataclass(frozen=True)
 class Image:
     """An image on the node, as the runtime sees it."""
 
@@ -132,7 +132,7 @@ class Image:
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)
 
 
-@dataclass
+@dataclass(frozen=True)
 class ContainerStats:
     """The resource use of one container. A value is None if the runtime does not give it."""
 

@@ -916,6 +916,7 @@ CONTRACT: dict[str, Entry] = {
         "action",
         static="a wait has no object to miss: it waits until the state comes",
         failure=Case(lambda e: e.p.wait.new_boot("w1", "b1", timeout=0.05, interval=0.01), expect=WaitTimeout),
+        unchecked=Case(lambda e: e.p.wait.new_boot("w1", "b1", timeout=0.05, interval=0.01, check=False), expect=False),
     ),
     "Wait.until": Entry(
         "action",
@@ -1773,7 +1774,10 @@ def test_each_entry_follows_the_rules() -> None:
 # --- C5: check=False gives the Result or the WaitResult of the failure -----------------------------------------
 
 # The actions with check= whose check=False value is not a Result or a WaitResult, and why.
-CHECK_FALSE_VALUE = {"Wait.until": "it gives the last value of fn (None or False): fn gives the result, not ktest-api"}
+CHECK_FALSE_VALUE = {
+    "Wait.new_boot": "it returns a bool (True on a new boot, False on stop or timeout)",
+    "Wait.until": "it gives the last value of fn (None or False): fn gives the result, not ktest-api",
+}
 
 
 def test_each_action_with_check_has_an_unchecked_case() -> None:

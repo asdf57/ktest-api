@@ -52,7 +52,7 @@ PATH_PREFIX = 'env -u LC_ALL LC_MESSAGES=C "PATH=$PATH:/usr/local/sbin:/usr/sbin
 NODE_GRACE = 5.0
 
 
-@dataclass
+@dataclass(frozen=True)
 class Result:
     """The result of a command on a node. rc is -1 if a signal stopped the ssh client. raw_stdout is
     stdout as bytes."""
@@ -191,19 +191,18 @@ class Client:
         except OSError as e:  # for example: no ssh program
             raise Unreachable(f"ssh {n.name}: {e}") from e
         stderr = remove_noise(n.name, done.stderr.decode(errors="replace"))
-        res = Result(done.rc, done.stdout.decode(errors="replace"), stderr, done.duration, done.stdout)
+        stdout = done.stdout.decode(errors="replace")
         # timeout exits with 124 after SIGTERM. After SIGKILL, it exits with 137, or SIGKILL also stops
         # timeout itself: then ssh gives 255 (the remote command ended by a signal).
         ended = end is not None and done.rc in (124, 137, 255) and done.duration >= end
         if done.killed or ended:
-            state = {"stdout": res.stdout[-500:], "stderr": res.stderr[-500:]}
+            state = {"stdout": stdout[-500:], "stderr": stderr[-500:]}
             raise WaitTimeout(f"{n.name}: the end of `{remote[:200]}`", WaitResult(False, done.duration, state))
         if done.rc == 255:  # ssh did not reach the node. A remote command with exit code 255 gives the same error.
-            cause = res.stderr.strip() or "exit 255 and no message from ssh"
+            cause = stderr.strip() or "exit 255 and no message from ssh"
             raise Unreachable(f"ssh to {n.name} failed: {cause}")
-        if done.rc < 0:  # a signal killed the command
-            res.rc = -1
-        return res
+        rc = -1 if done.rc < 0 else done.rc  # a signal killed the command
+        return Result(rc, stdout, stderr, done.duration, done.stdout)
 
     def boot_id(self, deadline: Deadline, n: Node) -> str:
         """Returns the boot ID of the node, from /proc/sys/kernel/random/boot_id. Raises CommandFailed if

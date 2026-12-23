@@ -65,7 +65,7 @@ class Vf:
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the VF object of ip -j -d link
 
 
-@dataclass
+@dataclass(frozen=True)
 class DevlinkInfo:
     """The devlink information of a device (devlink -j dev info). A field that the driver does not show
     is empty."""
@@ -78,7 +78,7 @@ class DevlinkInfo:
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the JSON object of devlink
 
 
-@dataclass
+@dataclass(frozen=True)
 class DevlinkParam:
     """One devlink parameter of a device (devlink -j dev param show)."""
 

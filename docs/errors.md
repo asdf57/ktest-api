@@ -157,7 +157,7 @@ A new write action with no class fails the tests.
 
 - It is the one form that returns the result in place of an exception.
 - These calls have it: `node.run()`, `netns.run()`, `cri.exec()`, `wait.node_ready()`,
-  `wait.pods_settled()`, `wait.pods_ready()` and `wait.until()`.
+  `wait.pods_settled()`, `wait.pods_ready()`, `wait.new_boot()` and `wait.until()`.
 
 ## None or NotFound
 

@@ -16,7 +16,17 @@ from unittest import mock
 
 from ktest_api import CommandFailed, Error, JSONError, NotFound, Result, Unreachable
 from ktest_api.cri import Inspect, Sandbox
-from ktest_api.net import TCPDUMP_EACH, NetNS, Probe, ProbeResult, Target, parse_filter, parse_qdisc
+from ktest_api.net import (
+    TCPDUMP_EACH,
+    Arrival,
+    NetNS,
+    Probe,
+    ProbeResult,
+    Target,
+    _watch_arrivals,
+    parse_filter,
+    parse_qdisc,
+)
 
 IP_ADDR = [
     {
@@ -126,9 +136,11 @@ class TestInterface(unittest.TestCase):
 
 
 def capture(result: Result) -> ProbeResult:
-    probe = ProbeResult(Probe(_pod(), Target(_netns("w2", result), "10.244.2.7")))
-    probe._watch_arrivals()  # noqa: SLF001  # the unit under test
-    return probe
+    probe = Probe(_pod(), Target(_netns("w2", result), "10.244.2.7"))
+    arrivals: list[Arrival] = []
+    errors: list[str] = []
+    _watch_arrivals(probe, arrivals, errors)
+    return ProbeResult(probe, arrivals=arrivals, errors=errors)
 
 
 class TestArrivals(unittest.TestCase):

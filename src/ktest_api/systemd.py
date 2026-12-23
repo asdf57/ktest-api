@@ -20,7 +20,7 @@ RESTART_SECONDS = 300  # systemd gives a stop and a start 90 s each by default; 
 COMM_MAX = 15  # the kernel keeps at most 15 characters of a process name (comm); pgrep -x matches it
 
 
-@dataclass
+@dataclass(frozen=True)
 class Unit:
     """The state of a systemd unit, and its milestones in seconds since the boot (None: never)."""
 
@@ -44,7 +44,7 @@ class Unit:
     )  # the properties of systemctl show: only with raw=True
 
 
-@dataclass
+@dataclass(frozen=True)
 class BootTimeline:
     """The milestones of the current boot of the node, all in seconds since the boot."""
 
@@ -169,8 +169,8 @@ class Systemd:
         units: list[str] | None = None,
         files: list[str] | None = None,
         processes: list[str] | None = None,
-        raw: bool = False,
         sudo: bool = False,
+        raw: bool = False,
     ) -> BootTimeline:
         """The boot milestones: from systemd (the start of a unit, the active state, the failed units), the
         time when a file appeared (mtime), and the start of the oldest process for each name. A process name
@@ -231,28 +231,26 @@ class Systemd:
             boot_finished = _usec(manager.get("FinishTimestampMonotonic"))
         except ValueError as e:
             raise JSONError(f"{self._node.name}: systemctl show: a timestamp of a wrong form: {e}") from e
-        timeline = BootTimeline(
+        unit_map: dict[str, Unit | None] = {}
+        if names:
+            out = self._node.run(["systemctl", "show", *_props_args(raw), "--", *names], check=True).stdout
+            unit_map = _units(out, raw)
+        failed = self._node.run(
+            ["systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager"]
+        ).stdout
+        failed_list = [line.split()[0] for line in failed.splitlines() if line.strip()]
+        file_times = {f: self._file_time(f, btime, sudo) for f in files}
+        proc_times = {name: self._process_start(name) for name in processes}
+        return BootTimeline(
             boot_id=boot_id,
             uptime=uptime,
             userspace=userspace,
             boot_finished=boot_finished,
-            units={},
-            failed=[],
-            files={},
-            processes={},
+            units=unit_map,
+            failed=failed_list,
+            files=file_times,
+            processes=proc_times,
         )
-        if names:
-            out = self._node.run(["systemctl", "show", *_props_args(raw), "--", *names], check=True).stdout
-            timeline.units = _units(out, raw)
-        failed = self._node.run(
-            ["systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager"]
-        ).stdout
-        timeline.failed = [line.split()[0] for line in failed.splitlines() if line.strip()]
-        for f in files:
-            timeline.files[f] = self._file_time(f, btime, sudo)
-        for name in processes:
-            timeline.processes[name] = self._process_start(name)
-        return timeline
 
     def _file_time(self, path: str, btime: int, sudo: bool) -> float | None:
         """Returns the mtime of the file in seconds since the boot (btime), or None if stat (or realpath)

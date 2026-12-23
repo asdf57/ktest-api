@@ -71,7 +71,7 @@ class Ref:
 # --- the client --------------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(frozen=True)
 class ListOptions:
     api_version: str
     kind: str
@@ -82,14 +82,14 @@ class ListOptions:
     limit: int = 0  # 0: all objects; else the API gives at most this many (the first page)
 
 
-@dataclass
+@dataclass(frozen=True)
 class _Mapping:
     path: str  # /api/v1 or /apis/<group>/<version>
     resource: str
     namespaced: bool
 
 
-@dataclass
+@dataclass(frozen=True)
 class PodState:
     namespace: str
     name: str

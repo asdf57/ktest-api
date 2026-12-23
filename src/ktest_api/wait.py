@@ -47,32 +47,44 @@ class Wait:
         return result
 
     def node_ready(
-        self, node: "Node | str", boot_id: str | None = None, timeout: Duration = "10m", check: bool = True
+        self,
+        node: "Node | str",
+        boot_id: str | None = None,
+        timeout: Duration = "10m",
+        interval: Duration = "2s",
+        check: bool = True,
+        stopping: threading.Event | None = None,
     ) -> WaitResult:
         """Wait until the node is Ready in the API. If boot_id is given, wait also until the API reports
-        this boot ID. The wait asks each 2 s. An API error (KubeError, JSONError, Unreachable,
-        WaitTimeout) does not stop the wait: it goes into the state. A node that is not in the API is not
-        Ready: the wait continues.
+        this boot ID. The wait asks each `interval` (default 2 s). An API error (KubeError, JSONError,
+        Unreachable, WaitTimeout) does not stop the wait: it goes into the state. A node that is not in the
+        API is not Ready: the wait continues. With `stopping`, the wait writes no "still waiting" lines and
+        returns a false WaitResult without raising if `stopping` is set first.
 
         Returns:
             A true WaitResult when the node is Ready; its state has ready, boot_id and unschedulable. With
-            check=False, a false WaitResult if the time runs out; its state is the last state, or the
-            last API error.
+            check=False (or if `stopping` is set first), a false WaitResult; its state is the last state,
+            the last API error, or "stopped".
 
         Raises:
             WaitTimeout: the time runs out (check=True).
-            InvalidValue: `timeout` is not a duration, the node name is not a DNS subdomain, or boot_id is "".
-            TypeError: the node is not a Node or a str, boot_id is not a str or None, `timeout` is not a str
-                or a number, or check is not a bool.
+            InvalidValue: `timeout` or `interval` is not a duration, the node name is not a DNS subdomain,
+                or boot_id is "".
+            TypeError: the node is not a Node or a str, boot_id is not a str or None, `timeout` or
+                `interval` is not a str or a number, check is not a bool, or `stopping` is not a
+                threading.Event or None.
             Refused: Limits.kinds does not have the kind Node. The wait stops at once."""
-        name, limit = _values.node_name(name_of(node)), seconds(timeout)
+        name, limit, step = _values.node_name(name_of(node)), seconds(timeout), seconds(interval)
         _values.optional_filter(boot_id, "boot_id")
         _values.boolean(check, "check")
+        if stopping is not None:
+            _values.instance(stopping, threading.Event, "stopping")
         start = reported = time.monotonic()
         deadline = Deadline(limit)
+        stop = stopping or threading.Event()
         last: Any = ""
         seen = False
-        while True:
+        while not stop.is_set():
             status = "the API does not answer"
             req = deadline.capped(60) if limit > 0 else Deadline()
             try:
@@ -87,20 +99,18 @@ class Wait:
                 last = st.to_json()
                 seen = True
                 if st.ready and (not boot_id or st.boot_id == boot_id):
-                    result = WaitResult(True, time.monotonic() - start, last)
-                    break
+                    return WaitResult(True, time.monotonic() - start, last)
                 status = "Ready, old boot" if st.ready else "not Ready"
-            if time.monotonic() - reported >= PROGRESS_EVERY:
+            if stopping is None and time.monotonic() - reported >= PROGRESS_EVERY:
                 reported = time.monotonic()
                 log.info(progress_line(f"{name} Ready", reported - start, limit, status))
-            if deadline.expired():
-                result = WaitResult(False, time.monotonic() - start, last)
-                break
-            deadline.sleep(2)
-            if deadline.expired():
-                result = WaitResult(False, time.monotonic() - start, last)
-                break
-        return self._finish(f"{name} Ready", result, check)
+            if not stop.is_set() and deadline.expired():
+                return self._finish(f"{name} Ready", WaitResult(False, time.monotonic() - start, last), check)
+            rem = deadline.remaining()
+            stop.wait(step if rem is None else min(step, rem))
+            if not stop.is_set() and deadline.expired():
+                return self._finish(f"{name} Ready", WaitResult(False, time.monotonic() - start, last), check)
+        return WaitResult(False, time.monotonic() - start, last if seen else "stopped")
 
     def pods_settled(
         self,
@@ -109,32 +119,38 @@ class Wait:
         timeout: Duration = "10m",
         interval: Duration = "5s",
         check: bool = True,
+        stopping: threading.Event | None = None,
     ) -> WaitResult:
         """Wait until each pod on the node is Running and Ready, or finished, and no pod is Terminating. An API
         error (KubeError, JSONError, Unreachable, WaitTimeout) does not stop the wait: it goes into the
-        state. A node with no pods is settled.
+        state. A node with no pods is settled. With `stopping`, the wait writes no "still waiting" lines and
+        returns a false WaitResult without raising if `stopping` is set first.
 
         Returns:
             A true WaitResult when the pods are settled. Its state has counts, summary, unsettled (at most
-            20) and pods (the count of pods). With check=False, a false WaitResult if the time runs out;
-            its state is the last state, or {"error": ...} with the last API error.
+            20) and pods (the count of pods). With check=False (or if `stopping` is set first), a false
+            WaitResult; its state is the last state, {"error": ...} with the last API error, or
+            {"stopped": True}.
 
         Raises:
             WaitTimeout: the time runs out (check=True).
             InvalidValue: `timeout` or `interval` is not a duration, the namespace has a wrong form, or the node
                 name is not a DNS subdomain.
             TypeError: the node is not a Node or a str, the namespace is not a str, `timeout` or `interval`
-                is not a str or a number, or check is not a bool.
+                is not a str or a number, check is not a bool, or `stopping` is not a threading.Event or None.
             Refused: Limits.kinds does not have the kind Pod. The wait stops at once."""
         name, fields = name_of(node), node_selector(node)
         limit, step = seconds(timeout), seconds(interval)
         _values.boolean(check, "check")
         if namespace is not None:
             _values.namespace(namespace)
+        if stopping is not None:
+            _values.instance(stopping, threading.Event, "stopping")
         start = reported = time.monotonic()
         deadline = Deadline(limit)
+        stop = stopping or threading.Event()
         last: dict[str, Any] = {}
-        while True:
+        while not stop.is_set():
             state: dict[str, Any] = {}
             req = deadline.capped(60) if limit > 0 else Deadline()
             try:
@@ -160,21 +176,23 @@ class Wait:
                     pods=len(states),
                 )
                 if not unsettled:
-                    result = WaitResult(True, time.monotonic() - start, state)
-                    break
+                    return WaitResult(True, time.monotonic() - start, state)
             last = state
-            if time.monotonic() - reported >= PROGRESS_EVERY:
+            if stopping is None and time.monotonic() - reported >= PROGRESS_EVERY:
                 reported = time.monotonic()
                 status = state.get("summary") or state.get("error")
                 log.info(progress_line(f"pods settled on {name}", reported - start, limit, status))
-            if deadline.expired():
-                result = WaitResult(False, time.monotonic() - start, state)
-                break
-            deadline.sleep(step)
-            if deadline.expired():
-                result = WaitResult(False, time.monotonic() - start, state)
-                break
-        return self._finish(f"pods settled on {name}", result, check)
+            if not stop.is_set() and deadline.expired():
+                return self._finish(
+                    f"pods settled on {name}", WaitResult(False, time.monotonic() - start, state), check
+                )
+            rem = deadline.remaining()
+            stop.wait(step if rem is None else min(step, rem))
+            if not stop.is_set() and deadline.expired():
+                return self._finish(
+                    f"pods settled on {name}", WaitResult(False, time.monotonic() - start, state), check
+                )
+        return WaitResult(False, time.monotonic() - start, last or {"stopped": True})
 
     def pods_ready(
         self,
@@ -186,16 +204,19 @@ class Wait:
         timeout: Duration = "10m",
         interval: Duration = "5s",
         check: bool = True,
+        stopping: threading.Event | None = None,
     ) -> WaitResult:
         """Wait until at least min_count pods match and each pod that matches is ready (Pod.ready: each
         container is ready). The filters are those of k8s.pods(). Each `interval`, the wait reads a new list
         of the pods. An API error (KubeError, JSONError, Unreachable, WaitTimeout) does not stop the wait: it
-        goes into the state. With min_count 0, no match is a success.
+        goes into the state. With min_count 0, no match is a success. With `stopping`, the wait writes no
+        "still waiting" lines and returns a false WaitResult without raising if `stopping` is set first.
 
         Returns:
             A true WaitResult when the pods are ready. Its state has counts, summary, ready, not_ready (at
-            most 20) and pods (the count of pods). With check=False, a false WaitResult if the time runs
-            out; its state is the last state, or {"error": ...} with the last API error.
+            most 20) and pods (the count of pods). With check=False (or if `stopping` is set first), a false
+            WaitResult; its state is the last state, {"error": ...} with the last API error, or
+            {"stopped": True}.
 
         Raises:
             WaitTimeout: the time runs out (check=True).
@@ -203,17 +224,20 @@ class Wait:
                 or the node name has a wrong form, the label selector has a lone surrogate, `name` is not
                 a valid regexp, or the node, the label selector or `name` is "".
             TypeError: the node is not a Node or a str, the namespace, the label selector or `name` is not
-                a str, min_count is not an int, `timeout` or `interval` is not a str or a number, or check is
-                not a bool.
+                a str, min_count is not an int, `timeout` or `interval` is not a str or a number, check is
+                not a bool, or `stopping` is not a threading.Event or None.
             Refused: Limits.kinds does not have the kind Pod. The wait stops at once."""
         _values.count(min_count, "min_count", minimum=0)
         limit, step = seconds(timeout), seconds(interval)
         _values.boolean(check, "check")
+        if stopping is not None:
+            _values.instance(stopping, threading.Event, "stopping")
         what = _pods_ready_what(namespace, label_selector, node, name)
         start = reported = time.monotonic()
         deadline = Deadline(limit)
+        stop = stopping or threading.Event()
         last: dict[str, Any] = {}
-        while True:
+        while not stop.is_set():
             state: dict[str, Any] = {}
             req = deadline.capped(60) if limit > 0 else Deadline()
             try:
@@ -234,28 +258,27 @@ class Wait:
                     pods=len(pods),
                 )
                 if len(pods) >= min_count and not not_ready:
-                    result = WaitResult(True, time.monotonic() - start, state)
-                    break
+                    return WaitResult(True, time.monotonic() - start, state)
             last = state
-            if time.monotonic() - reported >= PROGRESS_EVERY:
+            if stopping is None and time.monotonic() - reported >= PROGRESS_EVERY:
                 reported = time.monotonic()
                 status = state.get("summary") or state.get("error")
                 log.info(progress_line(what, reported - start, limit, status))
-            if deadline.expired():
-                result = WaitResult(False, time.monotonic() - start, state)
-                break
-            deadline.sleep(step)
-            if deadline.expired():
-                result = WaitResult(False, time.monotonic() - start, state)
-                break
-        return self._finish(what, result, check)
+            if not stop.is_set() and deadline.expired():
+                return self._finish(what, WaitResult(False, time.monotonic() - start, state), check)
+            rem = deadline.remaining()
+            stop.wait(step if rem is None else min(step, rem))
+            if not stop.is_set() and deadline.expired():
+                return self._finish(what, WaitResult(False, time.monotonic() - start, state), check)
+        return WaitResult(False, time.monotonic() - start, last or {"stopped": True})
 
     def new_boot(
         self,
         node: "Node | str",
         old_boot_id: str,
         timeout: Duration = "30m",
-        interval: Duration = 1,
+        interval: Duration = "1s",
+        check: bool = True,
         stopping: threading.Event | None = None,
     ) -> bool:
         """Wait until the API reports a boot ID other than old_boot_id for the node. An API error (KubeError,
@@ -263,13 +286,15 @@ class Wait:
         stop the wait.
 
         Returns:
-            True when the boot ID changes. False if `stopping` is set first.
+            True when the boot ID changes. False if `stopping` is set first, or if the time runs out with
+            check=False.
 
         Raises:
-            WaitTimeout: the time runs out. Its state is the last state, as in node_ready(): ready, boot_id
-                and unschedulable of the node, or the text of the last API error.
+            WaitTimeout: the time runs out (check=True). Its state is the last state, as in node_ready():
+                ready, boot_id and unschedulable of the node, or the text of the last API error.
             InvalidValue: `timeout` or `interval` is not a duration, or the node name is not a DNS subdomain.
-            TypeError: the node is not a Node or a str, or old_boot_id is not a str.
+            TypeError: the node is not a Node or a str, old_boot_id is not a str, `timeout` or `interval` is
+                not a str or a number, check is not a bool, or `stopping` is not a threading.Event or None.
             Refused: Limits.kinds does not have the kind Node. The wait stops at once."""
         name = _values.node_name(name_of(node))
         _values.text(old_boot_id, "old_boot_id")
@@ -282,6 +307,7 @@ class Wait:
                 timeout=limit,
                 interval=interval,
                 what=f"{name} new boot in the API",
+                check=check,
                 stopping=stopping,
                 status=lambda: seen["state"],
             )
@@ -311,8 +337,8 @@ class Wait:
     def until(
         self,
         fn: Callable[[], T | None | Literal[False]],
-        timeout: Duration = 600,
-        interval: Duration = 5,
+        timeout: Duration = "10m",
+        interval: Duration = "5s",
         what: str = "condition",
         check: Literal[True] = True,
         stopping: None = None,
@@ -324,8 +350,8 @@ class Wait:
     def until(
         self,
         fn: Callable[[], T | None | Literal[False]],
-        timeout: Duration = 600,
-        interval: Duration = 5,
+        timeout: Duration = "10m",
+        interval: Duration = "5s",
         what: str = "condition",
         check: bool = True,
         stopping: threading.Event | None = None,
@@ -336,8 +362,8 @@ class Wait:
     def until(
         self,
         fn: Callable[[], T | None | Literal[False]],
-        timeout: Duration = 600,
-        interval: Duration = 5,
+        timeout: Duration = "10m",
+        interval: Duration = "5s",
         what: str = "condition",
         check: bool = True,
         stopping: threading.Event | None = None,

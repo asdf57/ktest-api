@@ -42,7 +42,7 @@ def _plain_map(m: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return {str(k): plain(v) for k, v in _values.mapping(m, "vars").items()}
 
 
-@dataclass
+@dataclass(frozen=True)
 class InventoryEntry:
     """One host of the Ansible inventory, from ansible-inventory --list."""
 

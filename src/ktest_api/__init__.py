@@ -28,7 +28,8 @@ logging.basicConfig(level=logging.INFO).
 from ._util import Duration, seconds
 from ._values import RestartKind, ScaleKind, Table
 from .ansible import Ansible, InventoryEntry
-from .deb import Dpkg
+from .cri import Container, ContainerStats, ContainerStatus, Cri, Inspect, RuntimeVersion, Sandbox
+from .deb import AptChange, AptEvent, Dpkg, InstalledPackage, Version
 from .device import Device, DevlinkInfo, DevlinkParam, Mlx, MlxFirmware, MlxParam, Vf, VfCount
 from .errors import (
     AnsibleError,
@@ -74,6 +75,7 @@ from .kubernetes import (
 )
 from .limits import Limits
 from .net import (
+    Arrival,
     DnsAnswer,
     DriverInfo,
     Expectation,
@@ -89,6 +91,7 @@ from .net import (
     NftRule,
     NftRuleset,
     NftTable,
+    Probe,
     ProbeResult,
     Qdisc,
     Route,
@@ -96,6 +99,7 @@ from .net import (
     Size,
     Socket,
     SocketProcess,
+    Target,
     TcAction,
     TcFilter,
     TcState,
@@ -124,6 +128,9 @@ from .wait import Wait
 __all__ = [
     "Ansible",
     "AnsibleError",
+    "AptChange",
+    "AptEvent",
+    "Arrival",
     "Boot",
     "BootTimeline",
     "Certificate",
@@ -135,7 +142,11 @@ __all__ = [
     "CommandFailed",
     "ConcourseError",
     "Conntrack",
+    "Container",
+    "ContainerStats",
+    "ContainerStatus",
     "ContainerUsage",
+    "Cri",
     "DebError",
     "Device",
     "DevlinkInfo",
@@ -156,6 +167,8 @@ __all__ = [
     "Handle",
     "Health",
     "HealthCheck",
+    "Inspect",
+    "InstalledPackage",
     "Items",
     "Interface",
     "InterfaceStats",
@@ -199,6 +212,7 @@ __all__ = [
     "Pod",
     "PodContainer",
     "PodUsage",
+    "Probe",
     "ProbeResult",
     "Process",
     "Qdisc",
@@ -209,6 +223,8 @@ __all__ = [
     "NextHop",
     "Route",
     "RouteRule",
+    "RuntimeVersion",
+    "Sandbox",
     "ScaleKind",
     "seconds",
     "ServiceEndpoints",
@@ -220,12 +236,14 @@ __all__ = [
     "Systemd",
     "Table",
     "Taint",
+    "Target",
     "Toleration",
     "TcAction",
     "TcFilter",
     "TcState",
     "Unit",
     "Unreachable",
+    "Version",
     "Vf",
     "VfCount",
     "Vxlan",

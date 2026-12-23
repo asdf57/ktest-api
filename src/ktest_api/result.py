@@ -198,7 +198,7 @@ class Handle:
             self._restore = None
 
 
-@dataclass
+@dataclass(frozen=True)
 class Result:
     """The result of a node command. stderr has no noise lines of ssh and sudo."""
 
@@ -250,7 +250,7 @@ class Result:
         return [line.strip() for line in self.stdout.splitlines() if line.strip()]
 
 
-@dataclass
+@dataclass(frozen=True)
 class Boot:
     """A completed reboot: the boot ID changed (reboot() makes sure of it). The times are UTC
     (RFC 3339)."""
@@ -263,7 +263,7 @@ class Boot:
     up_at: str  # the time when the node answered with the new boot ID
 
 
-@dataclass
+@dataclass(frozen=True)
 class WaitResult:
     """The result of a wait."""
 

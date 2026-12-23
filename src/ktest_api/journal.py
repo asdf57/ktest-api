@@ -74,7 +74,7 @@ def parse_journal_boots(text: str, raw: bool = False) -> "list[JournalBoot]":
     return boots
 
 
-@dataclass
+@dataclass(frozen=True)
 class JournalEntry:
     """One entry of the journal. A field with more than one value gives its first value; MESSAGE gives all
     of its values, one on each line. A binary field is decoded as UTF-8."""
@@ -180,7 +180,7 @@ def check_time(value: object, what: str) -> None:
         raise TypeError(f"{what} must be a str, a number or a datetime, not {type(value).__name__}")
 
 
-@dataclass
+@dataclass(frozen=True)
 class Journal:
     """The matching journal entries of one boot.
 

@@ -70,7 +70,7 @@ done
 wait"""
 
 
-@dataclass
+@dataclass(frozen=True)
 class Expectation:
     """The result of an expect_* method: a named statement about the platform, true or false, with
     the evidence. It records nothing. A test framework records it (ktest: t.check(expectation))."""
@@ -1850,10 +1850,10 @@ class Probe:
             text += f" via {self._via}"
         return text
 
-    def _ping(self, result: "ProbeResult", size: int | None) -> None:
-        """Send the pings under sudo, and put the output, the counts and the round trips of ping in result.
+    def _ping(self, size: int | None) -> tuple[str, int, int, float | None, float | None, list[str]]:
+        """Send the pings under sudo. Returns (output, sent, received, rtt_avg, rtt_max, errors).
         A ping that fails with no summary (for example "Network is unreachable", or sudo needs a password)
-        goes into result.errors. Returns nothing.
+        goes into errors.
 
         Raises:
             CommandFailed: ping is not installed (exit code 127), or (in a pod) crictl fails.
@@ -1872,16 +1872,14 @@ class Probe:
         res = self.source.run(argv, timeout=self._count + REPLY_WAIT + 30, check=False, sudo=True)
         if res.rc == 127:
             raise CommandFailed(self.source.label, shlex.join(argv), res)
-        result.output = res.stdout + res.stderr
-        counts = _parse_ping(result.output)
+        output = res.stdout + res.stderr
+        counts = _parse_ping(output)
         if counts is None and res.ok:
-            raise JSONError(
-                f"{self.source.label}: {shlex.join(argv)}: the output has no summary: {result.output[:200]!r}"
-            )
+            raise JSONError(f"{self.source.label}: {shlex.join(argv)}: the output has no summary: {output[:200]!r}")
         if counts is None:
-            result.errors.append(f"ping on {self.source.node.name}: {_why(res)}")
-            return
-        result.sent, result.received, result.rtt_avg, result.rtt_max = counts
+            return output, 0, 0, None, None, [f"ping on {self.source.node.name}: {_why(res)}"]
+        sent, received, rtt_avg, rtt_max = counts
+        return output, sent, received, rtt_avg, rtt_max, []
 
     def run(self) -> "ProbeResult":
         """Send the probe: ip route get, then ping. If the target is a namespace, tcpdump there records the
@@ -1906,7 +1904,7 @@ class Probe:
                 exception is the cause. An Error of the thread (one of the classes above) is raised as
                 it is, after the ping."""
         self.target = _resolved(self.target)
-        result = ProbeResult(self)
+        errors: list[str] = []
         route_cmd = ["ip", "-j", "route", "get", self.target.address]
         if self._via:
             route_cmd += ["oif", self._via]
@@ -1915,18 +1913,19 @@ class Probe:
             raise CommandFailed(self.source.label, shlex.join(route_cmd), route)
         routes = route.json_list() if route.ok else []
         if not route.ok:
-            result.errors.append(f"ip route get on {self.source.node.name}: {_why(route)}")
-        if routes:
-            result.out_interface = str(routes[0].get("dev") or "")
-            result.source_address = str(routes[0].get("prefsrc") or "")
+            errors.append(f"ip route get on {self.source.node.name}: {_why(route)}")
+        out_interface = str(routes[0].get("dev") or "") if routes else ""
+        source_address = str(routes[0].get("prefsrc") or "") if routes else ""
         watcher = None
+        arrivals: list[Arrival] = []
+        watch_errors: list[str] = []
         failures: list[Exception] = []
         if self.target.netns is not None:
-            watcher = threading.Thread(target=_watch, args=(result, failures), daemon=True)
+            watcher = threading.Thread(target=_watch, args=(self, arrivals, watch_errors, failures), daemon=True)
             watcher.start()
             time.sleep(1)  # let tcpdump start before the first packet
         try:
-            self._ping(result, None)
+            output, sent, received, rtt_avg, rtt_max, ping_errors = self._ping(None)
         except Exception:
             _join(watcher)
             raise
@@ -1936,7 +1935,18 @@ class Probe:
             if isinstance(failure, Error):
                 raise failure
             raise Error(f"{self.describe()}: tcpdump on the target fails: {failure!r}") from failure
-        return result
+        return ProbeResult(
+            probe=self,
+            sent=sent,
+            received=received,
+            rtt_avg=rtt_avg,
+            rtt_max=rtt_max,
+            out_interface=out_interface,
+            source_address=source_address,
+            arrivals=arrivals,
+            output=output,
+            errors=errors + watch_errors + ping_errors,
+        )
 
 
 def _join(thread: threading.Thread | None) -> None:
@@ -1948,13 +1958,41 @@ def _join(thread: threading.Thread | None) -> None:
         thread.join(0.05)
 
 
-def _watch(result: "ProbeResult", failures: list[Exception]) -> None:
-    """Run result._watch_arrivals() in the thread of Probe.run(). Keep its exception in failures: Probe.run()
+def _watch(probe: Probe, arrivals: list["Arrival"], errors: list[str], failures: list[Exception]) -> None:
+    """Run _watch_arrivals() in the thread of Probe.run(). Keep its exception in failures: Probe.run()
     raises it after the join. Raises nothing."""
     try:
-        result._watch_arrivals()  # noqa: SLF001  # one unit with ProbeResult
+        _watch_arrivals(probe, arrivals, errors)
     except Exception as e:  # noqa: BLE001  # Probe.run() raises it again
         failures.append(e)
+
+
+def _watch_arrivals(probe: Probe, arrivals: list["Arrival"], errors: list[str]) -> None:
+    """Run tcpdump on each interface of the target namespace that is up, under sudo, and add each
+    echo request seen to arrivals. A failed tcpdump goes into errors. Nothing happens for a
+    target with no namespace. It runs in a thread of Probe.run(). Raises each error of NetNS.run
+    (NotFound, CommandFailed, JSONError, Unreachable, WaitTimeout): _watch keeps it, and Probe.run()
+    raises it again."""
+    target = probe.target
+    if target.netns is None:
+        return
+    # The ping sends one packet each 0.2 s and waits REPLY_WAIT for the last reply. An interface that
+    # sees no packet listens until the end, so this time sets the duration of the probe.
+    count = probe._count  # noqa: SLF001  # one unit with Probe
+    listen = REPLY_WAIT + 1 + math.ceil(count * 0.2)
+    # One tcpdump on each interface that is up. Thus each line has its interface with each version
+    # of tcpdump (only tcpdump 4.99 and later writes the interface with -i any).
+    packets = f"icmp[icmptype] = icmp-echo and dst host {target.address}"
+    argv = ["sh", "-c", TCPDUMP_EACH, "sh", str(listen), str(count), packets]
+    out = target.netns.run(argv, timeout=listen + 30, check=False, sudo=True)
+    if not out.ok:
+        errors.append(f"tcpdump on {target.netns.node.name}: {_why(out)}")
+    for line in out.stdout.splitlines():
+        # eth0 16:50:01.123456 IP 10.244.1.2 > 10.244.0.5: ICMP echo request, ...
+        if found := re.match(r"(\S+) \S+ IP (\S+) > ", line):
+            arrivals.append(Arrival(found.group(1), found.group(2)))
+        elif not re.match(r"\S+ (\s*$|tcpdump: verbose|listening on|\d+ packets? )", line):
+            errors.append(f"tcpdump on {target.netns.node.name}: {line}")
 
 
 def _why(result: "Result") -> str:
@@ -1979,7 +2017,7 @@ def _parse_ping(output: str) -> tuple[int, int, float | None, float | None] | No
         return None
 
 
-@dataclass
+@dataclass(frozen=True)
 class Arrival:
     """One echo request that tcpdump saw at the target."""
 
@@ -1987,7 +2025,7 @@ class Arrival:
     source_address: str  # the source address of the request
 
 
-@dataclass
+@dataclass(frozen=True)
 class DnsAnswer:
     """The answer to one DNS query of NetNS.dns()."""
 
@@ -2000,7 +2038,7 @@ class DnsAnswer:
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the last YAML document of dig
 
 
-@dataclass
+@dataclass(frozen=True)
 class ProbeResult:
     """What a probe saw: the replies and the round trips at the source, and the route that it took out.
     If the target is a namespace, it also has the interfaces where the echo requests arrived."""
@@ -2015,33 +2053,6 @@ class ProbeResult:
     arrivals: list[Arrival] = field(default_factory=list)  # the echo requests that tcpdump saw at the target
     output: str = ""  # the output of ping: stdout, then stderr
     errors: list[str] = field(default_factory=list)  # why a part of the probe saw nothing
-
-    def _watch_arrivals(self) -> None:
-        """Run tcpdump on each interface of the target namespace that is up, under sudo, and add each
-        echo request seen to self.arrivals. A failed tcpdump goes into self.errors. Nothing happens for a
-        target with no namespace. It runs in a thread of Probe.run(). Raises each error of NetNS.run
-        (NotFound, CommandFailed, JSONError, Unreachable, WaitTimeout): _watch keeps it, and Probe.run()
-        raises it again."""
-        target = self.probe.target
-        if target.netns is None:
-            return
-        # The ping sends one packet each 0.2 s and waits REPLY_WAIT for the last reply. An interface that
-        # sees no packet listens until the end, so this time sets the duration of the probe.
-        count = self.probe._count  # noqa: SLF001  # one unit with Probe
-        listen = REPLY_WAIT + 1 + math.ceil(count * 0.2)
-        # One tcpdump on each interface that is up. Thus each line has its interface with each version
-        # of tcpdump (only tcpdump 4.99 and later writes the interface with -i any).
-        packets = f"icmp[icmptype] = icmp-echo and dst host {target.address}"
-        argv = ["sh", "-c", TCPDUMP_EACH, "sh", str(listen), str(count), packets]
-        out = target.netns.run(argv, timeout=listen + 30, check=False, sudo=True)
-        if not out.ok:
-            self.errors.append(f"tcpdump on {target.netns.node.name}: {_why(out)}")
-        for line in out.stdout.splitlines():
-            # eth0 16:50:01.123456 IP 10.244.1.2 > 10.244.0.5: ICMP echo request, ...
-            if found := re.match(r"(\S+) \S+ IP (\S+) > ", line):
-                self.arrivals.append(Arrival(found.group(1), found.group(2)))
-            elif not re.match(r"\S+ (\s*$|tcpdump: verbose|listening on|\d+ packets? )", line):
-                self.errors.append(f"tcpdump on {target.netns.node.name}: {line}")
 
     def _evidence(self) -> dict[str, Any]:
         """Returns the evidence of the expectations: the probe, the counts, the route, the arrivals, the
@@ -2187,9 +2198,16 @@ class ProbeResult:
     def _resend(self, size: int) -> "ProbeResult":
         """Returns a new ProbeResult with the counts of a ping of `size` bytes with Don't Fragment set.
         Raises each error of Probe._ping."""
-        again = ProbeResult(self.probe)
-        self.probe._ping(again, size)  # noqa: SLF001  # one unit with Probe
-        return again
+        output, sent, received, rtt_avg, rtt_max, errors = self.probe._ping(size)  # noqa: SLF001  # one unit with Probe
+        return ProbeResult(
+            probe=self.probe,
+            sent=sent,
+            received=received,
+            rtt_avg=rtt_avg,
+            rtt_max=rtt_max,
+            output=output,
+            errors=errors,
+        )
 
 
 def _matches(actual: Any, wanted: Any) -> bool:
@@ -2352,7 +2370,7 @@ def parse_filter(obj: dict[str, Any], direction: str, raw: bool = False) -> "TcF
     )
 
 
-@dataclass
+@dataclass(frozen=True)
 class Qdisc:
     """A tc qdisc of a device (tc -j -s -d qdisc show). A field that this version of tc does not show
     has its empty value."""
@@ -2369,7 +2387,7 @@ class Qdisc:
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the JSON object of tc
 
 
-@dataclass
+@dataclass(frozen=True)
 class TcAction:
     """One action of a tc filter, with its counters."""
 
@@ -2380,7 +2398,7 @@ class TcAction:
     raw: dict[str, Any] | None = field(default=None, compare=False, repr=False)  # the JSON object of tc
 
 
-@dataclass
+@dataclass(frozen=True)
 class TcFilter:
     """A tc filter of a device (tc -j -s -d filter show). A field that this version of tc does not show
     has its empty value."""
@@ -2414,7 +2432,7 @@ def _filter_fields(f: TcFilter) -> dict[str, Any]:
     }
 
 
-@dataclass
+@dataclass(frozen=True)
 class TcState:
     """The tc qdiscs and filters on one device, as tc showed them. expect_* judges them and returns an
     Expectation. packets() adds the packet counters of the matching filters."""

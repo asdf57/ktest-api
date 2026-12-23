@@ -16,7 +16,7 @@ from .errors import AnsibleError, JSONError, WaitTimeout
 from .result import WaitResult
 
 
-@dataclass
+@dataclass(frozen=True)
 class NodeSpec:
     """A host of the inventory."""
 
@@ -27,7 +27,7 @@ class NodeSpec:
     options: list[str] = field(default_factory=list)  # the ssh -o options of this host (ansible_ssh_common_args)
 
 
-@dataclass
+@dataclass(frozen=True)
 class Node:
     """A node: a host of the inventory, with its Kubernetes name if it is in the cluster."""
 
@@ -54,7 +54,7 @@ class Node:
         return out
 
 
-@dataclass
+@dataclass(frozen=True)
 class Discovered:
     """A node of the Kubernetes cluster, with its addresses."""
 
@@ -212,25 +212,25 @@ def inventory_nodes(inventory: str, group: str) -> list[NodeSpec]:
         v = hostvars.get(h) or {}
         if v.get("ansible_connection") == "local":
             continue
-        n = NodeSpec(name=h)
         host, user, port, args = (
             v.get("ansible_host"),
             v.get("ansible_user"),
             v.get("ansible_port"),
             v.get("ansible_ssh_common_args"),
         )
-        if isinstance(host, str):
-            n.address = host
-        if isinstance(user, str):
-            n.user = user
-        if isinstance(port, (int, float)) and not isinstance(port, bool):
-            n.port = int(port)
-        if isinstance(args, str):
-            n.options = ssh_options(args)
+        options = ssh_options(args) if isinstance(args, str) else []
         key = v.get("ansible_ssh_private_key_file")
         if isinstance(key, str) and key:
-            n.options.append("IdentityFile=" + _expand_home(key))
-        nodes.append(n)
+            options.append("IdentityFile=" + _expand_home(key))
+        nodes.append(
+            NodeSpec(
+                name=h,
+                address=host if isinstance(host, str) else "",
+                user=user if isinstance(user, str) else "",
+                port=int(port) if isinstance(port, (int, float)) and not isinstance(port, bool) else 0,
+                options=options,
+            )
+        )
     return nodes
 
 

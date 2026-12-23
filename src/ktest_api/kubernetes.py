@@ -80,7 +80,7 @@ class NodeCondition:
     last_transition_time: str  # the time of the last change of status (RFC 3339), or ""
 
 
-@dataclass
+@dataclass(frozen=True)
 class K8sNode:
     """A Node object of the Kubernetes API, as `kubectl get node <name> -o yaml` shows it. It has only
     fields that each Kubernetes version since 1.23 has. A field that the kubelet has not reported yet
@@ -561,7 +561,7 @@ def _slice_endpoints(obj: dict[str, Any]) -> list[Endpoint]:
     return found
 
 
-@dataclass
+@dataclass(frozen=True)
 class Workload:
     """A Deployment, StatefulSet or DaemonSet as the API shows it: the pod counts of its rollout. A count
     that the controller has not reported yet is 0."""
@@ -629,7 +629,7 @@ class Workload:
         )
 
 
-@dataclass
+@dataclass(frozen=True)
 class Event:
     """A Kubernetes event: why a pod does not start, is killed or restarts."""
 
@@ -799,7 +799,7 @@ def _unschedulable(obj: dict[str, Any], what: str) -> str | None:
     return None
 
 
-@dataclass
+@dataclass(frozen=True)
 class Pod:
     """A pod as the API reports it. Platform.pod_netns(pod) is its network namespace, on its node."""
 
@@ -1067,8 +1067,8 @@ class Kubernetes:
         namespace: str,
         pod: str,
         container: str | None = None,
-        tail: int | None = None,
         previous: bool = False,
+        tail: int | None = None,
         max_bytes: int | None = None,
     ) -> LogText | None:
         """The log of a container of a pod, from the API: the stdout and the stderr in order.

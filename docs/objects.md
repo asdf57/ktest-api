@@ -367,7 +367,7 @@ See [Pods](#pods) for the fields.
 
 ### Logs
 
-`api.k8s.logs(namespace, pod, container=None, tail=None, previous=False, max_bytes=None)` gives the
+`api.k8s.logs(namespace, pod, container=None, previous=False, tail=None, max_bytes=None)` gives the
 log of a container from the API, as a `LogText`.
 
 - `.text` is the log.
