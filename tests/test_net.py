@@ -15,6 +15,7 @@ from typing import override
 from unittest import mock
 
 from ktest_api import CommandFailed, Error, JSONError, NotFound, Result, Unreachable
+from ktest_api._net_probe import _watch_arrivals
 from ktest_api.cri import Inspect, Sandbox
 from ktest_api.net import (
     TCPDUMP_EACH,
@@ -23,7 +24,6 @@ from ktest_api.net import (
     Probe,
     ProbeResult,
     Target,
-    _watch_arrivals,
     parse_filter,
     parse_qdisc,
 )
@@ -304,7 +304,7 @@ class PingTest(unittest.TestCase):
             real_join(self_thread, 0.02)
 
         with (
-            mock.patch("ktest_api.net.time.sleep"),
+            mock.patch("ktest_api._net_probe.time.sleep"),
             mock.patch.object(threading.Thread, "join", short_join),
         ):
             try:
@@ -336,7 +336,7 @@ class PingTest(unittest.TestCase):
         src = NetNS(_TableNode("w1", {"ping": missing_ping}))  # ty: ignore[invalid-argument-type]
         dst = NetNS(_SlowTargetNode("w2", {}))  # ty: ignore[invalid-argument-type]
         with (
-            mock.patch("ktest_api.net.time.sleep", lambda _: watcher_started.wait(2.0)),
+            mock.patch("ktest_api._net_probe.time.sleep", lambda _: watcher_started.wait(2.0)),
             self.assertRaisesRegex(CommandFailed, "exited 127"),
         ):
             Probe(src, Target(dst, "10.0.0.2")).run()

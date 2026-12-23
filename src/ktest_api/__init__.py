@@ -29,8 +29,8 @@ from ._util import Duration, seconds
 from ._values import RestartKind, ScaleKind, Table
 from .ansible import Ansible, InventoryEntry
 from .cri import Container, ContainerStats, ContainerStatus, Cri, Inspect, RuntimeVersion, Sandbox
-from .deb import AptChange, AptEvent, Dpkg, InstalledPackage, Version
 from .device import Device, DevlinkInfo, DevlinkParam, Mlx, MlxFirmware, MlxParam, Vf, VfCount
+from .dpkg import AptChange, AptEvent, Dpkg, InstalledPackage, Version
 from .errors import (
     AnsibleError,
     CommandFailed,

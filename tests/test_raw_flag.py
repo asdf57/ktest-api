@@ -25,6 +25,7 @@ from ktest_api import (
     concourse,
     cri,
     deb,
+    dpkg,
     journal,
     kernel,
     kubernetes,
@@ -38,7 +39,7 @@ from ktest_api.concourse import Build, Concourse
 from ktest_api.device import Mlx
 from ktest_api.kubernetes import Event, Health, K8sNode, KubeletConfig, NodeUsage, ServiceEndpoints, Workload
 
-MODULES = (concourse, cri, deb, device_module, journal, kernel, kubernetes, net, node, osb_module, systemd)
+MODULES = (concourse, cri, deb, device_module, dpkg, journal, kernel, kubernetes, net, node, osb_module, systemd)
 FIXTURES = Path(__file__).parent / "fixtures" / "crictl"
 BEELINK = Path(__file__).parent / "fixtures" / "beelink"
 
@@ -470,8 +471,11 @@ def raw_classes() -> set[str]:
 def module_functions() -> Iterator[tuple[str, Callable[..., Any]]]:
     """The public functions of the modules with raw data, also the ones that ktest_api does not export."""
     for module in MODULES:
+        exported = set(getattr(module, "__all__", ()))
         for name, obj in vars(module).items():
-            if inspect.isfunction(obj) and obj.__module__ == module.__name__ and not name.startswith("_"):
+            if not inspect.isfunction(obj) or name.startswith("_"):
+                continue
+            if obj.__module__ == module.__name__ or (obj.__module__.startswith("ktest_api._") and name in exported):
                 yield name, obj
 
 
